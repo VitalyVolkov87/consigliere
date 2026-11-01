@@ -289,7 +289,7 @@ private fun WLoans(d: AppState, set: (AppState) -> Unit) {
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, %") { key(l.id) { NumField(l.ratePct, { up(l.copy(ratePct = it)) }, 80.dp) } }
             if (l.kind == LoanKind.CARD) {
                 FieldRow("Кредитный лимит") { key(l.id) { MoneyField(l.limit, { up(l.copy(limit = it ?: 0)) }, width = 130.dp) } }
-                FieldRow("Беспроцентный период, дней") { key(l.id) { IntField(l.graceDays, { up(l.copy(graceDays = it.coerceIn(0, 400))) }) } }
+                FieldRow("Льготный период, дней") { key(l.id) { IntField(l.graceDays, { up(l.copy(graceDays = it.coerceIn(0, 400))) }) } }
                 Muted(graceEnd(l)?.let { "без процентов до ${dy(it)}" } ?: "начало льготного периода — в карточке кредитки")
             } else {
                 FieldRow("Платёж в месяц") { key(l.id) { MoneyField(l.payment, { up(l.copy(payment = it ?: 0)) }) } }

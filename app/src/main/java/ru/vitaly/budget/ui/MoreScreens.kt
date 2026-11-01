@@ -102,7 +102,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
     val other = (life - list.sumOf { it.amount }).coerceAtLeast(0)
     val items = mo?.periods?.flatMap { it.items }.orEmpty()
     val hist = r.months.drop((r.now.period.m - 6).coerceAtLeast(0)).take(12)
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).swipe({ ym = ym.minusMonths(1) }, { ym = ym.plusMonths(1) }), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card {
                 Text("Все расходы по месяцам", fontWeight = FontWeight.Bold)

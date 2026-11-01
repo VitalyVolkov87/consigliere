@@ -78,7 +78,7 @@ fun WorkCalendarScreen(vm: AppVM, s: AppState, r: Result) {
                 else -> "Нажми на выходной, чтобы сделать его рабочим (перенос), или на праздник — чтобы убрать его."
             }, color = if (first != null) C.acc else null)
         }
-        Card {
+        Card(Modifier.swipe({ ym = ym.minusMonths(1) }, { ym = ym.plusMonths(1) })) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("‹", fontSize = 24.sp, modifier = Modifier.clickable { ym = ym.minusMonths(1) }.padding(horizontal = 12.dp))
                 Text(monthName(ym), Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)

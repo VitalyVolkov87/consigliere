@@ -29,7 +29,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
-            Card {
+            Card(Modifier.swipe({ window = (window - 6).coerceAtLeast(0) }, { window = (window + 6).coerceAtMost((r.months.size - 12).coerceAtLeast(0)) })) {
                 val ms = r.months.drop(window).take(12)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("‹", fontSize = 22.sp, modifier = Modifier.clickable { window = (window - 6).coerceAtLeast(0) }.padding(horizontal = 10.dp))

@@ -3,6 +3,7 @@ package ru.vitaly.budget.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -48,4 +49,13 @@ fun CurrencyChips(vm: AppVM, s: AppState, selected: String, onSelect: (String) -
         (listOf("RUB") + s.currencies + listOf(selected)).distinct().forEach { c -> ChipSel("${ru.vitaly.budget.data.Rates.sign(c)} $c", c == selected) { onSelect(c) } }
         ChipSel("+ валюта", false) { vm.go(Route.Currencies) }
     }
+}
+
+/** Свайп влево/вправо по области: onNext — палец влево (следующий), onPrev — вправо (предыдущий). */
+fun Modifier.swipe(onPrev: () -> Unit, onNext: () -> Unit): Modifier = this.pointerInput(Unit) {
+    var dx = 0f
+    androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+        onDragStart = { dx = 0f },
+        onDragEnd = { if (dx > 120f) onPrev() else if (dx < -120f) onNext(); dx = 0f },
+    ) { ch, d -> dx += d; ch.consume() }
 }

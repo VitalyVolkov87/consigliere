@@ -163,12 +163,12 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             FieldRow("Заметка") { TextFieldY(l.note, { l = l.copy(note = it) }, Modifier.width(190.dp)) }
         }
         if (l.kind == LoanKind.CARD) Card {
-            Text("Льготный период", fontWeight = FontWeight.Bold)
-            var gsT by remember { mutableStateOf(fmtDmy(l.graceStart)) }
-            FieldRow("Начало (дд.мм.гггг)") { TextFieldY(gsT, { t -> gsT = t; l = l.copy(graceStart = parseDmy(t)?.toString()) }, Modifier.width(130.dp), align = TextAlign.Center) }
             FieldRow("Кредитный лимит") { MoneyField(l.limit, { l = l.copy(limit = it ?: 0) }, width = 130.dp) }
             if (l.limit > 0) Muted("доступно сейчас ≈ ${money((l.limit - (r.cardNow[l.id] ?: l.balance)).coerceAtLeast(0))} ₽")
-            FieldRow("Длина, дней (0 — нет)") { IntField(l.graceDays, { l = l.copy(graceDays = it.coerceIn(0, 400)) }) }
+            Text("Льготный период", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            var gsT by remember { mutableStateOf(fmtDmy(l.graceStart)) }
+            FieldRow("Начало (дд.мм.гггг)") { TextFieldY(gsT, { t -> gsT = t; l = l.copy(graceStart = parseDmy(t)?.toString()) }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("Продолжительность, дней (0 — нет)") { IntField(l.graceDays, { l = l.copy(graceDays = it.coerceIn(0, 400)) }) }
             graceEnd(l)?.let { Muted("без процентов до ${dy(it)} включительно", color = C.live) }
             FieldRow("Обязательный платёж, % от долга") { NumField(l.minPct, { l = l.copy(minPct = it) }, 70.dp) }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {

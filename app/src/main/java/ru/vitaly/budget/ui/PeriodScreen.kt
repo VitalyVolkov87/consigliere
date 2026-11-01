@@ -17,7 +17,7 @@ import java.time.YearMonth
 fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
     val p = r.periods.getOrNull(idx) ?: return
     val key = "${p.m}|${p.q}"
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).swipe({ if (idx > 0) vm.replace(Route.PeriodR(idx - 1)) }, { if (idx < r.periods.lastIndex) vm.replace(Route.PeriodR(idx + 1)) }), contentPadding = PaddingValues(bottom = 40.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (idx > 0) Pill("‹ ${d(r.periods[idx - 1].start)}", C.acc) { vm.replace(Route.PeriodR(idx - 1)) }
