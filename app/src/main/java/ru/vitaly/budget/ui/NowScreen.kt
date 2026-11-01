@@ -118,7 +118,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
         }
         item {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton("📜 История", Modifier.weight(1f)) { vm.go(Route.Purchases) }
+                SecondaryButton("📜 Все расходы", Modifier.weight(1f)) { vm.go(Route.Purchases) }
                 SecondaryButton("🧾 Постоянные", Modifier.weight(1f)) { vm.go(Route.Bills) }
             }
         }

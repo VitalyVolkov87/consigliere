@@ -47,7 +47,7 @@ fun App(vm: AppVM) {
         Route.IncomeReserve -> "Доходы и резерв"
         Route.Bills -> "Обязательные расходы"
         Route.Plans -> "Запланированные покупки"
-        Route.Purchases -> "Траты по месяцам"
+        Route.Purchases -> "Расходы"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
         Route.Income -> "Доходы"
@@ -149,9 +149,10 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
     var acc by remember { mutableStateOf(s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
     var back by remember { mutableIntStateOf(0) }
     var plan by remember { mutableIntStateOf(0) }
+    var billDay by remember { mutableIntStateOf(r.today.dayOfMonth) }
     var planDate by remember { mutableStateOf(fmtDmy(r.today.plusDays(7).toString())) }
     Column {
-        Segmented(listOf("Уже потратил", "Планирую потратить"), plan) { plan = it }
+        Segmented(listOf("Потратил", "Планирую", "Каждый месяц"), plan) { plan = it }
         Muted("Сумма", Modifier.align(Alignment.CenterHorizontally))
         MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp, placeholder = "0")
         Spacer(Modifier.height(10.dp))
@@ -168,6 +169,9 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
         if (plan == 0) {
             FlowRow { listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, t -> ChipSel(t, back == i) { back = i } } }
             Muted("Без категории трата уменьшает «на жизнь» и попадает в «Другое».")
+        } else if (plan == 2) {
+            FieldRow("Число месяца") { IntField(billDay, { billDay = it.coerceIn(1, 31) }) }
+            Muted("Постоянный платёж (квартплата, интернет, подписка) — будет заранее учитываться в каждом месяце. Изменить или удалить — «Расходы → Обязательные».")
         } else {
             FlowRow {
                 listOf("через неделю" to 7L, "через месяц" to 30L).forEach { (t, dd) -> ChipSel(t, planDate == fmtDmy(r.today.plusDays(dd).toString())) { planDate = fmtDmy(r.today.plusDays(dd).toString()) } }
@@ -175,10 +179,11 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
             FieldRow("Дата (дд.мм.гггг)") { TextFieldY(planDate, { planDate = it }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
             Muted("Запланированная покупка заранее уменьшит «на жизнь» так, чтобы к дате на неё хватило денег.")
         }
-        PrimaryButton(if (plan == 0) "Записать трату" else "Запланировать") {
+        PrimaryButton(when (plan) { 0 -> "Записать трату"; 1 -> "Запланировать"; else -> "Добавить постоянный платёж" }) {
             val a = amount ?: return@PrimaryButton
             if (a <= 0) return@PrimaryButton
             if (plan == 0) vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.minusDays(back.toLong()).toString(), name.trim(), cat, a, acc)) }
+            else if (plan == 2) vm.update { st -> st.copy(bills = st.bills + Bill(newId(), name.trim().ifEmpty { cat.ifEmpty { "Платёж" } }, "🧾", a, billDay, acc)) }
             else {
                 val dt = parseDmy(planDate) ?: return@PrimaryButton
                 vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), name.trim().ifEmpty { cat.ifEmpty { "Покупка" } }, "🛍", a, dt.toString(), accountId = acc, category = cat)) }

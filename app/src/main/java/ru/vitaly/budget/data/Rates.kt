@@ -31,6 +31,8 @@ object Rates {
         date to out
     } catch (e: Exception) { null }
 
+    val names = linkedMapOf("USD" to "Доллар США", "EUR" to "Евро", "CNY" to "Юань", "KZT" to "Тенге", "BYN" to "Белорусский рубль",
+        "TRY" to "Турецкая лира", "AED" to "Дирхам ОАЭ", "GEL" to "Лари", "AMD" to "Драм", "UZS" to "Сум", "KGS" to "Сом", "THB" to "Бат", "GBP" to "Фунт")
     val popular = listOf("RUB", "USD", "EUR", "CNY", "KZT", "TRY", "AED", "BYN")
-    fun sign(cur: String) = when (cur) { "RUB" -> "₽"; "USD" -> "$"; "EUR" -> "€"; "CNY" -> "¥"; "KZT" -> "₸"; "TRY" -> "₺"; "BYN" -> "Br"; else -> cur }
+    fun sign(cur: String) = when (cur) { "RUB" -> "₽"; "USD" -> "$"; "EUR" -> "€"; "CNY" -> "¥"; "KZT" -> "₸"; "TRY" -> "₺"; "BYN" -> "Br"; "GBP" -> "£"; "GEL" -> "₾"; "AMD" -> "֏"; "THB" -> "฿"; else -> cur }
 }

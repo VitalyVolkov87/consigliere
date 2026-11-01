@@ -188,6 +188,7 @@ fun TaxScreen(vm: AppVM, s: AppState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CurrencyScreen(vm: AppVM, s: AppState) {
     var code by remember { mutableStateOf("") }
@@ -198,12 +199,12 @@ fun CurrencyScreen(vm: AppVM, s: AppState) {
         }
         Section("Мои валюты")
         Card {
-            if (s.currencies.isEmpty()) Muted("Пока только рубли. Добавь валюту по коду: USD, EUR, CNY, KZT, GEL…")
+            if (s.currencies.isEmpty()) Muted("Пока только рубли.")
             s.currencies.forEach { c ->
                 val manual = c in s.manualRates
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("1 ${Rates.sign(c)} ($c) =", fontWeight = FontWeight.SemiBold)
+                        Text("1 ${Rates.names[c] ?: c} =", fontWeight = FontWeight.SemiBold)
                         Muted(if (manual) "курс задан вручную" else if (s.rate(c) > 0) "по ЦБ${s.ratesDate?.let { " на ${fmtDmy(it)}" } ?: ""}" else "ЦБ не даёт курс — впиши вручную")
                     }
                     key(c, s.ratesDate) { NumField(s.rate(c), { v -> vm.update { it.copy(rates = it.rates + (c to v), manualRates = (it.manualRates + c).distinct()) } }, 100.dp) }
@@ -215,8 +216,15 @@ fun CurrencyScreen(vm: AppVM, s: AppState) {
                     if (!used) Pill("убрать", C.res) { vm.update { it.copy(currencies = it.currencies - c) } }
                 }
             }
+            Text("Добавить валюту", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+            FlowRow(Modifier.padding(top = 4.dp)) {
+                Rates.names.filterKeys { it !in s.currencies }.forEach { (c, n) ->
+                    ChipSel("${Rates.sign(c)} $n", false) { vm.update { st -> st.copy(currencies = (st.currencies + c).distinct()) }; vm.refreshRates(true) }
+                }
+            }
+            Muted("Нет нужной? Впиши её международный код из трёх букв — он есть в банковском приложении рядом с суммой (например, GBP — фунт, THB — бат).")
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                TextFieldY(code, { code = it.uppercase().filter { ch -> ch.isLetter() }.take(3) }, Modifier.weight(1f), "код валюты (USD)")
+                TextFieldY(code, { code = it.uppercase().filter { ch -> ch.isLetter() }.take(3) }, Modifier.weight(1f), "код, например GBP")
                 Spacer(Modifier.width(8.dp))
                 Pill("добавить", C.acc) {
                     if (code.length == 3 && code != "RUB") { val c = code; vm.update { it.copy(currencies = (it.currencies + c).distinct()) }; vm.refreshRates(true) }

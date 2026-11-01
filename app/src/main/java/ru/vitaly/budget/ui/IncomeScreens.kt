@@ -60,7 +60,7 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        item { Section("Отпуска, отгулы, за свой счёт", "календарь ›", onRight = { vm.go(Route.WorkCalendar) }) }
+        item { Section("Отпуска, отгулы, за свой счёт") }
         item { PrimaryButton("📅 Открыть рабочий календарь") { vm.go(Route.WorkCalendar) } }
         item {
             Card {

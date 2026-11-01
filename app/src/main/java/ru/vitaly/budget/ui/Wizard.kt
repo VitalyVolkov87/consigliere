@@ -33,13 +33,15 @@ fun Wizard(vm: AppVM, s0: AppState) {
     var step by remember { mutableIntStateOf(0) }
     val today = Engine.today(d)
     BackHandler(enabled = step > 0) { step-- }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).systemBarsPadding().imePadding()) {
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Muted(if (step == 0) "Первоначальная настройка" else "Шаг $step из ${stepTitles.size - 2}")
             Text(stepTitles[step], fontSize = 24.sp, fontWeight = FontWeight.Bold)
             if (step in 1 until stepTitles.size - 1) ProgressBar(step.toFloat() / (stepTitles.size - 2), C.acc, Modifier.padding(top = 6.dp), 5.dp)
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            Intro(step)
             when (step) {
                 0 -> WStart()
                 1 -> WAccounts(d, today) { d = it }
@@ -60,6 +62,25 @@ fun Wizard(vm: AppVM, s0: AppState) {
             else PrimaryButton("Готово", C.live, Modifier.weight(1f)) { val x = d.copy(onboarded = true); vm.update { x }; vm.tab(0) }
         }
     }
+    }
+}
+
+private val stepIntro = listOf(
+    "",
+    "Где лежат твои деньги. Впиши, сколько сейчас на каждой карте и копилке — с этой суммы приложение начнёт считать бюджет.\n\nПереключатель у счёта: включён — деньги для текущих трат и платежей; выключен — накопления, которые не тратишь.",
+    "Откуда приходят деньги. Выбери режим работы и впиши оклад с надбавками — приложение само посчитает аванс и зарплату на каждый месяц с учётом налога, праздников и отпусков.\n\nВнизу видно, сколько придёт на руки. Если сумма не сходится с расчётным листком — поправь оклад или надбавки.",
+    "Что платишь каждый месяц, кроме кредитов: квартплата, интернет, связь, садик, подписки. Эти деньги приложение заранее отложит из каждой зарплаты.",
+    "Все долги: кредиты, ипотека, кредитки, долги знакомым. По ним приложение строит график платежей, считает переплату и дату закрытия.\n\nОстаток — сколько осталось вернуть банку на начало учёта.",
+    "Деньги, которые копишь. Счета накоплений не участвуют в бюджете на жизнь.\n\nЦель — накопить сумму к дате (отпуск, ремонт, подушка): приложение будет откладывать нужную часть каждый месяц.",
+    "Досрочка — деньги сверх обязательных платежей, которые идут на закрытие кредитов. Чем она больше, тем меньше переплата банку и раньше свобода от долгов — но тем меньше остаётся на жизнь.\n\nПередвинь ползунок и сравни варианты ниже.",
+    "Сколько денег остаётся на еду, транспорт, развлечения после всех платежей, досрочки и целей.\n\nЕсли мало — впиши, сколько тебе нужно, и приложение подберёт досрочку, при которой этих денег хватит.",
+    "",
+)
+
+@Composable
+private fun Intro(step: Int) {
+    val t = stepIntro.getOrNull(step) ?: ""
+    if (t.isNotEmpty()) Card(bg = C.acc.copy(alpha = .12f)) { Text(t, style = MaterialTheme.typography.bodyMedium) }
 }
 
 @Composable
@@ -149,8 +170,15 @@ private fun WWork(vm: AppVM, d: AppState, today: LocalDate, set: (AppState) -> U
     val (months, _) = ru.vitaly.budget.engine.Salary.calc(p, d.events, cal, ym, ym.plusMonths(2), true, d.tax)
     Card {
         Text("Получится на руки", fontWeight = FontWeight.Bold)
-        months.filter { !it.ym.isBefore(ym) }.forEach { m -> KV(monthName(m.ym), "аванс ${money(m.advance)} · зарплата ${money(m.rest)}") }
-        Muted("Налог: ${d.tax.name} ${d.tax.main.first().ratePct.let { pct(it) }}% (настраивается). Отпуска и праздники — в рабочем календаре, после мастера.")
+        Row(Modifier.padding(top = 4.dp)) { listOf("месяц", "аванс", "зарплата").forEachIndexed { i, h -> Muted(h, Modifier.weight(if (i == 0) 1.4f else 1f)) } }
+        months.filter { !it.ym.isBefore(ym) }.forEach { m ->
+            Row(Modifier.padding(vertical = 3.dp)) {
+                Text(monthShort(m.ym), Modifier.weight(1.4f))
+                Text(money(m.advance), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Text(money(m.rest), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Muted("Аванс — за первую половину месяца, приходит ${p.advanceDay}-го. Зарплата — за весь месяц минус аванс, приходит ${p.salaryDay}-го следующего месяца. Налог ${d.tax.name} уже вычтен. Отпуска и праздники отмечаются в рабочем календаре после мастера.", Modifier.padding(top = 4.dp))
     }
 }
 

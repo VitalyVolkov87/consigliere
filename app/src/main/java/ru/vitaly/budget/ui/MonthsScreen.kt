@@ -78,13 +78,10 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
         }
         Spacer(Modifier.height(6.dp))
         Row {
-            Column(Modifier.weight(1f)) { Muted("доход"); Text("+" + money(m.income), fontWeight = FontWeight.Bold, color = C.live) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Muted("обязательное"); Text("−" + money(m.loanPay + m.bills + m.plans), fontWeight = FontWeight.Bold)
-            }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Muted("на жизнь"); Text(money(m.live), fontWeight = FontWeight.Bold, color = C.live)
-            }
+            MonthCell("доход", "+" + money(m.income), C.live)
+            MonthCell("платежи, покупки", "−" + money(m.loanPay + m.bills + m.plans + m.prepay + m.save + m.fund), MaterialTheme.colorScheme.onSurface)
+            MonthCell("на жизнь", money(m.live), C.live)
+            MonthCell("резерв", money(m.endMoney), if (m.endMoney < 0) C.pay else C.res, end = true)
         }
         Spacer(Modifier.height(6.dp))
         StackBar(spendParts(m).map { it.third.coerceAtLeast(0) to it.first } + (m.endMoney.coerceAtLeast(0) to C.res), 10.dp)
@@ -114,5 +111,12 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RowScope.MonthCell(label: String, v: String, c: Color, end: Boolean = false) {
+    Column(Modifier.weight(1f), horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
+        Muted(label); Text(v, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c)
     }
 }

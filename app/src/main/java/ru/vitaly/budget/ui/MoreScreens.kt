@@ -30,7 +30,7 @@ fun MoreScreen(vm: AppVM, s: AppState, r: Result) {
             Triple("📊", "Доходы и резерв по месяцам", Route.IncomeReserve),
             Triple("🧾", "Обязательные расходы", Route.Bills),
             Triple("🛍", "Запланированные покупки", Route.Plans),
-            Triple("🛒", "Траты по месяцам и покупки", Route.Purchases),
+            Triple("🛒", "Расходы: всё по месяцам", Route.Purchases),
             Triple("💳", "Счета и остатки", Route.Accounts),
             Triple("⚙", "Настройки и резервная копия", Route.Settings),
         ).forEach { (e, t, route) ->
@@ -98,21 +98,22 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
     var ym by remember { mutableStateOf(YearMonth.from(r.today)) }
     val list = s.purchases.filter { runCatching { YearMonth.from(LocalDate.parse(it.date)) }.getOrNull() == ym }.sortedByDescending { it.date }
     val mo = r.months.firstOrNull { it.ym == ym }
+    val past = !ym.isAfter(YearMonth.from(r.today))
     fun spentOf(m: ru.vitaly.budget.engine.MonthSum) = m.periods.sumOf { if (it.snapshotDate != null) it.spentKnown else it.purchases }
-    val total = mo?.let { spentOf(it) } ?: list.sumOf { it.amount }
+    val life = mo?.let { if (past) spentOf(it) else it.live } ?: list.sumOf { it.amount }
     val byCat = list.groupBy { it.category.ifEmpty { "Без категории" } }.mapValues { e -> e.value.sumOf { it.amount } }.toList().sortedByDescending { it.second }
-    val other = (total - list.sumOf { it.amount }).coerceAtLeast(0)
-    val hist = r.months.filter { !it.ym.isAfter(YearMonth.from(r.today)) }.takeLast(12)
+    val other = (life - list.sumOf { it.amount }).coerceAtLeast(0)
+    val items = mo?.periods?.flatMap { it.items }.orEmpty()
+    val hist = r.months.drop((r.now.period.m - 6).coerceAtLeast(0)).take(12)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card {
-                Text("Траты на жизнь по месяцам", fontWeight = FontWeight.Bold)
-                Muted("Сколько ушло помимо обязательных платежей. Если сверял остатки — по ним, иначе — по записанным тратам.")
-                if (hist.isNotEmpty()) {
-                    StackedBars(hist.map { listOf(spentOf(it) to C.live) }, lines = listOf(hist.map { it.live } to MaterialTheme.colorScheme.onSurface), selected = hist.indexOfFirst { it.ym == ym }, height = 110.dp)
-                    Row { hist.forEach { m -> Text(m.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f).clickable { ym = m.ym }, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-                    Muted("линия — сколько было на жизнь по плану; нажми на месяц")
-                }
+                Text("Все расходы по месяцам", fontWeight = FontWeight.Bold)
+                StackedBars(hist.map { m -> listOf((m.loanPay + m.bills) to C.pay, m.plans to C.big, (m.prepay + m.save + m.fund) to C.pre,
+                    (if (!m.ym.isAfter(YearMonth.from(r.today))) spentOf(m) else m.live) to C.live) },
+                    lines = listOf(hist.map { it.income } to MaterialTheme.colorScheme.onSurface), selected = hist.indexOfFirst { it.ym == ym }, height = 120.dp)
+                Row { hist.forEach { m -> Text(m.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f).clickable { ym = m.ym }, textAlign = TextAlign.Center, color = if (m.ym == ym) C.acc else MaterialTheme.colorScheme.onSurfaceVariant) } }
+                Muted("Красный — обязательные (кредиты и постоянные), жёлтый — покупки по плану, синий — досрочка и накопления, зелёный — траты на жизнь (в прошлых месяцах — фактические). Линия — доход. Нажми на месяц.")
             }
         }
         item {
@@ -122,16 +123,47 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
                 Text("›", fontSize = 24.sp, modifier = Modifier.clickable { ym = ym.plusMonths(1) }.padding(horizontal = 12.dp))
             }
         }
+        if (mo != null) item {
+            Card {
+                val oblig = mo.loanPay + mo.bills
+                val tot = oblig + mo.plans + mo.prepay + mo.save + mo.fund + life
+                Row { Text("Расходы за месяц", Modifier.weight(1f), fontWeight = FontWeight.Bold); Text(rub(tot), fontWeight = FontWeight.Bold) }
+                KV("Обязательные: кредиты и постоянные", money(oblig))
+                KV("Покупки по плану", money(mo.plans))
+                if (mo.prepay + mo.save + mo.fund != 0L) KV("Досрочка и накопления", money(mo.prepay + mo.save + mo.fund))
+                KV(if (past) "Траты на жизнь (факт)" else "На жизнь (план)", money(life))
+                KV("Доход", "+" + money(mo.income), vColor = C.live)
+            }
+        }
+        fun group(title: String, kinds: Set<ru.vitaly.budget.engine.ItemKind>, add: String?, onAdd: (() -> Unit)?) {
+            val g = items.filter { it.kind in kinds }
+            item { Section(title, add ?: "", onRight = onAdd) }
+            item {
+                Card {
+                    if (g.isEmpty()) Muted("нет")
+                    g.forEach { e ->
+                        Row(Modifier.fillMaxWidth().clickable { vm.openItem(e) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(d(e.date), Modifier.width(48.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${e.emoji} ${e.title}", Modifier.weight(1f), maxLines = 1)
+                            Text(money(e.amount), fontWeight = FontWeight.SemiBold)
+                            Text(if (e.done) "  ✓" else "   ", color = C.live)
+                        }
+                    }
+                }
+            }
+        }
+        group("Обязательные", setOf(ru.vitaly.budget.engine.ItemKind.LOAN, ru.vitaly.budget.engine.ItemKind.BILL), "+ постоянный платёж") { vm.go(Route.BillR(null)) }
+        group("Покупки по плану", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), "+ запланировать") { vm.go(Route.PlanR(null)) }
+        if (items.any { it.kind == ru.vitaly.budget.engine.ItemKind.PREPAY || it.kind == ru.vitaly.budget.engine.ItemKind.SAVE || it.kind == ru.vitaly.budget.engine.ItemKind.FUND })
+            group("Досрочка и накопления", setOf(ru.vitaly.budget.engine.ItemKind.PREPAY, ru.vitaly.budget.engine.ItemKind.SAVE, ru.vitaly.budget.engine.ItemKind.FUND), null, null)
+        item { Section("Траты на жизнь", "+ трата", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
         item {
             Card {
-                Row { Text("Потрачено", Modifier.weight(1f)); Text(rub(total), fontWeight = FontWeight.Bold) }
-                mo?.let { Muted("план на жизнь ${money(it.live)} ₽" + if (total > it.live) " · перерасход ${money(total - it.live)}" else " · осталось ${money(it.live - total)}") }
-                Spacer(Modifier.height(6.dp))
                 StackBar(byCat.mapIndexed { i, (_, v) -> v to C.catColors[i % (C.catColors.size - 1)] } + (other to C.res), 12.dp)
                 Spacer(Modifier.height(6.dp))
                 byCat.forEachIndexed { i, (c, v) -> Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.catColors[i % (C.catColors.size - 1)]); Spacer(Modifier.width(6.dp)); KV(c, money(v)) } }
-                if (other > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.res); Spacer(Modifier.width(6.dp)); KV("Другое (не записано)", money(other)) }
-                if (total == 0L) Muted("Трат нет. Записывай их кнопкой «+» или сверяй остатки на картах — тогда всё незаписанное попадёт в «Другое».")
+                if (other > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.res); Spacer(Modifier.width(6.dp)); KV(if (past) "Другое (не записано)" else "Ещё не потрачено", money(other)) }
+                Muted(if (past) "Сколько ушло помимо обязательных и плановых покупок. Если сверял остатки — по ним; всё, что не записано вручную, — в «Другое»." else "Месяц ещё впереди: показан план на жизнь.")
             }
         }
         list.groupBy { it.date }.forEach { (date, ps) ->
@@ -154,4 +186,3 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
         }
     }
 }
-

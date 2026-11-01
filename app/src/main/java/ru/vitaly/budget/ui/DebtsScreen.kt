@@ -54,7 +54,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
             Card {
                 Segmented(listOf("1 год", "3 года", "5 лет"), yrs) { yrs = it }
                 Text("Долг на конец месяца", fontWeight = FontWeight.Bold)
-                StackedBars(win.map { listOf(it.debtStrategy to C.pre, (it.debtAll - it.debtStrategy).coerceAtLeast(0) to C.pay.copy(alpha = .55f)) }, height = 120.dp)
+                StackedBars(win.map { listOf((it.debtAll - it.debtStrategy).coerceAtLeast(0) to C.pay.copy(alpha = .55f), it.debtStrategy to C.pre) }, height = 120.dp)
                 MonthAxis(win.map { it.ym })
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre, 8.dp); Spacer(Modifier.width(4.dp)); Muted("гашу досрочно") }
