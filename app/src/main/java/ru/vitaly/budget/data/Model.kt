@@ -204,6 +204,8 @@ data class SalaryProfile(
     /** вахта: надбавка за вахтовый метод за каждый день на вахте (без налога) */
     val rotationDaily: Long = 0,
     val bonuses: List<Bonus> = emptyList(),
+    /** дней ежегодного оплачиваемого отпуска */
+    val vacationDays: Int = 28,
 )
 
 @Serializable
@@ -294,7 +296,7 @@ data class CapitalPlan(
 
 @Serializable
 data class AppState(
-    val version: Int = 6,
+    val version: Int = 7,
     val startMonth: String = "2026-11",
     val accounts: List<Account> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),

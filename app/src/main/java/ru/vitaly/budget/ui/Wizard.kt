@@ -154,8 +154,10 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
                 Pill("✕", C.res) { set(d.copy(loans = d.loans.filter { it.id != l.id })) }
             }
             FieldRow("Кредитный лимит") { key(l.id) { MoneyField(l.limit, { upL(l.copy(limit = it ?: 0)) }, width = 130.dp) } }
-            FieldRow("Долг сейчас") { key(l.id) { MoneyField(l.balance, { upL(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
-            if (l.limit > 0) Muted("доступно ${money((l.limit - l.balance).coerceAtLeast(0))} ₽")
+            if (l.limit > 0) {
+                FieldRow("Доступно сейчас") { key(l.id, l.limit) { MoneyField((l.limit - l.balance).coerceAtLeast(0), { v -> upL(l.copy(balance = (l.limit - (v ?: 0)).coerceAtLeast(0))) }, width = 130.dp) } }
+                Muted("долг = лимит − доступно = ${money(l.balance)} ₽")
+            } else FieldRow("Долг сейчас") { key(l.id) { MoneyField(l.balance, { upL(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
             FieldRow("Ставка после льготного периода, %") { key(l.id) { NumField(l.ratePct, { upL(l.copy(ratePct = it)) }, 80.dp) } }
             FieldRow("Льготный период, дней") { key(l.id) { IntField(l.graceDays, { upL(l.copy(graceDays = it.coerceIn(0, 400))) }) } }
             var gs by remember(l.id) { mutableStateOf(fmtDmy(l.graceStart)) }
@@ -218,23 +220,12 @@ private fun WWork(vm: AppVM, d: AppState, today: LocalDate, set: (AppState) -> U
                 Text(money(m.advance + m.rest + m.vacationNet), Modifier.weight(1f), fontWeight = FontWeight.Bold)
             }
         }
-        val (yearM, _) = remember(p, d.events, d.tax) { ru.vitaly.budget.engine.Salary.calc(p, d.events, cal, ym, ym.plusMonths(11), true, d.tax) }
-        val y12 = yearM.filter { !it.ym.isBefore(ym) }.take(12)
         val k = (p.rkPct + p.snPct) / 100
         val okl = Salary0.okladNow(p, today)
         val full = (okl * (1 + k) * (1 - (d.tax.main.firstOrNull()?.ratePct ?: 0.0) / 100)).roundToLong()
         KV("Полный месяц без отпусков", rub(full), bold = true)
         Muted("оклад ${money(okl)} × ${pct(1 + k)} (с надбавками) − налог ${pct(d.tax.main.firstOrNull()?.ratePct ?: 0.0)}%")
-        if (y12.isNotEmpty()) {
-            val avg = y12.sumOf { it.advance + it.rest + it.vacationNet } / y12.size
-            KV("В среднем за следующие 12 месяцев", rub(avg), vColor = C.live)
-            if (avg < full * 0.98) Muted("Меньше полного месяца, потому что: " + listOfNotNull(
-                if (d.events.any { it.kind == EventKind.VACATION }) "отпуск — отпускные считаются по среднему заработку и часть пришла раньше" else null,
-                if (y12.any { it.taxRate > (d.tax.main.firstOrNull()?.ratePct ?: 0.0) / 100 + 1e-6 }) "после ${money(d.tax.main.firstOrNull()?.upTo ?: 0)} ₽ дохода за год налог выше" else null,
-                if (d.events.any { it.kind != EventKind.VACATION }) "отгулы и дни за свой счёт не оплачиваются" else null,
-                "зарплата за декабрь приходит в декабре, поэтому выплаты по месяцам распределены неравномерно",
-            ).joinToString("; ") + ".")
-        }
+
         Muted("Аванс — за первую половину месяца, приходит ${p.advanceDay}-го. Зарплата — за весь месяц минус аванс, приходит ${p.salaryDay}-го следующего месяца. Налог ${d.tax.name} уже вычтен. Отпуска и праздники отмечаются в рабочем календаре после мастера.", Modifier.padding(top = 4.dp))
     }
 }
@@ -249,6 +240,15 @@ private fun WVacations(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     val prof = d.salaries.firstOrNull()
     val cal = ru.vitaly.budget.engine.WorkCal(d.holidays, d.workSaturdays)
     val names = listOf("🏖 Отпуск", "🕐 Отгул", "📅 За свой счёт")
+    if (prof != null) Card {
+        Text("Ежегодный оплачиваемый отпуск", fontWeight = FontWeight.Bold)
+        FieldRow("дней в год") { IntField(prof.vacationDays, { v -> set(d.copy(salaries = d.salaries.map { if (it.id == prof.id) it.copy(vacationDays = v.coerceIn(0, 120)) else it })) }) }
+        val y = today.year
+        val used = d.events.filter { it.kind == EventKind.VACATION && (it.profileId == prof.id || it.profileId.isEmpty()) }.sumOf { e ->
+            runCatching { ru.vitaly.budget.engine.Salary.vacation(prof, e, cal).let { v -> if (LocalDate.parse(e.from).year == y) v.paidDays else 0 } }.getOrDefault(0)
+        }
+        Muted("Обычно 28 дней, на Севере больше (в ХМАО — 28 + 24 = 52). В $y году запланировано $used, осталось ${(prof.vacationDays - used).coerceAtLeast(0)}.")
+    }
     d.events.filter { runCatching { !LocalDate.parse(it.to).isBefore(today.minusMonths(1)) }.getOrDefault(true) }.sortedBy { it.from }.forEach { e ->
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {

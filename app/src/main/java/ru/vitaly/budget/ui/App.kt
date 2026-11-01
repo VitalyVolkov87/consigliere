@@ -214,7 +214,10 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
         Spacer(Modifier.height(6.dp))
         Text("В бюджете", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
         s.accounts.filter { it.inBudget }.forEach { a -> FieldRow(a.name + if (a.currency != "RUB") ", ${Rates.sign(a.currency)}" else "") { MoneyField(vals[a.id], { vals[a.id] = it }, width = 140.dp) } }
-        cards.forEach { c -> FieldRow("${c.title} — долг") { MoneyField(debts[c.id], { debts[c.id] = it }, width = 140.dp) } }
+        cards.forEach { c ->
+            if (c.limit > 0) FieldRow("${c.title} — доступно") { MoneyField(debts[c.id]?.let { (c.limit - it).coerceAtLeast(0) }, { v -> debts[c.id] = v?.let { (c.limit - it).coerceAtLeast(0) } }, width = 140.dp) }
+            else FieldRow("${c.title} — долг") { MoneyField(debts[c.id], { debts[c.id] = it }, width = 140.dp) }
+        }
         val sav = s.accounts.filter { !it.inBudget }
         if (sav.isNotEmpty()) {
             Text("Накопления", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))

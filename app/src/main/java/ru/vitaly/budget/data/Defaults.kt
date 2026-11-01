@@ -25,7 +25,7 @@ object Defaults {
             Loan("s14", "Сбер", LoanKind.CREDIT, 687330, 14.6, 29334, 21, "ss", "snow", 5),
             Loan("v10", "ВТБ", LoanKind.CREDIT, 887807, 10.5, 31507, 10, "vc", "snow", 6),
             Loan("mort", "Ипотека ВТБ", LoanKind.MORTGAGE, 2608999, 8.3, 20991, 15, "vc", null, 0),
-            Loan("card", "Кредитка Сбер", LoanKind.CARD, 94529, 25.4, 0, 25, "sc", null, 0, graceStart = "2026-09-02", graceDays = 120),
+            Loan("card", "Кредитка Сбер", LoanKind.CARD, 94529, 25.4, 0, 25, "sc", null, 0, graceStart = "2026-09-02", graceDays = 120, limit = 100_000),
         ),
         strategies = listOf(
             Strategy("snow", "Снежный ком", "❄", 30000, "2027-02", true),
@@ -50,7 +50,7 @@ object Defaults {
         oklad = listOf(OkladStep("2026-01", 137700)),
         rkPct = 50.0, snPct = 50.0, avgDaily = 9627.1,
         ytdMonth = "2026-10", ytdBase = 1924492,
-        accountId = "vc",
+        accountId = "vc", vacationDays = 52,
     )
 
     val EVENTS = listOf(
@@ -102,6 +102,8 @@ object Defaults {
         }
         if (x.version < 5) x = x.copy(version = 5, onboarded = false)
         if (x.version < 6) x = x.copy(version = 6, categories = x.categories.map { if (it == "Сын") "Дети" else it }.distinct())
+        if (x.version < 7) x = x.copy(version = 7, loans = x.loans.map { if (it.id == "card" && it.limit == 0L) it.copy(limit = 100_000) else it },
+            salaries = x.salaries.map { if (it.id == "main" && it.vacationDays == 28) it.copy(vacationDays = 52) else it })
         return x
     }
 
