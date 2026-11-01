@@ -31,11 +31,14 @@ import java.time.YearMonth
 @Composable
 fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     val cur = r.now.period.m.coerceIn(0, (r.months.size - 1).coerceAtLeast(0))
-    var open by remember { mutableStateOf(setOf(cur)) }
+    var selM by remember { mutableIntStateOf(cur) }
+    var selP by remember { mutableStateOf<Int?>(null) }
     var window by remember { mutableIntStateOf((cur - 1).coerceAtLeast(0)) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
     val hs = rememberScrollState()
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
+    Column(Modifier.fillMaxSize()) {
+    r.months.getOrNull(selM)?.let { m -> DetailPane(vm, r, m, selP?.let { idx -> r.periods.getOrNull(idx) }) }
+    LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card(Modifier.swipe({ window = (window - 6).coerceAtLeast(0) }, { window = (window + 6).coerceAtMost((r.months.size - 12).coerceAtLeast(0)) })) {
                 val ms = r.months.drop(window).take(12)
@@ -68,15 +71,15 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
         stickyHeader { TableRowView(hs, true, null, null, header = true) }
         itemsIndexed(r.months, key = { _, m -> m.m }) { i, m ->
             Column {
-                TableRowView(hs, i == cur, i < cur, monthRow(m), onClick = { open = if (i in open) open - i else open + i })
-                if (i in open) {
-                    m.periods.forEach { p -> TableRowView(hs, p.idx == r.now.period.idx, false, periodRow(p), sub = true, onClick = { vm.go(Route.PeriodR(p.idx)) }) }
-                    MonthCard(vm, r, m, i == cur, i < cur, true) { open = open - i }
+                TableRowView(hs, i == cur, i < cur, monthRow(m), selected = i == selM && selP == null, onClick = { selM = i; selP = null })
+                if (i == selM) m.periods.forEach { p ->
+                    TableRowView(hs, p.idx == r.now.period.idx, false, periodRow(p), sub = true, selected = selP == p.idx, onClick = { selP = if (selP == p.idx) null else p.idx })
                 }
             }
         }
-        item { Muted("Нажми на месяц — появятся периоды между выплатами (1–9, 10–24, 25–конец) и подробности. Нажми на период — откроется его карточка.", Modifier.padding(6.dp)) }
+        item { Muted("Нажми на месяц — вверху появятся его подробности, а в таблице — периоды между выплатами (1–9, 10–24, 25–конец). Нажми на период — вверху будут его данные.", Modifier.padding(6.dp)) }
         item { Muted("Учёт ведётся с ${monthName(r.start).lowercase()}: раньше данных нет. Прожитые месяцы остаются здесь.", Modifier.padding(8.dp)) }
+    }
     }
     LaunchedEffect(Unit) { if (cur > 0) list.scrollToItem(cur + 3) }
 }
@@ -151,9 +154,10 @@ private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.lo
 private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans + p.save + p.fund, p.live, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney)
 
 @Composable
-private fun TableRowView(hs: ScrollState, current: Boolean, past: Boolean?, row: TRow?, header: Boolean = false, sub: Boolean = false, onClick: (() -> Unit)? = null) {
+private fun TableRowView(hs: ScrollState, current: Boolean, past: Boolean?, row: TRow?, header: Boolean = false, sub: Boolean = false, selected: Boolean = false, onClick: (() -> Unit)? = null) {
     val bg = when {
         header -> MaterialTheme.colorScheme.background
+        selected -> C.acc.copy(alpha = .32f)
         current -> C.acc.copy(alpha = .16f)
         sub -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.surfaceContainer
@@ -181,5 +185,54 @@ private fun TableRowView(hs: ScrollState, current: Boolean, past: Boolean?, row:
                 }
             }
         }
+    }
+}
+
+/** Закреплённая сводка по месяцу или периоду. */
+@Composable
+private fun DetailPane(vm: AppVM, r: Result, m: MonthSum, p: ru.vitaly.budget.engine.Period?) {
+    val title = if (p != null) "${d(p.start)} – ${d(p.end)} · ${p.label}" else monthName(m.ym)
+    val start = p?.startMoney ?: m.startMoney
+    val inc = p?.income ?: m.income
+    val loans = p?.loanPay ?: m.loanPay
+    val bills = p?.bills ?: m.bills
+    val pre = p?.prepay ?: m.prepay
+    val other = p?.let { it.plans + it.save + it.fund } ?: (m.plans + m.save + m.fund)
+    val live = p?.live ?: m.live
+    val end = p?.endMoney ?: m.endMoney
+    val debt = p?.debtAllEnd ?: m.debtAll
+    val debtS = p?.debtStrategyEnd ?: m.debtStrategy
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)
+        .background(MaterialTheme.colorScheme.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            if (p != null) Pill("операции ›", C.acc) { vm.go(Route.PeriodR(p.idx)) }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Cell2("На начало", money(start))
+                Cell2("+ Доход", money(inc), C.live)
+                Cell2("− Кредиты", money(loans))
+                Cell2("− Постоянные", money(bills))
+                Cell2("Долг всего", thousands(debt), C.pay)
+            }
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Cell2("− Досрочка", money(pre))
+                Cell2("− Покупки, цели", money(other))
+                Cell2("− На жизнь", money(live), C.live)
+                Cell2("= На конец", money(end), if (end < start) C.bill else MaterialTheme.colorScheme.onSurface, true)
+                Cell2("Долг досрочных", thousands(debtS), C.pay)
+            }
+        }
+        Muted(if (end >= start) "к концу остаток на счетах вырастет на ${money(end - start)}" else "расходы больше дохода на ${money(start - end)} — покрываются остатком с прошлых месяцев", Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun Cell2(label: String, v: String, c: Color = Color.Unspecified, bold: Boolean = false) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1)
+        Text(v, fontSize = 13.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold, color = c, maxLines = 1)
     }
 }

@@ -67,6 +67,10 @@ object Defaults {
     )
     val WORK_SATURDAYS = listOf("2027-02-20")
 
+    /** Временная заготовка: данные Виталия в полях мастера, без запланированных покупок. */
+    fun vitaly(): AppState = state().copy(plans = emptyList(), onboarded = false,
+        salaries = listOf(SALARY.copy(vacationDays = 44)))
+
     /** Чистый лист для нового пользователя: одна карта, без долгов и доходов. */
     fun empty(today: java.time.LocalDate): AppState = AppState(
         startMonth = java.time.YearMonth.from(today).toString(),

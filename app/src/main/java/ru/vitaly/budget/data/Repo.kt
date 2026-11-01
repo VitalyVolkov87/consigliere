@@ -87,6 +87,12 @@ class Repo(private val context: Context) {
         save(initial)
     }
 
+    /** Копия любого профиля под новым именем. */
+    fun copyOf(id: String, name: String) {
+        val src = if (id == _profiles.value.active) _state.value else load(id)
+        create(name, src.copy(onboarded = true))
+    }
+
     fun rename(id: String, name: String) = saveProfiles(_profiles.value.copy(list = _profiles.value.list.map { if (it.id == id) it.copy(name = name) else it }))
 
     fun delete(id: String) {
