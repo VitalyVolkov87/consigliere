@@ -61,7 +61,7 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         item { Section("Отпуска, отгулы, за свой счёт") }
-        item { PrimaryButton("📅 Открыть рабочий календарь") { vm.go(Route.WorkCalendar) } }
+        item { PrimaryButton("📅 Рабочий календарь: праздники, отпуска, отгулы") { vm.go(Route.WorkCalendar) } }
         item {
             Card {
                 val evs = s.events.sortedByDescending { it.from }

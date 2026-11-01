@@ -26,21 +26,10 @@ import java.time.YearMonth
 @Composable
 fun MoreScreen(vm: AppVM, s: AppState, r: Result) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        val pr by vm.repo.profiles.collectAsState()
-        Card(onClick = { vm.go(Route.Settings) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("👤", fontSize = 22.sp); Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) { Muted("Профиль"); Text(pr.list.firstOrNull { it.id == pr.active }?.name ?: "", style = MaterialTheme.typography.titleSmall) }
-                Muted("сменить ›")
-            }
-        }
         listOf(
-            Triple("💰", "Доходы: зарплата, отпуска, другие", Route.Income),
-            Triple("📊", "Доходы и резерв по месяцам", Route.IncomeReserve),
-            Triple("🧾", "Обязательные расходы", Route.Bills),
-            Triple("🛍", "Запланированные покупки", Route.Plans),
+            Triple("💰", "Доходы: зарплата, отпуска, рабочий календарь, другие доходы", Route.Income),
             Triple("💳", "Счета и остатки", Route.Accounts),
-            Triple("⚙", "Настройки и резервная копия", Route.Settings),
+            Triple("⚙", "Настройки: профиль, тема, категории, налоги, валюты, копия данных", Route.Settings),
         ).forEach { (e, t, route) ->
             Card(onClick = { vm.go(route) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

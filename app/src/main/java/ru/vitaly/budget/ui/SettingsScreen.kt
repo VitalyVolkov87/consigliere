@@ -84,15 +84,6 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             KV("Учёт ведётся с", monthName(YearMonth.parse(s.startMonth)))
             Muted("Это месяц, на начало которого введены остатки счетов и долгов. Раньше него данных нет, поэтому в прошлое план не листается; каждый прожитый месяц остаётся в истории. Сумма на жизнь выравнивается на ближайшие 13 месяцев: так большие траты и месяцы с низким доходом не проваливают отдельный период.")
         }
-        Card(onClick = { vm.go(Route.WorkCalendar) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Производственный календарь и отпуска", fontWeight = FontWeight.Bold)
-                    Muted("Праздники, переносы, отпуска и отгулы — на календаре. Нужны для расчёта зарплаты.")
-                }
-                Text("›")
-            }
-        }
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text("Первоначальная настройка", fontWeight = FontWeight.Bold); Muted("Пройти мастер заново: зарплата, счета, кредиты, досрочка") }

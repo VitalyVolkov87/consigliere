@@ -15,6 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -25,7 +28,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.roundToLong
 
-private val stepTitles = listOf("Добро пожаловать", "Счета и остатки", "Работа и зарплата", "Постоянные платежи", "Кредиты и долги", "Накопления", "Досрочка и деньги на жизнь", "Итог")
+private val stepTitles = listOf("Добро пожаловать", "Счета и остатки", "Работа и зарплата", "Отпуска и отгулы", "Постоянные платежи", "Кредиты и долги", "Накопления", "Досрочка и деньги на жизнь", "Итог")
 
 /** Мастер первоначальной настройки. Работает с черновиком; сохраняет всё в конце. */
 @Composable
@@ -47,10 +50,11 @@ fun Wizard(vm: AppVM, s0: AppState) {
                 0 -> WStart()
                 1 -> WAccounts(d, today) { d = it }
                 2 -> WWork(vm, d, today) { d = it }
-                3 -> WBills(d) { d = it }
-                4 -> WLoans(d) { d = it }
-                5 -> WSavings(d, today) { d = it }
-                6 -> { WPrepay(d) { d = it }; WLive(d) { d = it } }
+                3 -> WVacations(d, today) { d = it }
+                4 -> WBills(d) { d = it }
+                5 -> WLoans(d) { d = it }
+                6 -> WSavings(d, today) { d = it }
+                7 -> { WPrepay(d) { d = it }; WLive(d) { d = it } }
                 else -> WDone(d)
             }
             Spacer(Modifier.height(16.dp))
@@ -69,6 +73,7 @@ private val stepIntro = listOf(
     "",
     "Где лежат твои деньги. Впиши, сколько сейчас на каждой карте и копилке — с этой суммы приложение начнёт считать бюджет.\n\nПереключатель у счёта: включён — деньги для текущих трат и платежей; выключен — накопления, которые не тратишь.",
     "Откуда приходят деньги. Выбери режим работы и впиши оклад с надбавками — приложение само посчитает аванс и зарплату на каждый месяц с учётом налога, праздников и отпусков.\n\nВнизу видно, сколько придёт на руки. Если сумма не сходится с расчётным листком — поправь оклад или надбавки.",
+    "Запланированные отпуска, отгулы и дни за свой счёт. Отпускные приходят заранее, а зарплата за эти дни меньше — приложение учтёт это в доходах.\n\nЕсли не знаешь даты — просто нажми «Далее», отпуска можно добавить позже в рабочем календаре.",
     "Что платишь каждый месяц, кроме кредитов: квартплата, интернет, связь, садик, подписки. Эти деньги приложение заранее отложит из каждой зарплаты.",
     "Все долги: кредиты, ипотека, кредитки, долги знакомым. По ним приложение строит график платежей, считает переплату и дату закрытия.\n\nОстаток — сколько осталось вернуть банку на начало учёта.",
     "Деньги, которые копишь. Счета накоплений не участвуют в бюджете на жизнь.\n\nЦель — накопить сумму к дате (отпуск, ремонт, подушка): приложение будет откладывать нужную часть каждый месяц.",
@@ -181,13 +186,63 @@ private fun WWork(vm: AppVM, d: AppState, today: LocalDate, set: (AppState) -> U
         }
         val (yearM, _) = remember(p, d.events, d.tax) { ru.vitaly.budget.engine.Salary.calc(p, d.events, cal, ym, ym.plusMonths(11), true, d.tax) }
         val y12 = yearM.filter { !it.ym.isBefore(ym) }.take(12)
-        if (y12.isNotEmpty()) KV("В среднем на руки в месяц (за год)", rub(y12.sumOf { it.advance + it.rest + it.vacationNet } / y12.size), bold = true, vColor = C.live)
+        val k = (p.rkPct + p.snPct) / 100
+        val okl = Salary0.okladNow(p, today)
+        val full = (okl * (1 + k) * (1 - (d.tax.main.firstOrNull()?.ratePct ?: 0.0) / 100)).roundToLong()
+        KV("Полный месяц без отпусков", rub(full), bold = true)
+        Muted("оклад ${money(okl)} × ${pct(1 + k)} (с надбавками) − налог ${pct(d.tax.main.firstOrNull()?.ratePct ?: 0.0)}%")
+        if (y12.isNotEmpty()) {
+            val avg = y12.sumOf { it.advance + it.rest + it.vacationNet } / y12.size
+            KV("В среднем за следующие 12 месяцев", rub(avg), vColor = C.live)
+            if (avg < full * 0.98) Muted("Меньше полного месяца, потому что: " + listOfNotNull(
+                if (d.events.any { it.kind == EventKind.VACATION }) "отпуск — отпускные считаются по среднему заработку и часть пришла раньше" else null,
+                if (y12.any { it.taxRate > (d.tax.main.firstOrNull()?.ratePct ?: 0.0) / 100 + 1e-6 }) "после ${money(d.tax.main.firstOrNull()?.upTo ?: 0)} ₽ дохода за год налог выше" else null,
+                if (d.events.any { it.kind != EventKind.VACATION }) "отгулы и дни за свой счёт не оплачиваются" else null,
+                "зарплата за декабрь приходит в декабре, поэтому выплаты по месяцам распределены неравномерно",
+            ).joinToString("; ") + ".")
+        }
         Muted("Аванс — за первую половину месяца, приходит ${p.advanceDay}-го. Зарплата — за весь месяц минус аванс, приходит ${p.salaryDay}-го следующего месяца. Налог ${d.tax.name} уже вычтен. Отпуска и праздники отмечаются в рабочем календаре после мастера.", Modifier.padding(top = 4.dp))
     }
 }
 
 object Salary0 {
     fun okladNow(p: SalaryProfile, today: LocalDate) = ru.vitaly.budget.engine.Salary.okladAt(p, YearMonth.from(today))
+}
+
+/* ---------- отпуска ---------- */
+@Composable
+private fun WVacations(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
+    val prof = d.salaries.firstOrNull()
+    val cal = ru.vitaly.budget.engine.WorkCal(d.holidays, d.workSaturdays)
+    val names = listOf("🏖 Отпуск", "🕐 Отгул", "📅 За свой счёт")
+    d.events.filter { runCatching { !LocalDate.parse(it.to).isBefore(today.minusMonths(1)) }.getOrDefault(true) }.sortedBy { it.from }.forEach { e ->
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${names[e.kind.ordinal]} · ${fmtDmy(e.from)} – ${fmtDmy(e.to)}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                Pill("✕", C.res) { set(d.copy(events = d.events.filter { it.id != e.id })) }
+            }
+            if (e.kind == EventKind.VACATION && prof != null) runCatching { ru.vitaly.budget.engine.Salary.vacation(prof, e, cal) }.getOrNull()?.let { v ->
+                Muted("${v.paidDays} оплачиваемых дней · отпускные ≈ ${money(v.net)} ₽, придут ${d(v.payDate)}")
+            }
+        }
+    }
+    Card {
+        Text("Добавить", fontWeight = FontWeight.Bold)
+        var kind by remember { mutableIntStateOf(0) }
+        var f by remember { mutableStateOf("") }
+        var t by remember { mutableStateOf("") }
+        FlowRow(Modifier.padding(top = 4.dp)) { names.forEachIndexed { i, n -> ChipSel(n, kind == i) { kind = i } } }
+        FieldRow("с (дд.мм.гггг)") { TextFieldY(f, { f = it }, Modifier.width(130.dp), "дд.мм.гггг", TextAlign.Center) }
+        FieldRow("по (включительно)") { TextFieldY(t, { t = it }, Modifier.width(130.dp), "дд.мм.гггг", TextAlign.Center) }
+        PrimaryButton("Добавить") {
+            val a = parseDmy(f); val b = parseDmy(t)
+            if (a != null && b != null && !b.isBefore(a)) {
+                set(d.copy(events = d.events + WorkEvent(newId(), EventKind.entries[kind], a.toString(), b.toString(), profileId = prof?.id ?: "")))
+                f = ""; t = ""
+            }
+        }
+        Muted("Праздники внутри отпуска не оплачиваются и продлевают его. После мастера всё это удобно править в рабочем календаре.")
+    }
 }
 
 /* ---------- постоянные платежи ---------- */
@@ -233,6 +288,7 @@ private fun WLoans(d: AppState, set: (AppState) -> Unit) {
             FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else "Остаток долга") { key(l.id) { MoneyField(l.balance, { up(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, %") { key(l.id) { NumField(l.ratePct, { up(l.copy(ratePct = it)) }, 80.dp) } }
             if (l.kind == LoanKind.CARD) {
+                FieldRow("Кредитный лимит") { key(l.id) { MoneyField(l.limit, { up(l.copy(limit = it ?: 0)) }, width = 130.dp) } }
                 FieldRow("Беспроцентный период, дней") { key(l.id) { IntField(l.graceDays, { up(l.copy(graceDays = it.coerceIn(0, 400))) }) } }
                 Muted(graceEnd(l)?.let { "без процентов до ${dy(it)}" } ?: "начало льготного периода — в карточке кредитки")
             } else {
@@ -318,20 +374,10 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
         Text("Досрочка в месяц", fontWeight = FontWeight.Bold)
         Big(rub(st.monthly), 26)
         var sl by remember(st.monthly) { mutableFloatStateOf(st.monthly.toFloat().coerceIn(1000f, maxV.toFloat())) }
-        Slider(sl, { sl = ((it / 1000).roundToLong() * 1000).toFloat() }, valueRange = 1000f..maxV.toFloat(), onValueChangeFinished = {
+        TickSlider(sl, 1000f, maxV.toFloat(), { sl = ((it / 1000).roundToLong() * 1000).toFloat() }) {
             set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = sl.toLong()) else it }))
-        })
-        // зарубки на суммах, кратных 10 000
-        val tickColor = MaterialTheme.colorScheme.onSurfaceVariant
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(8.dp).padding(horizontal = 10.dp)) {
-            var t = 10_000L
-            while (t <= maxV) {
-                val x = size.width * (t - 1000f) / (maxV - 1000f)
-                drawLine(tickColor, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1.5.dp.toPx())
-                t += 10_000
-            }
         }
-        Row { Muted("1 000", Modifier.weight(1f)); Muted("зарубки — каждые 10 000", Modifier.weight(2f)); Muted(money(maxV)) }
+        Row { Muted("1 000", Modifier.weight(1f)); Muted("засечки — 10, 20, 30… тыс", Modifier.weight(2f)); Muted(money(maxV)) }
         Muted("Максимум — ${money(maxV)} ₽: столько в среднем остаётся от дохода после платежей по кредитам и постоянных расходов. Но из этих же денег ты живёшь, поэтому смотри ниже, сколько останется на жизнь.")
         var stT by remember { mutableStateOf(st.startMonth?.let { fmtMy(it) } ?: "") }
         FieldRow("Начать с месяца (мм.гггг)") { TextFieldY(stT, { t -> stT = t; set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(startMonth = parseMy(t)?.toString()) else it })) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
@@ -378,7 +424,20 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
             val diff = customRes.first - variants[bestIdx].second.first
             if (diff > 0) Muted("на ${money(diff)} ₽ дороже лучшего варианта", color = C.bill)
         }
-        Muted("Свой порядок можно задать стрелками в «Долги → планировщик».")
+        var edit by remember { mutableStateOf(false) }
+        SecondaryButton(if (edit) "Готово" else "Задать свой порядок") { edit = !edit }
+        if (edit) {
+            Muted("Стрелками поставь кредиты в нужном порядке: первый — тот, куда пойдёт досрочка сначала.")
+            ids.forEachIndexed { i, l ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                    Text("${i + 1}. ${l.title}", Modifier.weight(1f))
+                    fun move(to: Int) { val o = curOrder.toMutableList().apply { add(to, removeAt(i)) }; set(d.copy(loans = d.loans.map { x -> val k = o.indexOf(x.id); if (k >= 0) x.copy(priority = k + 1) else x })) }
+                    if (i > 0) Pill("↑", C.acc) { move(i - 1) }
+                    Spacer(Modifier.width(4.dp))
+                    if (i < ids.lastIndex) Pill("↓", C.acc) { move(i + 1) }
+                }
+            }
+        }
     }
 }
 
@@ -499,3 +558,39 @@ private fun WDone(d: AppState) {
     }
     Card { Muted("Дальше: «Сегодня» — сколько можно тратить до зарплаты, «Месяцы» — деньги по месяцам, «Расходы» — все траты и покупки, «+» — записать трату или доход.") }
 }
+
+/** Ползунок с засечками на круглых суммах (кратных tick), точно совпадающими со шкалой. */
+@Composable
+fun TickSlider(value: Float, min: Float, max: Float, onChange: (Float) -> Unit, tick: Float = 10_000f, onDone: () -> Unit) {
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val accent = C.acc
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    val ch = rememberUpdatedState(onChange); val dn = rememberUpdatedState(onDone)
+    val pad = 14.dp
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(40.dp)
+        .androidxPointer(min, max, pad, {}, { ch.value(it) }, { dn.value() })) {
+        val p = pad.toPx(); val ww = size.width - 2 * p; val cy = size.height / 2
+        fun xOf(v: Float) = p + ww * ((v - min) / (max - min)).coerceIn(0f, 1f)
+        drawLine(track, androidx.compose.ui.geometry.Offset(p, cy), androidx.compose.ui.geometry.Offset(p + ww, cy), 6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(accent, androidx.compose.ui.geometry.Offset(p, cy), androidx.compose.ui.geometry.Offset(xOf(value), cy), 6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        var t = kotlin.math.ceil(min / tick) * tick
+        while (t <= max) {
+            val x = xOf(t)
+            drawLine(ink, androidx.compose.ui.geometry.Offset(x, cy + 7.dp.toPx()), androidx.compose.ui.geometry.Offset(x, cy + 13.dp.toPx()), 1.5.dp.toPx())
+            t += tick
+        }
+        drawCircle(accent, 11.dp.toPx(), androidx.compose.ui.geometry.Offset(xOf(value), cy))
+        drawCircle(androidx.compose.ui.graphics.Color.White, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(xOf(value), cy))
+    }
+}
+
+private fun Modifier.androidxPointer(min: Float, max: Float, pad: androidx.compose.ui.unit.Dp, onW: (Float) -> Unit, onChange: (Float) -> Unit, onDone: () -> Unit): Modifier =
+    this.pointerInput(min, max) {
+        val p = pad.toPx()
+        fun v(x: Float) = min + (max - min) * ((x - p) / (size.width - 2 * p)).coerceIn(0f, 1f)
+        detectTapGestures { o -> onChange(v(o.x)); onDone() }
+    }.pointerInput(min, max) {
+        val p = pad.toPx()
+        fun v(x: Float) = min + (max - min) * ((x - p) / (size.width - 2 * p)).coerceIn(0f, 1f)
+        detectHorizontalDragGestures(onDragEnd = onDone) { ch, _ -> onChange(v(ch.position.x)) }
+    }

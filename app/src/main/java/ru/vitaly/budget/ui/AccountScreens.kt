@@ -56,14 +56,6 @@ fun AccountsScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         item { SecondaryButton("+ Добавить счёт") { vm.go(Route.AccountR(null)) } }
-        item {
-            Card(onClick = { vm.go(Route.Currencies) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("Валюты и курсы", fontWeight = FontWeight.Bold); Muted(if (s.currencies.isEmpty()) "только рубли" else s.currencies.joinToString { "$it ${pct(s.rate(it))} ₽" }) }
-                    Text("›")
-                }
-            }
-        }
         item { Section("История остатков") }
         items(s.snapshots.sortedByDescending { it.date }) { sn ->
             Card {
