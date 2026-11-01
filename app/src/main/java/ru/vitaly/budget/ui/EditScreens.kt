@@ -115,13 +115,26 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         Segmented(listOf("🏦 Кредит", "🏠 Ипотека", "💳 Кредитка", "🤝 Другу"), l.kind.ordinal) { l = l.copy(kind = LoanKind.entries[it]) }
         Card {
             FieldRow(if (l.kind == LoanKind.FRIEND) "Кому" else "Название (без %)") { TextFieldY(l.name, { l = l.copy(name = it) }, Modifier.width(190.dp)) }
-            FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else "Остаток долга") { MoneyField(l.balance, { l = l.copy(balance = it ?: 0) }, width = 140.dp) }
+            if (l.kind == LoanKind.CREDIT || l.kind == LoanKind.MORTGAGE) {
+                Segmented(listOf("Уже есть", "Возьму в будущем"), if (l.isFuture) 1 else 0) { i ->
+                    l = if (i == 1) l.copy(startDate = l.startDate ?: Engine0.today(s).plusMonths(1).toString()) else l.copy(startDate = null)
+                }
+                if (l.isFuture) {
+                    var sdT by remember { mutableStateOf(fmtDmy(l.startDate)) }
+                    FieldRow("Дата получения (дд.мм.гггг)") { TextFieldY(sdT, { t -> sdT = t; parseDmy(t)?.let { l = l.copy(startDate = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text("Деньги поступят на счёт"); Muted("тогда сумма кредита придёт доходом в этот день") }
+                        androidx.compose.material3.Switch(l.receiveToAccount, { l = l.copy(receiveToAccount = it) })
+                    }
+                }
+            }
+            FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else if (l.isFuture) "Сумма кредита" else "Остаток долга") { MoneyField(l.balance, { l = l.copy(balance = it ?: 0) }, width = 140.dp) }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, % годовых") { TextFieldY(rateText, { rateText = it; it.replace(",", ".").toDoubleOrNull()?.let { r -> l = l.copy(ratePct = r) } }, Modifier.width(90.dp), align = TextAlign.End) }
             if (l.kind == LoanKind.CARD) FieldRow("День обязательного платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
             if (l.kind != LoanKind.CARD) {
                 FieldRow(if (l.kind == LoanKind.FRIEND) "Отдаю в месяц" else "Платёж в месяц") { MoneyField(l.payment, { l = l.copy(payment = it ?: 0) }) }
                 FieldRow("День платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
-                val st0 = java.time.YearMonth.parse(s.startMonth)
+                val st0 = if (l.isFuture) java.time.YearMonth.from(LocalDate.parse(l.startDate)).plusMonths(1) else java.time.YearMonth.parse(s.startMonth)
                 val n = ru.vitaly.budget.engine.Engine.nper(l.balance.toDouble(), l.ratePct, l.payment.toDouble())
                 var endT by remember { mutableStateOf(if (n in 1..599) fmtMy(st0.plusMonths(n - 1L).toString()) else "") }
                 FieldRow("Последний платёж (мм.гггг)") {
@@ -131,8 +144,11 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                             if (k > 0 && l.balance > 0) l = l.copy(payment = kotlin.math.ceil(ru.vitaly.budget.engine.Engine.annuity(l.balance.toDouble(), l.ratePct, k)).toLong())
                         } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center)
                 }
+                FieldRow("или срок, месяцев") {
+                    IntField(if (n in 1..599) n else 0, { k -> if (k > 0 && l.balance > 0) l = l.copy(payment = kotlin.math.ceil(ru.vitaly.budget.engine.Engine.annuity(l.balance.toDouble(), l.ratePct, k)).toLong()) })
+                }
                 Muted(when {
-                    l.balance <= 0 || l.payment <= 0 -> "Укажи платёж или дату последнего платежа — второе посчитается само."
+                    l.balance <= 0 || l.payment <= 0 -> "Укажи платёж, дату последнего платежа или срок — остальное посчитается само."
                     n >= 600 -> "Платёж не покрывает проценты — долг не уменьшается."
                     else -> "По графику: $n мес., последний платёж ${monthName(st0.plusMonths(n - 1L)).lowercase()}, переплата ≈ ${money((n * l.payment - l.balance).coerceAtLeast(0))} ₽. " +
                         "Платёж и дата связаны: меняешь одно — пересчитывается другое."
@@ -187,7 +203,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(loans = if (orig == null) st.loans + l else st.loans.map { if (it.id == l.id) l else it }) }; vm.back() }
         if (orig != null) SecondaryButton("График и история платежей ›") { vm.go(Route.LoanHistR(orig.id)) }
         if (orig != null) SecondaryButton("Удалить долг") { vm.update { st -> st.copy(loans = st.loans.filter { it.id != orig.id }) }; vm.back() }
-        Muted("Остаток — на начало плана (${s.startMonth}). Если изменилась ставка или платёж — поменяй здесь, план пересчитается.", Modifier.padding(top = 10.dp))
+        Muted(if (l.isFuture) "Будущий кредит: до даты получения его нет в долгах, первый платёж — через месяц после получения." else "Остаток — на начало учёта (${monthName(java.time.YearMonth.parse(s.startMonth)).lowercase()}). Если изменилась ставка или платёж — поменяй здесь, план пересчитается.", Modifier.padding(top = 10.dp))
     }
 }
 

@@ -34,6 +34,7 @@ sealed class Route {
     data object Purchases : Route()
     data object Accounts : Route()
     data object Settings : Route()
+    data object More : Route()
     data object Income : Route()
     data class SalaryR(val id: String?) : Route()
     data class EventR(val id: String?) : Route()

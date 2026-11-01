@@ -13,6 +13,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material3.*
@@ -38,7 +40,7 @@ fun App(vm: AppVM) {
     BackHandler(enabled = vm.stack.size > 1) { vm.back() }
 
     val title = when (route) {
-        is Route.Tab -> listOf("Месяцы", "Сегодня", "Долги", "Капитал", "Ещё")[route.i]
+        is Route.Tab -> listOf("Сегодня", "Месяцы", "Расходы", "Капитал", "Долги")[route.i]
         is Route.PeriodR -> r.periods.getOrNull(route.idx)?.let { "${d(it.start)} – ${d(it.end)}" } ?: "Период"
         is Route.PlanR -> if (route.id == null) "Новая покупка" else s.plans.firstOrNull { it.id == route.id }?.name ?: "Покупка"
         is Route.LoanR -> if (route.id == null) "Новый долг" else s.loans.firstOrNull { it.id == route.id }?.title ?: "Долг"
@@ -50,6 +52,7 @@ fun App(vm: AppVM) {
         Route.Purchases -> "Расходы"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
+        Route.More -> "Ещё"
         Route.Income -> "Доходы"
         is Route.SalaryR -> if (route.id == null) "Новая работа" else "Зарплата"
         is Route.EventR -> if (route.id == null) "Отпуск / отгул" else "Отпуск / отгул"
@@ -66,20 +69,23 @@ fun App(vm: AppVM) {
             TopAppBar(
                 title = { Text(title, fontWeight = FontWeight.Bold) },
                 navigationIcon = { if (route !is Route.Tab) IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } },
-                actions = { if (route is Route.Tab && route.i == 1) Text(dy(r.today), modifier = Modifier.padding(end = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) },
+                actions = {
+                    if (route is Route.Tab && route.i == 0) Text(dy(r.today), modifier = Modifier.padding(end = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    if (route is Route.Tab) IconButton(onClick = { vm.go(Route.More) }) { Icon(Icons.Filled.Menu, "Ещё: доходы, счета, настройки") }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
             if (route is Route.Tab) NavigationBar {
-                val items = listOf(Icons.Filled.BarChart to "Месяцы", Icons.Filled.Schedule to "Сегодня", Icons.Filled.Home to "Долги", Icons.Filled.Savings to "Капитал", Icons.Filled.MoreHoriz to "Ещё")
+                val items = listOf(Icons.Filled.Schedule to "Сегодня", Icons.Filled.BarChart to "Месяцы", Icons.Filled.ShoppingCart to "Расходы", Icons.Filled.Savings to "Капитал", Icons.Filled.Home to "Долги")
                 items.forEachIndexed { i, (ic, t) ->
                     NavigationBarItem(selected = route.i == i, onClick = { vm.tab(i) }, icon = { Icon(ic, t) }, label = { Text(t, fontSize = 11.sp, maxLines = 1) })
                 }
             }
         },
         floatingActionButton = {
-            if (route is Route.Tab && route.i <= 3) FloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(18.dp), containerColor = C.acc) {
+            if (route is Route.Tab && route.i <= 2) FloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(18.dp), containerColor = C.acc) {
                 Icon(Icons.Filled.Add, "Добавить", tint = androidx.compose.ui.graphics.Color.White)
             }
         },
@@ -88,11 +94,11 @@ fun App(vm: AppVM) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (route) {
                 is Route.Tab -> when (route.i) {
-                    0 -> MonthsScreen(vm, s, r)
-                    1 -> NowScreen(vm, s, r)
-                    2 -> DebtsScreen(vm, s, r)
+                    0 -> NowScreen(vm, s, r)
+                    1 -> MonthsScreen(vm, s, r)
+                    2 -> PurchasesScreen(vm, s, r)
                     3 -> CapitalScreen(vm, s, r, cap)
-                    else -> MoreScreen(vm, s, r)
+                    else -> DebtsScreen(vm, s, r)
                 }
                 is Route.PeriodR -> key(route.idx) { PeriodScreen(vm, s, r, route.idx) }
                 is Route.PlanR -> key(route.id) { PlanEditScreen(vm, s, route.id) }
@@ -105,6 +111,7 @@ fun App(vm: AppVM) {
                 Route.Purchases -> PurchasesScreen(vm, s, r)
                 Route.Accounts -> AccountsScreen(vm, s, r)
                 Route.Settings -> SettingsScreen(vm, s)
+                Route.More -> MoreScreen(vm, s, r)
                 Route.Income -> IncomeScreen(vm, s, r)
                 is Route.SalaryR -> key(route.id) { SalaryEditScreen(vm, s, r, route.id) }
                 is Route.EventR -> key(route.id) { EventEditScreen(vm, s, r, route.id) }

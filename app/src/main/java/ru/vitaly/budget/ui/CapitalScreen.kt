@@ -45,15 +45,19 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
         // 1. Итог
         item {
             Card {
-                Muted("Мои накопления")
-                Big(rub(c.startCapital), 30)
+                Muted("Мой капитал")
+                Big(rub(now.net.roundToLong()), 30, if (now.net < 0) C.pay else C.live)
+                KV("накопления и цели", "+" + money(c.startCapital))
+                KV("деньги на счетах для трат", "+" + money(now.budget.roundToLong()))
+                KV("все долги", "−" + money(now.debt.roundToLong()), vColor = C.pay)
+                Muted("Капитал — всё, что у тебя есть, минус все долги. Пока долгов больше, он в минусе; цель — вывести его в плюс и растить.", Modifier.padding(bottom = 6.dp))
                 Row(Modifier.padding(top = 4.dp)) {
                     Column(Modifier.weight(1f)) { Muted("откладываю в этом месяце"); Text("${money(c.savingNow)} ₽", fontWeight = FontWeight.Bold) }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                         Muted("приносят в месяц"); Text("≈ ${money((c.startCapital * c.returnPct / 1200).roundToLong())} ₽", fontWeight = FontWeight.Bold, color = C.live)
                     }
                 }
-                Muted("Сюда входят счета вне бюджета (вклады, накопительные, брокерские) и цели накоплений.", Modifier.padding(top = 6.dp))
+                Muted("Копить можно где угодно — хоть на зарплатной карте: заведи цель, и приложение будет держать эту сумму «не трогать» и не включать её в «на жизнь». Отдельный счёт накоплений не обязателен.", Modifier.padding(top = 6.dp))
             }
         }
         // 2. Дорожная карта
@@ -136,7 +140,7 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
         item { Section("Счета для накоплений", "+ счёт", onRight = { vm.go(Route.AccountR(null)) }) }
         item {
             Card {
-                if (sav.isEmpty()) Muted("Вклад, накопительный, брокерский или валютный счёт, который не тратишь на текущие расходы. Можно отметить существующий счёт: «Ещё → Счета» → выключить «Участвует в бюджете».")
+                if (sav.isEmpty()) Muted("Необязательно. Если деньги лежат на вкладе, накопительном или брокерском счёте — добавь его, он будет расти по своей ставке. Копить на обычной карте можно через цели выше.")
                 sav.forEach { a ->
                     val bal = snap?.balances?.get(a.id) ?: 0L
                     val rubV = (bal * s.rate(a.currency)).roundToLong()

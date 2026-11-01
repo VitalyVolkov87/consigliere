@@ -39,7 +39,7 @@ fun MoreScreen(vm: AppVM, s: AppState, r: Result) {
             Triple("📊", "Доходы и резерв по месяцам", Route.IncomeReserve),
             Triple("🧾", "Обязательные расходы", Route.Bills),
             Triple("🛍", "Запланированные покупки", Route.Plans),
-            Triple("🛒", "Расходы: всё по месяцам", Route.Purchases),
+            Triple("🛒", "Расходы по месяцам", Route.Purchases),
             Triple("💳", "Счета и остатки", Route.Accounts),
             Triple("⚙", "Настройки и резервная копия", Route.Settings),
         ).forEach { (e, t, route) ->
@@ -123,6 +123,21 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
                     lines = listOf(hist.map { it.income } to MaterialTheme.colorScheme.onSurface), selected = hist.indexOfFirst { it.ym == ym }, height = 120.dp)
                 Row { hist.forEach { m -> Text(m.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f).clickable { ym = m.ym }, textAlign = TextAlign.Center, color = if (m.ym == ym) C.acc else MaterialTheme.colorScheme.onSurfaceVariant) } }
                 Muted("Красный — обязательные (кредиты и постоянные), жёлтый — покупки по плану, синий — досрочка и накопления, зелёный — траты на жизнь (в прошлых месяцах — фактические). Линия — доход. Нажми на месяц.")
+            }
+        }
+        val upcoming = s.plans.filter { it.status == PlanStatus.PLANNED }.sortedBy { it.date }
+        item { Section("Запланированные покупки", "+ запланировать", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
+        item {
+            Card {
+                if (upcoming.isEmpty()) Muted("Нет. Крупную покупку лучше запланировать заранее — приложение начнёт откладывать на неё из «на жизнь».")
+                upcoming.forEach { pl ->
+                    Row(Modifier.fillMaxWidth().clickable { vm.go(Route.PlanR(pl.id)) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(fmtDmy(pl.date).take(5), Modifier.width(48.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${pl.emoji} ${pl.name}", Modifier.weight(1f), maxLines = 1)
+                        Text(money(pl.amount), fontWeight = FontWeight.SemiBold)
+                        Text("  ›", color = C.acc)
+                    }
+                }
             }
         }
         item {

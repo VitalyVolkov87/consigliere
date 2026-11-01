@@ -56,7 +56,12 @@ data class Loan(
     val minPct: Double = 3.0,
     /** кредитка: при нарушении льготного периода проценты начисляются за весь льготный период */
     val retroInterest: Boolean = true,
+    /** будущий кредит: дата получения (yyyy-MM-dd); balance — сумма кредита */
+    val startDate: String? = null,
+    /** будущий кредит: деньги поступят на счёт accountId */
+    val receiveToAccount: Boolean = true,
 ) {
+    val isFuture: Boolean get() = startDate != null
     /** название со ставкой: «ВТБ 29%» */
     val title: String get() = if (kind == LoanKind.FRIEND || ratePct == 0.0) name else "$name ${fmtRate(ratePct)}%"
 }

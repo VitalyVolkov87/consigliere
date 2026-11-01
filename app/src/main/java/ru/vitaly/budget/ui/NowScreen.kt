@@ -53,6 +53,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                     val diff = n.left - expected
                     if (diff >= 0) Muted("на ${money(diff)} ₽ лучше плана", color = C.live) else Muted("на ${money(-diff)} ₽ больше плана", color = C.pay)
                 }
+                Muted("Черта на полосе — сколько должно оставаться сегодня (${money(expected)} ₽), чтобы при равных тратах хватило до ${d(p.end)}. Полоса короче черты — тратишь быстрее плана.", Modifier.padding(top = 4.dp))
             }
         }
         // Ближайшие события
@@ -103,9 +104,9 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         // Траты периода
-        item { Section("Траты с ${d(p.start)}", "история ›", onRight = { vm.go(Route.Purchases) }) }
+        item { Section("Траты с ${d(p.start)}", "история ›", onRight = { vm.tab(2) }) }
         item {
-            Card(onClick = { vm.go(Route.Purchases) }) {
+            Card(onClick = { vm.tab(2) }) {
                 val ps = s.purchases.filter { pu -> runCatching { java.time.LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(p.start) && !it.isAfter(p.end) } == true }
                 val byCat = ps.groupBy { it.category.ifEmpty { "Без категории" } }.mapValues { e -> e.value.sumOf { it.amount } }.toList().sortedByDescending { it.second }
                 val other = (n.spent - ps.sumOf { it.amount }).coerceAtLeast(0)
@@ -118,7 +119,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
         }
         item {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton("📜 Все расходы", Modifier.weight(1f)) { vm.go(Route.Purchases) }
+                SecondaryButton("📜 Все расходы", Modifier.weight(1f)) { vm.tab(2) }
                 SecondaryButton("🧾 Постоянные", Modifier.weight(1f)) { vm.go(Route.Bills) }
             }
         }
@@ -129,7 +130,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             val accs = s.accounts.filter { it.inBudget }
             accs.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { a -> Tile(a.name, money(r.accountNow[a.id] ?: snap?.balances?.get(a.id) ?: 0) + if (a.currency != "RUB") " " + ru.vitaly.budget.data.Rates.sign(a.currency) else "", C.tiles[a.color % C.tiles.size], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
+                    row.forEach { a -> Tile(a.name + (s.funds.filter { f -> f.accountId == a.id }.sumOf { f -> r.fundNow[f.id] ?: 0L }.takeIf { it > 0 }?.let { " · не трогать ${money(it)}" } ?: ""), money(r.accountNow[a.id] ?: snap?.balances?.get(a.id) ?: 0) + if (a.currency != "RUB") " " + ru.vitaly.budget.data.Rates.sign(a.currency) else "", C.tiles[a.color % C.tiles.size], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
@@ -147,9 +148,9 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         // Долги
-        item { Section("Долги", r.strategyFinish.values.firstOrNull()?.let { "досрочные — до ${monthName(it).lowercase()}" } ?: "", onRight = { vm.tab(2) }) }
+        item { Section("Долги", r.strategyFinish.values.firstOrNull()?.let { "досрочные — до ${monthName(it).lowercase()}" } ?: "", onRight = { vm.tab(4) }) }
         item {
-            Card(onClick = { vm.tab(2) }) {
+            Card(onClick = { vm.tab(4) }) {
                 val m = r.months.getOrNull(p.m)
                 val dS = m?.debtStrategy ?: 0; val dA = m?.debtAll ?: 0
                 Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre); Spacer(Modifier.width(6.dp)); KV("Гашу досрочно", mln(dS), bold = true) }
@@ -186,7 +187,7 @@ fun PaceBar(left: Float, plan: Float) {
         Box(Modifier.fillMaxWidth()) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val off = (maxWidth * plan.coerceIn(0f, 1f) - 45.dp).coerceIn(0.dp, maxWidth - 90.dp)
-                Text("план на сегодня", fontSize = 10.sp, modifier = Modifier.padding(start = off).width(90.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text("должно остаться", fontSize = 10.sp, modifier = Modifier.padding(start = off).width(90.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     }

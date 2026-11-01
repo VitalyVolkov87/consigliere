@@ -19,7 +19,7 @@ data class LoanMonth(
 )
 
 data class LoanTrack(val loan: Loan, val months: List<LoanMonth>, val closeMonth: Int?) {
-    fun balanceAfter(m: Int): Double = if (m < 0) loan.balance.toDouble() else months.getOrNull(m)?.b2 ?: 0.0
+    fun balanceAfter(m: Int): Double = if (m < 0) (if (loan.isFuture) 0.0 else loan.balance.toDouble()) else months.getOrNull(m)?.b2 ?: 0.0
 }
 
 enum class ItemKind { INCOME, LOAN, BILL, PLAN, PREPAY, SAVE, FUND }
@@ -155,7 +155,13 @@ object Engine {
         prepay: (Int, Strategy, Long) -> Long,
     ): SimOut {
         val ls = loans.filter { it.kind != LoanKind.CARD }
-        val bal = DoubleArray(ls.size) { ls[it].balance.toDouble() }
+        // будущие кредиты: месяц получения (индекс от начала плана)
+        val off = IntArray(ls.size) { k ->
+            ls[k].startDate?.let { runCatching { YearMonth.from(LocalDate.parse(it)) }.getOrNull() }?.let { sm ->
+                ((sm.year - start.year) * 12 + sm.monthValue - start.monthValue).coerceAtLeast(0)
+            } ?: -1
+        }
+        val bal = DoubleArray(ls.size) { if (off[it] >= 0) 0.0 else ls[it].balance.toDouble() }
         val pay = DoubleArray(ls.size) { ls[it].payment.toDouble() }
         val n0 = IntArray(ls.size) { nper(ls[it].balance.toDouble(), ls[it].ratePct, ls[it].payment.toDouble()) }
         val rows = Array(ls.size) { ArrayList<LoanMonth>(nMonths) }
@@ -166,6 +172,7 @@ object Engine {
             val ym = start.plusMonths(m.toLong())
             val bo = DoubleArray(ls.size); val it_ = DoubleArray(ls.size); val pm = DoubleArray(ls.size); val b1 = DoubleArray(ls.size)
             for (k in ls.indices) {
+                if (off[k] >= 0 && m == off[k]) { bal[k] = ls[k].balance.toDouble(); bo[k] = 0.0; b1[k] = bal[k]; continue }
                 bo[k] = bal[k]
                 if (bal[k] > 0.5) {
                     it_[k] = bal[k] * ls[k].ratePct / 1200.0
@@ -179,7 +186,7 @@ object Engine {
             for (s in strategies) {
                 val idx = ls.indices.filter { ls[it].strategyId == s.id && ls[it].priority > 0 }
                 val active = s.startMonth == null || !ym.isBefore(YearMonth.parse(s.startMonth))
-                val freed = idx.sumOf { (ls[it].payment - pm[it]).coerceAtLeast(0.0) }
+                val freed = idx.sumOf { if (off[it] >= 0 && m <= off[it]) 0.0 else (ls[it].payment - pm[it]).coerceAtLeast(0.0) }
                 val debt = idx.sumOf { b1[it] }
                 val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
                 capM[s.id] = cap
@@ -195,7 +202,7 @@ object Engine {
                 var np = pay[k]
                 if (b2 <= 0.5) np = 0.0
                 else if (pre[k] > 0 && ls[k].reduce == ReduceMode.PAYMENT) {
-                    val n = n0[k] - (m + 1)
+                    val n = n0[k] - (m - off[k])
                     np = annuity(b2, ls[k].ratePct, n)
                 }
                 if (bo[k] > 0.5 && b2 <= 0.5 && close[k] == null) close[k] = m
@@ -362,7 +369,7 @@ object Engine {
                     inc = ov ?: state.incomeBase.getOrNull(m)?.getOrNull(q) ?: 0L
                     if (inc != 0L) items.add(PeriodItem(ItemKind.INCOME, if (q == 2) "Аванс / выплата" else "Зарплата", inc, ps, "$m|$q", ov != null, "💰"))
                 }
-                var lp = 0L
+                var lp = 0L; var loanIn = 0L
                 for (t in sim.tracks) {
                     val r = t.months.getOrNull(m) ?: continue
                     if (r.pmt <= 0.5) continue
@@ -371,6 +378,13 @@ object Engine {
                     val k = "loan|${t.loan.id}|${ym.atDay(day)}"
                     val a = state.confirmed[k] ?: r.pmt.roundToLong(); lp += a
                     items.add(PeriodItem(ItemKind.LOAN, t.loan.title, a, ym.atDay(day), t.loan.id, state.confirmed.containsKey(k), "🏦", accName[t.loan.accountId] ?: "", t.loan.accountId, k, r.pmt.roundToLong()))
+                }
+                for (fl in state.loans) {
+                    if (!fl.isFuture || !fl.receiveToAccount) continue
+                    val sd = runCatching { LocalDate.parse(fl.startDate) }.getOrNull() ?: continue
+                    if (sd.isBefore(ps) || sd.isAfter(pe) || (cut != null && !sd.isAfter(cut))) continue
+                    loanIn += fl.balance
+                    items.add(PeriodItem(ItemKind.INCOME, "Получен кредит: ${fl.title}", fl.balance, sd, fl.id, false, "🏦", accName[fl.accountId] ?: "", fl.accountId))
                 }
                 for ((cd, ca, c) in cardAuto) {
                     if (cd.isBefore(ps) || cd.isAfter(pe)) continue
@@ -427,7 +441,7 @@ object Engine {
                     items.removeAll { !it.date.isAfter(cut) }
                     fun sumK(k: ItemKind) = items.filter { it.kind == k }.sumOf { it.amount }
                     flows.add(Flow(ps, pe, items, sumK(ItemKind.INCOME), sumK(ItemKind.LOAN), sumK(ItemKind.BILL), sumK(ItemKind.PLAN), sumK(ItemKind.PREPAY), sumK(ItemKind.SAVE), sumK(ItemKind.FUND), preBy, canBy))
-                } else flows.add(Flow(ps, pe, items, inc, lp, bl, pl, pr, sv, fdSum, preBy, canBy))
+                } else flows.add(Flow(ps, pe, items, inc + loanIn, lp, bl, pl, pr, sv, fdSum, preBy, canBy))
             }
         }
 

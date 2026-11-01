@@ -36,7 +36,7 @@ fun Wizard(vm: AppVM, s0: AppState) {
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Muted(if (step == 0) "Первоначальная настройка" else "Шаг $step из ${stepTitles.size - 2}")
+            Muted(when (step) { 0 -> "Первоначальная настройка"; stepTitles.lastIndex -> "Итог"; else -> "Шаг $step из ${stepTitles.size - 2}" })
             Text(stepTitles[step], fontSize = 24.sp, fontWeight = FontWeight.Bold)
             if (step in 1 until stepTitles.size - 1) ProgressBar(step.toFloat() / (stepTitles.size - 2), C.acc, Modifier.padding(top = 6.dp), 5.dp)
         }
@@ -273,68 +273,93 @@ private fun WSavings(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
 }
 
 /* ---------- досрочка ---------- */
+private val strategyText = listOf(
+    "Сначала самые дорогие" to "Досрочка идёт в кредит с самой высокой ставкой, пока он не закроется, потом в следующий по ставке. Каждый рубль гасит самые «дорогие» проценты — поэтому переплата банкам почти всегда минимальная. Минус: если дорогой кредит большой, первые кредиты закрываются не скоро.",
+    "Сначала самые маленькие" to "Досрочка идёт в кредит с самым маленьким остатком. Кредиты закрываются быстро один за другим, и их платежи освобождаются — это мотивирует и уменьшает число платежей. Переплата обычно чуть больше, чем при «сначала дорогие».",
+    "Больше платёж на рубль долга" to "Первым гасится кредит, у которого платёж большой относительно остатка. Закрыв его, ты сразу освобождаешь много денег в месяц — удобно, если важнее быстро снизить ежемесячную нагрузку.",
+)
+
 @Composable
 private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
     val credits = d0.loans.filter { it.kind == LoanKind.CREDIT || it.kind == LoanKind.FRIEND }
     if (credits.isEmpty()) { Card { Text("Кредитов нет — шаг пропускаем 🎉", fontWeight = FontWeight.Bold) }; return }
-    // стратегия должна быть
     val d = if (d0.strategies.isEmpty()) {
         val ordered = credits.sortedByDescending { it.ratePct }
-        d0.copy(strategies = listOf(Strategy("snow", "Досрочка", "❄", 0, null, true)),
+        d0.copy(strategies = listOf(Strategy("snow", "Досрочка", "❄", 10_000, null, true)),
             loans = d0.loans.map { l -> val i = ordered.indexOfFirst { it.id == l.id }; if (i >= 0) l.copy(strategyId = "snow", priority = i + 1) else l })
     } else d0
-    LaunchedEffect(Unit) { if (d0.strategies.isEmpty()) set(d) }
     val st = d.strategies.first()
+    // сколько вообще можно: средний доход минус платежи и постоянные расходы за год (без досрочки)
+    val free = remember(d.loans, d.bills, d.salaries, d.otherIncomes) {
+        val z = d.copy(strategies = d.strategies.map { it.copy(monthly = 0) })
+        val rr = Engine.compute(z)
+        val ms = rr.months.drop(rr.now.period.m).take(12)
+        if (ms.isEmpty()) 0L else ms.sumOf { it.income - it.loanPay - it.bills } / ms.size
+    }
+    val maxV = (free / 1000 * 1000).coerceAtLeast(2000)
+    val ids = d.loans.filter { it.strategyId == st.id && it.priority > 0 }.sortedBy { it.priority }
+    val variants = remember(d.loans, st.monthly, st.startMonth, st.snowball) {
+        listOf(
+            ids.sortedByDescending { it.ratePct },
+            ids.sortedBy { it.balance },
+            ids.sortedByDescending { if (it.balance > 0) it.payment.toDouble() / it.balance else 0.0 },
+        ).map { o -> o.map { it.id } to Engine.orderScenario(d, st.id, o.map { it.id }) }
+    }
+    val bestIdx = variants.indices.minByOrNull { variants[it].second.first } ?: 0
+    LaunchedEffect(Unit) {
+        // если стратегии не было или порядок не совпадает ни с одним вариантом — выбираем лучший
+        val cur = ids.map { it.id }
+        if (d0.strategies.isEmpty() || variants.none { it.first == cur }) {
+            val o = variants[bestIdx].first
+            set(d.copy(loans = d.loans.map { l -> val i = o.indexOf(l.id); if (i >= 0) l.copy(priority = i + 1) else l }))
+        }
+    }
     Card {
         Text("Сколько в месяц направлять на досрочку", fontWeight = FontWeight.Bold)
         Big(rub(st.monthly), 26)
-        var sl by remember { mutableFloatStateOf(st.monthly.toFloat()) }
-        Slider(sl, { sl = (it / 1000).roundToLong() * 1000f }, valueRange = 0f..100_000f, onValueChangeFinished = {
+        var sl by remember { mutableFloatStateOf(st.monthly.toFloat().coerceIn(1000f, maxV.toFloat())) }
+        Slider(sl, { sl = ((it / 1000).roundToLong() * 1000).toFloat() }, valueRange = 1000f..maxV.toFloat(), onValueChangeFinished = {
             set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = sl.toLong()) else it }))
         })
+        Row { Muted("1 000", Modifier.weight(1f)); Muted(money(maxV)) }
+        Muted("Максимум — ${money(maxV)} ₽: столько в среднем остаётся от дохода после платежей по кредитам и постоянных расходов. Но из этих же денег ты живёшь — бери с запасом.")
         var stT by remember { mutableStateOf(st.startMonth?.let { fmtMy(it) } ?: "") }
         FieldRow("Начать с месяца (мм.гггг)") { TextFieldY(stT, { t -> stT = t; set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(startMonth = parseMy(t)?.toString()) else it })) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Снежный ком"); Muted("платёж закрытого кредита добавляется к досрочке") }
+            Column(Modifier.weight(1f)) { Text("Снежный ком"); Muted("когда кредит закрыт, его платёж добавляется к досрочке — она растёт сама") }
             Switch(st.snowball, { v -> set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(snowball = v) else it })) })
         }
     }
-    val opts = remember(d.loans, st.startMonth, st.snowball) { listOf(0L, 10_000L, 20_000L, 30_000L, 50_000L).map { it to Engine.scenario(d, st.id, it) } }
+    val opts = remember(d.loans, st.startMonth, st.snowball, maxV) {
+        (listOf(0L) + listOf(maxV / 4, maxV / 2, maxV * 3 / 4, maxV).map { it / 1000 * 1000 }).distinct().map { it to Engine.scenario(d, st.id, it) }
+    }
     Card {
-        Text("Сравнение", fontWeight = FontWeight.Bold)
-        Muted("Переплата процентами и когда закроются кредиты из плана досрочки")
+        Text("Что даёт досрочка", fontWeight = FontWeight.Bold)
+        Muted("Переплата процентами по кредитам из плана и месяц, когда закроется последний.")
         val mx = opts.maxOf { it.second.first }.coerceAtLeast(1)
         opts.forEach { (m, res) ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
-                Text(if (m == 0L) "без досрочки" else "${m / 1000} тыс/мес", modifier = Modifier.width(96.dp), fontSize = 13.sp, fontWeight = if (m == st.monthly) FontWeight.Bold else FontWeight.Normal)
+                Text(if (m == 0L) "без досрочки" else "${money(m)}/мес", modifier = Modifier.width(104.dp), fontSize = 13.sp)
                 Box(Modifier.weight(1f)) { ProgressBar(res.first.toFloat() / mx, if (m == 0L) C.pay else C.pre, height = 12.dp) }
                 Text(" ${thousands(res.first)}", fontSize = 12.sp, modifier = Modifier.width(78.dp), textAlign = TextAlign.End)
                 Text(res.second?.let { " " + monthShort(it) } ?: " —", fontSize = 12.sp, modifier = Modifier.width(62.dp), textAlign = TextAlign.End)
             }
         }
     }
-    val ids = d.loans.filter { it.strategyId == st.id && it.priority > 0 }.sortedBy { it.priority }
-    val variants = remember(d.loans, st.monthly) {
-        listOf(
-            "Сначала дорогие" to ids.sortedByDescending { it.ratePct },
-            "Сначала маленькие" to ids.sortedBy { it.balance },
-            "Больше платёж на рубль долга" to ids.sortedByDescending { if (it.balance > 0) it.payment.toDouble() / it.balance else 0.0 },
-        ).map { (n, o) -> Triple(n, o.map { it.id }, Engine.orderScenario(d, st.id, o.map { it.id })) }
-    }
-    val best = variants.minByOrNull { it.third.first }
     Card {
-        Text("Порядок погашения", fontWeight = FontWeight.Bold)
-        variants.forEach { (n, o, res) ->
+        Text("В каком порядке гасить", fontWeight = FontWeight.Bold)
+        Muted("Досрочка за раз идёт в один кредит, пока он не закроется. От порядка зависят переплата и то, как быстро освобождаются платежи.")
+        variants.forEachIndexed { i, (o, res) ->
             val on = o == ids.map { it.id }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(n + if (res == best?.third) " ★" else "", fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
-                    Muted("переплата ${money(res.first)}" + (res.second?.let { " · до ${monthShort(it)}" } ?: ""))
+            Card(border = if (on) C.acc else null, bg = if (on) C.acc.copy(alpha = .08f) else null, onClick = { set(d.copy(loans = d.loans.map { l -> val k = o.indexOf(l.id); if (k >= 0) l.copy(priority = k + 1) else l })) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text((if (on) "◉ " else "○ ") + strategyText[i].first + if (i == bestIdx) "  ★ выгоднее всего" else "", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 }
-                if (on) Muted("✓ выбран") else Pill("выбрать", C.acc) { set(d.copy(loans = d.loans.map { l -> val i = o.indexOf(l.id); if (i >= 0) l.copy(priority = i + 1) else l })) }
+                Muted(strategyText[i].second)
+                Text("Переплата ${money(res.first)}" + (res.second?.let { " · всё закрыто к ${monthName(it).lowercase()}" } ?: ""), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                Muted("Порядок: " + o.mapNotNull { id -> d.loans.firstOrNull { it.id == id }?.title }.joinToString(" → "))
             }
         }
-        Muted("★ — минимальная переплата.")
     }
 }
 
@@ -343,54 +368,95 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
 private fun WLive(d: AppState, set: (AppState) -> Unit) {
     val r = remember(d) { Engine.compute(d) }
     val ms = r.months.drop(r.now.period.m).take(12)
-    val minLive = ms.minOfOrNull { it.live } ?: 0
+    val typical = ms.map { it.live }.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
     Card {
-        Text("На жизнь в месяц при этом плане", fontWeight = FontWeight.Bold)
-        Big(if (ms.isEmpty()) "—" else "от ${money(minLive)} ₽", 24)
-        StackedBars(ms.map { listOf(it.live to C.live) }, height = 100.dp)
-        MonthAxis(ms.map { it.ym })
-        Muted("Это всё, что остаётся после платежей, постоянных расходов, досрочки, целей и покупок по плану — на еду, транспорт, развлечения.")
+        Text("На жизнь по месяцам", fontWeight = FontWeight.Bold)
+        Muted("обычный месяц — около ${money(typical)} ₽")
+        LabeledBars(ms.map { it.live }, ms.map { it.ym })
+        Muted("Это деньги на еду, транспорт, развлечения — после платежей, досрочки, целей и покупок по плану. В месяцы с крупными покупками или без аванса сумма ниже: приложение заранее распределяет деньги так, чтобы их хватило.")
     }
     val st = d.strategies.firstOrNull()
     if (st != null) Card {
-        Text("Хочу на жизнь не меньше", fontWeight = FontWeight.Bold)
-        var want by remember { mutableStateOf<Long?>(minLive) }
-        FieldRow("в месяц") { MoneyField(want, { want = it }, width = 130.dp) }
+        Text("Хочу на жизнь в обычный месяц", fontWeight = FontWeight.Bold)
+        var want by remember { mutableStateOf<Long?>(typical) }
+        FieldRow("не меньше") { MoneyField(want, { want = it }, width = 130.dp) }
         var msg by remember { mutableStateOf("") }
         PrimaryButton("Подобрать досрочку") {
             val w = want ?: return@PrimaryButton
-            var lo = 0L; var hi = 300_000L
-            fun ok(x: Long): Boolean {
+            fun typ(x: Long): Long {
                 val dd = d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = x) else it })
                 val rr = Engine.compute(dd)
-                return (rr.months.drop(rr.now.period.m).take(12).minOfOrNull { it.live } ?: 0) >= w
+                return rr.months.drop(rr.now.period.m).take(12).map { it.live }.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
             }
-            if (!ok(0)) { msg = "Даже без досрочки на жизнь меньше ${money(w)} ₽ — проверь доходы и расходы."; return@PrimaryButton }
-            repeat(12) { val mid = (lo + hi) / 2; if (ok(mid)) lo = mid else hi = mid }
+            if (typ(0) < w) { msg = "Даже без досрочки в обычный месяц на жизнь меньше ${money(w)} ₽ — проверь доходы и постоянные расходы."; return@PrimaryButton }
+            var lo = 0L; var hi = 300_000L
+            repeat(12) { val mid = (lo + hi) / 2; if (typ(mid) >= w) lo = mid else hi = mid }
             val x = lo / 1000 * 1000
             set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = x) else it }))
-            msg = "Досрочка ${money(x)} ₽ в месяц — тогда на жизнь не меньше ${money(w)} ₽."
+            msg = "Досрочка ${money(x)} ₽ в месяц — тогда в обычный месяц на жизнь около ${money(w)} ₽."
         }
         if (msg.isNotEmpty()) Muted(msg, color = C.live)
+        Muted("«Обычный месяц» — середина за год: половина месяцев с бо́льшей суммой, половина — с меньшей.")
     }
+}
+
+/** Столбики с подписями сумм. */
+@Composable
+fun LabeledBars(vals: List<Long>, yms: List<YearMonth>, color: androidx.compose.ui.graphics.Color = C.live) {
+    val mx = (vals.maxOrNull() ?: 1L).coerceAtLeast(1)
+    Row(Modifier.fillMaxWidth().height(150.dp).padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+        vals.forEachIndexed { i, v ->
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (v >= 1000) "${v / 1000}" else money(v), fontSize = 9.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(Modifier.padding(horizontal = 2.dp).fillMaxWidth().fillMaxHeight((v.toFloat() / mx).coerceIn(0.02f, 0.85f)).background(color, androidx.compose.foundation.shape.RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)))
+            }
+        }
+    }
+    Row { yms.forEach { Text(it.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+    Muted("подписи — тысячи ₽", Modifier.padding(top = 2.dp))
 }
 
 /* ---------- итог ---------- */
 @Composable
 private fun WDone(d: AppState) {
     val r = remember(d) { Engine.compute(d) }
-    val m = r.months.getOrNull(r.now.period.m)
+    val r0 = remember(d) { Engine.compute(d.copy(strategies = d.strategies.map { it.copy(monthly = 0, snowball = false) })) }
+    val ms = r.months.drop(r.now.period.m).take(12)
+    val n = ms.size.coerceAtLeast(1)
     Card {
-        Text("Твой план на ${m?.let { monthName(it.ym).lowercase() } ?: "месяц"}", fontWeight = FontWeight.Bold)
-        if (m != null) {
-            KV("Доход", "+" + money(m.income), vColor = C.live)
-            KV("Кредиты по графику", money(m.loanPay))
-            KV("Постоянные платежи", money(m.bills))
-            KV("Досрочка", money(m.prepay))
-            KV("Покупки по плану", money(m.plans))
-            KV("На жизнь", money(m.live), bold = true, vColor = C.live)
-        }
-        r.strategyFinish.values.filterNotNull().maxOrNull()?.let { KV("Кредиты из плана досрочки закроются", monthName(it), bold = true) }
+        Text("В среднем за месяц (следующие 12)", fontWeight = FontWeight.Bold)
+        KV("Доход", "+" + money(ms.sumOf { it.income } / n), vColor = C.live)
+        KV("Платежи по кредитам", money(ms.sumOf { it.loanPay } / n))
+        KV("Постоянные платежи", money(ms.sumOf { it.bills } / n))
+        if (ms.any { it.prepay > 0 }) KV("Досрочка", money(ms.sumOf { it.prepay } / n))
+        if (ms.any { it.plans > 0 }) KV("Покупки по плану", money(ms.sumOf { it.plans } / n))
+        if (ms.any { it.fund + it.save > 0 }) KV("Накопления и цели", money(ms.sumOf { it.fund + it.save } / n))
+        KV("На жизнь", money(ms.sumOf { it.live } / n), bold = true, vColor = C.live)
     }
-    Card { Muted("Дальше: «Месяцы» — все месяцы и свободные деньги, «Сегодня» — сколько можно тратить до зарплаты, «+» — записать трату или доход.") }
+    if (d.loans.isNotEmpty()) {
+        val H = minOf(r.months.size, r0.months.size)
+        val lastM = ((r0.allFinish?.let { (it.year - r.start.year) * 12 + it.monthValue - r.start.monthValue } ?: H) + 2).coerceAtMost(H)
+        Card {
+            Text("Долг: с досрочкой и без", fontWeight = FontWeight.Bold)
+            LineChart(listOf(r.months.take(lastM).map { it.debtAll.toDouble() } to C.pre, r0.months.take(lastM).map { it.debtAll.toDouble() } to C.pay), height = 140.dp)
+            Row { Muted(monthShort(r.start), Modifier.weight(1f)); Muted(monthShort(r.start.plusMonths(lastM - 1L))) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre, 8.dp); Spacer(Modifier.width(4.dp)); Muted("с досрочкой") }
+                Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay, 8.dp); Spacer(Modifier.width(4.dp)); Muted("без (пунктир)") }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Платёж в месяц: по графику", fontWeight = FontWeight.Bold)
+            LineChart(listOf(r.months.take(lastM).map { it.loanPay.toDouble() } to C.pre, r0.months.take(lastM).map { it.loanPay.toDouble() } to C.pay), height = 110.dp)
+            Muted("С досрочкой платежи по графику уменьшаются, а кредиты закрываются раньше.")
+            Spacer(Modifier.height(6.dp))
+            KV("Сейчас долгов", rub(r.months.getOrNull(r.now.period.m)?.debtAll ?: 0))
+            KV("Переплата процентами", "${thousands(r.overpay)} вместо ${thousands(r0.overpay)}", vColor = C.live)
+            KV("Экономия", rub(r0.overpay - r.overpay), bold = true, vColor = C.live)
+            r.strategyFinish.values.filterNotNull().maxOrNull()?.let { a ->
+                val b = r0.strategyFinish.values.filterNotNull().maxOrNull()
+                KV("Кредиты из плана досрочки закроются", monthName(a) + (b?.let { " (без досрочки — ${monthShort(it)})" } ?: ""), bold = true)
+            }
+        }
+    }
+    Card { Muted("Дальше: «Сегодня» — сколько можно тратить до зарплаты, «Месяцы» — деньги по месяцам, «Расходы» — все траты и покупки, «+» — записать трату или доход.") }
 }

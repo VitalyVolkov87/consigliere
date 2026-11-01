@@ -147,7 +147,7 @@ fun LineChart(series: List<Pair<List<Double>, Color>>, mark: Int = -1, height: D
         drawLine(grid, Offset(0f, size.height - 1), Offset(size.width, size.height - 1), 1.dp.toPx())
         series.forEachIndexed { si, (vals, c) ->
             if (vals.size < 2) return@forEachIndexed
-            val mx = (vals.maxOrNull() ?: 1.0).coerceAtLeast(1e-9); val mn = 0.0
+            val mx = series.maxOf { sr -> sr.first.maxOrNull() ?: 0.0 }.coerceAtLeast(1e-9); val mn = 0.0
             val step = size.width / (vals.size - 1)
             val p = Path()
             vals.forEachIndexed { i, v ->
