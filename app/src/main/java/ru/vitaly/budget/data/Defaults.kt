@@ -40,6 +40,7 @@ object Defaults {
         incomeBase = INCOME,
         salaries = listOf(SALARY),
         events = EVENTS,
+        tax = TaxSettings(ytdMonth = "2026-10", ytdBase = 1924492),
         holidays = HOLIDAYS,
         workSaturdays = WORK_SATURDAYS,
     )
@@ -93,6 +94,13 @@ object Defaults {
                 if (n.kind == LoanKind.CARD && n.graceDays == 0 && n.id == "card") n.copy(graceStart = "2026-09-02", graceDays = 120, day = 25, note = "") else n
             })
         }
+        if (x.version < 4) {
+            val sp = x.salaries.firstOrNull()
+            x = x.copy(version = 4,
+                tax = TaxSettings(ytdMonth = sp?.ytdMonth ?: "", ytdBase = sp?.ytdBase ?: 0),
+                currencies = (x.accounts.map { it.currency } + x.otherIncomes.map { it.currency }).filter { it != "RUB" }.distinct())
+        }
+        if (x.version < 5) x = x.copy(version = 5, onboarded = false)
         return x
     }
 

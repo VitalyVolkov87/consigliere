@@ -65,7 +65,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                     upcoming.forEach { e ->
                         val inc = e.kind == ItemKind.INCOME
                         val col = when (e.kind) { ItemKind.INCOME -> C.live; ItemKind.LOAN -> C.pay; ItemKind.BILL -> C.bill; ItemKind.PLAN -> C.big; else -> C.pre }
-                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().clickable { vm.openItem(e) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.width(46.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(col.copy(alpha = .14f)).padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(e.date.dayOfMonth.toString(), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = col)
@@ -83,38 +83,44 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        // Требует действия
-        val actions = buildList {
-            s.plans.filter { it.status == PlanStatus.PLANNED }.forEach { pl ->
-                val dt = runCatching { LocalDate.parse(pl.date) }.getOrNull() ?: return@forEach
-                if (!dt.isAfter(p.end)) add(Triple(0, pl.id, dt))
-            }
-            p.items.filter { it.kind == ItemKind.BILL && !it.done }.forEach { add(Triple(1, it.refId ?: "", it.date)) }
-            p.items.filter { it.kind == ItemKind.LOAN }.forEach { add(Triple(2, it.refId ?: "", it.date)) }
-        }.sortedBy { it.third }
-        if (actions.isNotEmpty()) {
-            item { Section("Требует действия", actions.size.toString()) }
+        // Требует действия: прошедшие операции без подтверждения и покупки по плану в этом периоде
+        val pending = r.periods.subList((p.idx - 3).coerceAtLeast(0), p.idx + 1).flatMap { it.items }
+            .filter { !it.done && (it.key.isNotEmpty() || it.kind == ItemKind.PLAN) && it.kind != ItemKind.FUND && it.kind != ItemKind.SAVE &&
+                (!it.date.isAfter(n.today) || it.kind == ItemKind.PLAN) }
+            .sortedBy { it.date }
+        if (pending.isNotEmpty()) {
+            item { Section("Подтвердите", pending.size.toString()) }
             item {
                 Card {
-                    actions.forEach { (kind, id, dt) ->
-                        when (kind) {
-                            0 -> { val pl = s.plans.first { it.id == id }
-                                ActionRow(pl.emoji, "${pl.name} · ${d(dt)}", "план ${money(pl.amount)}") { Pill("Открыть ›", C.acc) { vm.go(Route.PlanR(id)) } } }
-                            1 -> { val it = p.items.first { x -> x.kind == ItemKind.BILL && x.refId == id }
-                                ActionRow(it.emoji, "${it.title} · ${d(dt)}", "${money(it.amount)} · ${it.account}") {
-                                    Pill("Оплачено?", C.acc) { vm.update { st -> st.copy(billPaid = st.billPaid + ("$id|${java.time.YearMonth.from(dt)}" to it.amount)) } } } }
-                            else -> { val it = p.items.first { x -> x.kind == ItemKind.LOAN && x.refId == id }
-                                ActionRow("🏦", "${it.title} · ${d(dt)}", "${money(it.amount)} · ${it.account}") {
-                                    if (!dt.isAfter(n.today)) Pill("✓ списано", C.live, filled = true) {} else Muted(d(dt)) } }
+                    pending.forEach { e ->
+                        val inc = e.kind == ItemKind.INCOME
+                        ActionRow(e.emoji, "${e.title} · ${d(e.date)}", (if (inc) "+" else "−") + money(e.amount) + if (e.account.isNotEmpty()) " · ${e.account}" else "") {
+                            Pill(when { e.kind == ItemKind.PLAN -> "Купил?"; inc -> "Пришло?"; else -> "Оплачено?" }, C.acc) { vm.openItem(e) }
                         }
                     }
+                    Muted("Подтверди или исправь сумму — остатки и «на жизнь» пересчитаются.")
                 }
             }
         }
-        // Бюджет месяца — листается влево/вправо
-        if (r.months.isNotEmpty()) {
-            item { Section("Бюджет месяца", "листай ← →") }
-            item { MonthPager(vm, r) }
+        // Траты периода
+        item { Section("Траты с ${d(p.start)}", "история ›", onRight = { vm.go(Route.Purchases) }) }
+        item {
+            Card(onClick = { vm.go(Route.Purchases) }) {
+                val ps = s.purchases.filter { pu -> runCatching { java.time.LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(p.start) && !it.isAfter(p.end) } == true }
+                val byCat = ps.groupBy { it.category.ifEmpty { "Без категории" } }.mapValues { e -> e.value.sumOf { it.amount } }.toList().sortedByDescending { it.second }
+                val other = (n.spent - ps.sumOf { it.amount }).coerceAtLeast(0)
+                if (byCat.isEmpty() && other == 0L) Muted("Пока ничего. Нажми «+», чтобы записать трату, или сверь остатки — приложение посчитает траты само.")
+                StackBar(byCat.mapIndexed { i, (_, v) -> v to C.catColors[i % (C.catColors.size - 1)] } + (other to C.res), 10.dp)
+                Spacer(Modifier.height(6.dp))
+                byCat.take(5).forEachIndexed { i, (c, v) -> Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.catColors[i % (C.catColors.size - 1)]); Spacer(Modifier.width(6.dp)); KV(c, money(v)) } }
+                if (other > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.res); Spacer(Modifier.width(6.dp)); KV("Другое (не записано)", money(other)) }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("📜 История", Modifier.weight(1f)) { vm.go(Route.Purchases) }
+                SecondaryButton("🧾 Постоянные", Modifier.weight(1f)) { vm.go(Route.Bills) }
+            }
         }
         // Мои деньги
         val snap = s.snapshots.maxByOrNull { it.date }
@@ -186,62 +192,3 @@ fun PaceBar(left: Float, plan: Float) {
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-fun MonthPager(vm: AppVM, r: Result) {
-    val cur = r.now.period.m.coerceIn(0, r.months.lastIndex)
-    val state = androidx.compose.foundation.pager.rememberPagerState(initialPage = cur) { r.months.size }
-    val scope = rememberCoroutineScope()
-    androidx.compose.foundation.pager.HorizontalPager(state, pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { page ->
-        val mo = r.months[page]
-        Card {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (page > 0) "‹" else "", fontSize = 22.sp, modifier = Modifier.clickable(enabled = page > 0) { scope.launch { state.animateScrollToPage(page - 1) } }.padding(horizontal = 8.dp))
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(monthName(mo.ym), fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    if (page != cur) Text("к текущему", fontSize = 12.sp, color = C.acc, modifier = Modifier.clickable { scope.launch { state.animateScrollToPage(cur) } })
-                    else Muted(if (page == 0) "текущий · план начинается с этого месяца" else "текущий месяц")
-                }
-                Text(if (page < r.months.lastIndex) "›" else "", fontSize = 22.sp, modifier = Modifier.clickable(enabled = page < r.months.lastIndex) { scope.launch { state.animateScrollToPage(page + 1) } }.padding(horizontal = 8.dp))
-            }
-            Spacer(Modifier.height(8.dp))
-            Row {
-                Column(Modifier.weight(1f)) { Muted("было на 1-е"); Text(money(mo.startMoney), fontWeight = FontWeight.Bold) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Muted("доход"); Text(signed(mo.income), fontWeight = FontWeight.Bold, color = C.live) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) { Muted("останется"); Text(money(mo.endMoney), fontWeight = FontWeight.Bold) }
-            }
-            Spacer(Modifier.height(8.dp))
-            val parts = listOf(
-                Triple(C.pay, "Платежи по кредитам", mo.loanPay), Triple(C.bill, "Обязательные расходы", mo.bills),
-                Triple(C.pre, "Досрочное погашение", mo.prepay), Triple(C.big, "Покупки по плану", mo.plans),
-                Triple(C.tiles[6], "В накопления", mo.save), Triple(C.tiles[4], "Отложено на цели", mo.fund),
-                Triple(C.live, "На жизнь", mo.live),
-            )
-            StackBar(parts.map { it.third.coerceAtLeast(0) to it.first } + (mo.endMoney.coerceAtLeast(0) to C.res), 16.dp)
-            Spacer(Modifier.height(8.dp))
-            val total = mo.startMoney + mo.income
-            parts.filter { it.third != 0L }.forEach { (c, t, v) ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Dot(c); Spacer(Modifier.width(8.dp))
-                    Text(t, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Muted(if (total > 0) "${v * 100 / total}%" else "", Modifier.padding(end = 10.dp))
-                    Text(money(v), fontWeight = FontWeight.SemiBold)
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Dot(C.res); Spacer(Modifier.width(8.dp))
-                Text("Резерв на следующий месяц", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text(money(mo.endMoney), fontWeight = FontWeight.SemiBold)
-            }
-            if (mo.closed.isNotEmpty()) Muted("🎉 закрываются: ${mo.closed.joinToString()}", color = C.live)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                mo.periods.forEach { pp -> Pill("${d(pp.start)}–${d(pp.end)}", if (pp.idx == r.now.period.idx) C.live else C.acc, filled = pp.idx == r.now.period.idx) { vm.go(Route.PeriodR(pp.idx)) } }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                Muted("Резерв — деньги на платежи следующих месяцев, где доход меньше расходов", Modifier.weight(1f))
-                Pill("почему? ›", C.acc) { vm.go(Route.IncomeReserve) }
-            }
-        }
-    }
-}

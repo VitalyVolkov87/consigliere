@@ -64,32 +64,33 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             Spacer(Modifier.height(6.dp))
             val opts = listOf(36, 60, 120)
             Segmented(listOf("3 года", "5 лет", "10 лет"), opts.indexOf(s.horizonMonths).coerceAtLeast(0)) { i -> vm.update { it.copy(horizonMonths = opts[i]) } }
-            KV("План начинается с", monthName(YearMonth.parse(s.startMonth)))
-            Muted("Остатки долгов вводятся на начало плана. Сумма на жизнь выравнивается на ближайшие 13 месяцев: так большие траты и месяцы с низким доходом не проваливают отдельный период.")
+            KV("Учёт ведётся с", monthName(YearMonth.parse(s.startMonth)))
+            Muted("Это месяц, на начало которого введены остатки счетов и долгов. Раньше него данных нет, поэтому в прошлое план не листается; каждый прожитый месяц остаётся в истории. Сумма на жизнь выравнивается на ближайшие 13 месяцев: так большие траты и месяцы с низким доходом не проваливают отдельный период.")
+        }
+        Card(onClick = { vm.go(Route.WorkCalendar) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Производственный календарь и отпуска", fontWeight = FontWeight.Bold)
+                    Muted("Праздники, переносы, отпуска и отгулы — на календаре. Нужны для расчёта зарплаты.")
+                }
+                Text("›")
+            }
         }
         Card {
-            Text("Производственный календарь", fontWeight = FontWeight.Bold)
-            Muted("Нужен для расчёта зарплаты: нормы рабочих дней, переносов выплат и отпускных. Для лет без списка берутся стандартные праздники.")
-            val byYear = s.holidays.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.groupBy { it.year }.toSortedMap()
-            byYear.forEach { (y, ds) ->
-                Text("$y — ${ds.size} праздничных будней", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
-                FlowRow { ds.sorted().forEach { dd -> ChipSel("${d(dd)} ✕", false) { vm.update { st -> st.copy(holidays = st.holidays - dd.toString()) } } } }
-            }
-            if (s.workSaturdays.isNotEmpty()) {
-                Text("Рабочие субботы", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
-                FlowRow { s.workSaturdays.forEach { w -> ChipSel("${fmtDmy(w)} ✕", false) { vm.update { st -> st.copy(workSaturdays = st.workSaturdays - w) } } } }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                TextFieldY(newHol, { newHol = it }, Modifier.weight(1f), "дд.мм.гггг", TextAlign.Center)
-                Spacer(Modifier.width(6.dp))
-                Pill("праздник", C.acc) { parseDmy(newHol)?.let { x -> vm.update { it.copy(holidays = (it.holidays + x.toString()).distinct().sorted()) } }; newHol = "" }
-                Spacer(Modifier.width(6.dp))
-                Pill("раб. суббота", C.acc) { parseDmy(newHol)?.let { x -> vm.update { it.copy(workSaturdays = (it.workSaturdays + x.toString()).distinct().sorted()) } }; newHol = "" }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Первоначальная настройка", fontWeight = FontWeight.Bold); Muted("Пройти мастер заново: зарплата, счета, кредиты, досрочка") }
+                Pill("запустить", C.acc) { vm.update { it.copy(onboarded = false) } }
             }
         }
-        Card(onClick = { vm.go(Route.Accounts) }) {
+        Card(onClick = { vm.go(Route.Taxes) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("Курсы валют", fontWeight = FontWeight.Bold); Muted(s.ratesDate?.let { "обновлены ${fmtDmy(it)}" + if (s.ratesAuto) ", автоматически по ЦБ" else ", вручную" } ?: "ещё не загружались") }
+                Column(Modifier.weight(1f)) { Text("Налог с зарплаты", fontWeight = FontWeight.Bold); Muted(if (s.tax.enabled) "${s.tax.name}: " + s.tax.main.joinToString(" → ") { "${pct(it.ratePct)}%" } else "не удерживается") }
+                Text("›")
+            }
+        }
+        Card(onClick = { vm.go(Route.Currencies) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Валюты и курсы", fontWeight = FontWeight.Bold); Muted(if (s.currencies.isEmpty()) "только рубли" else s.currencies.joinToString { "$it ${pct(s.rate(it))} ₽" }) }
                 Text("›")
             }
         }
@@ -130,5 +131,105 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             if (confirm != 0) SecondaryButton("Отмена") { confirm = 0 }
         }
         Muted("Версия ${ru.vitaly.budget.BuildConfig.VERSION_NAME}", Modifier.padding(top = 8.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TaxScreen(vm: AppVM, s: AppState) {
+    var t by remember { mutableStateOf(s.tax) }
+    var ytdM by remember { mutableStateOf(fmtMy(t.ytdMonth)) }
+    @Composable
+    fun Brackets(title: String, list: List<TaxBracket>, onChange: (List<TaxBracket>) -> Unit) {
+        Text(title, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+        list.forEachIndexed { i, b ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                key(i, list.size) { NumField(b.ratePct, { v -> onChange(list.mapIndexed { j, x -> if (j == i) x.copy(ratePct = v) else x }) }, 64.dp) }
+                Text(" %  ", modifier = Modifier.padding(horizontal = 2.dp))
+                Text(if (i == list.lastIndex) "свыше" else "до", modifier = Modifier.width(44.dp))
+                if (i < list.lastIndex) key(i, list.size) { MoneyField(b.upTo, { v -> onChange(list.mapIndexed { j, x -> if (j == i) x.copy(upTo = v ?: 0) else x }) }, width = 120.dp) }
+                else Text(if (i > 0) money(list[i - 1].upTo) else "0", modifier = Modifier.width(120.dp), textAlign = TextAlign.End)
+                Spacer(Modifier.weight(1f))
+                if (list.size > 1) Pill("✕", C.res) { onChange(list.filterIndexed { j, _ -> j != i }.let { l -> l.mapIndexed { j, x -> if (j == l.lastIndex) x.copy(upTo = 0) else x } }) }
+            }
+        }
+        Pill("+ ступень", C.acc) {
+            val last = list.lastOrNull()
+            val prev = if (list.size >= 2) list[list.size - 2].upTo else 0L
+            onChange(list.dropLast(1) + TaxBracket(prev + 1_000_000, last?.ratePct ?: 13.0) + TaxBracket(0, (last?.ratePct ?: 13.0) + 2))
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Удерживать налог с зарплаты", fontWeight = FontWeight.Bold); Muted("Выключи, если зарплата указывается уже «на руки» или налога нет.") }
+                androidx.compose.material3.Switch(t.enabled, { t = t.copy(enabled = it) })
+            }
+            if (t.enabled) {
+                FieldRow("Название") { TextFieldY(t.name, { t = t.copy(name = it) }, Modifier.width(150.dp)) }
+                Brackets("Шкала: оклад, отпускные, премии", t.main) { t = t.copy(main = it) }
+                Muted("Ставка применяется к доходу с начала года: например, 13% до 2,4 млн, с суммы сверх — 15%.")
+                Brackets("Районный коэффициент и северные надбавки", t.allowance) { t = t.copy(allowance = it) }
+                Muted("В РФ облагаются отдельно: 13% до 5 млн, сверх — 15%. Удали все ступени, чтобы считать по основной шкале.")
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                    Column(Modifier.weight(1f)) { Text("Удерживать налог с аванса"); Muted("большинство работодателей удерживают сразу") }
+                    androidx.compose.material3.Switch(t.withholdAdvance, { t = t.copy(withholdAdvance = it) })
+                }
+            }
+        }
+        if (t.enabled) Card {
+            Text("Доход с начала года", fontWeight = FontWeight.Bold)
+            Muted("Нужен, чтобы понять, когда начнётся повышенная ставка. Возьми из расчётного листка «облагаемый доход с начала года» (без районного и северных).")
+            FieldRow("на начало месяца (мм.гггг)") { TextFieldY(ytdM, { x -> ytdM = x; parseMy(x)?.let { t = t.copy(ytdMonth = it.toString()) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+            FieldRow("сумма") { MoneyField(t.ytdBase, { t = t.copy(ytdBase = it ?: 0) }, width = 130.dp) }
+        }
+        PrimaryButton("Сохранить") { vm.update { it.copy(tax = t) }; vm.back() }
+        SecondaryButton("Вернуть НДФЛ РФ по умолчанию") { t = TaxSettings(ytdMonth = t.ytdMonth, ytdBase = t.ytdBase) }
+    }
+}
+
+@Composable
+fun CurrencyScreen(vm: AppVM, s: AppState) {
+    var code by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Card {
+            Text("Основная валюта: рубль ₽", fontWeight = FontWeight.Bold)
+            Muted("Все итоги считаются в рублях. Счета, зарплаты и доходы в других валютах пересчитываются по курсу.")
+        }
+        Section("Мои валюты")
+        Card {
+            if (s.currencies.isEmpty()) Muted("Пока только рубли. Добавь валюту по коду: USD, EUR, CNY, KZT, GEL…")
+            s.currencies.forEach { c ->
+                val manual = c in s.manualRates
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("1 ${Rates.sign(c)} ($c) =", fontWeight = FontWeight.SemiBold)
+                        Muted(if (manual) "курс задан вручную" else if (s.rate(c) > 0) "по ЦБ${s.ratesDate?.let { " на ${fmtDmy(it)}" } ?: ""}" else "ЦБ не даёт курс — впиши вручную")
+                    }
+                    key(c, s.ratesDate) { NumField(s.rate(c), { v -> vm.update { it.copy(rates = it.rates + (c to v), manualRates = (it.manualRates + c).distinct()) } }, 100.dp) }
+                    Text(" ₽")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (manual) Pill("брать курс ЦБ", C.acc) { vm.update { it.copy(manualRates = it.manualRates - c) }; vm.refreshRates(true) }
+                    val used = s.accounts.any { it.currency == c } || s.otherIncomes.any { it.currency == c } || s.salaries.any { it.currency == c }
+                    if (!used) Pill("убрать", C.res) { vm.update { it.copy(currencies = it.currencies - c) } }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                TextFieldY(code, { code = it.uppercase().filter { ch -> ch.isLetter() }.take(3) }, Modifier.weight(1f), "код валюты (USD)")
+                Spacer(Modifier.width(8.dp))
+                Pill("добавить", C.acc) {
+                    if (code.length == 3 && code != "RUB") { val c = code; vm.update { it.copy(currencies = (it.currencies + c).distinct()) }; vm.refreshRates(true) }
+                    code = ""
+                }
+            }
+        }
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Обновлять курсы по ЦБ"); Muted("раз в день при открытии, нужен интернет") }
+                androidx.compose.material3.Switch(s.ratesAuto, { v -> vm.update { it.copy(ratesAuto = v) }; if (v) vm.refreshRates(true) })
+            }
+            Pill("обновить сейчас", C.acc) { vm.refreshRates(true) }
+        }
     }
 }

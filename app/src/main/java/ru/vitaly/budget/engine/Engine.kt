@@ -34,6 +34,10 @@ data class PeriodItem(
     val emoji: String = "",
     val account: String = "",
     val accountId: String = "",
+    /** ключ для подтверждения (state.confirmed) */
+    val key: String = "",
+    /** сумма по плану, если подтверждена другая */
+    val planned: Long? = null,
 )
 
 data class Period(
@@ -202,6 +206,8 @@ object Engine {
         return SimOut(ls.indices.map { LoanTrack(ls[it], rows[it], close[it]) }, caps, totalInt)
     }
 
+    fun ckey(p: Payment) = "inc|${p.sourceId}|${p.date}|${p.title}"
+
     fun today(state: AppState): LocalDate =
         state.fakeToday?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
 
@@ -349,9 +355,9 @@ object Engine {
                 val inc: Long
                 if (useCalc) {
                     val ps_ = payments.filter { !it.date.isBefore(ps) && !it.date.isAfter(pe) }
-                    inc = ov ?: ps_.sumOf { it.amount }
+                    inc = ov ?: ps_.sumOf { state.confirmed[ckey(it)] ?: it.amount }
                     if (ov != null) items.add(PeriodItem(ItemKind.INCOME, "Доход (факт)", ov, ps, "$m|$q", true, "💰", "", state.salaries.firstOrNull()?.accountId ?: ""))
-                    else ps_.forEach { items.add(PeriodItem(ItemKind.INCOME, it.title, it.amount, it.date, it.sourceId, false, it.emoji, accName[it.accountId] ?: "", it.accountId)) }
+                    else ps_.forEach { items.add(PeriodItem(ItemKind.INCOME, it.title, state.confirmed[ckey(it)] ?: it.amount, it.date, it.sourceId, state.confirmed.containsKey(ckey(it)), it.emoji, accName[it.accountId] ?: "", it.accountId, ckey(it), it.amount)) }
                 } else {
                     inc = ov ?: state.incomeBase.getOrNull(m)?.getOrNull(q) ?: 0L
                     if (inc != 0L) items.add(PeriodItem(ItemKind.INCOME, if (q == 2) "Аванс / выплата" else "Зарплата", inc, ps, "$m|$q", ov != null, "💰"))
@@ -362,13 +368,16 @@ object Engine {
                     if (r.pmt <= 0.5) continue
                     val day = t.loan.day.coerceAtMost(ym.lengthOfMonth())
                     if (qOfDay(day) != q) continue
-                    val a = r.pmt.roundToLong(); lp += a
-                    items.add(PeriodItem(ItemKind.LOAN, t.loan.title, a, ym.atDay(day), t.loan.id, false, "🏦", accName[t.loan.accountId] ?: "", t.loan.accountId))
+                    val k = "loan|${t.loan.id}|${ym.atDay(day)}"
+                    val a = state.confirmed[k] ?: r.pmt.roundToLong(); lp += a
+                    items.add(PeriodItem(ItemKind.LOAN, t.loan.title, a, ym.atDay(day), t.loan.id, state.confirmed.containsKey(k), "🏦", accName[t.loan.accountId] ?: "", t.loan.accountId, k, r.pmt.roundToLong()))
                 }
                 for ((cd, ca, c) in cardAuto) {
                     if (cd.isBefore(ps) || cd.isAfter(pe)) continue
-                    lp += ca
-                    items.add(PeriodItem(ItemKind.LOAN, "${c.title}: обязательный платёж", ca, cd, c.id, false, "💳", accName[c.accountId] ?: "", c.accountId))
+                    val k = "card|${c.id}|$cd"
+                    val a = state.confirmed[k] ?: ca
+                    lp += a
+                    items.add(PeriodItem(ItemKind.LOAN, "${c.title}: обязательный платёж", a, cd, c.id, state.confirmed.containsKey(k), "💳", accName[c.accountId] ?: "", c.accountId, k, ca))
                 }
                 var bl = 0L
                 for (b in state.bills) {
@@ -377,7 +386,7 @@ object Engine {
                     if (qOfDay(day) != q) continue
                     val key = "${b.id}|$ym"
                     val a = state.billPaid[key] ?: b.amount; bl += a
-                    items.add(PeriodItem(ItemKind.BILL, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), b.emoji, accName[b.accountId] ?: "", b.accountId))
+                    items.add(PeriodItem(ItemKind.BILL, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), b.emoji, accName[b.accountId] ?: "", b.accountId, key, b.amount))
                 }
                 var pl = 0L
                 for (p in state.plans) {
@@ -397,7 +406,8 @@ object Engine {
                     preBy[s.id] = v; canBy[s.id] = canP["${s.id}|$m|$q"] ?: 0L; pr += v
                     val preAcc = sim.tracks.filter { it.loan.strategyId == s.id && it.loan.priority > 0 && (it.months.getOrNull(m)?.b1 ?: 0.0) > 0.5 }
                         .minByOrNull { it.loan.priority }?.loan?.accountId ?: ""
-                    if (v > 0) items.add(PeriodItem(ItemKind.PREPAY, "${s.emoji} ${s.name}: досрочно", v, if (q == 2) ym.atDay(26) else ps, s.id, false, "⚡", accName[preAcc] ?: "", preAcc))
+                    val pk = "pre|${s.id}|$m|$q"
+                    if (v > 0) items.add(PeriodItem(ItemKind.PREPAY, "${s.emoji} ${s.name}: досрочно", v, if (q == 2) ym.atDay(26) else ps, s.id, state.confirmed.containsKey(pk), "⚡", accName[preAcc] ?: "", preAcc, pk, canP["${s.id}|$m|$q"]))
                 }
                 val sv = if (q == 2) saveFor(m) else 0L
                 if (sv > 0) items.add(PeriodItem(ItemKind.SAVE, "В накопления", sv, ym.atDay(26), null, false, "🌱"))

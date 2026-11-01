@@ -176,7 +176,59 @@ data class SalaryProfile(
     val salaryDay: Int = 10,
     val decemberDay: Int = 29,
     val accountId: String = "",
+    /** валюта оклада и выплат */
+    val currency: String = "RUB",
+    /** зарплату за декабрь платят в декабре (до Нового года), а не 10 января */
+    val decemberEarly: Boolean = true,
+    /** режим работы */
+    val schedule: ScheduleKind = ScheduleKind.FIVE_DAY,
+    /** оплата: оклад в месяц или ставка в час */
+    val hourly: Boolean = false,
+    val hourlyRate: Double = 0.0,
+    /** сменный график и вахта: рабочих дней подряд / выходных подряд, часов в смене, первый день цикла */
+    val shiftOn: Int = 2,
+    val shiftOff: Int = 2,
+    val shiftHours: Double = 12.0,
+    val nightHours: Double = 0.0,
+    val nightPct: Double = 20.0,
+    val cycleStart: String? = null,
+    /** вахта: надбавка за вахтовый метод за каждый день на вахте (без налога) */
+    val rotationDaily: Long = 0,
 )
+
+/** Режимы работы. */
+@Serializable
+enum class ScheduleKind(val title: String, val hint: String) {
+    FIVE_DAY("Пятидневка 5/2", "Пн–Пт, оклад делится на рабочие дни месяца по производственному календарю"),
+    SIX_DAY("Шестидневка 6/1", "Пн–Сб, оклад делится на рабочие дни шестидневки"),
+    SHIFT("Сменный график", "2/2, 1/3 (сутки через трое), 3/3… Суммированный учёт: оплата за отработанные часы, ночные и праздничные — дороже"),
+    ROTATION("Вахта", "15/15, 30/30… Оплата за часы на вахте + надбавка за каждый день вахты"),
+}
+
+/** Ступень шкалы налога: ставка действует до суммы upTo с начала года (0 — без ограничения). */
+@Serializable
+data class TaxBracket(val upTo: Long, val ratePct: Double)
+
+/** Налог с зарплаты. По умолчанию — НДФЛ РФ с 2025 года. */
+@Serializable
+data class TaxSettings(
+    val enabled: Boolean = true,
+    val name: String = "НДФЛ",
+    /** основная шкала: оклад, отпускные, премии */
+    val main: List<TaxBracket> = RF_MAIN,
+    /** отдельная шкала для районного коэффициента и северных надбавок; пусто — облагаются по основной */
+    val allowance: List<TaxBracket> = RF_NORTH,
+    /** удерживать налог с аванса (иначе весь налог — из второй выплаты) */
+    val withholdAdvance: Boolean = true,
+    /** облагаемый доход с начала года (основная шкала) на начало месяца ytdMonth */
+    val ytdMonth: String = "",
+    val ytdBase: Long = 0,
+) {
+    companion object {
+        val RF_MAIN = listOf(TaxBracket(2_400_000, 13.0), TaxBracket(5_000_000, 15.0), TaxBracket(20_000_000, 18.0), TaxBracket(50_000_000, 20.0), TaxBracket(0, 22.0))
+        val RF_NORTH = listOf(TaxBracket(5_000_000, 13.0), TaxBracket(0, 15.0))
+    }
+}
 
 /** Другой доход: каждый месяц (day) или разовый (date). Сумма — в валюте currency, на руки. */
 @Serializable
@@ -212,7 +264,7 @@ data class CapitalPlan(
 
 @Serializable
 data class AppState(
-    val version: Int = 3,
+    val version: Int = 5,
     val startMonth: String = "2026-11",
     val accounts: List<Account> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),
@@ -250,6 +302,15 @@ data class AppState(
     val funds: List<Fund> = emptyList(),
     /** 0 — как в системе, 1 — светлая, 2 — тёмная */
     val theme: Int = 0,
+    val tax: TaxSettings = TaxSettings(),
+    /** валюты, которыми пользуется человек (кроме рубля) */
+    val currencies: List<String> = emptyList(),
+    /** курсы, заданные вручную (не обновлять по ЦБ) */
+    val manualRates: List<String> = emptyList(),
+    /** подтверждённые операции: ключ операции -> фактическая сумма */
+    val confirmed: Map<String, Long> = emptyMap(),
+    /** мастер первоначальной настройки пройден */
+    val onboarded: Boolean = false,
 ) {
     fun rate(cur: String): Double = if (cur == "RUB") 1.0 else rates[cur] ?: 0.0
     fun acc(id: String): Account? = accounts.firstOrNull { it.id == id }

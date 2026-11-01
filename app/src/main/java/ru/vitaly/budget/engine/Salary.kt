@@ -44,9 +44,38 @@ data class SalaryMonth(
 )
 
 object Salary {
-    const val LIMIT = 2_400_000.0
-    const val T1 = 0.13
-    const val T2 = 0.15
+    /** налог на прирост add при базе с начала года base0 по шкале br */
+    fun taxOn(base0: Double, add: Double, br: List<TaxBracket>): Double {
+        if (add <= 0 || br.isEmpty()) return 0.0
+        var t = 0.0; var lo = 0.0
+        for (b in br) {
+            val hi = if (b.upTo <= 0) Double.MAX_VALUE else b.upTo.toDouble()
+            val from = max(base0, lo); val to = min(base0 + add, hi)
+            if (to > from) t += (to - from) * b.ratePct / 100
+            lo = hi
+            if (lo >= base0 + add) break
+        }
+        return t
+    }
+
+    /** ставка при базе base (для аванса и отпускных) */
+    fun marginal(base: Double, br: List<TaxBracket>): Double {
+        var lo = 0.0
+        for (b in br) { val hi = if (b.upTo <= 0) Double.MAX_VALUE else b.upTo.toDouble(); if (base < hi) return b.ratePct / 100; lo = hi }
+        return br.lastOrNull()?.ratePct?.div(100) ?: 0.0
+    }
+
+    /** рабочий ли день по графику человека */
+    fun scheduled(p: SalaryProfile, cal: WorkCal, d: LocalDate): Boolean = when (p.schedule) {
+        ScheduleKind.FIVE_DAY -> cal.isWork(d)
+        ScheduleKind.SIX_DAY -> d.dayOfWeek != DayOfWeek.SUNDAY && !cal.isHoliday(d)
+        else -> {
+            val st = p.cycleStart?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.of(2026, 1, 1)
+            val cyc = (p.shiftOn + p.shiftOff).coerceAtLeast(1)
+            val pos = Math.floorMod(java.time.temporal.ChronoUnit.DAYS.between(st, d), cyc.toLong())
+            pos < p.shiftOn
+        }
+    }
 
     fun okladAt(p: SalaryProfile, ym: YearMonth): Long {
         val steps = p.oklad.mapNotNull { st -> runCatching { YearMonth.parse(st.from) to st.amount }.getOrNull() }.sortedBy { it.first }
@@ -57,44 +86,57 @@ object Salary {
         events.filter { it.profileId == p.id || (single && it.profileId.isEmpty()) }
             .mapNotNull { e -> runCatching { Triple(e, LocalDate.parse(e.from), LocalDate.parse(e.to)) }.getOrNull() }
 
-    fun vacation(p: SalaryProfile, e: WorkEvent, cal: WorkCal, taxRate: Double = T1): VacationInfo {
+    fun vacation(p: SalaryProfile, e: WorkEvent, cal: WorkCal, taxRate: Double = 0.13): VacationInfo {
         val f = LocalDate.parse(e.from); val t = LocalDate.parse(e.to)
         var paid = 0; var d = f
         while (!d.isAfter(t)) { if (!cal.isHoliday(d)) paid++; d = d.plusDays(1) }
-        val gross = e.factNet?.let { it / (1 - T1) } ?: paid * p.avgDaily
+        val gross = e.factNet?.let { it / (1 - taxRate) } ?: paid * p.avgDaily
         val net = e.factNet ?: (gross * (1 - taxRate)).roundToLong()
         val date = e.factDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: cal.lastWorkOnOrBefore(f.minusDays(4))
         return VacationInfo(paid, gross, net, date)
     }
 
-    /** Помесячный расчёт и поступления по профилю с месяца ytdMonth до toMonth включительно. */
-    fun calc(p: SalaryProfile, events: List<WorkEvent>, cal: WorkCal, fromMonth: YearMonth, toMonth: YearMonth, single: Boolean): Pair<List<SalaryMonth>, List<Payment>> {
+    /** Помесячный расчёт и поступления (в валюте профиля) с месяца базы налога до toMonth. */
+    fun calc(p: SalaryProfile, events: List<WorkEvent>, cal: WorkCal, fromMonth: YearMonth, toMonth: YearMonth, single: Boolean, tax: TaxSettings = TaxSettings()): Pair<List<SalaryMonth>, List<Payment>> {
         val ev = evs(p, events, single)
-        val calcFrom = runCatching { YearMonth.parse(p.ytdMonth) }.getOrNull() ?: fromMonth.minusMonths(1)
+        val calcFrom = listOfNotNull(runCatching { YearMonth.parse(tax.ytdMonth) }.getOrNull(), fromMonth.minusMonths(1)).minOrNull()!!
         val fromDate = fromMonth.atDay(1)
         val k = (p.rkPct + p.snPct) / 100.0
+        val main = if (tax.enabled) tax.main else emptyList()
+        val allw = if (!tax.enabled) emptyList() else tax.allowance.ifEmpty { tax.main }
         val months = ArrayList<SalaryMonth>()
         val pays = ArrayList<Payment>()
-        // отпускные: дата выплаты и брутто
         val vac = ev.filter { it.first.kind == EventKind.VACATION }.map { it.first to vacation(p, it.first, cal) }
-        var cum = if (calcFrom.monthValue == 1 && p.ytdBase == 0L) 0.0 else p.ytdBase.toDouble()
+        val ytdM = runCatching { YearMonth.parse(tax.ytdMonth) }.getOrNull()
+        var cum = if (ytdM == calcFrom) tax.ytdBase.toDouble() else 0.0
+        var cumA = cum * k
         var ym = calcFrom
         while (!ym.isAfter(toMonth)) {
-            if (ym != calcFrom && ym.monthValue == 1) cum = 0.0
+            if (ym != calcFrom && ym.monthValue == 1) { cum = 0.0; cumA = 0.0 }
             val oklad = okladAt(p, ym).toDouble()
-            val rate = oklad * (1 + k)
+            val shift = p.schedule == ScheduleKind.SHIFT || p.schedule == ScheduleKind.ROTATION
+            var hours5 = 0
+            run { var d = ym.atDay(1); while (d.monthValue == ym.monthValue) { if (cal.isWork(d)) hours5 += 8; d = d.plusDays(1) } }
+            val hourly = if (p.hourly) p.hourlyRate else if (hours5 > 0) oklad / hours5 else 0.0
             var norm = 0; var w1 = 0; var w = 0
+            var sx = 0.0; var sx1 = 0.0; var rotAllow = 0.0
             var d = ym.atDay(1)
             while (d.monthValue == ym.monthValue) {
-                if (cal.isWork(d)) {
+                if (scheduled(p, cal, d)) {
                     norm++
                     val absent = ev.any { !d.isBefore(it.second) && !d.isAfter(it.third) }
-                    if (!absent) { w++; if (d.dayOfMonth <= 15) w1++ }
+                    if (!absent) {
+                        w++; if (d.dayOfMonth <= 15) w1++
+                        if (shift) {
+                            val pay = hourly * p.shiftHours + hourly * p.nightHours * p.nightPct / 100 + (if (cal.isHoliday(d)) hourly * p.shiftHours else 0.0)
+                            sx += pay; if (d.dayOfMonth <= 15) sx1 += pay
+                            if (p.schedule == ScheduleKind.ROTATION) rotAllow += p.rotationDaily
+                        }
+                    }
                 }
                 d = d.plusDays(1)
             }
-            val taxRate = if (cum >= LIMIT) T2 else T1
-            // отпускные, выплачиваемые в этом месяце
+            val taxRate = marginal(cum, main)
             var vGross = 0.0; var vNet = 0L
             for ((e, vi) in vac) {
                 if (YearMonth.from(vi.payDate) != ym) continue
@@ -102,20 +144,30 @@ object Salary {
                 vGross += vi.gross; vNet += net
                 if (!vi.payDate.isBefore(fromDate)) pays.add(Payment(vi.payDate, net, "Отпускные · ${p.name}", p.id, "🏖", p.accountId))
             }
-            val x = if (norm > 0) oklad * w / norm else 0.0
-            val c0 = cum + vGross
-            val stdTax = T1 * (min(c0 + x, LIMIT) - min(c0, LIMIT)) + T2 * (max(c0 + x, LIMIT) - max(c0, LIMIT))
-            val tax = stdTax + T1 * oklad * k * (if (norm > 0) w.toDouble() / norm else 0.0)
-            val earned = if (norm > 0) rate * w / norm else 0.0
-            val adv = if (norm > 0) (rate * w1 / norm * (1 - T1)).roundToLong() else 0L
-            val rest = (earned - tax).roundToLong() - adv
+            val x = when {
+                shift -> sx
+                p.hourly -> p.hourlyRate * 8 * w
+                norm > 0 -> oklad * w / norm
+                else -> 0.0
+            }
+            val x1 = when {
+                shift -> sx1
+                p.hourly -> p.hourlyRate * 8 * w1
+                norm > 0 -> oklad * w1 / norm
+                else -> 0.0
+            }
+            val xa = x * k
+            val tax_ = taxOn(cum + vGross, x, main) + taxOn(cumA, xa, allw)
+            val earned = x + xa
+            val adv = (x1 * (1 + k) * (1 - if (tax.withholdAdvance) taxRate else 0.0)).roundToLong()
+            val rest = (earned - tax_ + rotAllow).roundToLong() - adv
             val advDate = cal.lastWorkOnOrBefore(ym.atDay(p.advanceDay.coerceIn(1, ym.lengthOfMonth())))
-            val restDate = if (ym.monthValue == 12) cal.lastWorkOnOrBefore(ym.atDay(p.decemberDay.coerceIn(1, 31)))
+            val restDate = if (ym.monthValue == 12 && p.decemberEarly) cal.lastWorkOnOrBefore(ym.atDay(p.decemberDay.coerceIn(1, 31)))
             else ym.plusMonths(1).let { n -> cal.lastWorkOnOrBefore(n.atDay(p.salaryDay.coerceIn(1, n.lengthOfMonth()))) }
             if (adv > 0 && !advDate.isBefore(fromDate)) pays.add(Payment(advDate, adv, "Аванс · ${p.name}", p.id, "💰", p.accountId))
             if (rest != 0L && !restDate.isBefore(fromDate)) pays.add(Payment(restDate, rest, "Зарплата · ${p.name}", p.id, "💰", p.accountId))
-            months.add(SalaryMonth(ym, oklad.roundToLong(), norm, w1, w, earned, tax, adv, rest, advDate, restDate, vNet, cum, taxRate))
-            cum += x + vGross
+            months.add(SalaryMonth(ym, oklad.roundToLong(), norm, w1, w, earned, tax_, adv, rest, advDate, restDate, vNet, cum, taxRate))
+            cum += x + vGross; cumA += xa
             ym = ym.plusMonths(1)
         }
         return months to pays
@@ -126,7 +178,10 @@ object Salary {
         val cal = WorkCal(s.holidays, s.workSaturdays)
         val out = ArrayList<Payment>()
         val single = s.salaries.size == 1
-        for (p in s.salaries) out += calc(p, s.events, cal, fromMonth, toMonth, single).second
+        for (p in s.salaries) {
+            val r = s.rate(p.currency)
+            out += calc(p, s.events, cal, fromMonth, toMonth, single, s.tax).second.map { if (p.currency == "RUB") it else it.copy(amount = (it.amount * r).roundToLong()) }
+        }
         val from = fromMonth.atDay(1); val to = toMonth.atEndOfMonth()
         for (o in s.otherIncomes) {
             val rub = (o.amount * s.rate(o.currency)).roundToLong()

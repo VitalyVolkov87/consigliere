@@ -100,18 +100,11 @@ fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
                         Dot(color); Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text("${d(it.date)} ${it.emoji} ${it.title}")
-                            if (it.account.isNotEmpty()) Muted(it.account)
+                            Muted(listOfNotNull(it.account.ifEmpty { null }, it.planned?.takeIf { p -> it.done && p != it.amount }?.let { p -> "по расчёту ${money(p)}" }).joinToString(" · "))
                         }
                         Text((if (it.kind == ItemKind.INCOME) "+" else "") + money(it.amount), fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.width(6.dp))
-                        when (it.kind) {
-                            ItemKind.PLAN -> Pill(if (it.done) "✓" else "›", if (it.done) C.live else C.acc, filled = it.done) { vm.go(Route.PlanR(it.refId)) }
-                            ItemKind.BILL -> Pill(if (it.done) "✓" else "оплачено?", if (it.done) C.live else C.acc, filled = it.done) {
-                                val bk = "${it.refId}|${YearMonth.from(it.date)}"
-                                vm.update { st -> st.copy(billPaid = if (it.done) st.billPaid - bk else st.billPaid + (bk to it.amount)) }
-                            }
-                            else -> {}
-                        }
+                        if (it.kind == ItemKind.PLAN || it.key.isNotEmpty()) Pill(if (it.done) "✓" else if (it.date.isAfter(r.today)) "›" else "?", if (it.done) C.live else C.acc, filled = it.done) { vm.openItem(it) }
                     }
                 }
             }

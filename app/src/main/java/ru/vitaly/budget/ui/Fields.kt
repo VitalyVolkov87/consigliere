@@ -1,6 +1,6 @@
 package ru.vitaly.budget.ui
 
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -38,4 +38,14 @@ fun withSavingBalance(s: AppState, today: LocalDate, accId: String, v: Long): Ap
     val last = s.snapshots.maxByOrNull { it.date }
     val upd = (last ?: Snapshot(today.toString(), emptyMap())).let { it.copy(balances = it.balances + (accId to v)) }
     return s.copy(snapshots = s.snapshots.filter { it.date != upd.date } + upd)
+}
+
+/** Выбор валюты из списка пользователя + переход к настройке валют. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CurrencyChips(vm: AppVM, s: AppState, selected: String, onSelect: (String) -> Unit) {
+    FlowRow {
+        (listOf("RUB") + s.currencies + listOf(selected)).distinct().forEach { c -> ChipSel("${ru.vitaly.budget.data.Rates.sign(c)} $c", c == selected) { onSelect(c) } }
+        ChipSel("+ валюта", false) { vm.go(Route.Currencies) }
+    }
 }

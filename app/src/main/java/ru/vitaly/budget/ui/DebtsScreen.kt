@@ -47,6 +47,30 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
                 KV("Экономия на процентах от досрочки", rub(r.overpayNoPrepay - r.overpay), vColor = C.live)
             }
         }
+        item {
+            var yrs by remember { mutableIntStateOf(0) }
+            val n = listOf(12, 36, 60)[yrs]
+            val win = r.months.drop(m0).take(n)
+            Card {
+                Segmented(listOf("1 год", "3 года", "5 лет"), yrs) { yrs = it }
+                Text("Долг на конец месяца", fontWeight = FontWeight.Bold)
+                StackedBars(win.map { listOf(it.debtStrategy to C.pre, (it.debtAll - it.debtStrategy).coerceAtLeast(0) to C.pay.copy(alpha = .55f)) }, height = 120.dp)
+                MonthAxis(win.map { it.ym })
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre, 8.dp); Spacer(Modifier.width(4.dp)); Muted("гашу досрочно") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay.copy(alpha = .55f), 8.dp); Spacer(Modifier.width(4.dp)); Muted("остальные") }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Платежи в месяц", fontWeight = FontWeight.Bold)
+                StackedBars(win.map { listOf(it.loanPay to C.pay, it.prepay to C.pre) }, height = 100.dp)
+                MonthAxis(win.map { it.ym })
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay, 8.dp); Spacer(Modifier.width(4.dp)); Muted("по графику") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre, 8.dp); Spacer(Modifier.width(4.dp)); Muted("досрочно") }
+                }
+                win.firstOrNull()?.let { Muted("Сейчас: ${money(it.loanPay)} по графику + ${money(it.prepay)} досрочно в месяц") }
+            }
+        }
         s.strategies.forEach { st ->
             val ls = s.loans.filter { it.strategyId == st.id && it.priority > 0 && !closed(it) }.sortedBy { it.priority }
             item { Section("${st.emoji} ${st.name} · ${money(st.monthly)}/мес" + (st.startMonth?.let { " с ${monthShort(YearMonth.parse(it))}" } ?: ""), "планировщик ›", onRight = { vm.go(Route.PlannerR(st.id)) }) }
@@ -312,4 +336,13 @@ fun LoanHistoryScreen(vm: AppVM, s: AppState, r: Result, id: String) {
 
 fun setOrder(vm: AppVM, sid: String, ids: List<String>) = vm.update { st ->
     st.copy(loans = st.loans.map { l -> val i = ids.indexOf(l.id); if (l.strategyId == sid && i >= 0) l.copy(priority = i + 1) else l })
+}
+
+/** Подписи месяцев под столбиками: буквы для года, годы для длинного периода. */
+@Composable
+fun MonthAxis(yms: List<YearMonth>) {
+    if (yms.size <= 12) Row { yms.forEach { Text(it.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
+    else Row {
+        yms.forEachIndexed { i, ym -> Text(if (ym.monthValue == 1 || i == 0) ym.year.toString().takeLast(2).let { "’$it" } else "", fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
 }

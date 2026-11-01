@@ -41,6 +41,9 @@ sealed class Route {
     data class AccountR(val id: String?) : Route()
     data class FundR(val id: String?) : Route()
     data class LoanHistR(val id: String) : Route()
+    data object Taxes : Route()
+    data object WorkCalendar : Route()
+    data object Currencies : Route()
 }
 
 enum class Sheet { PURCHASE, INCOME, BALANCES }
@@ -58,19 +61,29 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun refreshRates(force: Boolean) {
         val st = repo.state.value
-        val needed = st.accounts.any { it.currency != "RUB" } || st.otherIncomes.any { it.currency != "RUB" }
+        val needed = st.currencies.isNotEmpty()
         if (!force && (!st.ratesAuto || !needed || st.ratesDate == LocalDate.now().toString())) return
         viewModelScope.launch(Dispatchers.IO) {
-            Rates.fetch()?.let { (_, m) -> repo.update { it.copy(rates = m, ratesDate = LocalDate.now().toString()) } }
+            Rates.fetch()?.let { (_, m) -> repo.update { st -> st.copy(rates = st.rates + m.filterKeys { it !in st.manualRates }, ratesDate = LocalDate.now().toString()) } }
         }
     }
 
     val stack = mutableStateListOf<Route>(Route.Tab(0))
     val sheet = mutableStateOf<Sheet?>(null)
+    /** операция, которую подтверждает пользователь */
+    val confirm = mutableStateOf<ru.vitaly.budget.engine.PeriodItem?>(null)
 
     fun update(f: (AppState) -> AppState) = repo.update(f)
     fun go(r: Route) { stack.add(r) }
     fun tab(i: Int) { stack.clear(); stack.add(Route.Tab(i)) }
+    /** нажатие на операцию: покупка по плану — карточка, остальное — подтверждение суммы */
+    fun openItem(it: ru.vitaly.budget.engine.PeriodItem) {
+        when (it.kind) {
+            ru.vitaly.budget.engine.ItemKind.PLAN -> go(Route.PlanR(it.refId))
+            ru.vitaly.budget.engine.ItemKind.FUND, ru.vitaly.budget.engine.ItemKind.SAVE -> {}
+            else -> if (it.key.isNotEmpty()) confirm.value = it
+        }
+    }
     fun replace(r: Route) { stack[stack.lastIndex] = r }
     fun back(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
 }

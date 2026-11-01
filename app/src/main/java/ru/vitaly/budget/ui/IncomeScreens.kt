@@ -60,7 +60,8 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        item { Section("Отпуска, отгулы, за свой счёт", "+ добавить", onRight = { vm.go(Route.EventR(null)) }) }
+        item { Section("Отпуска, отгулы, за свой счёт", "календарь ›", onRight = { vm.go(Route.WorkCalendar) }) }
+        item { PrimaryButton("📅 Открыть рабочий календарь") { vm.go(Route.WorkCalendar) } }
         item {
             Card {
                 val evs = s.events.sortedByDescending { it.from }
@@ -117,15 +118,41 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
     val orig = s.salaries.firstOrNull { it.id == id }
     val today = r.today
     var p by remember { mutableStateOf(orig ?: SalaryProfile(newId(), "Работа", listOf(OkladStep(YearMonth.from(today).toString(), 0)),
-        ytdMonth = YearMonth.from(today).minusMonths(1).toString(), accountId = s.accounts.firstOrNull()?.id ?: "")) }
-    var ytdM by remember { mutableStateOf(fmtMy(p.ytdMonth)) }
+        accountId = s.accounts.firstOrNull { it.inBudget }?.id ?: "")) }
+    var year by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Card {
             FieldRow("Название") { TextFieldY(p.name, { p = p.copy(name = it) }, Modifier.width(200.dp)) }
-            Text("Зарплата приходит на карту", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            Text("Приходит на карту", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
             AccountChips(s, p.accountId) { p = p.copy(accountId = it) }
             if (p.accountId.isEmpty()) Muted("выбери карту — иначе остаток на ней не будет пересчитываться", color = C.pay)
-            Text("Оклад", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            Text("Валюта", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            CurrencyChips(vm, s, p.currency) { p = p.copy(currency = it) }
+        }
+        Card {
+            Text("Режим работы", fontWeight = FontWeight.Bold)
+            FlowRow(Modifier.padding(top = 4.dp)) { ScheduleKind.entries.forEach { k -> ChipSel(k.title, p.schedule == k) {
+                p = p.copy(schedule = k, shiftOn = if (k == ScheduleKind.ROTATION && p.shiftOn < 7) 15 else if (k == ScheduleKind.SHIFT && p.shiftOn > 6) 2 else p.shiftOn,
+                    shiftOff = if (k == ScheduleKind.ROTATION && p.shiftOff < 7) 15 else if (k == ScheduleKind.SHIFT && p.shiftOff > 6) 2 else p.shiftOff,
+                    shiftHours = if (k == ScheduleKind.ROTATION && p.shiftHours > 11) 11.0 else p.shiftHours) } } }
+            Muted(p.schedule.hint)
+            if (p.schedule == ScheduleKind.SHIFT || p.schedule == ScheduleKind.ROTATION) {
+                FieldRow(if (p.schedule == ScheduleKind.ROTATION) "Дней на вахте" else "Рабочих смен подряд") { IntField(p.shiftOn, { p = p.copy(shiftOn = it.coerceIn(1, 90)) }) }
+                FieldRow(if (p.schedule == ScheduleKind.ROTATION) "Дней междувахтового отдыха" else "Выходных подряд") { IntField(p.shiftOff, { p = p.copy(shiftOff = it.coerceIn(0, 90)) }) }
+                FieldRow("Часов в смене") { NumField(p.shiftHours, { p = p.copy(shiftHours = it) }, 70.dp) }
+                FieldRow("из них ночных (22:00–6:00)") { NumField(p.nightHours, { p = p.copy(nightHours = it) }, 70.dp) }
+                FieldRow("Доплата за ночные, %") { NumField(p.nightPct, { p = p.copy(nightPct = it) }, 70.dp) }
+                var cs by remember { mutableStateOf(fmtDmy(p.cycleStart)) }
+                FieldRow("Первый день цикла (дд.мм.гггг)") { TextFieldY(cs, { t -> cs = t; parseDmy(t)?.let { p = p.copy(cycleStart = it.toString()) } }, Modifier.width(120.dp), "дд.мм.гггг", TextAlign.Center) }
+                if (p.schedule == ScheduleKind.ROTATION) FieldRow("Надбавка за день вахты, ₽") { MoneyField(p.rotationDaily, { p = p.copy(rotationDaily = it ?: 0) }) }
+                Muted("Работа в праздник оплачивается вдвое. При окладе час стоит оклад ÷ норма часов месяца (пятидневка, 40 ч в неделю).")
+            }
+            Spacer(Modifier.height(6.dp))
+            Segmented(listOf("Оклад в месяц", "Ставка в час"), if (p.hourly) 1 else 0) { p = p.copy(hourly = it == 1) }
+            if (p.hourly) FieldRow("Ставка в час, до налога") { NumField(p.hourlyRate, { p = p.copy(hourlyRate = it) }, 100.dp) }
+        }
+        Card {
+            Text(if (p.hourly) "Оклад — не используется при оплате по часам" else "Оклад (до вычета налога)", fontWeight = FontWeight.Bold)
             p.oklad.forEachIndexed { i, st ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
                     Muted("с ", Modifier.padding(end = 4.dp))
@@ -137,43 +164,58 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                     if (p.oklad.size > 1) { Spacer(Modifier.width(6.dp)); Pill("✕", C.res) { p = p.copy(oklad = p.oklad.filterIndexed { j, _ -> j != i }) } }
                 }
             }
-            Pill("+ изменение оклада", C.acc) { p = p.copy(oklad = p.oklad + OkladStep(YearMonth.from(today).plusMonths(1).toString(), p.oklad.lastOrNull()?.amount ?: 0)) }
-            Spacer(Modifier.height(6.dp))
-            FieldRow("Районный коэффициент, %") { NumField(p.rkPct, { p = p.copy(rkPct = it) }) }
-            FieldRow("Северная надбавка, %") { NumField(p.snPct, { p = p.copy(snPct = it) }) }
-            FieldRow("Средний дневной для отпускных, ₽") { NumField(p.avgDaily, { p = p.copy(avgDaily = it) }, 110.dp) }
-            Muted("Есть в расчётном листке за отпуск: отпускные брутто ÷ оплаченные дни.")
+            Pill("+ повышение оклада с месяца", C.acc) { p = p.copy(oklad = p.oklad + OkladStep(YearMonth.from(today).plusMonths(1).toString(), p.oklad.lastOrNull()?.amount ?: 0)) }
+            Spacer(Modifier.height(8.dp))
+            Text("Надбавки к окладу, %", fontWeight = FontWeight.Bold)
+            FieldRow("Районный коэффициент") { NumField(p.rkPct, { p = p.copy(rkPct = it) }) }
+            FieldRow("Северная надбавка") { NumField(p.snPct, { p = p.copy(snPct = it) }) }
+            Muted("Если надбавок нет — оставь пустыми. Например, районный 1,5 — это 50%.")
         }
         Card {
-            Text("Дни выплат", fontWeight = FontWeight.Bold)
-            FieldRow("Аванс (за 1–15 число)") { IntField(p.advanceDay, { p = p.copy(advanceDay = it.coerceIn(1, 31)) }) }
-            FieldRow("Остаток за прошлый месяц") { IntField(p.salaryDay, { p = p.copy(salaryDay = it.coerceIn(1, 31)) }) }
-            FieldRow("Остаток за декабрь — в декабре до") { IntField(p.decemberDay, { p = p.copy(decemberDay = it.coerceIn(1, 31)) }) }
-            Muted("Если день выпадает на выходной — выплата в предыдущий рабочий день.")
+            Text("Когда платят", fontWeight = FontWeight.Bold)
+            FieldRow("Аванс (за 1–15 число месяца), число") { IntField(p.advanceDay, { p = p.copy(advanceDay = it.coerceIn(1, 31)) }) }
+            FieldRow("Зарплата за месяц — в следующем месяце, число") { IntField(p.salaryDay, { p = p.copy(salaryDay = it.coerceIn(1, 31)) }) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                Column(Modifier.weight(1f)) { Text("Зарплату за декабрь платят до Нового года"); Muted("частая практика; иначе — в январе в обычный день") }
+                androidx.compose.material3.Switch(p.decemberEarly, { p = p.copy(decemberEarly = it) })
+            }
+            if (p.decemberEarly) FieldRow("в декабре, число") { IntField(p.decemberDay, { p = p.copy(decemberDay = it.coerceIn(1, 31)) }) }
+            Muted("Выходной или праздник — выплата в предыдущий рабочий день.")
         }
         Card {
-            Text("НДФЛ", fontWeight = FontWeight.Bold)
-            Muted("Оклад и отпускные — 13% до 2,4 млн ₽ за год, сверх — 15%. Районный и северная — 13%. Для этого нужна база с начала года.")
-            FieldRow("Месяц, с которого считать (мм.гггг)") { TextFieldY(ytdM, { t -> ytdM = t; parseMy(t)?.let { p = p.copy(ytdMonth = it.toString()) } }, Modifier.width(90.dp), align = TextAlign.Center) }
-            FieldRow("База с начала года до этого месяца") { MoneyField(p.ytdBase, { p = p.copy(ytdBase = it ?: 0) }, width = 130.dp) }
-            Muted("Сумма оклада (без районного и северной) и отпускных брутто за январь — предыдущий месяц. Есть в расчётном листке «облагаемый доход с начала года».")
+            Text("Отпускные", fontWeight = FontWeight.Bold)
+            FieldRow("Средний дневной заработок, брутто") { NumField(p.avgDaily, { p = p.copy(avgDaily = it) }, 110.dp) }
+            Muted("Есть в расчётном листке за отпуск: отпускные до налога ÷ оплаченные дни. Если не знаешь — примерно (оклад + надбавки) × 12 ÷ 12 ÷ 29,3.")
+        }
+        Card(onClick = { vm.go(Route.Taxes) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Налог: ${if (s.tax.enabled) s.tax.name else "не удерживается"}", fontWeight = FontWeight.Bold)
+                    Muted(if (s.tax.enabled) s.tax.main.joinToString(" → ") { "${pct(it.ratePct)}%" } + " · общие настройки для всех доходов" else "включить в настройках")
+                }
+                Text("›")
+            }
         }
         val cal = WorkCal(s.holidays, s.workSaturdays)
-        val from = YearMonth.from(today)
-        val (months, _) = Salary.calc(p, s.events, cal, from, from.plusMonths(11), s.salaries.size <= 1)
-        Section("Расчёт на год вперёд")
+        val y0 = today.year + year
+        val (months, _) = Salary.calc(p, s.events, cal, YearMonth.of(y0, 1), YearMonth.of(y0, 12), s.salaries.size <= 1, s.tax)
+        Section("Расчёт по месяцам")
+        Segmented(listOf("${today.year}", "${today.year + 1}"), year) { year = it }
         Card {
-            Row { listOf("месяц", "дни", "аванс", "остаток", "отпускн.").forEachIndexed { i, h -> Text(h, fontSize = 11.sp, modifier = Modifier.weight(if (i == 0) 1.3f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
-            months.filter { !it.ym.isBefore(from.minusMonths(1)) }.forEach { m ->
+            Row { listOf("месяц", "раб. дни", "аванс", "зарплата", "отпускн.").forEachIndexed { i, h -> Text(h, fontSize = 11.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(if (i == 0) 1.2f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
+            var tA = 0L; var tR = 0L; var tV = 0L
+            months.filter { it.ym.year == y0 }.forEach { m ->
+                tA += m.advance; tR += m.rest; tV += m.vacationNet
                 Row(Modifier.padding(vertical = 2.dp)) {
-                    Text(monthShort(m.ym), fontSize = 12.sp, modifier = Modifier.weight(1.3f))
+                    Text(monthShort(m.ym), fontSize = 12.sp, modifier = Modifier.weight(1.2f))
                     Text("${m.worked}/${m.norm}", fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
                     Text(money(m.advance), fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
                     Text(money(m.rest), fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
                     Text(if (m.vacationNet > 0) money(m.vacationNet) else "", fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
                 }
             }
-            Muted("Дни — отработано / норма. Аванс приходит в этом месяце, остаток — в следующем. Ставка НДФЛ становится 15%, когда база с начала года превысит 2,4 млн.")
+            KV("За год на руки", money(tA + tR + tV), bold = true)
+            Muted("Суммы на руки, ${Rates.sign(p.currency)}. Аванс приходит в этом месяце, зарплата — в следующем. Отпуска — в «Доходы → Отпуска».")
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(salaries = if (orig == null) st.salaries + p else st.salaries.map { if (it.id == p.id) p else it }) }; vm.back() }
         if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(salaries = st.salaries.filter { it.id != orig.id }) }; vm.back() }
@@ -208,11 +250,7 @@ fun EventEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 }
             }
         }
-        if (e.kind == EventKind.VACATION) Card {
-            Text("Если отпускные уже пришли", fontWeight = FontWeight.Bold)
-            FieldRow("Сколько пришло") { MoneyField(e.factNet, { e = e.copy(factNet = it) }, width = 130.dp) }
-            FieldRow("Когда (дд.мм.гггг)") { TextFieldY(factD, { t -> factD = t; e = e.copy(factDate = parseDmy(t)?.toString()) }, Modifier.width(130.dp), align = TextAlign.Center) }
-        }
+        if (e.kind == EventKind.VACATION) Muted("Когда отпускные придут — подтверди сумму на главном экране или в карточке периода.", Modifier.padding(4.dp))
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(events = if (orig == null) st.events + e else st.events.map { if (it.id == e.id) e else it }) }; vm.back() }
         if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(events = st.events.filter { it.id != orig.id }) }; vm.back() }
     }
@@ -238,7 +276,7 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             }
             FieldRow("Сумма на руки") { MoneyField(o.amount, { o = o.copy(amount = it ?: 0) }, width = 130.dp) }
             Muted("Валюта", Modifier.padding(top = 4.dp, bottom = 4.dp))
-            FlowRow { Rates.popular.forEach { c -> ChipSel("${Rates.sign(c)} $c", o.currency == c) { o = o.copy(currency = c) } } }
+            CurrencyChips(vm, s, o.currency) { o = o.copy(currency = it) }
             if (o.currency != "RUB") Muted("≈ ${money((o.amount * s.rate(o.currency)).roundToLong())} ₽ по курсу ${pct(s.rate(o.currency))}")
             if (once) FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dateT, { t -> dateT = t; parseDmy(t)?.let { o = o.copy(date = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
             else {

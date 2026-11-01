@@ -85,7 +85,7 @@ fun StackedBars(
     selected: Int = -1,
     height: Dp = 140.dp,
 ) {
-    val maxV = (stacks.maxOfOrNull { s -> s.sumOf { it.first.coerceAtLeast(0) } } ?: 1L).coerceAtLeast(1)
+    val maxV = maxOf(stacks.maxOfOrNull { s -> s.sumOf { it.first.coerceAtLeast(0) } } ?: 1L, lines.maxOfOrNull { l -> l.first.maxOrNull() ?: 0L } ?: 0L).coerceAtLeast(1)
     val ink = MaterialTheme.colorScheme.onSurface
     Canvas(Modifier.fillMaxWidth().height(height)) {
         val n = stacks.size.coerceAtLeast(1)
@@ -101,10 +101,10 @@ fun StackedBars(
             if (i == selected) drawRect(ink, Offset(x - 2, 0f), Size(bw + 4, size.height), style = Stroke(2.dp.toPx()))
         }
         lines.forEachIndexed { li, (vals, c) ->
-            val mx = (lines.maxOf { l -> l.first.maxOrNull() ?: 0 }).coerceAtLeast(1)
+            val mx = maxV
             val p = Path()
             vals.forEachIndexed { i, v ->
-                val x = i * slot + slot / 2; val y = size.height * (1 - v.toFloat() / mx) * 0.95f + size.height * 0.02f
+                val x = i * slot + slot / 2; val y = size.height * (1 - v.toFloat() / mx)
                 if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
             }
             drawPath(p, c, style = Stroke(2.dp.toPx(), pathEffect = if (li == 1) PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) else null))

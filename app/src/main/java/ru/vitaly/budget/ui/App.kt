@@ -34,10 +34,11 @@ fun App(vm: AppVM) {
     val r by vm.result.collectAsStateWithLifecycle()
     val cap by vm.capital.collectAsStateWithLifecycle()
     val route = vm.stack.last()
+    if (!s.onboarded) { Wizard(vm, s); return }
     BackHandler(enabled = vm.stack.size > 1) { vm.back() }
 
     val title = when (route) {
-        is Route.Tab -> listOf("Сейчас", "План", "Долги", "Капитал", "Ещё")[route.i]
+        is Route.Tab -> listOf("Месяцы", "Сегодня", "Долги", "Капитал", "Ещё")[route.i]
         is Route.PeriodR -> r.periods.getOrNull(route.idx)?.let { "${d(it.start)} – ${d(it.end)}" } ?: "Период"
         is Route.PlanR -> if (route.id == null) "Новая покупка" else s.plans.firstOrNull { it.id == route.id }?.name ?: "Покупка"
         is Route.LoanR -> if (route.id == null) "Новый долг" else s.loans.firstOrNull { it.id == route.id }?.title ?: "Долг"
@@ -46,13 +47,16 @@ fun App(vm: AppVM) {
         Route.IncomeReserve -> "Доходы и резерв"
         Route.Bills -> "Обязательные расходы"
         Route.Plans -> "Запланированные покупки"
-        Route.Purchases -> "Покупки"
+        Route.Purchases -> "Траты по месяцам"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
         Route.Income -> "Доходы"
         is Route.SalaryR -> if (route.id == null) "Новая работа" else "Зарплата"
         is Route.EventR -> if (route.id == null) "Отпуск / отгул" else "Отпуск / отгул"
         is Route.OtherIncomeR -> if (route.id == null) "Новый доход" else "Доход"
+        Route.Taxes -> "Налог с зарплаты"
+        Route.WorkCalendar -> "Рабочий календарь"
+        Route.Currencies -> "Валюты и курсы"
         is Route.LoanHistR -> s.loans.firstOrNull { it.id == route.id }?.let { "График: ${it.title}" } ?: "График"
         is Route.FundR -> if (route.id == null) "Отложить на цель" else s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
@@ -62,13 +66,13 @@ fun App(vm: AppVM) {
             TopAppBar(
                 title = { Text(title, fontWeight = FontWeight.Bold) },
                 navigationIcon = { if (route !is Route.Tab) IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") } },
-                actions = { if (route is Route.Tab && route.i == 0) Text(dy(r.today), modifier = Modifier.padding(end = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) },
+                actions = { if (route is Route.Tab && route.i == 1) Text(dy(r.today), modifier = Modifier.padding(end = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
             if (route is Route.Tab) NavigationBar {
-                val items = listOf(Icons.Filled.Schedule to "Сейчас", Icons.Filled.BarChart to "План", Icons.Filled.Home to "Долги", Icons.Filled.Savings to "Капитал", Icons.Filled.MoreHoriz to "Ещё")
+                val items = listOf(Icons.Filled.BarChart to "Месяцы", Icons.Filled.Schedule to "Сегодня", Icons.Filled.Home to "Долги", Icons.Filled.Savings to "Капитал", Icons.Filled.MoreHoriz to "Ещё")
                 items.forEachIndexed { i, (ic, t) ->
                     NavigationBarItem(selected = route.i == i, onClick = { vm.tab(i) }, icon = { Icon(ic, t) }, label = { Text(t, fontSize = 11.sp, maxLines = 1) })
                 }
@@ -84,8 +88,8 @@ fun App(vm: AppVM) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (route) {
                 is Route.Tab -> when (route.i) {
-                    0 -> NowScreen(vm, s, r)
-                    1 -> PlanScreen(vm, s, r)
+                    0 -> MonthsScreen(vm, s, r)
+                    1 -> NowScreen(vm, s, r)
                     2 -> DebtsScreen(vm, s, r)
                     3 -> CapitalScreen(vm, s, r, cap)
                     else -> MoreScreen(vm, s, r)
@@ -105,10 +109,19 @@ fun App(vm: AppVM) {
                 is Route.SalaryR -> key(route.id) { SalaryEditScreen(vm, s, r, route.id) }
                 is Route.EventR -> key(route.id) { EventEditScreen(vm, s, r, route.id) }
                 is Route.OtherIncomeR -> key(route.id) { OtherIncomeEditScreen(vm, s, r, route.id) }
+                Route.Taxes -> TaxScreen(vm, s)
+                Route.WorkCalendar -> WorkCalendarScreen(vm, s, r)
+                Route.Currencies -> CurrencyScreen(vm, s)
                 is Route.LoanHistR -> key(route.id) { LoanHistoryScreen(vm, s, r, route.id) }
                 is Route.FundR -> key(route.id) { FundEditScreen(vm, s, r, route.id) }
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
             }
+        }
+    }
+    val ci = vm.confirm.value
+    if (ci != null) {
+        ModalBottomSheet(onDismissRequest = { vm.confirm.value = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            ConfirmSheet(vm, ci)
         }
     }
     val sheet = vm.sheet.value
@@ -135,7 +148,10 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
     var cat by remember { mutableStateOf("") }
     var acc by remember { mutableStateOf(s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
     var back by remember { mutableIntStateOf(0) }
+    var plan by remember { mutableIntStateOf(0) }
+    var planDate by remember { mutableStateOf(fmtDmy(r.today.plusDays(7).toString())) }
     Column {
+        Segmented(listOf("Уже потратил", "Планирую потратить"), plan) { plan = it }
         Muted("Сумма", Modifier.align(Alignment.CenterHorizontally))
         MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp, placeholder = "0")
         Spacer(Modifier.height(10.dp))
@@ -149,12 +165,24 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
         Muted("Со счёта", Modifier.padding(top = 4.dp, bottom = 4.dp))
         FlowRow { s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
         Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow { listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, t -> ChipSel(t, back == i) { back = i } } }
-        Muted("Без категории покупка просто уменьшает «на жизнь». Категории меняются в «Ещё → Покупки».")
-        PrimaryButton("Записать") {
+        if (plan == 0) {
+            FlowRow { listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, t -> ChipSel(t, back == i) { back = i } } }
+            Muted("Без категории трата уменьшает «на жизнь» и попадает в «Другое».")
+        } else {
+            FlowRow {
+                listOf("через неделю" to 7L, "через месяц" to 30L).forEach { (t, dd) -> ChipSel(t, planDate == fmtDmy(r.today.plusDays(dd).toString())) { planDate = fmtDmy(r.today.plusDays(dd).toString()) } }
+            }
+            FieldRow("Дата (дд.мм.гггг)") { TextFieldY(planDate, { planDate = it }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
+            Muted("Запланированная покупка заранее уменьшит «на жизнь» так, чтобы к дате на неё хватило денег.")
+        }
+        PrimaryButton(if (plan == 0) "Записать трату" else "Запланировать") {
             val a = amount ?: return@PrimaryButton
             if (a <= 0) return@PrimaryButton
-            vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.minusDays(back.toLong()).toString(), name.trim(), cat, a, acc)) }
+            if (plan == 0) vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.minusDays(back.toLong()).toString(), name.trim(), cat, a, acc)) }
+            else {
+                val dt = parseDmy(planDate) ?: return@PrimaryButton
+                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), name.trim().ifEmpty { cat.ifEmpty { "Покупка" } }, "🛍", a, dt.toString(), accountId = acc, category = cat)) }
+            }
             vm.sheet.value = null
         }
     }
@@ -215,6 +243,49 @@ fun IncomeForm(vm: AppVM, s: AppState, r: Result) {
             val inc = OtherIncome(newId(), name.trim().ifEmpty { "Доход" }, "💵", a, date = r.today.minusDays(back.toLong()).toString(), accountId = acc)
             vm.update { st -> st.copy(otherIncomes = st.otherIncomes + inc) }
             vm.sheet.value = null
+        }
+    }
+}
+
+@Composable
+fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
+    var v by remember { mutableStateOf<Long?>(it.amount) }
+    val inc = it.kind == ru.vitaly.budget.engine.ItemKind.INCOME
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+        Text("${it.emoji} ${it.title}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Muted("${dy(it.date)}${if (it.account.isNotEmpty()) " · ${it.account}" else ""}")
+        Spacer(Modifier.height(10.dp))
+        it.planned?.let { p -> KV("По расчёту", money(p)) }
+        FieldRow(if (inc) "Пришло фактически" else "Заплачено фактически") { MoneyField(v, { x -> v = x }, width = 150.dp) }
+        Muted(when (it.kind) {
+            ru.vitaly.budget.engine.ItemKind.INCOME -> "Подтверди, что деньги пришли, или исправь сумму — бюджет пересчитается."
+            ru.vitaly.budget.engine.ItemKind.PREPAY -> "Сколько внёс досрочно. Остаток лимита месяца пересчитается."
+            ru.vitaly.budget.engine.ItemKind.BILL -> "Если сумма другая (например, коммуналка) — впиши фактическую."
+            else -> "Подтверди списание. Сумма влияет на бюджет; если заплатил больше графика — внеси разницу как досрочку в периоде."
+        })
+        PrimaryButton(if (inc) "✓ Пришло" else "✓ Оплачено", C.live) {
+            val a = v ?: it.amount
+            vm.update { st ->
+                when (it.kind) {
+                    ru.vitaly.budget.engine.ItemKind.BILL -> st.copy(billPaid = st.billPaid + (it.key to a))
+                    ru.vitaly.budget.engine.ItemKind.PREPAY -> {
+                        val p = it.key.split("|")
+                        st.copy(prepayOverride = st.prepayOverride + ("${p[1]}|${p[2]}|${p[3]}" to a), confirmed = st.confirmed + (it.key to a))
+                    }
+                    else -> st.copy(confirmed = st.confirmed + (it.key to a))
+                }
+            }
+            vm.confirm.value = null
+        }
+        if (it.done) SecondaryButton("Снять подтверждение") {
+            vm.update { st ->
+                when (it.kind) {
+                    ru.vitaly.budget.engine.ItemKind.BILL -> st.copy(billPaid = st.billPaid - it.key)
+                    ru.vitaly.budget.engine.ItemKind.PREPAY -> { val p = it.key.split("|"); st.copy(prepayOverride = st.prepayOverride - "${p[1]}|${p[2]}|${p[3]}", confirmed = st.confirmed - it.key) }
+                    else -> st.copy(confirmed = st.confirmed - it.key)
+                }
+            }
+            vm.confirm.value = null
         }
     }
 }

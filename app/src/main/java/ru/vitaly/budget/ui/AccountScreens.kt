@@ -56,21 +56,11 @@ fun AccountsScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         item { SecondaryButton("+ Добавить счёт") { vm.go(Route.AccountR(null)) } }
-        val curs = (s.accounts.map { it.currency } + s.otherIncomes.map { it.currency }).filter { it != "RUB" }.distinct()
-        if (curs.isNotEmpty()) {
-            item { Section("Курсы валют", s.ratesDate?.let { "на ${dy(LocalDate.parse(it))}" } ?: "") }
-            item {
-                Card {
-                    curs.forEach { c ->
-                        FieldRow("1 ${Rates.sign(c)} ($c), ₽") {
-                            key(s.ratesDate, c) { NumField(s.rate(c), { v -> vm.update { it.copy(rates = it.rates + (c to v), ratesAuto = false) } }, 110.dp) }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Text("Обновлять по курсу ЦБ"); Muted("раз в день, нужен интернет") }
-                        Switch(s.ratesAuto, { v -> vm.update { it.copy(ratesAuto = v) }; if (v) vm.refreshRates(true) })
-                    }
-                    Pill("обновить сейчас", C.acc) { vm.update { it.copy(ratesAuto = true) }; vm.refreshRates(true) }
+        item {
+            Card(onClick = { vm.go(Route.Currencies) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Валюты и курсы", fontWeight = FontWeight.Bold); Muted(if (s.currencies.isEmpty()) "только рубли" else s.currencies.joinToString { "$it ${pct(s.rate(it))} ₽" }) }
+                    Text("›")
                 }
             }
         }
@@ -93,7 +83,6 @@ fun AccountsScreen(vm: AppVM, s: AppState, r: Result) {
 fun AccountEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
     val orig = s.accounts.firstOrNull { it.id == id }
     var a by remember { mutableStateOf(orig ?: Account(newId(), "", "", AccountKind.SAVINGS, s.accounts.size, inBudget = false)) }
-    var curText by remember { mutableStateOf(if (a.currency in Rates.popular) "" else a.currency) }
     val snap = s.snapshots.maxByOrNull { it.date }
     var bal by remember { mutableStateOf(snap?.balances?.get(a.id)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
@@ -105,10 +94,7 @@ fun AccountEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 val kind = AccountKind.entries[i]
                 a = a.copy(kind = kind, inBudget = if (orig == null) kind == AccountKind.CARD || kind == AccountKind.CASH else a.inBudget) } } }
             Muted("Валюта", Modifier.padding(top = 6.dp, bottom = 4.dp))
-            FlowRow {
-                Rates.popular.forEach { c -> ChipSel("${Rates.sign(c)} $c", a.currency == c) { a = a.copy(currency = c); curText = "" } }
-            }
-            FieldRow("другая (код, напр. GBP)") { TextFieldY(curText, { t -> curText = t.uppercase().take(3); if (curText.length == 3) a = a.copy(currency = curText) }, Modifier.width(80.dp)) }
+            CurrencyChips(vm, s, a.currency) { a = a.copy(currency = it) }
             if (a.currency != "RUB") Muted("курс: 1 ${Rates.sign(a.currency)} = ${pct(s.rate(a.currency))} ₽" + if (s.rate(a.currency) == 0.0) " — обновится при подключении к интернету" else "")
             FieldRow("Ставка / доходность, % годовых") { NumField(a.ratePct, { a = a.copy(ratePct = it) }) }
         }
