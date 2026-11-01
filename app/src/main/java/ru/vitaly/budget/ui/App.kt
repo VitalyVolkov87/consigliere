@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.vitaly.budget.data.*
 import ru.vitaly.budget.engine.Result
+import ru.vitaly.budget.engine.ItemKind as K
 import java.time.LocalDate
 
 @Composable
@@ -261,7 +262,6 @@ fun IncomeForm(vm: AppVM, s: AppState, r: Result) {
 
 @Composable
 fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
-    val K = ru.vitaly.budget.engine.ItemKind
     var v by remember { mutableStateOf<Long?>(it.amount) }
     val inc = it.kind == K.INCOME
     val st0 = vm.state.value
