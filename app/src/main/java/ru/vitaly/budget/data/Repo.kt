@@ -3,19 +3,41 @@ package ru.vitaly.budget.data
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
+@Serializable
+data class Profile(val id: String, val name: String)
+
+@Serializable
+data class Profiles(val list: List<Profile> = listOf(Profile("main", "Основной")), val active: String = "main")
+
+/** Хранилище: несколько профилей, у каждого свой файл данных. */
 class Repo(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
-    private val file: File get() = File(context.filesDir, "state.json")
+    private val profFile: File get() = File(context.filesDir, "profiles.json")
+    private fun fileOf(id: String) = File(context.filesDir, if (id == "main") "state.json" else "state_$id.json")
 
-    private val _state = MutableStateFlow(load())
+    private val _profiles = MutableStateFlow(loadProfiles())
+    val profiles: StateFlow<Profiles> = _profiles
+
+    private val _state = MutableStateFlow(load(_profiles.value.active))
     val state: StateFlow<AppState> = _state
 
-    private fun load(): AppState = try {
-        if (file.exists()) Defaults.migrate(json.decodeFromString<AppState>(file.readText())) else Defaults.state()
+    private fun loadProfiles(): Profiles = try {
+        if (profFile.exists()) json.decodeFromString<Profiles>(profFile.readText()) else Profiles()
+    } catch (e: Exception) { Profiles() }
+
+    private fun saveProfiles(p: Profiles) {
+        _profiles.value = p
+        try { profFile.writeText(json.encodeToString(p)) } catch (_: Exception) {}
+    }
+
+    private fun load(id: String): AppState = try {
+        val f = fileOf(id)
+        if (f.exists()) Defaults.migrate(json.decodeFromString<AppState>(f.readText())) else Defaults.state()
     } catch (e: Exception) {
         Defaults.state()
     }
@@ -28,9 +50,10 @@ class Repo(private val context: Context) {
 
     private fun save(s: AppState) {
         try {
-            val tmp = File(context.filesDir, "state.json.tmp")
+            val target = fileOf(_profiles.value.active)
+            val tmp = File(context.filesDir, target.name + ".tmp")
             tmp.writeText(json.encodeToString(s))
-            tmp.renameTo(file)
+            tmp.renameTo(target)
         } catch (_: Exception) {
         }
     }
@@ -47,6 +70,32 @@ class Repo(private val context: Context) {
     fun reset() {
         val s = Defaults.state()
         _state.value = s; save(s)
+    }
+
+    /** Переключиться на профиль. */
+    fun switchTo(id: String) {
+        if (_profiles.value.list.none { it.id == id }) return
+        saveProfiles(_profiles.value.copy(active = id))
+        _state.value = load(id)
+    }
+
+    /** Новый профиль: initial — его стартовые данные. Сразу становится активным. */
+    fun create(name: String, initial: AppState) {
+        val id = newId()
+        saveProfiles(_profiles.value.copy(list = _profiles.value.list + Profile(id, name), active = id))
+        _state.value = initial
+        save(initial)
+    }
+
+    fun rename(id: String, name: String) = saveProfiles(_profiles.value.copy(list = _profiles.value.list.map { if (it.id == id) it.copy(name = name) else it }))
+
+    fun delete(id: String) {
+        val p = _profiles.value
+        if (p.list.size <= 1) return
+        val rest = p.list.filter { it.id != id }
+        runCatching { fileOf(id).delete() }
+        if (p.active == id) { saveProfiles(p.copy(list = rest, active = rest.first().id)); _state.value = load(rest.first().id) }
+        else saveProfiles(p.copy(list = rest))
     }
 }
 

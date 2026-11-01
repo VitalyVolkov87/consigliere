@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -25,6 +26,14 @@ import java.time.YearMonth
 @Composable
 fun MoreScreen(vm: AppVM, s: AppState, r: Result) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        val pr by vm.repo.profiles.collectAsState()
+        Card(onClick = { vm.go(Route.Settings) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("👤", fontSize = 22.sp); Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) { Muted("Профиль"); Text(pr.list.firstOrNull { it.id == pr.active }?.name ?: "", style = MaterialTheme.typography.titleSmall) }
+                Muted("сменить ›")
+            }
+        }
         listOf(
             Triple("💰", "Доходы: зарплата, отпуска, другие", Route.Income),
             Triple("📊", "Доходы и резерв по месяцам", Route.IncomeReserve),

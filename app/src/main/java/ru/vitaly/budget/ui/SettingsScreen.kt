@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -31,6 +32,34 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
     var newCat by remember { mutableStateOf("") }
     var newHol by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Section("Профиль")
+        Card {
+            val pr by vm.repo.profiles.collectAsState()
+            var newName by remember { mutableStateOf("") }
+            var del by remember { mutableStateOf<String?>(null) }
+            pr.list.forEach { p ->
+                val on = p.id == pr.active
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                    Text((if (on) "● " else "○ ") + p.name, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                    if (!on) { Pill("открыть", C.acc) { vm.repo.switchTo(p.id); vm.tab(0) }; Spacer(Modifier.width(6.dp)) }
+                    if (pr.list.size > 1) {
+                        if (del == p.id) Pill("удалить навсегда", C.pay, filled = true) { vm.repo.delete(p.id); del = null; vm.tab(0) }
+                        else Pill("✕", C.res) { del = p.id }
+                    }
+                }
+            }
+            var ren by remember(pr.active) { mutableStateOf(pr.list.firstOrNull { it.id == pr.active }?.name ?: "") }
+            FieldRow("Название текущего") { TextFieldY(ren, { ren = it; if (it.isNotBlank()) vm.repo.rename(pr.active, it) }, Modifier.width(170.dp)) }
+            Text("Новый профиль", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            TextFieldY(newName, { newName = it }, Modifier.fillMaxWidth().padding(vertical = 4.dp), "название, например «Семья» или «Тест»")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SecondaryButton("С нуля", Modifier.weight(1f)) { vm.repo.create(newName.ifBlank { "Новый" }, Defaults.empty(LocalDate.now())); newName = ""; vm.tab(0) }
+                SecondaryButton("Копия", Modifier.weight(1f)) { vm.repo.create(newName.ifBlank { "Копия" }, s.copy(onboarded = true)); newName = ""; vm.tab(0) }
+                SecondaryButton("Демо", Modifier.weight(1f)) { vm.repo.create(newName.ifBlank { "Демо" }, Defaults.state()); newName = ""; vm.tab(0) }
+            }
+            Muted("Профили не зависят друг от друга. «С нуля» — пустые данные и мастер настройки; «Копия» — проверить сценарий, не трогая основные данные; «Демо» — пример с заполненными данными.")
+        }
+
         Section("Оформление")
         Card {
             Text("Тема", fontWeight = FontWeight.Bold)
@@ -118,15 +147,15 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             }
         }
         Card {
-            Text("Начать заново", fontWeight = FontWeight.Bold)
-            Muted("Сначала сделай резервную копию — всё введённое пропадёт.")
+            Text("Очистить текущий профиль", fontWeight = FontWeight.Bold)
+            Muted("Все данные этого профиля пропадут, запустится мастер настройки. Чтобы ничего не потерять — создай новый профиль выше.")
             when (confirm) {
                 0 -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton("С чистого листа", Modifier.weight(1f)) { confirm = 1 }
-                    SecondaryButton("Мои исходные данные", Modifier.weight(1f)) { confirm = 2 }
+                    SecondaryButton("Демо-данные", Modifier.weight(1f)) { confirm = 2 }
                 }
                 1 -> PrimaryButton("Да, удалить всё и начать с нуля", C.pay) { vm.update { Defaults.empty(LocalDate.now()) }; confirm = 0; vm.tab(0) }
-                else -> PrimaryButton("Да, вернуть данные из таблицы", C.pay) { vm.repo.reset(); confirm = 0; vm.tab(0) }
+                else -> PrimaryButton("Да, заменить демо-данными", C.pay) { vm.repo.reset(); confirm = 0; vm.tab(0) }
             }
             if (confirm != 0) SecondaryButton("Отмена") { confirm = 0 }
         }
