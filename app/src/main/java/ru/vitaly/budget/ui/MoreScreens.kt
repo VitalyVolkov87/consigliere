@@ -170,7 +170,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
                             Text(d(e.date), Modifier.width(48.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("${e.emoji} ${e.title}", Modifier.weight(1f), maxLines = 1)
                             Text(money(e.amount), fontWeight = FontWeight.SemiBold)
-                            Text(if (e.done) "  ✓" else "   ", color = C.live)
+                            Text(if (e.done) "  ✎" else "  ›", color = C.acc)
                         }
                     }
                 }

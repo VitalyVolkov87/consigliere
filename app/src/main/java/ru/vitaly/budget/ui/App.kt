@@ -261,43 +261,45 @@ fun IncomeForm(vm: AppVM, s: AppState, r: Result) {
 
 @Composable
 fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
+    val K = ru.vitaly.budget.engine.ItemKind
     var v by remember { mutableStateOf<Long?>(it.amount) }
-    val inc = it.kind == ru.vitaly.budget.engine.ItemKind.INCOME
+    val inc = it.kind == K.INCOME
+    val st0 = vm.state.value
+    val loan = if (it.kind == K.LOAN) st0.loans.firstOrNull { l -> l.id == it.refId && l.kind != LoanKind.CARD } else null
+    val ym = java.time.YearMonth.from(it.date).toString()
+    val skipped = loan != null && ym in loan.skips
+    fun setAmount(a: Long?) = vm.update { st ->
+        when (it.kind) {
+            K.BILL -> if (a == null) st.copy(billPaid = st.billPaid - it.key) else st.copy(billPaid = st.billPaid + (it.key to a))
+            K.PREPAY -> { val p = it.key.split("|"); val pk = "${p[1]}|${p[2]}|${p[3]}"
+                if (a == null) st.copy(prepayOverride = st.prepayOverride - pk, confirmed = st.confirmed - it.key) else st.copy(prepayOverride = st.prepayOverride + (pk to a), confirmed = st.confirmed + (it.key to a)) }
+            else -> if (a == null) st.copy(confirmed = st.confirmed - it.key) else st.copy(confirmed = st.confirmed + (it.key to a))
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Text("${it.emoji} ${it.title}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Muted("${dy(it.date)}${if (it.account.isNotEmpty()) " · ${it.account}" else ""}")
+        Muted("Уже учтено в расчёте — менять нужно, только если что-то пошло не по плану.", Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(10.dp))
-        it.planned?.let { p -> KV("По расчёту", money(p)) }
-        FieldRow(if (inc) "Пришло фактически" else "Заплачено фактически") { MoneyField(v, { x -> v = x }, width = 150.dp) }
-        Muted(when (it.kind) {
-            ru.vitaly.budget.engine.ItemKind.INCOME -> "Подтверди, что деньги пришли, или исправь сумму — бюджет пересчитается."
-            ru.vitaly.budget.engine.ItemKind.PREPAY -> "Сколько внёс досрочно. Остаток лимита месяца пересчитается."
-            ru.vitaly.budget.engine.ItemKind.BILL -> "Если сумма другая (например, коммуналка) — впиши фактическую."
-            else -> "Подтверди списание. Сумма влияет на бюджет; если заплатил больше графика — внеси разницу как досрочку в периоде."
-        })
-        PrimaryButton(if (inc) "✓ Пришло" else "✓ Оплачено", C.live) {
-            val a = v ?: it.amount
-            vm.update { st ->
-                when (it.kind) {
-                    ru.vitaly.budget.engine.ItemKind.BILL -> st.copy(billPaid = st.billPaid + (it.key to a))
-                    ru.vitaly.budget.engine.ItemKind.PREPAY -> {
-                        val p = it.key.split("|")
-                        st.copy(prepayOverride = st.prepayOverride + ("${p[1]}|${p[2]}|${p[3]}" to a), confirmed = st.confirmed + (it.key to a))
-                    }
-                    else -> st.copy(confirmed = st.confirmed + (it.key to a))
-                }
+        if (!skipped) {
+            it.planned?.let { p -> KV("По расчёту", money(p)) }
+            FieldRow(if (inc) "Пришло на самом деле" else "Заплачено на самом деле") { MoneyField(v, { x -> v = x }, width = 150.dp) }
+            PrimaryButton("Сохранить сумму") { setAmount(v ?: it.amount); vm.confirm.value = null }
+            if (it.done) SecondaryButton("Вернуть расчётную сумму") { setAmount(null); vm.confirm.value = null }
+            when (it.kind) {
+                K.INCOME -> SecondaryButton("Не пришло") { setAmount(0); vm.confirm.value = null }
+                K.BILL -> SecondaryButton("В этом месяце не плачу") { setAmount(0); vm.confirm.value = null }
+                K.PREPAY -> SecondaryButton("В этом периоде не вношу") { setAmount(0); vm.confirm.value = null }
+                else -> {}
             }
-            vm.confirm.value = null
         }
-        if (it.done) SecondaryButton("Снять подтверждение") {
-            vm.update { st ->
-                when (it.kind) {
-                    ru.vitaly.budget.engine.ItemKind.BILL -> st.copy(billPaid = st.billPaid - it.key)
-                    ru.vitaly.budget.engine.ItemKind.PREPAY -> { val p = it.key.split("|"); st.copy(prepayOverride = st.prepayOverride - "${p[1]}|${p[2]}|${p[3]}", confirmed = st.confirmed - it.key) }
-                    else -> st.copy(confirmed = st.confirmed - it.key)
-                }
-            }
-            vm.confirm.value = null
+        if (loan != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(if (skipped) "Платёж перенесён" else "Отсрочка платежа", fontWeight = FontWeight.Bold)
+            Muted(if (skipped) "В этом месяце платежа нет: проценты за месяц добавлены к долгу, срок кредита увеличен на месяц."
+                else "Кредитные каникулы или банк разрешил пропустить месяц: платежа не будет, проценты за месяц добавятся к долгу, срок увеличится на месяц. Кредит пересчитается.")
+            if (skipped) PrimaryButton("Вернуть платёж") { vm.update { st -> st.copy(loans = st.loans.map { l -> if (l.id == loan.id) l.copy(skips = l.skips - ym) else l }) }; vm.confirm.value = null }
+            else SecondaryButton("⏸ Перенести платёж на месяц") { vm.update { st -> st.copy(loans = st.loans.map { l -> if (l.id == loan.id) l.copy(skips = (l.skips + ym).distinct()) else l }) }; vm.confirm.value = null }
         }
     }
 }

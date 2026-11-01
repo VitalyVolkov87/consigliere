@@ -56,6 +56,10 @@ data class Loan(
     val minPct: Double = 3.0,
     /** кредитка: при нарушении льготного периода проценты начисляются за весь льготный период */
     val retroInterest: Boolean = true,
+    /** кредитка: лимит */
+    val limit: Long = 0,
+    /** пропущенные платежи (кредитные каникулы, отсрочка): месяцы yyyy-MM */
+    val skips: List<String> = emptyList(),
     /** будущий кредит: дата получения (yyyy-MM-dd); balance — сумма кредита */
     val startDate: String? = null,
     /** будущий кредит: деньги поступят на счёт accountId */

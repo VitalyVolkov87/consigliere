@@ -84,22 +84,19 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        // Требует действия: прошедшие операции без подтверждения и покупки по плану в этом периоде
+        // Запланированные покупки, дата которых подошла
         val pending = r.periods.subList((p.idx - 3).coerceAtLeast(0), p.idx + 1).flatMap { it.items }
-            .filter { !it.done && (it.key.isNotEmpty() || it.kind == ItemKind.PLAN) && it.kind != ItemKind.FUND && it.kind != ItemKind.SAVE &&
-                (!it.date.isAfter(n.today) || it.kind == ItemKind.PLAN) }
-            .sortedBy { it.date }
+            .filter { it.kind == ItemKind.PLAN && !it.done }.sortedBy { it.date }
         if (pending.isNotEmpty()) {
-            item { Section("Подтвердите", pending.size.toString()) }
+            item { Section("Покупки по плану") }
             item {
                 Card {
                     pending.forEach { e ->
-                        val inc = e.kind == ItemKind.INCOME
-                        ActionRow(e.emoji, "${e.title} · ${d(e.date)}", (if (inc) "+" else "−") + money(e.amount) + if (e.account.isNotEmpty()) " · ${e.account}" else "") {
-                            Pill(when { e.kind == ItemKind.PLAN -> "Купил?"; inc -> "Пришло?"; else -> "Оплачено?" }, C.acc) { vm.openItem(e) }
+                        ActionRow(e.emoji, "${e.title} · ${d(e.date)}", "−" + money(e.amount) + if (e.account.isNotEmpty()) " · ${e.account}" else "") {
+                            Pill(if (e.date.isAfter(n.today)) "›" else "Купил?", C.acc) { vm.openItem(e) }
                         }
                     }
-                    Muted("Подтверди или исправь сумму — остатки и «на жизнь» пересчитаются.")
+                    Muted("Купил — отметь и впиши фактическую цену; передумал — перенеси или отмени.")
                 }
             }
         }
@@ -143,7 +140,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
             val cards = s.loans.filter { it.kind == LoanKind.CARD }
             if (cards.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                cards.take(2).forEach { c -> Tile("${c.title}, долг", "−" + money(r.cardNow[c.id] ?: c.balance), C.tiles[5], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
+                cards.take(2).forEach { c -> Tile("${c.title}, долг" + if (c.limit > 0) " · доступно ${money((c.limit - (r.cardNow[c.id] ?: c.balance)).coerceAtLeast(0))}" else "", "−" + money(r.cardNow[c.id] ?: c.balance), C.tiles[5], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
                 if (cards.size == 1) Spacer(Modifier.weight(1f))
             }
         }

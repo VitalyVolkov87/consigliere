@@ -104,7 +104,7 @@ fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
                         }
                         Text((if (it.kind == ItemKind.INCOME) "+" else "") + money(it.amount), fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.width(6.dp))
-                        if (it.kind == ItemKind.PLAN || it.key.isNotEmpty()) Pill(if (it.done) "✓" else if (it.date.isAfter(r.today)) "›" else "?", if (it.done) C.live else C.acc, filled = it.done) { vm.openItem(it) }
+                        if (it.kind == ItemKind.PLAN || it.key.isNotEmpty()) Pill(if (it.kind == ItemKind.PLAN && it.done) "✓" else if (it.done) "✎" else "›", C.acc, filled = it.done) { vm.openItem(it) }
                     }
                 }
             }

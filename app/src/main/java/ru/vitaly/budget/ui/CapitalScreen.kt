@@ -50,6 +50,8 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 KV("накопления и цели", "+" + money(c.startCapital))
                 KV("деньги на счетах для трат", "+" + money(now.budget.roundToLong()))
                 KV("все долги", "−" + money(now.debt.roundToLong()), vColor = C.pay)
+                val cards = s.loans.filter { it.kind == ru.vitaly.budget.data.LoanKind.CARD && it.limit > 0 }
+                if (cards.isNotEmpty()) KV("доступно по кредиткам", money(cards.sumOf { (it.limit - (r.cardNow[it.id] ?: 0)).coerceAtLeast(0) }), sub = "заёмные деньги — в капитал не входят")
                 Muted("Капитал — всё, что у тебя есть, минус все долги. Пока долгов больше, он в минусе; цель — вывести его в плюс и растить.", Modifier.padding(bottom = 6.dp))
                 Row(Modifier.padding(top = 4.dp)) {
                     Column(Modifier.weight(1f)) { Muted("откладываю в этом месяце"); Text("${money(c.savingNow)} ₽", fontWeight = FontWeight.Bold) }
@@ -108,30 +110,20 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
         item { Section("Прогноз") }
         item {
             Card {
-                Segmented(listOf("Накопления", "С учётом долгов"), mode) { mode = it }
                 Segmented(listOf("5 лет", "10 лет", "20 лет"), years) { years = it }
-                if (mode == 0) StackedArea(listOf(pts.map { (it.capital - it.contributed).coerceAtLeast(0.0) } to C.live, pts.map { it.contributed } to C.live.copy(alpha = .45f)), height = 170.dp)
-                else CapitalChart(pts)
-                Row(Modifier.fillMaxWidth()) {
-                    for (k in 0..4) {
-                        val p = pts[(pts.size - 1) * k / 4]
-                        Text(p.ym.year.toString(), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
-                            textAlign = when (k) { 0 -> TextAlign.Start; 4 -> TextAlign.End; else -> TextAlign.Center })
-                    }
-                }
+                ProChart(listOf(
+                    ChartSeries("Долги", pts.map { -it.debt }, C.pay, area = true),
+                    ChartSeries("Накопления", pts.map { it.capital }, C.live, area = true),
+                    ChartSeries("Капитал", pts.map { it.net }, MaterialTheme.colorScheme.onSurface, dashed = true),
+                ), pts.map { it.ym })
                 Spacer(Modifier.height(6.dp))
                 val end = pts.last()
-                if (mode == 0) {
-                    Legend(listOf(Triple(C.live.copy(alpha = .45f), "Внесено", end.contributed.roundToLong()), Triple(C.live, "Проценты", (end.capital - end.contributed).roundToLong())))
-                    KV("Через $yrs лет", rub(end.capital.roundToLong()), bold = true, vColor = C.live)
-                    KV("будут приносить", "${money((end.capital * c.returnPct / 1200).roundToLong())} ₽ в месяц")
-                } else {
-                    Legend(listOf(Triple(C.pay, "Долги", end.debt.roundToLong()), Triple(C.live, "Накопления", end.capital.roundToLong())))
-                    KV("Чистый капитал сейчас", rub(now.net.roundToLong()), vColor = if (now.net < 0) C.pay else C.live)
-                    KV("Через $yrs лет", rub(end.net.roundToLong()), bold = true, vColor = if (end.net < 0) C.pay else C.live)
-                    c.points.firstOrNull { it.net >= 0 }?.let { KV("Выход из минуса", monthName(it.ym)) }
-                    Muted("Чистый капитал = накопления + деньги в бюджете − все долги. Пунктир на графике — он.")
-                }
+                KV("Капитал сейчас", rub(now.net.roundToLong()), vColor = if (now.net < 0) C.pay else C.live)
+                c.points.firstOrNull { it.net >= 0 }?.let { KV("Выйдет в плюс", monthName(it.ym), bold = true) }
+                KV("Через $yrs лет капитал", rub(end.net.roundToLong()), bold = true, vColor = if (end.net < 0) C.pay else C.live)
+                KV("из них накоплений", rub(end.capital.roundToLong()))
+                KV("накопления будут приносить", "${money((end.capital * c.returnPct / 1200).roundToLong())} ₽ в месяц")
+                Muted("Долги показаны вниз от нуля, накопления — вверх. Пунктир — капитал: накопления + деньги на счетах − долги.")
             }
         }
         // 5. Где лежат

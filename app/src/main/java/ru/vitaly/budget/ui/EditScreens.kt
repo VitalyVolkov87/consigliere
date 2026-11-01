@@ -166,6 +166,8 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             Text("Льготный период", fontWeight = FontWeight.Bold)
             var gsT by remember { mutableStateOf(fmtDmy(l.graceStart)) }
             FieldRow("Начало (дд.мм.гггг)") { TextFieldY(gsT, { t -> gsT = t; l = l.copy(graceStart = parseDmy(t)?.toString()) }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("Кредитный лимит") { MoneyField(l.limit, { l = l.copy(limit = it ?: 0) }, width = 130.dp) }
+            if (l.limit > 0) Muted("доступно сейчас ≈ ${money((l.limit - (r.cardNow[l.id] ?: l.balance)).coerceAtLeast(0))} ₽")
             FieldRow("Длина, дней (0 — нет)") { IntField(l.graceDays, { l = l.copy(graceDays = it.coerceIn(0, 400)) }) }
             graceEnd(l)?.let { Muted("без процентов до ${dy(it)} включительно", color = C.live) }
             FieldRow("Обязательный платёж, % от долга") { NumField(l.minPct, { l = l.copy(minPct = it) }, 70.dp) }
