@@ -110,12 +110,13 @@ private val accKinds = listOf("💳 Карта", "🐷 Накопительны�
 @Composable
 private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     val snap = d.snapshots.maxByOrNull { it.date }
+    // остатки всегда пишутся на сегодня: разница с прошлым вводом — это траты, а не «исправление прошлого»
     fun setBal(id: String, v: Long) {
-        val sn = snap ?: Snapshot(today.toString(), emptyMap())
+        val sn = (snap ?: Snapshot(today.toString(), emptyMap())).copy(date = today.toString())
         set(d.copy(snapshots = d.snapshots.filter { it.date != sn.date } + sn.copy(balances = sn.balances + (id to v))))
     }
     fun up(a: Account) = set(d.copy(accounts = d.accounts.map { if (it.id == a.id) a else it }))
-    Muted("Остатки — на ${snap?.let { dy(LocalDate.parse(it.date)) } ?: "сегодня"}.", Modifier.padding(4.dp))
+    Muted("Остатки — на сегодня, ${dy(today)}. Если с прошлого ввода что-то потратил, впиши текущую сумму — разница засчитается как траты.", Modifier.padding(4.dp))
     d.accounts.forEach { a ->
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {

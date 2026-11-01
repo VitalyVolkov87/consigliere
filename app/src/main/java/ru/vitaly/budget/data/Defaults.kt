@@ -104,6 +104,13 @@ object Defaults {
         if (x.version < 6) x = x.copy(version = 6, categories = x.categories.map { if (it == "Сын") "Дети" else it }.distinct())
         if (x.version < 7) x = x.copy(version = 7, loans = x.loans.map { if (it.id == "card" && it.limit == 0L) it.copy(limit = 100_000) else it },
             salaries = x.salaries.map { if (it.id == "main" && it.vacationDays == 28) it.copy(vacationDays = 52) else it })
+        if (x.version < 8) {
+            // исправление: остатки, введённые в мастере 02.11, попали в ввод от 31.10 — возвращаем 31.10 и переносим новые на 02.11
+            val base = x.snapshots.firstOrNull { it.date == "2026-10-31" }
+            x = if (base != null && base.balances["sc"] == 2152L && x.snapshots.none { it.date == "2026-11-02" })
+                x.copy(version = 8, snapshots = x.snapshots.map { if (it.date == "2026-10-31") it.copy(balances = it.balances + ("sc" to 7152L)) else it } + base.copy(date = "2026-11-02"))
+            else x.copy(version = 8)
+        }
         return x
     }
 
