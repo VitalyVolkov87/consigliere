@@ -1,0 +1,383 @@
+package ru.vitaly.budget.engine
+
+import ru.vitaly.budget.data.*
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import kotlin.math.ceil
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToLong
+
+/* ---------------- результаты ---------------- */
+
+data class LoanMonth(
+    val bo: Double, val interest: Double, val pmt: Double,
+    val b1: Double, val prepay: Double, val b2: Double, val nextPay: Double,
+)
+
+data class LoanTrack(val loan: Loan, val months: List<LoanMonth>, val closeMonth: Int?) {
+    fun balanceAfter(m: Int): Double = if (m < 0) loan.balance.toDouble() else months.getOrNull(m)?.b2 ?: 0.0
+}
+
+enum class ItemKind { INCOME, LOAN, BILL, PLAN, PREPAY }
+
+data class PeriodItem(
+    val kind: ItemKind,
+    val title: String,
+    val amount: Long,
+    val date: LocalDate,
+    val refId: String? = null,
+    val done: Boolean = false,
+    val emoji: String = "",
+    val account: String = "",
+)
+
+data class Period(
+    val idx: Int, val m: Int, val q: Int,
+    val start: LocalDate, val end: LocalDate,
+    val income: Long, val loanPay: Long, val bills: Long, val plans: Long,
+    val prepay: Long,
+    val prepayByStrategy: Map<String, Long>,
+    val prepayCanByStrategy: Map<String, Long>,
+    val live: Long, val liveRecommended: Long, val liveIsManual: Boolean,
+    val startMoney: Long, val endMoney: Long,
+    val purchases: Long, val spentKnown: Long,
+    val snapshotDate: LocalDate?,
+    val cardDebtEnd: Long,
+    val debtStrategyEnd: Long, val debtAllEnd: Long,
+    val items: List<PeriodItem>,
+) {
+    val days: Int get() = (ChronoUnit.DAYS.between(start, end) + 1).toInt()
+    val label: String get() = listOf("до зарплаты", "до аванса", "после аванса")[q]
+    val surplus: Long get() = income - loanPay - bills - plans - prepay
+}
+
+data class MonthSum(
+    val m: Int, val ym: YearMonth, val periods: List<Period>,
+    val income: Long, val loanPay: Long, val bills: Long, val plans: Long, val prepay: Long,
+    val live: Long, val startMoney: Long, val endMoney: Long,
+    val debtStrategy: Long, val debtAll: Long, val mandatory: Long,
+    val closed: List<String>,
+)
+
+data class NowInfo(
+    val period: Period,
+    val today: LocalDate,
+    val dayOfPeriod: Int,
+    val daysLeft: Int,
+    val spent: Long,
+    val left: Long,
+    val perDayLeft: Long,
+    val perDayPlan: Long,
+    val nextIncomeDate: LocalDate?,
+    val nextIncome: Long,
+)
+
+data class SimOut(
+    val tracks: List<LoanTrack>,
+    /** [m][strategyId] -> сколько можно внести (лимит месяца) */
+    val caps: List<Map<String, Long>>,
+    val totalInterest: Double,
+)
+
+data class Result(
+    val start: YearMonth,
+    val periods: List<Period>,
+    val months: List<MonthSum>,
+    val sim: SimOut,
+    val overpay: Long,
+    val overpayNoPrepay: Long,
+    val strategyFinish: Map<String, YearMonth?>,
+    val allFinish: YearMonth?,
+    val today: LocalDate,
+    val now: NowInfo,
+    val baseMoney: Long,
+    val baseDate: LocalDate?,
+)
+
+/* ---------------- расчёт ---------------- */
+
+object Engine {
+    const val LOAN_MONTHS = 400
+    private const val HORIZON = 39
+
+    fun periodRange(ym: YearMonth, q: Int): Pair<LocalDate, LocalDate> = when (q) {
+        0 -> ym.atDay(1) to ym.atDay(9)
+        1 -> ym.atDay(10) to ym.atDay(24)
+        else -> ym.atDay(25) to ym.atEndOfMonth()
+    }
+
+    fun qOfDay(day: Int): Int = if (day <= 9) 0 else if (day <= 24) 1 else 2
+
+    fun nper(bal: Double, ratePct: Double, pay: Double): Int {
+        if (bal <= 0.5) return 0
+        if (pay <= 0) return 600
+        val i = ratePct / 1200.0
+        if (i == 0.0) return ceil(bal / pay).toInt()
+        if (pay <= bal * i) return 600
+        return ceil(-ln(1 - i * bal / pay) / ln(1 + i)).toInt().coerceAtMost(600)
+    }
+
+    fun annuity(bal: Double, ratePct: Double, n: Int): Double {
+        val i = ratePct / 1200.0
+        if (n <= 1) return bal * (1 + i)
+        if (i == 0.0) return bal / n
+        return bal * i / (1 - (1 + i).pow(-n))
+    }
+
+    /** Симуляция кредитов (без кредиток). prepay(m, strategy, cap) -> сумма досрочки стратегии в месяце. */
+    fun simulate(
+        loans: List<Loan>, strategies: List<Strategy>, start: YearMonth, nMonths: Int,
+        prepay: (Int, Strategy, Long) -> Long,
+    ): SimOut {
+        val ls = loans.filter { it.kind != LoanKind.CARD }
+        val bal = DoubleArray(ls.size) { ls[it].balance.toDouble() }
+        val pay = DoubleArray(ls.size) { ls[it].payment.toDouble() }
+        val n0 = IntArray(ls.size) { nper(ls[it].balance.toDouble(), ls[it].ratePct, ls[it].payment.toDouble()) }
+        val rows = Array(ls.size) { ArrayList<LoanMonth>(nMonths) }
+        val close = arrayOfNulls<Int>(ls.size)
+        val caps = ArrayList<Map<String, Long>>(nMonths)
+        var totalInt = 0.0
+        for (m in 0 until nMonths) {
+            val ym = start.plusMonths(m.toLong())
+            val bo = DoubleArray(ls.size); val it_ = DoubleArray(ls.size); val pm = DoubleArray(ls.size); val b1 = DoubleArray(ls.size)
+            for (k in ls.indices) {
+                bo[k] = bal[k]
+                if (bal[k] > 0.5) {
+                    it_[k] = bal[k] * ls[k].ratePct / 1200.0
+                    pm[k] = min(pay[k], bal[k] + it_[k])
+                    b1[k] = max(0.0, bal[k] + it_[k] - pm[k])
+                }
+                totalInt += it_[k]
+            }
+            val pre = DoubleArray(ls.size)
+            val capM = HashMap<String, Long>()
+            for (s in strategies) {
+                val idx = ls.indices.filter { ls[it].strategyId == s.id && ls[it].priority > 0 }
+                val active = s.startMonth == null || !ym.isBefore(YearMonth.parse(s.startMonth))
+                val freed = idx.sumOf { (ls[it].payment - pm[it]).coerceAtLeast(0.0) }
+                val debt = idx.sumOf { b1[it] }
+                val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
+                capM[s.id] = cap
+                var rem = min(prepay(m, s, cap).toDouble(), debt)
+                for (k in idx.sortedBy { ls[it].priority }) {
+                    if (rem <= 0) break
+                    val take = min(b1[k], rem); pre[k] += take; rem -= take
+                }
+            }
+            caps.add(capM)
+            for (k in ls.indices) {
+                val b2 = (b1[k] - pre[k]).let { if (it <= 0.5) 0.0 else it }
+                var np = pay[k]
+                if (b2 <= 0.5) np = 0.0
+                else if (pre[k] > 0 && ls[k].reduce == ReduceMode.PAYMENT) {
+                    val n = n0[k] - (m + 1)
+                    np = annuity(b2, ls[k].ratePct, n)
+                }
+                if (bo[k] > 0.5 && b2 <= 0.5 && close[k] == null) close[k] = m
+                rows[k].add(LoanMonth(bo[k], it_[k], pm[k], b1[k], pre[k], b2, np))
+                bal[k] = b2; pay[k] = np
+            }
+        }
+        return SimOut(ls.indices.map { LoanTrack(ls[it], rows[it], close[it]) }, caps, totalInt)
+    }
+
+    fun today(state: AppState): LocalDate =
+        state.fakeToday?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
+
+    fun compute(state: AppState): Result {
+        val start = YearMonth.parse(state.startMonth)
+        val H = state.incomeBase.size.coerceAtLeast(1)
+        val NP = H * 3
+        val today = today(state)
+        val strategies = state.strategies
+
+        // досрочка по периодам: overrides + остаток лимита в последнем периоде
+        val prepayP = HashMap<String, Long>() // "sid|m|q"
+        val canP = HashMap<String, Long>()
+        val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS) { m, s, cap ->
+            if (m >= H) cap else {
+                var used = 0L
+                for (q in 0..2) {
+                    val key = "${s.id}|$m|$q"
+                    canP[key] = (cap - used).coerceAtLeast(0)
+                    val v = state.prepayOverride[key] ?: if (q == 2) (cap - used).coerceAtLeast(0) else 0L
+                    prepayP[key] = v; used += v
+                }
+                used
+            }
+        }
+        val noPre = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS) { _, _, _ -> 0L }
+
+        val accName = state.accounts.associate { it.id to it.name }
+        val cardLoans = state.loans.filter { it.kind == LoanKind.CARD }
+        val strategyLoanIds = state.loans.filter { it.strategyId != null && it.priority > 0 }.map { it.id }.toSet()
+
+        // стартовые деньги
+        val firstStart = start.atDay(1)
+        val snaps = state.snapshots.mapNotNull { s -> runCatching { LocalDate.parse(s.date) to s }.getOrNull() }.sortedBy { it.first }
+        val base = snaps.lastOrNull { it.first.isBefore(firstStart) }
+        var money = base?.second?.balances?.values?.sum() ?: 0L
+        val cardDebt = HashMap<String, Long>()
+        cardLoans.forEach { cardDebt[it.id] = base?.second?.cardDebts?.get(it.id) ?: it.balance }
+
+        // предварительно: потоки периодов (без жизни)
+        data class Flow(val start: LocalDate, val end: LocalDate, val items: List<PeriodItem>, val income: Long, val loanPay: Long, val bills: Long, val plans: Long, val prepay: Long, val preBy: Map<String, Long>, val canBy: Map<String, Long>)
+        val flows = ArrayList<Flow>(NP)
+        for (m in 0 until H) {
+            val ym = start.plusMonths(m.toLong())
+            for (q in 0..2) {
+                val (ps, pe) = periodRange(ym, q)
+                val items = ArrayList<PeriodItem>()
+                val inc = state.incomeOverride["$m|$q"] ?: state.incomeBase.getOrNull(m)?.getOrNull(q) ?: 0L
+                if (inc != 0L) items.add(PeriodItem(ItemKind.INCOME, if (q == 2) "Аванс / выплата" else "Зарплата", inc, ps, "$m|$q", state.incomeOverride.containsKey("$m|$q"), "💰"))
+                var lp = 0L
+                for (t in sim.tracks) {
+                    val r = t.months.getOrNull(m) ?: continue
+                    if (r.pmt <= 0.5) continue
+                    val day = t.loan.day.coerceAtMost(ym.lengthOfMonth())
+                    if (qOfDay(day) != q) continue
+                    val a = r.pmt.roundToLong(); lp += a
+                    items.add(PeriodItem(ItemKind.LOAN, t.loan.name, a, ym.atDay(day), t.loan.id, false, "🏦", accName[t.loan.accountId] ?: ""))
+                }
+                var bl = 0L
+                for (b in state.bills) {
+                    if (b.months.isNotEmpty() && ym.monthValue !in b.months) continue
+                    val day = b.day.coerceIn(1, ym.lengthOfMonth())
+                    if (qOfDay(day) != q) continue
+                    val key = "${b.id}|$ym"
+                    val a = state.billPaid[key] ?: b.amount; bl += a
+                    items.add(PeriodItem(ItemKind.BILL, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), b.emoji, accName[b.accountId] ?: ""))
+                }
+                var pl = 0L
+                for (p in state.plans) {
+                    if (p.status == PlanStatus.CANCELLED) continue
+                    val d = runCatching { LocalDate.parse(p.date) }.getOrNull() ?: continue
+                    if (d.isBefore(ps) || d.isAfter(pe)) continue
+                    val a = if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else p.amount
+                    pl += a
+                    items.add(PeriodItem(ItemKind.PLAN, p.name, a, d, p.id, p.status == PlanStatus.DONE, p.emoji, accName[p.accountId] ?: ""))
+                }
+                var pr = 0L
+                val preBy = HashMap<String, Long>(); val canBy = HashMap<String, Long>()
+                for (s in strategies) {
+                    val v = prepayP["${s.id}|$m|$q"] ?: 0L
+                    preBy[s.id] = v; canBy[s.id] = canP["${s.id}|$m|$q"] ?: 0L; pr += v
+                    if (v > 0) items.add(PeriodItem(ItemKind.PREPAY, "${s.emoji} ${s.name}: досрочно", v, if (q == 2) ym.atDay(26) else ps, s.id, false, "⚡"))
+                }
+                items.sortBy { it.date }
+                flows.add(Flow(ps, pe, items, inc, lp, bl, pl, pr, preBy, canBy))
+            }
+        }
+
+        // префиксы для ровной суммы на жизнь
+        val surplus = LongArray(NP) { flows[it].income - flows[it].loanPay - flows[it].bills - flows[it].plans - flows[it].prepay }
+        val weight = DoubleArray(NP) { val f = flows[it]; (ChronoUnit.DAYS.between(f.start, f.end) + 1).toDouble() / f.start.lengthOfMonth() }
+        val S = DoubleArray(NP + 1); val W = DoubleArray(NP + 1)
+        for (p in 0 until NP) { S[p + 1] = S[p] + surplus[p]; W[p + 1] = W[p] + weight[p] }
+
+        val periods = ArrayList<Period>(NP)
+        for (p in 0 until NP) {
+            val f = flows[p]; val m = p / 3; val q = p % 3
+            val startMoney = money
+            // рекомендуемая сумма на жизнь в месяц
+            var rate = Double.MAX_VALUE
+            for (k in p until min(NP, p + HORIZON)) {
+                val r = (startMoney + S[k + 1] - S[p]) / (W[k + 1] - W[p])
+                if (r < rate) rate = r
+            }
+            val rec = max(0L, (rate * weight[p]).roundToLong())
+            val manual = state.liveOverride["$m|$q"]
+            val live = manual ?: rec
+
+            val purchases = state.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(f.start) && !it.isAfter(f.end) } == true }
+            val snap = snaps.lastOrNull { !it.first.isBefore(f.start) && !it.first.isAfter(f.end) }
+            val payoffs = state.plans.filter { it.payoffLoanId != null && it.status != PlanStatus.CANCELLED }
+            fun payoffIn(from: LocalDate, to: LocalDate, id: String) = payoffs.filter { it.payoffLoanId == id }.sumOf { pl ->
+                val d = LocalDate.parse(pl.date); if (!d.isBefore(from) && !d.isAfter(to)) (if (pl.status == PlanStatus.DONE) (pl.fact ?: pl.amount) else pl.amount) else 0L
+            }
+            var spentKnown: Long
+            if (snap != null) {
+                val d = snap.first
+                val outTo = f.items.filter { it.kind != ItemKind.INCOME && !it.date.isAfter(d) }.sumOf { it.amount }
+                val inTo = f.income
+                val moneyS = snap.second.balances.values.sum()
+                var cardDelta = 0L
+                for (c in cardLoans) {
+                    val expected = (cardDebt[c.id] ?: 0L) - payoffIn(f.start, d, c.id)
+                    val factC = snap.second.cardDebts[c.id] ?: expected
+                    cardDelta += factC - expected
+                    cardDebt[c.id] = factC - payoffIn(d.plusDays(1), f.end, c.id)
+                }
+                val spentFact = startMoney + inTo - outTo - moneyS + cardDelta
+                val after = purchases.filter { LocalDate.parse(it.date).isAfter(d) }.sumOf { it.amount }
+                spentKnown = spentFact + after
+            } else {
+                spentKnown = purchases.sumOf { it.amount }
+                for (c in cardLoans) cardDebt[c.id] = ((cardDebt[c.id] ?: 0L) - payoffIn(f.start, f.end, c.id)).coerceAtLeast(0)
+            }
+            val past = f.end.isBefore(today)
+            val endMoney = if (past && snap != null) startMoney + surplus[p] - spentKnown
+            else startMoney + surplus[p] - max(live, spentKnown)
+            money = endMoney
+
+            // долг на конец периода
+            val hi = when (q) { 0 -> 9; 1 -> 24; else -> 31 }
+            var dS = 0.0; var dA = 0.0
+            for (t in sim.tracks) {
+                val r = t.months.getOrNull(m) ?: continue
+                val b = if (q == 2) r.b2 else if (t.loan.day <= hi) r.b1 else r.bo
+                dA += b; if (t.loan.id in strategyLoanIds) dS += b
+            }
+            val cd = cardDebt.values.sum()
+            periods.add(Period(p, m, q, f.start, f.end, f.income, f.loanPay, f.bills, f.plans, f.prepay, f.preBy, f.canBy,
+                live, rec, manual != null, startMoney, endMoney, purchases.sumOf { it.amount }, spentKnown,
+                snap?.first, cd, dS.roundToLong(), (dA + cd).roundToLong(), f.items))
+        }
+
+        val months = (0 until H).map { m ->
+            val ps = periods.subList(m * 3, m * 3 + 3)
+            val closed = sim.tracks.filter { it.closeMonth == m }.map { it.loan.name }
+            MonthSum(m, start.plusMonths(m.toLong()), ps,
+                ps.sumOf { it.income }, ps.sumOf { it.loanPay }, ps.sumOf { it.bills }, ps.sumOf { it.plans }, ps.sumOf { it.prepay },
+                ps.sumOf { it.live }, ps[0].startMoney, ps[2].endMoney, ps[2].debtStrategyEnd, ps[2].debtAllEnd,
+                ps.sumOf { it.loanPay + it.bills }, closed)
+        }
+
+        val stratFinish = strategies.associate { s ->
+            val ts = sim.tracks.filter { it.loan.strategyId == s.id && it.loan.priority > 0 }
+            val mx = if (ts.isEmpty() || ts.any { it.closeMonth == null }) null else ts.maxOf { it.closeMonth!! }
+            s.id to mx?.let { start.plusMonths(it.toLong()) }
+        }
+        val allFinish = if (sim.tracks.any { it.closeMonth == null }) null else sim.tracks.maxOfOrNull { it.closeMonth!! }?.let { start.plusMonths(it.toLong()) }
+
+        val curIdx = periods.indexOfFirst { !today.isBefore(it.start) && !today.isAfter(it.end) }.let { if (it < 0) (if (today.isBefore(firstStart)) 0 else periods.lastIndex) else it }
+        val cp = periods[curIdx]
+        val spentNow = if (cp.snapshotDate != null) cp.spentKnown else state.purchases.filter { pu ->
+            runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(cp.start) && !it.isAfter(today) } == true
+        }.sumOf { it.amount }
+        val dayOf = (ChronoUnit.DAYS.between(cp.start, today) + 1).toInt().coerceIn(1, cp.days)
+        val daysLeft = (cp.days - dayOf + 1).coerceAtLeast(1)
+        val left = cp.live - spentNow
+        val nextP = periods.drop(curIdx + 1).firstOrNull { it.income > 0 }
+        val now = NowInfo(cp, today, dayOf, daysLeft, spentNow, left, left / daysLeft, if (cp.days > 0) cp.live / cp.days else 0,
+            nextP?.start, nextP?.income ?: 0)
+
+        return Result(start, periods, months, sim, sim.totalInterest.roundToLong(), noPre.totalInterest.roundToLong(),
+            stratFinish, allFinish, today, now, periods.firstOrNull()?.startMoney ?: 0, base?.first)
+    }
+
+    /** Сценарий: переплата и дата закрытия стратегии при другой сумме досрочки. */
+    fun scenario(state: AppState, strategyId: String, monthly: Long): Pair<Long, YearMonth?> {
+        val start = YearMonth.parse(state.startMonth)
+        val strategies = state.strategies.map { if (it.id == strategyId) it.copy(monthly = monthly) else it }
+        val out = simulate(state.loans, strategies, start, LOAN_MONTHS) { _, _, cap -> cap }
+        val ts = out.tracks.filter { it.loan.strategyId == strategyId && it.loan.priority > 0 }
+        val interest = ts.sumOf { t -> t.months.sumOf { it.interest } }.roundToLong()
+        val fin = if (ts.isEmpty() || ts.any { it.closeMonth == null }) null else start.plusMonths(ts.maxOf { it.closeMonth!! }.toLong())
+        return interest to fin
+    }
+}
