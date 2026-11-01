@@ -39,7 +39,6 @@ fun MoreScreen(vm: AppVM, s: AppState, r: Result) {
             Triple("📊", "Доходы и резерв по месяцам", Route.IncomeReserve),
             Triple("🧾", "Обязательные расходы", Route.Bills),
             Triple("🛍", "Запланированные покупки", Route.Plans),
-            Triple("🛒", "Расходы по месяцам", Route.Purchases),
             Triple("💳", "Счета и остатки", Route.Accounts),
             Triple("⚙", "Настройки и резервная копия", Route.Settings),
         ).forEach { (e, t, route) ->

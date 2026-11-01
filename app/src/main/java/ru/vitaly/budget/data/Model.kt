@@ -273,7 +273,7 @@ data class CapitalPlan(
 
 @Serializable
 data class AppState(
-    val version: Int = 5,
+    val version: Int = 6,
     val startMonth: String = "2026-11",
     val accounts: List<Account> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),

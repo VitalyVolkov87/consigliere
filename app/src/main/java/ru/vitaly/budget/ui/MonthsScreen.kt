@@ -55,7 +55,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
             Card(bg = C.res.copy(alpha = .12f)) {
                 Text("🏦 Запас", fontWeight = FontWeight.Bold)
                 Muted("Деньги, которые переходят из месяца в месяц. В месяцы с большим доходом (или без крупных трат) он пополняется, в трудные — из него берётся недостающее. " +
-                    "Сейчас: ${money(r.months.getOrNull(cur)?.startMoney ?: 0)} ₽ на 1-е число. У каждого месяца ниже — запас на начало → на конец.")
+                    "Сейчас: ${money(r.months.getOrNull(cur)?.startMoney ?: 0)} ₽ на начало месяца. У каждого месяца ниже — запас на начало месяца → на конец месяца.")
             }
         }
         itemsIndexed(r.months, key = { _, m -> m.m }) { i, m ->
@@ -94,7 +94,7 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
         Spacer(Modifier.height(6.dp))
         StackBar(spendParts(m).map { it.third.coerceAtLeast(0) to it.first } + ((m.endMoney - m.startMoney).coerceAtLeast(0) to C.res), 10.dp)
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("🏦 Запас", fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("🏦 Запас: на начало → на конец месяца", fontSize = 13.sp, modifier = Modifier.weight(1f))
             Text("${money(m.startMoney)}  →  ${money(m.endMoney)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (m.endMoney < m.startMoney) C.bill else MaterialTheme.colorScheme.onSurface)
         }
         if (past || current) Muted(if (spent > 0) "потрачено на жизнь: ${money(spent)} из ${money(m.live)}" else "трат не записано", Modifier.padding(top = 4.dp))
@@ -111,7 +111,7 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
             }
             val dr = m.endMoney - m.startMoney
             if (dr >= 0) KV("Отложено в запас", money(dr), vColor = C.res) else KV("Взято из запаса", money(-dr), vColor = C.bill)
-            KV("Запас: было на 1-е → станет", "${money(m.startMoney)} → ${money(m.endMoney)}", bold = true)
+            KV("Запас: на начало → на конец месяца", "${money(m.startMoney)} → ${money(m.endMoney)}", bold = true)
             Muted(if (dr >= 0) "Доход месяца больше расходов — остаток переходит в запас и пригодится в месяцы, где доход меньше (например, после крупных покупок или месяца без аванса)."
                 else "В этом месяце расходы больше дохода — недостающее берётся из запаса, накопленного раньше.")
             Spacer(Modifier.height(6.dp))

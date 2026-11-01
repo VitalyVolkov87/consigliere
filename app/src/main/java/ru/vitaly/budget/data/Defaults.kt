@@ -36,7 +36,7 @@ object Defaults {
             PlannedItem("cardpay", "Погашение кредитки", "💳", 94529, "2026-12-25", accountId = "vc", category = "Кредитка", payoffLoanId = "card"),
         ),
         purchases = emptyList(),
-        categories = listOf("Продукты", "Авто", "Дом", "Сын", "Кафе", "Аптека", "Подарки", "Одежда", "Другое"),
+        categories = listOf("Продукты", "Авто", "Дом", "Дети", "Кафе", "Аптека", "Подарки", "Одежда", "Другое"),
         incomeBase = INCOME,
         salaries = listOf(SALARY),
         events = EVENTS,
@@ -101,6 +101,7 @@ object Defaults {
                 currencies = (x.accounts.map { it.currency } + x.otherIncomes.map { it.currency }).filter { it != "RUB" }.distinct())
         }
         if (x.version < 5) x = x.copy(version = 5, onboarded = false)
+        if (x.version < 6) x = x.copy(version = 6, categories = x.categories.map { if (it == "Сын") "Дети" else it }.distinct())
         return x
     }
 

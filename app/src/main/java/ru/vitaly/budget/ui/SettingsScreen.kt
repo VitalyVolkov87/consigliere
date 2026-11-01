@@ -67,23 +67,11 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             Segmented(listOf("Как в системе", "☀ Светлая", "🌙 Тёмная"), s.theme) { t -> vm.update { it.copy(theme = t) } }
         }
 
-        Section("Категории покупок")
-        Card {
-            FlowRow {
-                s.categories.forEach { c ->
-                    ChipSel("$c  ✕", false) { vm.update { st -> st.copy(categories = st.categories - c) } }
-                }
-            }
+        Card(onClick = { vm.go(Route.Categories) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextFieldY(newCat, { newCat = it }, Modifier.weight(1f), "новая категория")
-                Spacer(Modifier.width(8.dp))
-                Pill("добавить", C.acc) {
-                    val c = newCat.trim()
-                    if (c.isNotEmpty() && c !in s.categories) vm.update { it.copy(categories = it.categories + c) }
-                    newCat = ""
-                }
+                Column(Modifier.weight(1f)) { Text("Категории трат", fontWeight = FontWeight.Bold); Muted(s.categories.joinToString().ifEmpty { "нет" }) }
+                Text("›")
             }
-            Muted("Нажми на категорию, чтобы удалить. Старые покупки сохранят своё название категории.")
         }
 
         Section("Расчёт")
@@ -267,6 +255,48 @@ fun CurrencyScreen(vm: AppVM, s: AppState) {
                 androidx.compose.material3.Switch(s.ratesAuto, { v -> vm.update { it.copy(ratesAuto = v) }; if (v) vm.refreshRates(true) })
             }
             Pill("обновить сейчас", C.acc) { vm.refreshRates(true) }
+        }
+    }
+}
+
+@Composable
+fun CategoriesScreen(vm: AppVM, s: AppState) {
+    var newCat by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Muted("Категории помогают понять, куда уходят деньги. Можно переименовать, поменять порядок или удалить. Переименование меняет категорию и у уже записанных трат.", Modifier.padding(4.dp))
+        Card {
+            s.categories.forEachIndexed { i, c ->
+                var ask by remember(c) { mutableStateOf(false) }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                    var t by remember(c) { mutableStateOf(c) }
+                    TextFieldY(t, { t = it }, Modifier.weight(1f))
+                    if (t.isNotBlank() && t != c) { Spacer(Modifier.width(4.dp)); Pill("✓", C.live, filled = true) {
+                        val nn = t.trim()
+                        vm.update { st -> st.copy(categories = st.categories.map { if (it == c) nn else it }.distinct(),
+                            purchases = st.purchases.map { if (it.category == c) it.copy(category = nn) else it },
+                            plans = st.plans.map { if (it.category == c) it.copy(category = nn) else it }) }
+                    } }
+                    Spacer(Modifier.width(4.dp))
+                    if (i > 0) Pill("↑", C.acc) { vm.update { st -> st.copy(categories = st.categories.toMutableList().apply { add(i - 1, removeAt(i)) }) } }
+                    Spacer(Modifier.width(4.dp))
+                    if (ask) Pill("удалить", C.pay, filled = true) { vm.update { st -> st.copy(categories = st.categories - c) } }
+                    else Pill("✕", C.res) { ask = true }
+                }
+            }
+            if (s.categories.isEmpty()) Muted("Категорий нет — траты попадут в «Без категории».")
+        }
+        Card {
+            Text("Новая категория", fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                TextFieldY(newCat, { newCat = it }, Modifier.weight(1f), "например, Спорт")
+                Spacer(Modifier.width(8.dp))
+                Pill("добавить", C.acc) {
+                    val c = newCat.trim()
+                    if (c.isNotEmpty() && c !in s.categories) vm.update { it.copy(categories = it.categories + c) }
+                    newCat = ""
+                }
+            }
+            Muted("Удалённая категория остаётся у старых трат, но в выборе её больше не будет.")
         }
     }
 }

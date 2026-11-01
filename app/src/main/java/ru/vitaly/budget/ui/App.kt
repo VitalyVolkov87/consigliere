@@ -54,6 +54,7 @@ fun App(vm: AppVM) {
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
         Route.More -> "Ещё"
+        Route.Categories -> "Категории трат"
         Route.Income -> "Доходы"
         is Route.SalaryR -> if (route.id == null) "Новая работа" else "Зарплата"
         is Route.EventR -> if (route.id == null) "Отпуск / отгул" else "Отпуск / отгул"
@@ -113,6 +114,7 @@ fun App(vm: AppVM) {
                 Route.Accounts -> AccountsScreen(vm, s, r)
                 Route.Settings -> SettingsScreen(vm, s)
                 Route.More -> MoreScreen(vm, s, r)
+                Route.Categories -> CategoriesScreen(vm, s)
                 Route.Income -> IncomeScreen(vm, s, r)
                 is Route.SalaryR -> key(route.id) { SalaryEditScreen(vm, s, r, route.id) }
                 is Route.EventR -> key(route.id) { EventEditScreen(vm, s, r, route.id) }
@@ -175,7 +177,7 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
         FlowRow { s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
         Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
         if (plan == 0) {
-            FlowRow { listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, t -> ChipSel(t, back == i) { back = i } } }
+            DatePick(r.today, back) { back = it }
             Muted("Без категории трата уменьшает «на жизнь» и попадает в «Другое».")
         } else if (plan == 2) {
             FieldRow("Число месяца") { IntField(billDay, { billDay = it.coerceIn(1, 31) }) }
@@ -248,7 +250,7 @@ fun IncomeForm(vm: AppVM, s: AppState, r: Result) {
         Muted("На счёт", Modifier.padding(top = 4.dp, bottom = 4.dp))
         FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
         Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow { listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, t -> ChipSel(t, back == i) { back = i } } }
+        DatePick(r.today, back) { back = it }
         Muted("Разовый доход прибавится к деньгам периода и увеличит «на жизнь». Зарплата считается сама — её сюда вносить не нужно.")
         PrimaryButton("Записать доход", C.live) {
             val a = amount ?: return@PrimaryButton
@@ -301,5 +303,19 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
             if (skipped) PrimaryButton("Вернуть платёж") { vm.update { st -> st.copy(loans = st.loans.map { l -> if (l.id == loan.id) l.copy(skips = l.skips - ym) else l }) }; vm.confirm.value = null }
             else SecondaryButton("⏸ Перенести платёж на месяц") { vm.update { st -> st.copy(loans = st.loans.map { l -> if (l.id == loan.id) l.copy(skips = (l.skips + ym).distinct()) else l }) }; vm.confirm.value = null }
         }
+    }
+}
+
+/** Выбор даты: сегодня / вчера / позавчера / другая (дд.мм.гггг). back — сколько дней назад. */
+@Composable
+fun DatePick(today: java.time.LocalDate, back: Int, onBack: (Int) -> Unit) {
+    var other by remember { mutableStateOf(back > 2) }
+    var t by remember { mutableStateOf(fmtDmy(today.minusDays(back.toLong()).toString())) }
+    FlowRow {
+        listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, x -> ChipSel(x, !other && back == i) { other = false; onBack(i) } }
+        ChipSel("Другая дата", other) { other = true }
+    }
+    if (other) FieldRow("Дата (дд.мм.гггг)") {
+        TextFieldY(t, { x -> t = x; parseDmy(x)?.let { d0 -> onBack(java.time.temporal.ChronoUnit.DAYS.between(d0, today).toInt()) } }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
