@@ -116,6 +116,11 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
         set(d.copy(snapshots = d.snapshots.filter { it.date != sn.date } + sn.copy(balances = sn.balances + (id to v))))
     }
     fun up(a: Account) = set(d.copy(accounts = d.accounts.map { if (it.id == a.id) a else it }))
+    Card {
+        var stT by remember { mutableStateOf(fmtMy(d.startMonth)) }
+        FieldRow("Вести учёт с месяца (мм.гггг)") { TextFieldY(stT, { t -> stT = t; parseMy(t)?.let { ym -> if (ym.toString() != d.startMonth) set(Defaults.changeStart(d, ym)) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+        Muted("Обычно — текущий месяц. Можно начать раньше, например с января, чтобы видеть весь год: тогда остатки кредитов указывай на начало этого месяца. Прошлые месяцы в таблице «Месяцы» будут свёрнуты.")
+    }
     Muted("Остатки — на сегодня, ${dy(today)}. Если с прошлого ввода что-то потратил, впиши текущую сумму — разница засчитается как траты.", Modifier.padding(4.dp))
     d.accounts.forEach { a ->
         Card {

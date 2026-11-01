@@ -103,16 +103,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
     val items = mo?.periods?.flatMap { it.items }.orEmpty()
     val hist = r.months.drop((r.now.period.m - 6).coerceAtLeast(0)).take(12)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).swipe({ ym = ym.minusMonths(1) }, { ym = ym.plusMonths(1) }), contentPadding = PaddingValues(bottom = 96.dp)) {
-        item {
-            Card {
-                Text("Все расходы по месяцам", fontWeight = FontWeight.Bold)
-                StackedBars(hist.map { m -> listOf((m.loanPay + m.bills) to C.pay, m.plans to C.big, (m.prepay + m.save + m.fund) to C.pre,
-                    (if (!m.ym.isAfter(YearMonth.from(r.today))) spentOf(m) else m.live) to C.live) },
-                    lines = listOf(hist.map { it.income } to MaterialTheme.colorScheme.onSurface), selected = hist.indexOfFirst { it.ym == ym }, height = 120.dp)
-                Row { hist.forEach { m -> Text(m.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f).clickable { ym = m.ym }, textAlign = TextAlign.Center, color = if (m.ym == ym) C.acc else MaterialTheme.colorScheme.onSurfaceVariant) } }
-                Muted("Красный — обязательные (кредиты и постоянные), жёлтый — покупки по плану, синий — досрочка и накопления, зелёный — траты на жизнь (в прошлых месяцах — фактические). Линия — доход. Нажми на месяц.")
-            }
-        }
+        item { MonthsChart(r, ym) { ym = it } }
         val upcoming = s.plans.filter { it.status == PlanStatus.PLANNED }.sortedBy { it.date }
         item { Section("Запланированные покупки", "+ запланировать", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
         item {

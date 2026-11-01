@@ -81,7 +81,17 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             Spacer(Modifier.height(6.dp))
             val opts = listOf(36, 60, 120)
             Segmented(listOf("3 года", "5 лет", "10 лет"), opts.indexOf(s.horizonMonths).coerceAtLeast(0)) { i -> vm.update { it.copy(horizonMonths = opts[i]) } }
-            KV("Учёт ведётся с", monthName(YearMonth.parse(s.startMonth)))
+            var stT by remember(s.startMonth) { mutableStateOf(fmtMy(s.startMonth)) }
+            var ask by remember { mutableStateOf(false) }
+            FieldRow("Учёт ведётся с (мм.гггг)") { TextFieldY(stT, { stT = it; ask = false }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+            val newYm = parseMy(stT)
+            if (newYm != null && newYm.toString() != s.startMonth) {
+                if (!ask) Pill("изменить начало учёта", C.acc) { ask = true }
+                else {
+                    Muted("Остатки кредитов в их карточках — это остатки на начало учёта. После смены впиши их на ${monthName(newYm).lowercase()}, а остатки счетов — на день до начала (или через «сверить»). Ручные правки периодов сохранятся за своими месяцами.", color = C.bill)
+                    PrimaryButton("Да, считать с ${monthName(newYm).lowercase()}") { vm.update { Defaults.changeStart(it, newYm) }; ask = false }
+                }
+            }
             Muted("Это месяц, на начало которого введены остатки счетов и долгов. Раньше него данных нет, поэтому в прошлое план не листается; каждый прожитый месяц остаётся в истории. Сумма на жизнь выравнивается на ближайшие 13 месяцев: так большие траты и месяцы с низким доходом не проваливают отдельный период.")
         }
         Card {

@@ -67,6 +67,23 @@ object Defaults {
     )
     val WORK_SATURDAYS = listOf("2027-02-20")
 
+    /** Сменить месяц начала учёта: ручные правки по периодам переносятся на те же календарные месяцы. */
+    fun changeStart(s: AppState, newYm: java.time.YearMonth): AppState {
+        val old = java.time.YearMonth.parse(s.startMonth)
+        val delta = (newYm.year - old.year) * 12 + newYm.monthValue - old.monthValue
+        fun mq(k: String): String? { val p = k.split("|"); val m = p[0].toIntOrNull() ?: return null; val n = m - delta; return if (n < 0) null else "$n|${p[1]}" }
+        fun smq(k: String): String? { val p = k.split("|"); if (p.size < 3) return k; val m = p[1].toIntOrNull() ?: return null; val n = m - delta; return if (n < 0) null else "${p[0]}|$n|${p[2]}" }
+        fun <V> remap(mp: Map<String, V>, f: (String) -> String?) = mp.mapNotNull { (k, v) -> f(k)?.let { it to v } }.toMap()
+        return s.copy(
+            startMonth = newYm.toString(),
+            incomeOverride = remap(s.incomeOverride, ::mq),
+            liveOverride = remap(s.liveOverride, ::mq),
+            prepayOverride = remap(s.prepayOverride, ::smq),
+            confirmed = s.confirmed.mapNotNull { (k, v) -> if (k.startsWith("pre|")) smq(k.removePrefix("pre|"))?.let { "pre|$it" to v } else k to v }.toMap(),
+            incomeBase = if (delta >= 0) s.incomeBase.drop(delta) else List(-delta) { listOf(0L, 0L, 0L) } + s.incomeBase,
+        )
+    }
+
     /** Временная заготовка: данные Виталия в полях мастера, без запланированных покупок. */
     fun vitaly(): AppState = state().copy(plans = emptyList(), onboarded = false,
         salaries = listOf(SALARY.copy(vacationDays = 44)))

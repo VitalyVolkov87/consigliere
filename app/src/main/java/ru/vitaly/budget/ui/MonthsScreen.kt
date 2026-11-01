@@ -33,35 +33,12 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     val cur = r.now.period.m.coerceIn(0, (r.months.size - 1).coerceAtLeast(0))
     var selM by remember { mutableIntStateOf(cur) }
     var selP by remember { mutableStateOf<Int?>(null) }
-    var window by remember { mutableIntStateOf((cur - 1).coerceAtLeast(0)) }
+    var showPast by remember { mutableStateOf(false) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
     val hs = rememberScrollState()
     Column(Modifier.fillMaxSize()) {
     r.months.getOrNull(selM)?.let { m -> DetailPane(vm, r, m, selP?.let { idx -> r.periods.getOrNull(idx) }) }
     LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
-        item {
-            Card(Modifier.swipe({ window = (window - 6).coerceAtLeast(0) }, { window = (window + 6).coerceAtMost((r.months.size - 12).coerceAtLeast(0)) })) {
-                val ms = r.months.drop(window).take(12)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("‹", fontSize = 22.sp, modifier = Modifier.clickable { window = (window - 6).coerceAtLeast(0) }.padding(horizontal = 10.dp))
-                    Text(if (ms.isNotEmpty()) "${monthShort(ms.first().ym)} – ${monthShort(ms.last().ym)}" else "", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
-                    Text("›", fontSize = 22.sp, modifier = Modifier.clickable { window = (window + 6).coerceAtMost((r.months.size - 12).coerceAtLeast(0)) }.padding(horizontal = 10.dp))
-                }
-                StackedBars(
-                    ms.map { m -> spendParts(m).map { it.third.coerceAtLeast(0) to it.first } },
-                    lines = listOf(ms.map { it.income } to MaterialTheme.colorScheme.onSurface, ms.map { it.endMoney.coerceAtLeast(0) } to C.acc),
-                    selected = cur - window,
-                )
-                Row { ms.forEach { Text(it.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) } }
-                Spacer(Modifier.height(4.dp))
-                FlowRow {
-                    listOf(C.pay to "обязательное", C.big to "покупки", C.pre to "досрочка, накопления", C.live to "на жизнь").forEach { (c, t) ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp, bottom = 2.dp)) { Dot(c, 8.dp); Spacer(Modifier.width(4.dp)); Text(t, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
-                    }
-                }
-                Muted("Сплошная линия — доход месяца, пунктир — сколько денег останется на счетах к концу месяца. Столбик — куда уходят деньги.")
-            }
-        }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Таблица по месяцам", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -69,7 +46,13 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         stickyHeader { TableRowView(hs, true, null, null, header = true) }
-        itemsIndexed(r.months, key = { _, m -> m.m }) { i, m ->
+        if (cur > 0) item {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { showPast = !showPast }.padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text((if (showPast) "▾ " else "▸ ") + "Прошлые периоды (${cur} мес.)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Muted(if (showPast) "скрыть" else "показать")
+            }
+        }
+        itemsIndexed(r.months.filterIndexed { i, _ -> showPast || i >= cur }, key = { _, m -> m.m }) { _, m -> val i = m.m
             Column {
                 TableRowView(hs, i == cur, i < cur, monthRow(m), selected = i == selM && selP == null, onClick = { selM = i; selP = null })
                 if (i == selM) m.periods.forEach { p ->
@@ -81,7 +64,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
         item { Muted("Учёт ведётся с ${monthName(r.start).lowercase()}: раньше данных нет. Прожитые месяцы остаются здесь.", Modifier.padding(8.dp)) }
     }
     }
-    LaunchedEffect(Unit) { if (cur > 0) list.scrollToItem(cur + 3) }
+    
 }
 
 /** Куда уходит доход месяца. */
@@ -234,5 +217,36 @@ private fun Cell2(label: String, v: String, c: Color = Color.Unspecified, bold: 
     Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
         Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1)
         Text(v, fontSize = 13.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold, color = c, maxLines = 1)
+    }
+}
+
+/** Диаграмма по месяцам: куда уходят деньги, доход и остаток на счетах. */
+@Composable
+fun MonthsChart(r: Result, sel: YearMonth?, onPick: (YearMonth) -> Unit) {
+    val cur = r.now.period.m.coerceIn(0, (r.months.size - 1).coerceAtLeast(0))
+    var window by remember { mutableIntStateOf((cur - 1).coerceAtLeast(0)) }
+    fun spentOf(m: MonthSum) = m.periods.sumOf { if (it.snapshotDate != null) it.spentKnown else it.purchases }
+    Card(Modifier.swipe({ window = (window - 6).coerceAtLeast(0) }, { window = (window + 6).coerceAtMost((r.months.size - 12).coerceAtLeast(0)) })) {
+        val ms = r.months.drop(window).take(12)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("‹", fontSize = 22.sp, modifier = Modifier.clickable { window = (window - 6).coerceAtLeast(0) }.padding(horizontal = 10.dp))
+            Text(if (ms.isNotEmpty()) "${monthShort(ms.first().ym)} – ${monthShort(ms.last().ym)}" else "", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+            Text("›", fontSize = 22.sp, modifier = Modifier.clickable { window = (window + 6).coerceAtMost((r.months.size - 12).coerceAtLeast(0)) }.padding(horizontal = 10.dp))
+        }
+        StackedBars(
+            ms.map { m -> listOf((m.loanPay + m.bills) to C.pay, m.plans to C.big, (m.prepay + m.save + m.fund) to C.pre,
+                (if (m.m < cur) spentOf(m) else m.live) to C.live) },
+            lines = listOf(ms.map { it.income } to MaterialTheme.colorScheme.onSurface, ms.map { it.endMoney.coerceAtLeast(0) } to C.acc),
+            selected = ms.indexOfFirst { it.ym == sel },
+        )
+        Row { ms.forEach { m -> Text(m.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp,
+            modifier = Modifier.weight(1f).clickable { onPick(m.ym) }, color = if (m.ym == sel) C.acc else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) } }
+        Spacer(Modifier.height(4.dp))
+        FlowRow {
+            listOf(C.pay to "обязательное", C.big to "покупки", C.pre to "досрочка, накопления", C.live to "на жизнь").forEach { (c, t) ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp, bottom = 2.dp)) { Dot(c, 8.dp); Spacer(Modifier.width(4.dp)); Text(t, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+            }
+        }
+        Muted("Сплошная линия — доход, пунктир — остаток на счетах к концу месяца. В прошлых месяцах зелёное — фактические траты. Нажми на месяц или листай вбок.")
     }
 }
