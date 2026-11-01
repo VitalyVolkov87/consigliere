@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,7 +55,7 @@ fun CurrencyChips(vm: AppVM, s: AppState, selected: String, onSelect: (String) -
 /** Свайп влево/вправо по области: onNext — палец влево (следующий), onPrev — вправо (предыдущий). */
 fun Modifier.swipe(onPrev: () -> Unit, onNext: () -> Unit): Modifier = this.pointerInput(Unit) {
     var dx = 0f
-    androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+    detectHorizontalDragGestures(
         onDragStart = { dx = 0f },
         onDragEnd = { if (dx > 120f) onPrev() else if (dx < -120f) onNext(); dx = 0f },
     ) { ch, d -> dx += d; ch.consume() }
