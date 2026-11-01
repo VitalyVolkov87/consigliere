@@ -31,19 +31,15 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val tot = dA.coerceAtLeast(1).toFloat()
-                    Ring(listOf(dS / tot to C.pre, (dA - dS) / tot to C.pay.copy(alpha = .55f)), size = 120.dp, stroke = 14.dp) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Muted("все долги"); Text(mln(dA), fontWeight = FontWeight.Bold, fontSize = 16.sp) }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre); Spacer(Modifier.width(6.dp)); KV("Досрочно", mln(dS), bold = true) }
-                        Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay.copy(alpha = .55f)); Spacer(Modifier.width(6.dp)); KV("По графику", mln(dA - dS)) }
-                        r.strategyFinish.values.firstOrNull()?.let { Muted("Свободен от досрочных"); Text(monthName(it), fontWeight = FontWeight.Bold, fontSize = 18.sp) }
-                        Muted("экономия ${money(r.overpayNoPrepay - r.overpay)} ₽", color = C.live)
-                    }
-                }
+                Muted("Все долги сейчас")
+                Big(rub(dA), 28)
+                Spacer(Modifier.height(6.dp))
+                StackBar(listOf(dS to C.pre, (dA - dS) to C.pay.copy(alpha = .55f)), 14.dp)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre); Spacer(Modifier.width(6.dp)); KV("Гашу досрочно", money(dS), bold = true) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay.copy(alpha = .55f)); Spacer(Modifier.width(6.dp)); KV("По графику (ипотека, кредитки)", money(dA - dS)) }
+                r.strategyFinish.values.filterNotNull().maxOrNull()?.let { KV("Свободен от досрочных", monthName(it), bold = true, vColor = C.live) }
+                KV("Экономия на процентах от досрочки", rub(r.overpayNoPrepay - r.overpay), vColor = C.live)
             }
         }
         s.strategies.forEach { st ->

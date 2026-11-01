@@ -29,9 +29,12 @@ object C {
     )
 }
 
+val LocalDark = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** mode: 0 — как в системе, 1 — светлая, 2 — тёмная */
 @Composable
-fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun AppTheme(mode: Int = 0, content: @Composable () -> Unit) {
+    val dark = when (mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
     val scheme = if (dark) darkColorScheme(
         primary = Color(0xFF8DA4F0), background = Color(0xFF0E1013), surface = Color(0xFF15181D),
         surfaceVariant = Color(0xFF1D2127), onSurfaceVariant = Color(0xFF9AA1AB), outlineVariant = Color(0xFF2B3037),
@@ -41,5 +44,14 @@ fun AppTheme(content: @Composable () -> Unit) {
         surfaceVariant = Color(0xFFFFFFFF), onSurfaceVariant = Color(0xFF6B7280), outlineVariant = Color(0xFFE6E8EC),
         surfaceContainer = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFF7F8FA), surfaceContainerHigh = Color(0xFFFFFFFF),
     )
-    MaterialTheme(colorScheme = scheme, content = content)
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (!view.isInEditMode) androidx.compose.runtime.SideEffect {
+        val w = (view.context as? android.app.Activity)?.window
+        if (w != null) androidx.core.view.WindowCompat.getInsetsController(w, view).apply {
+            isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalDark provides dark) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }

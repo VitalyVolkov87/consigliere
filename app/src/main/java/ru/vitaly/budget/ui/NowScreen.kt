@@ -5,6 +5,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.clickable
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -32,26 +35,30 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val liveFrac = if (p.live > 0) (n.left.toFloat() / p.live) else 0f
-                    Ring(listOf(liveFrac to C.live), size = 118.dp, stroke = 11.dp,
-                        inner = listOf((n.dayOfPeriod.toFloat() / p.days) to C.acc)) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Muted(toWhat)
-                            Text("$daysToIncome ${dayWord(daysToIncome)}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        }
+                Muted("Осталось на жизнь до ${d(p.end)} включительно")
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Big(rub(n.left), 30, if (n.left < 0) C.pay else androidx.compose.ui.graphics.Color.Unspecified)
+                    Spacer(Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("${money(n.perDayLeft)} ₽", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (n.perDayLeft >= n.perDayPlan) C.live else C.pay)
+                        Muted("в день · ${n.daysLeft} ${dayWord(n.daysLeft)}")
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Muted("Осталось на жизнь до ${d(p.end)}")
-                        Big(rub(n.left), 28, if (n.left < 0) C.pay else androidx.compose.ui.graphics.Color.Unspecified)
-                        Muted("потрачено ${money(n.spent)} из ${money(p.live)}")
-                        Text("${money(n.perDayLeft)} ₽/день · ${n.daysLeft} ${dayWord(n.daysLeft)}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        if (n.perDayLeft < n.perDayPlan) Muted("план был ${money(n.perDayPlan)} ₽/день — тратишь быстрее", color = C.pay)
-                        else Muted("план ${money(n.perDayPlan)} ₽/день — укладываешься", color = C.live)
-                        Muted("идёт ${n.dayOfPeriod}-й день из ${p.days} (${d(p.start)}–${d(p.end)})")
-                        if (n.nextIncomeDate != null) Muted("${d(n.nextIncomeDate)} придёт +${money(n.nextIncome)}", color = C.live)
-                    }
+                }
+                val expected = if (p.days > 0) p.live * n.daysLeft / p.days else 0L
+                PaceBar(if (p.live > 0) n.left.toFloat() / p.live else 0f, if (p.live > 0) expected.toFloat() / p.live else 0f)
+                Row {
+                    Muted("потрачено ${money(n.spent)} из ${money(p.live)}", Modifier.weight(1f))
+                    val diff = n.left - expected
+                    if (diff >= 0) Muted("на ${money(diff)} ₽ лучше плана", color = C.live) else Muted("на ${money(-diff)} ₽ больше плана", color = C.pay)
+                }
+                val upcoming = r.periods.drop(p.idx).take(3).flatMap { it.items }
+                    .filter { it.date.isAfter(n.today) && it.kind != ItemKind.FUND && it.kind != ItemKind.SAVE }.take(4)
+                if (upcoming.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(buildString {
+                        append("Дальше: ")
+                        append(upcoming.joinToString(" · ") { "${d(it.date)} ${it.emoji} ${if (it.kind == ItemKind.INCOME) "+" else "−"}${money(it.amount)}" })
+                    }, fontSize = 13.sp)
                 }
             }
         }
@@ -83,28 +90,10 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        // Деньги периода
-        item { Section("Деньги периода ${d(p.start)}–${d(p.end)}", rub(p.startMoney + p.income), onRight = { vm.go(Route.PeriodR(p.idx)) }) }
-        item {
-            Card(onClick = { vm.go(Route.PeriodR(p.idx)) }) {
-                KV("Было ${money(p.startMoney)}, пришло", signed(p.income), bold = true, vColor = C.live)
-                Spacer(Modifier.height(6.dp))
-                StackBar(listOf(p.loanPay to C.pay, p.bills to C.bill, p.prepay to C.pre, p.plans to C.big, p.save to C.tiles[6], p.fund.coerceAtLeast(0) to C.tiles[4], p.live to C.live, p.endMoney.coerceAtLeast(0) to C.res))
-                Spacer(Modifier.height(8.dp))
-                Legend(listOf(
-                    Triple(C.pay, "Платежи по кредитам", p.loanPay), Triple(C.bill, "Обязательные", p.bills),
-                    Triple(C.pre, "Досрочно", p.prepay), Triple(C.big, "Покупки по плану", p.plans),
-                    Triple(C.tiles[6], "В накопления", p.save), Triple(C.tiles[4], "Отложено", p.fund),
-                    Triple(C.live, "На жизнь", p.live), Triple(C.res, "Резерв", p.endMoney),
-                ))
-                Spacer(Modifier.height(6.dp))
-                val why = r.periods.drop(p.idx + 1).take(6).firstOrNull { it.income < it.loanPay + it.bills + it.live }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Muted(if (why != null) "Резерв — на платежи и период ${d(why.start)}–${d(why.end)}, где доход меньше расходов" else "Резерв — запас на следующие периоды",
-                        modifier = Modifier.weight(1f))
-                    Pill("почему? ›", C.acc) { vm.go(Route.IncomeReserve) }
-                }
-            }
+        // Бюджет месяца — листается влево/вправо
+        if (r.months.isNotEmpty()) {
+            item { Section("Бюджет месяца", "листай ← →") }
+            item { MonthPager(vm, r) }
         }
         // Мои деньги
         val snap = s.snapshots.maxByOrNull { it.date }
@@ -150,5 +139,88 @@ fun ActionRow(emoji: String, title: String, sub: String, right: @Composable () -
         Text(emoji, fontSize = 20.sp); Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.bodyMedium); Muted(sub) }
         right()
+    }
+}
+
+/** Полоса остатка на жизнь с отметкой «где должен быть сегодня». */
+@Composable
+fun PaceBar(left: Float, plan: Float) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val track = C.live.copy(alpha = 0.16f)
+    Column(Modifier.padding(top = 10.dp, bottom = 4.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+            val h = 14.dp.toPx(); val y = (size.height - h) / 2
+            drawRoundRect(track, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Size(size.width, h), androidx.compose.ui.geometry.CornerRadius(h / 2))
+            val w = size.width * left.coerceIn(0f, 1f)
+            if (w > 0) drawRoundRect(if (left >= plan) C.live else C.pay, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Size(w, h), androidx.compose.ui.geometry.CornerRadius(h / 2))
+            val x = size.width * plan.coerceIn(0f, 1f)
+            drawLine(ink, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 2.5.dp.toPx())
+        }
+        Box(Modifier.fillMaxWidth()) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val off = (maxWidth * plan.coerceIn(0f, 1f) - 45.dp).coerceIn(0.dp, maxWidth - 90.dp)
+                Text("план на сегодня", fontSize = 10.sp, modifier = Modifier.padding(start = off).width(90.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun MonthPager(vm: AppVM, r: Result) {
+    val cur = r.now.period.m.coerceIn(0, r.months.lastIndex)
+    val state = androidx.compose.foundation.pager.rememberPagerState(initialPage = cur) { r.months.size }
+    val scope = rememberCoroutineScope()
+    androidx.compose.foundation.pager.HorizontalPager(state, pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { page ->
+        val mo = r.months[page]
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (page > 0) "‹" else "", fontSize = 22.sp, modifier = Modifier.clickable(enabled = page > 0) { scope.launch { state.animateScrollToPage(page - 1) } }.padding(horizontal = 8.dp))
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(monthName(mo.ym), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    if (page != cur) Text("к текущему", fontSize = 12.sp, color = C.acc, modifier = Modifier.clickable { scope.launch { state.animateScrollToPage(cur) } })
+                    else Muted("текущий месяц")
+                }
+                Text(if (page < r.months.lastIndex) "›" else "", fontSize = 22.sp, modifier = Modifier.clickable(enabled = page < r.months.lastIndex) { scope.launch { state.animateScrollToPage(page + 1) } }.padding(horizontal = 8.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row {
+                Column(Modifier.weight(1f)) { Muted("было на 1-е"); Text(money(mo.startMoney), fontWeight = FontWeight.Bold) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { Muted("доход"); Text(signed(mo.income), fontWeight = FontWeight.Bold, color = C.live) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) { Muted("останется"); Text(money(mo.endMoney), fontWeight = FontWeight.Bold) }
+            }
+            Spacer(Modifier.height(8.dp))
+            val parts = listOf(
+                Triple(C.pay, "Платежи по кредитам", mo.loanPay), Triple(C.bill, "Обязательные расходы", mo.bills),
+                Triple(C.pre, "Досрочное погашение", mo.prepay), Triple(C.big, "Покупки по плану", mo.plans),
+                Triple(C.tiles[6], "В накопления", mo.save), Triple(C.tiles[4], "Отложено на цели", mo.fund),
+                Triple(C.live, "На жизнь", mo.live),
+            )
+            StackBar(parts.map { it.third.coerceAtLeast(0) to it.first } + (mo.endMoney.coerceAtLeast(0) to C.res), 16.dp)
+            Spacer(Modifier.height(8.dp))
+            val total = mo.startMoney + mo.income
+            parts.filter { it.third != 0L }.forEach { (c, t, v) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Dot(c); Spacer(Modifier.width(8.dp))
+                    Text(t, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Muted(if (total > 0) "${v * 100 / total}%" else "", Modifier.padding(end = 10.dp))
+                    Text(money(v), fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Dot(C.res); Spacer(Modifier.width(8.dp))
+                Text("Резерв на следующий месяц", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(money(mo.endMoney), fontWeight = FontWeight.SemiBold)
+            }
+            if (mo.closed.isNotEmpty()) Muted("🎉 закрываются: ${mo.closed.joinToString()}", color = C.live)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                mo.periods.forEach { pp -> Pill("${d(pp.start)}–${d(pp.end)}", if (pp.idx == r.now.period.idx) C.live else C.acc, filled = pp.idx == r.now.period.idx) { vm.go(Route.PeriodR(pp.idx)) } }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Muted("Резерв — деньги на платежи следующих месяцев, где доход меньше расходов", Modifier.weight(1f))
+                Pill("почему? ›", C.acc) { vm.go(Route.IncomeReserve) }
+            }
+        }
     }
 }

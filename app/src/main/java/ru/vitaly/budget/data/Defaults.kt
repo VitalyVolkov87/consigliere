@@ -66,6 +66,14 @@ object Defaults {
     )
     val WORK_SATURDAYS = listOf("2027-02-20")
 
+    /** Чистый лист для нового пользователя: одна карта, без долгов и доходов. */
+    fun empty(today: java.time.LocalDate): AppState = AppState(
+        startMonth = java.time.YearMonth.from(today).toString(),
+        accounts = listOf(Account("main", "Карта", "", AccountKind.CARD, 0)),
+        categories = listOf("Продукты", "Транспорт", "Дом", "Дети", "Кафе", "Здоровье", "Подарки", "Одежда", "Другое"),
+        holidays = HOLIDAYS, workSaturdays = WORK_SATURDAYS,
+    )
+
     /** Перенос старых данных (версия 1) на новую схему. */
     fun migrate(s: AppState): AppState {
         var x = s

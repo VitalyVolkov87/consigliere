@@ -97,7 +97,7 @@ fun Legend(items: List<Triple<Color, String, Long>>) {
 }
 
 @Composable
-fun yellowBg(): Color = if (isSystemInDarkTheme()) C.yellowDark else C.yellow
+fun yellowBg(): Color = if (LocalDark.current) C.yellowDark else C.yellow
 
 /** Жёлтое поле ввода суммы. */
 @Composable

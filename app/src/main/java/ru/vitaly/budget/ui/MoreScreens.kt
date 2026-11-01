@@ -145,37 +145,3 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
     }
 }
 
-@Composable
-fun SettingsScreen(vm: AppVM, s: AppState) {
-    val clip = LocalClipboardManager.current
-    var fake by remember { mutableStateOf(s.fakeToday?.let { LocalDate.parse(it).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")) } ?: "") }
-    var importText by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf("") }
-    var confirmReset by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Card {
-            Text("Проверка: подменить «сегодня»", fontWeight = FontWeight.Bold)
-            Muted("Чтобы посмотреть, как приложение будет выглядеть в другой день. Пусто — настоящая дата.")
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                TextFieldY(fake, { fake = it }, Modifier.weight(1f), placeholder = "дд.мм.гггг")
-                Spacer(Modifier.width(8.dp))
-                Pill("применить", C.acc) { vm.update { st -> st.copy(fakeToday = parseDmy(fake)?.toString()) } }
-            }
-        }
-        Card {
-            Text("Резервная копия", fontWeight = FontWeight.Bold)
-            Muted("Скопируй данные и сохрани в заметки или отправь себе. Восстановление — вставь текст и нажми «загрузить».")
-            SecondaryButton("Скопировать все данные") { clip.setText(AnnotatedString(vm.repo.exportJson())); msg = "Скопировано" }
-            TextFieldY(importText, { importText = it }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = "вставь сюда резервную копию")
-            SecondaryButton("Загрузить из текста") { msg = if (vm.repo.importJson(importText)) "Загружено" else "Не удалось прочитать" }
-            if (msg.isNotEmpty()) Muted(msg, color = C.live)
-        }
-        Card {
-            Text("Сбросить к исходным данным", fontWeight = FontWeight.Bold)
-            Muted("Вернёт данные из таблицы (остатки на 31.10, кредиты, план). Все твои изменения пропадут.")
-            if (!confirmReset) SecondaryButton("Сбросить…") { confirmReset = true }
-            else PrimaryButton("Да, сбросить всё", C.pay) { vm.repo.reset(); confirmReset = false; vm.tab(0) }
-        }
-        Muted("Версия ${ru.vitaly.budget.BuildConfig.VERSION_NAME}")
-    }
-}

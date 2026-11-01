@@ -244,6 +244,8 @@ data class AppState(
     val ratesAuto: Boolean = true,
     val capital: CapitalPlan = CapitalPlan(),
     val funds: List<Fund> = emptyList(),
+    /** 0 — как в системе, 1 — светлая, 2 — тёмная */
+    val theme: Int = 0,
 ) {
     fun rate(cur: String): Double = if (cur == "RUB") 1.0 else rates[cur] ?: 0.0
     fun acc(id: String): Account? = accounts.firstOrNull { it.id == id }
