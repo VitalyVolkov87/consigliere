@@ -17,6 +17,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
 
 /** Кольцо из сегментов (доли 0..1). */
 @Composable
@@ -84,27 +87,36 @@ fun StackedBars(
     lines: List<Pair<List<Long>, Color>> = emptyList(),
     selected: Int = -1,
     height: Dp = 140.dp,
+    /** подписывать сумму столбика: 0 — нет, 1 — каждый, k — каждый k-й */
+    labelEvery: Int = 0,
 ) {
     val maxV = maxOf(stacks.maxOfOrNull { s -> s.sumOf { it.first.coerceAtLeast(0) } } ?: 1L, lines.maxOfOrNull { l -> l.first.maxOrNull() ?: 0L } ?: 0L).coerceAtLeast(1)
     val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(Modifier.fillMaxWidth().height(height)) {
+        val top = if (labelEvery > 0) 14.dp.toPx() else 0f
+        val hh = size.height - top
         val n = stacks.size.coerceAtLeast(1)
         val slot = size.width / n
         val bw = slot * 0.66f
+        val paint = android.graphics.Paint().apply { isAntiAlias = true; textSize = 9.sp.toPx(); color = muted.toArgb(); textAlign = android.graphics.Paint.Align.CENTER }
         stacks.forEachIndexed { i, s ->
             var y = size.height
             val x = i * slot + (slot - bw) / 2
             for ((v, c) in s) {
-                val h = size.height * v.coerceAtLeast(0) / maxV
+                val h = hh * v.coerceAtLeast(0) / maxV
                 drawRect(c, Offset(x, y - h), Size(bw, h)); y -= h
             }
-            if (i == selected) drawRect(ink, Offset(x - 2, 0f), Size(bw + 4, size.height), style = Stroke(2.dp.toPx()))
+            if (labelEvery > 0 && i % labelEvery == 0) {
+                val tot = s.sumOf { it.first.coerceAtLeast(0) }
+                if (tot > 0) drawContext.canvas.nativeCanvas.drawText(if (tot >= 1_000_000) String.format(java.util.Locale("ru"), "%.1fм", tot / 1e6) else "${(tot + 500) / 1000}", x + bw / 2, y - 3.dp.toPx(), paint)
+            }
+            if (i == selected) drawRect(ink, Offset(x - 2, top), Size(bw + 4, hh), style = Stroke(2.dp.toPx()))
         }
         lines.forEachIndexed { li, (vals, c) ->
-            val mx = maxV
             val p = Path()
             vals.forEachIndexed { i, v ->
-                val x = i * slot + slot / 2; val y = size.height * (1 - v.toFloat() / mx)
+                val x = i * slot + slot / 2; val y = top + hh * (1 - v.toFloat() / maxV)
                 if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
             }
             drawPath(p, c, style = Stroke(2.dp.toPx(), pathEffect = if (li == 1) PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) else null))

@@ -203,6 +203,27 @@ data class SalaryProfile(
     val cycleStart: String? = null,
     /** вахта: надбавка за вахтовый метод за каждый день на вахте (без налога) */
     val rotationDaily: Long = 0,
+    val bonuses: List<Bonus> = emptyList(),
+)
+
+@Serializable
+enum class BonusPeriod(val title: String) { MONTHLY("каждый месяц"), QUARTERLY("раз в квартал"), YEARLY("раз в год"), ONCE("разово") }
+
+/** Премия: начисляется за месяц и приходит вместе с зарплатой за этот месяц. */
+@Serializable
+data class Bonus(
+    val id: String,
+    val name: String = "Премия",
+    val period: BonusPeriod = BonusPeriod.QUARTERLY,
+    /** сумма до налога; если задан процент — считается от оклада */
+    val amount: Long = 0,
+    val pctOfOklad: Double = 0.0,
+    /** для годовой — месяц начисления (1..12) */
+    val month: Int = 12,
+    /** для разовой — месяц yyyy-MM */
+    val once: String? = null,
+    /** начислять районный и северные на премию */
+    val withAllowances: Boolean = true,
 )
 
 /** Режимы работы. */

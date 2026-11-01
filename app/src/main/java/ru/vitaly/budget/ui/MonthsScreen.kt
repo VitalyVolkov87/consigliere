@@ -38,7 +38,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
                 }
                 StackedBars(
                     ms.map { m -> spendParts(m).map { it.third.coerceAtLeast(0) to it.first } },
-                    lines = listOf(ms.map { it.income } to MaterialTheme.colorScheme.onSurface),
+                    lines = listOf(ms.map { it.income } to MaterialTheme.colorScheme.onSurface, ms.map { it.endMoney.coerceAtLeast(0) } to C.acc),
                     selected = cur - window,
                 )
                 Row { ms.forEach { Text(it.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) } }
@@ -48,14 +48,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
                         Row(verticalAlignment = Alignment.CenterVertically) { Dot(c, 8.dp); Spacer(Modifier.width(4.dp)); Text(t, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
-                Muted("Линия — доход месяца. Столбик — куда он уходит.")
-            }
-        }
-        item {
-            Card(bg = C.res.copy(alpha = .12f)) {
-                Text("🏦 Запас", fontWeight = FontWeight.Bold)
-                Muted("Деньги, которые переходят из месяца в месяц. В месяцы с большим доходом (или без крупных трат) он пополняется, в трудные — из него берётся недостающее. " +
-                    "Сейчас: ${money(r.months.getOrNull(cur)?.startMoney ?: 0)} ₽ на начало месяца. У каждого месяца ниже — запас на начало месяца → на конец месяца.")
+                Muted("Сплошная линия — доход месяца, пунктир — сколько денег останется на счетах к концу месяца. Столбик — куда уходят деньги.")
             }
         }
         itemsIndexed(r.months, key = { _, m -> m.m }) { i, m ->
@@ -63,7 +56,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
         }
         item { Muted("Учёт ведётся с ${monthName(r.start).lowercase()}: раньше данных нет. Прожитые месяцы остаются здесь.", Modifier.padding(8.dp)) }
     }
-    LaunchedEffect(Unit) { if (cur > 0) list.scrollToItem(cur + 2) }
+    LaunchedEffect(Unit) { if (cur > 0) list.scrollToItem(cur + 1) }
 }
 
 /** Куда уходит доход месяца. */
@@ -84,24 +77,21 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
             else if (past) Muted("прошёл")
         }
         Spacer(Modifier.height(6.dp))
-        Row {
-            MonthCell("доход", "+" + money(m.income), C.live)
-            MonthCell("платежи, покупки", "−" + money(m.loanPay + m.bills + m.plans + m.prepay + m.save + m.fund), MaterialTheme.colorScheme.onSurface)
-            MonthCell("на жизнь", money(m.live), C.live)
-            val dr = m.endMoney - m.startMoney
-            MonthCell(if (dr >= 0) "в запас" else "из запаса", (if (dr >= 0) "+" else "−") + money(kotlin.math.abs(dr)), if (dr >= 0) C.res else C.bill, end = true)
-        }
-        Spacer(Modifier.height(6.dp))
+        val out = m.loanPay + m.bills + m.plans + m.prepay + m.save + m.fund
         StackBar(spendParts(m).map { it.third.coerceAtLeast(0) to it.first } + ((m.endMoney - m.startMoney).coerceAtLeast(0) to C.res), 10.dp)
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("🏦 Запас: на начало → на конец месяца", fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Text("${money(m.startMoney)}  →  ${money(m.endMoney)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (m.endMoney < m.startMoney) C.bill else MaterialTheme.colorScheme.onSurface)
-        }
+        Spacer(Modifier.height(6.dp))
+        Ledger("На счетах на начало месяца", money(m.startMoney))
+        Ledger("+ доход", money(m.income), C.live)
+        Ledger("− платежи, покупки, досрочка", money(out))
+        Ledger("− на жизнь", money(m.live))
+        Ledger("= останется к концу месяца", money(m.endMoney), if (m.endMoney < m.startMoney) C.bill else MaterialTheme.colorScheme.onSurface, bold = true)
+        Muted(if (m.endMoney >= m.startMoney) "остаток вырастет на ${money(m.endMoney - m.startMoney)} и перейдёт в следующий месяц"
+            else "расходы больше дохода на ${money(m.startMoney - m.endMoney)} — они покрываются деньгами, оставшимися с прошлых месяцев")
         if (past || current) Muted(if (spent > 0) "потрачено на жизнь: ${money(spent)} из ${money(m.live)}" else "трат не записано", Modifier.padding(top = 4.dp))
         if (m.closed.isNotEmpty()) Muted("🎉 закрываются: ${m.closed.joinToString()}", Modifier.padding(top = 4.dp), color = C.live)
         if (expanded) {
             Spacer(Modifier.height(8.dp))
-            KV("+ Доход", money(m.income), vColor = C.live)
+            Text("Подробно", fontWeight = FontWeight.SemiBold)
             spendParts(m).filter { it.third != 0L }.forEach { (c, t, v) ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Dot(c); Spacer(Modifier.width(8.dp))
@@ -109,11 +99,6 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
                     Text(money(v), fontWeight = FontWeight.SemiBold)
                 }
             }
-            val dr = m.endMoney - m.startMoney
-            if (dr >= 0) KV("Отложено в запас", money(dr), vColor = C.res) else KV("Взято из запаса", money(-dr), vColor = C.bill)
-            KV("Запас: на начало → на конец месяца", "${money(m.startMoney)} → ${money(m.endMoney)}", bold = true)
-            Muted(if (dr >= 0) "Доход месяца больше расходов — остаток переходит в запас и пригодится в месяцы, где доход меньше (например, после крупных покупок или месяца без аванса)."
-                else "В этом месяце расходы больше дохода — недостающее берётся из запаса, накопленного раньше.")
             Spacer(Modifier.height(6.dp))
             Text("Периоды между выплатами", fontWeight = FontWeight.SemiBold)
             m.periods.forEach { p ->
@@ -132,5 +117,13 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
 private fun RowScope.MonthCell(label: String, v: String, c: Color, end: Boolean = false) {
     Column(Modifier.weight(1f), horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
         Muted(label); Text(v, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c)
+    }
+}
+
+@Composable
+private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold: Boolean = false) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f), fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
+        Text(v, fontSize = 14.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold, color = c)
     }
 }

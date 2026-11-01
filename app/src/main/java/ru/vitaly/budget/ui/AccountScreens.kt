@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ru.vitaly.budget.data.*
 import ru.vitaly.budget.engine.Result
 import java.time.LocalDate
@@ -53,6 +54,25 @@ fun AccountsScreen(vm: AppVM, s: AppState, r: Result) {
             Card {
                 if (sav.isEmpty()) Muted("Нет. Вклады, накопительные, брокерские и валютные счета, которые не трогаешь на текущие траты.")
                 sav.forEach { AccountRow(vm, s, it, snap?.balances?.get(it.id) ?: 0) }
+            }
+        }
+        val cards = s.loans.filter { it.kind == LoanKind.CARD }
+        item { Section("Кредитные карты", "+ кредитка", onRight = { vm.go(Route.LoanR(null)) }) }
+        item {
+            Card {
+                if (cards.isEmpty()) Muted("Нет. Кредитку можно добавить здесь — она появится и в долгах.")
+                cards.forEach { c ->
+                    val debt = r.cardNow[c.id] ?: c.balance
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("💳", fontSize = 18.sp); Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(c.title, fontWeight = FontWeight.SemiBold)
+                            Muted(listOfNotNull(if (c.limit > 0) "доступно ${money((c.limit - debt).coerceAtLeast(0))} из ${money(c.limit)}" else null, graceEnd(c)?.let { "без % до ${dy(it)}" }).joinToString(" · "))
+                        }
+                        Text("−" + money(debt), fontWeight = FontWeight.Bold, color = C.pay)
+                        Spacer(Modifier.width(6.dp)); Pill("›", C.acc) { vm.go(Route.LoanR(c.id)) }
+                    }
+                }
             }
         }
         item { SecondaryButton("+ Добавить счёт") { vm.go(Route.AccountR(null)) } }

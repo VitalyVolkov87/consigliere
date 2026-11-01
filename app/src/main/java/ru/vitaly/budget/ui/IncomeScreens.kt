@@ -183,6 +183,34 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             Muted("Выходной или праздник — выплата в предыдущий рабочий день.")
         }
         Card {
+            Text("Премии", fontWeight = FontWeight.Bold)
+            Muted("Месячные, квартальные, годовые или разовые. Приходят вместе с зарплатой за месяц, облагаются налогом; надбавки на них можно начислять.")
+            p.bonuses.forEach { b ->
+                fun up(x: Bonus) { p = p.copy(bonuses = p.bonuses.map { if (it.id == x.id) x else it }) }
+                Column(Modifier.padding(top = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        key(b.id) { TextFieldY(b.name, { up(b.copy(name = it)) }, Modifier.weight(1f)) }
+                        Spacer(Modifier.width(6.dp)); Pill("✕", C.res) { p = p.copy(bonuses = p.bonuses.filter { it.id != b.id }) }
+                    }
+                    FlowRow(Modifier.padding(top = 4.dp)) { BonusPeriod.entries.forEach { bp -> ChipSel(bp.title, b.period == bp) { up(b.copy(period = bp)) } } }
+                    Segmented(listOf("Сумма", "% от оклада"), if (b.pctOfOklad > 0) 1 else 0) { i -> up(if (i == 1) b.copy(pctOfOklad = if (b.pctOfOklad > 0) b.pctOfOklad else 25.0) else b.copy(pctOfOklad = 0.0)) }
+                    if (b.pctOfOklad > 0) FieldRow("% от оклада") { key(b.id) { NumField(b.pctOfOklad, { up(b.copy(pctOfOklad = it)) }, 70.dp) } }
+                    else FieldRow("Сумма до налога") { key(b.id) { MoneyField(b.amount, { up(b.copy(amount = it ?: 0)) }, width = 120.dp) } }
+                    if (b.period == BonusPeriod.YEARLY) FieldRow("За какой месяц (1–12)") { key(b.id) { IntField(b.month, { up(b.copy(month = it.coerceIn(1, 12))) }) } }
+                    if (b.period == BonusPeriod.ONCE) {
+                        var oT by remember(b.id) { mutableStateOf(b.once?.let { fmtMy(it) } ?: "") }
+                        FieldRow("За месяц (мм.гггг)") { TextFieldY(oT, { t -> oT = t; parseMy(t)?.let { up(b.copy(once = it.toString())) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+                    }
+                    if (b.period == BonusPeriod.QUARTERLY) Muted("за март, июнь, сентябрь и декабрь — приходит со следующей зарплатой")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Начислять районный и северные", Modifier.weight(1f), fontSize = 13.sp)
+                        androidx.compose.material3.Switch(b.withAllowances, { up(b.copy(withAllowances = it)) })
+                    }
+                }
+            }
+            Pill("+ премия", C.acc) { p = p.copy(bonuses = p.bonuses + Bonus(newId())) }
+        }
+        Card {
             Text("Отпускные", fontWeight = FontWeight.Bold)
             FieldRow("Средний дневной заработок, брутто") { NumField(p.avgDaily, { p = p.copy(avgDaily = it) }, 110.dp) }
             Muted("Есть в расчётном листке за отпуск: отпускные до налога ÷ оплаченные дни. Если не знаешь — примерно (оклад + надбавки) × 12 ÷ 12 ÷ 29,3.")

@@ -165,9 +165,26 @@ object Salary {
             val restDate = if (ym.monthValue == 12 && p.decemberEarly) cal.lastWorkOnOrBefore(ym.atDay(p.decemberDay.coerceIn(1, 31)))
             else ym.plusMonths(1).let { n -> cal.lastWorkOnOrBefore(n.atDay(p.salaryDay.coerceIn(1, n.lengthOfMonth()))) }
             if (adv > 0 && !advDate.isBefore(fromDate)) pays.add(Payment(advDate, adv, "Аванс · ${p.name}", p.id, "💰", p.accountId))
+            // премии за этот месяц — приходят вместе с зарплатой
+            var bonusBase = 0.0; var bonusAllow = 0.0
+            for (b in p.bonuses) {
+                val due = when (b.period) {
+                    BonusPeriod.MONTHLY -> true
+                    BonusPeriod.QUARTERLY -> ym.monthValue % 3 == 0
+                    BonusPeriod.YEARLY -> ym.monthValue == b.month
+                    BonusPeriod.ONCE -> b.once == ym.toString()
+                }
+                if (!due) continue
+                val base = if (b.pctOfOklad > 0) oklad * b.pctOfOklad / 100 else b.amount.toDouble()
+                val allow = if (b.withAllowances) base * k else 0.0
+                val t = taxOn(cum + vGross + x + bonusBase, base, main) + taxOn(cumA + xa + bonusAllow, allow, allw)
+                bonusBase += base; bonusAllow += allow
+                val net = (base + allow - t).roundToLong()
+                if (net > 0 && !restDate.isBefore(fromDate)) pays.add(Payment(restDate, net, "${b.name} · ${p.name}", p.id + "|" + b.id, "🎁", p.accountId))
+            }
             if (rest != 0L && !restDate.isBefore(fromDate)) pays.add(Payment(restDate, rest, "Зарплата · ${p.name}", p.id, "💰", p.accountId))
             months.add(SalaryMonth(ym, oklad.roundToLong(), norm, w1, w, earned, tax_, adv, rest, advDate, restDate, vNet, cum, taxRate))
-            cum += x + vGross; cumA += xa
+            cum += x + vGross + bonusBase; cumA += xa + bonusAllow
             ym = ym.plusMonths(1)
         }
         return months to pays

@@ -54,7 +54,8 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
             Card {
                 Segmented(listOf("1 год", "3 года", "5 лет"), yrs) { yrs = it }
                 Text("Долг на конец месяца", fontWeight = FontWeight.Bold)
-                StackedBars(win.map { listOf((it.debtAll - it.debtStrategy).coerceAtLeast(0) to C.pay.copy(alpha = .55f), it.debtStrategy to C.pre) }, height = 120.dp)
+                Muted("цифры над столбиками — тысячи ₽ (м — миллионы)")
+                StackedBars(win.map { listOf((it.debtAll - it.debtStrategy).coerceAtLeast(0) to C.pay.copy(alpha = .55f), it.debtStrategy to C.pre) }, height = 140.dp, labelEvery = if (n <= 12) 1 else 6)
                 MonthAxis(win.map { it.ym })
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre, 8.dp); Spacer(Modifier.width(4.dp)); Muted("гашу досрочно") }
@@ -62,7 +63,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("Платежи в месяц", fontWeight = FontWeight.Bold)
-                StackedBars(win.map { listOf(it.loanPay to C.pay, it.prepay to C.pre) }, height = 100.dp)
+                StackedBars(win.map { listOf(it.loanPay to C.pay, it.prepay to C.pre) }, height = 120.dp, labelEvery = if (n <= 12) 1 else 6)
                 MonthAxis(win.map { it.ym })
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay, 8.dp); Spacer(Modifier.width(4.dp)); Muted("по графику") }

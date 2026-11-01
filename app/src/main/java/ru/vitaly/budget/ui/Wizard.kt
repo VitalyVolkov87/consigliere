@@ -40,7 +40,7 @@ fun Wizard(vm: AppVM, s0: AppState) {
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Muted(when (step) { 0 -> "Первоначальная настройка"; stepTitles.lastIndex -> "Итог"; else -> "Шаг $step из ${stepTitles.size - 2}" })
+            Muted(when (step) { 0 -> "Первоначальная настройка"; stepTitles.lastIndex -> "Настройка завершена"; else -> "Шаг $step из ${stepTitles.size - 2}" })
             Text(stepTitles[step], fontSize = 24.sp, fontWeight = FontWeight.Bold)
             if (step in 1 until stepTitles.size - 1) ProgressBar(step.toFloat() / (stepTitles.size - 2), C.acc, Modifier.padding(top = 6.dp), 5.dp)
         }
@@ -71,7 +71,7 @@ fun Wizard(vm: AppVM, s0: AppState) {
 
 private val stepIntro = listOf(
     "",
-    "Где лежат твои деньги. Впиши, сколько сейчас на каждой карте и копилке — с этой суммы приложение начнёт считать бюджет.\n\nПереключатель у счёта: включён — деньги для текущих трат и платежей; выключен — накопления, которые не тратишь.",
+    "Где лежат твои деньги: карты, накопительные счета, вклады, наличные, кредитки. Впиши остаток на каждом — с этих сумм приложение начнёт считать бюджет.\n\nУ каждого счёта выбери тип. Переключатель: включён — деньги для текущих трат и платежей; выключен — накопления, которые не тратишь (растут по ставке). Копить можно и на обычной карте — через цели на шаге «Накопления».",
     "Откуда приходят деньги. Выбери режим работы и впиши оклад с надбавками — приложение само посчитает аванс и зарплату на каждый месяц с учётом налога, праздников и отпусков.\n\nВнизу видно, сколько придёт на руки. Если сумма не сходится с расчётным листком — поправь оклад или надбавки.",
     "Запланированные отпуска, отгулы и дни за свой счёт. Отпускные приходят заранее, а зарплата за эти дни меньше — приложение учтёт это в доходах.\n\nЕсли не знаешь даты — просто нажми «Далее», отпуска можно добавить позже в рабочем календаре.",
     "Что платишь каждый месяц, кроме кредитов: квартплата, интернет, связь, садик, подписки. Эти деньги приложение заранее отложит из каждой зарплаты.",
@@ -105,6 +105,8 @@ private fun WStart() {
 }
 
 /* ---------- счета ---------- */
+private val accKinds = listOf("💳 Карта", "🐷 Накопительный", "🏦 Вклад", "💵 Наличные", "📈 Инвестиции")
+
 @Composable
 private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     val snap = d.snapshots.maxByOrNull { it.date }
@@ -112,24 +114,56 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
         val sn = snap ?: Snapshot(today.toString(), emptyMap())
         set(d.copy(snapshots = d.snapshots.filter { it.date != sn.date } + sn.copy(balances = sn.balances + (id to v))))
     }
-    Muted("Карты, копилки, наличные, вклады. Остатки — на ${snap?.let { dy(LocalDate.parse(it.date)) } ?: "сегодня"}.", Modifier.padding(4.dp))
+    fun up(a: Account) = set(d.copy(accounts = d.accounts.map { if (it.id == a.id) a else it }))
+    Muted("Остатки — на ${snap?.let { dy(LocalDate.parse(it.date)) } ?: "сегодня"}.", Modifier.padding(4.dp))
     d.accounts.forEach { a ->
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                key(a.id) { TextFieldY(a.name, { n -> set(d.copy(accounts = d.accounts.map { if (it.id == a.id) it.copy(name = n) else it })) }, Modifier.weight(1f)) }
+                key(a.id) { TextFieldY(a.name, { n -> up(a.copy(name = n)) }, Modifier.weight(1f)) }
                 Spacer(Modifier.width(8.dp))
                 key(a.id) { MoneyField(snap?.balances?.get(a.id), { v -> setBal(a.id, v ?: 0) }, width = 120.dp) }
                 Spacer(Modifier.width(6.dp))
                 Pill("✕", C.res) { set(d.copy(accounts = d.accounts.filter { it.id != a.id })) }
             }
+            FlowRow(Modifier.padding(top = 4.dp)) { accKinds.forEachIndexed { i, t ->
+                val kind = listOf(AccountKind.CARD, AccountKind.SAVINGS, AccountKind.DEPOSIT, AccountKind.CASH, AccountKind.INVEST)[i]
+                ChipSel(t, a.kind == kind) { up(a.copy(kind = kind, inBudget = if (kind == AccountKind.DEPOSIT || kind == AccountKind.INVEST) false else a.inBudget)) }
+            } }
+            if (a.kind != AccountKind.CARD && a.kind != AccountKind.CASH) FieldRow("Ставка, % годовых") { key(a.id) { NumField(a.ratePct, { up(a.copy(ratePct = it)) }, 80.dp) } }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Muted(if (a.inBudget) "на текущие траты и платежи" else "накопления — не трогаю", Modifier.weight(1f))
-                Switch(a.inBudget, { v -> set(d.copy(accounts = d.accounts.map { if (it.id == a.id) it.copy(inBudget = v) else it })) })
+                Column(Modifier.weight(1f)) {
+                    Text(if (a.inBudget) "Деньги для текущих трат" else "Накопления — не трачу", fontSize = 13.sp)
+                    Muted(if (a.inBudget) "идут на платежи и «на жизнь»" else "не участвуют в бюджете, растут по ставке")
+                }
+                Switch(a.inBudget, { v -> up(a.copy(inBudget = v)) })
             }
         }
     }
     SecondaryButton("+ Счёт") { set(d.copy(accounts = d.accounts + Account(newId(), "Новый счёт", "", AccountKind.CARD, d.accounts.size))) }
-    Muted("Переключатель справа: включён — деньги счёта идут на жизнь и платежи; выключен — это накопления.", Modifier.padding(4.dp))
+
+    // кредитные карты — это и счёт (с них тратишь), и долг
+    Text("Кредитные карты", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 14.dp, start = 4.dp))
+    Muted("С кредитки можно тратить, но это долг: приложение посчитает обязательные платежи и проценты, если не уложишься в льготный период.", Modifier.padding(4.dp))
+    fun upL(l: Loan) = set(d.copy(loans = d.loans.map { if (it.id == l.id) l else it }))
+    d.loans.filter { it.kind == LoanKind.CARD }.forEach { l ->
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("💳", fontSize = 20.sp); Spacer(Modifier.width(6.dp))
+                key(l.id) { TextFieldY(l.name, { upL(l.copy(name = it)) }, Modifier.weight(1f)) }
+                Spacer(Modifier.width(6.dp))
+                Pill("✕", C.res) { set(d.copy(loans = d.loans.filter { it.id != l.id })) }
+            }
+            FieldRow("Кредитный лимит") { key(l.id) { MoneyField(l.limit, { upL(l.copy(limit = it ?: 0)) }, width = 130.dp) } }
+            FieldRow("Долг сейчас") { key(l.id) { MoneyField(l.balance, { upL(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
+            if (l.limit > 0) Muted("доступно ${money((l.limit - l.balance).coerceAtLeast(0))} ₽")
+            FieldRow("Ставка после льготного периода, %") { key(l.id) { NumField(l.ratePct, { upL(l.copy(ratePct = it)) }, 80.dp) } }
+            FieldRow("Льготный период, дней") { key(l.id) { IntField(l.graceDays, { upL(l.copy(graceDays = it.coerceIn(0, 400))) }) } }
+            var gs by remember(l.id) { mutableStateOf(fmtDmy(l.graceStart)) }
+            FieldRow("начался (дд.мм.гггг)") { TextFieldY(gs, { t -> gs = t; parseDmy(t)?.let { upL(l.copy(graceStart = it.toString())) } }, Modifier.width(120.dp), "дд.мм.гггг", TextAlign.Center) }
+            graceEnd(l)?.let { Muted("без процентов до ${dy(it)}", color = C.live) }
+        }
+    }
+    SecondaryButton("+ Кредитная карта") { set(d.copy(loans = d.loans + Loan(newId(), "Кредитка", LoanKind.CARD, 0, 25.0, 0, 25, d.accounts.firstOrNull { it.inBudget }?.id ?: "", graceDays = 100))) }
 }
 
 /* ---------- работа ---------- */
@@ -275,7 +309,8 @@ private fun WBills(d: AppState, set: (AppState) -> Unit) {
 private fun WLoans(d: AppState, set: (AppState) -> Unit) {
     fun up(l: Loan) = set(d.copy(loans = d.loans.map { if (it.id == l.id) l else it }))
     Muted("Остатки — на начало ${monthName(YearMonth.parse(d.startMonth)).lowercase()}. Платёж или дату последнего платежа можно уточнить позже в карточке кредита.", Modifier.padding(4.dp))
-    d.loans.forEach { l ->
+    Muted("Кредитные карты — на шаге «Счета».", Modifier.padding(4.dp))
+    d.loans.filter { it.kind != LoanKind.CARD }.forEach { l ->
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(when (l.kind) { LoanKind.CREDIT -> "🏦"; LoanKind.MORTGAGE -> "🏠"; LoanKind.CARD -> "💳"; LoanKind.FRIEND -> "🤝" }, fontSize = 20.sp)
@@ -284,7 +319,7 @@ private fun WLoans(d: AppState, set: (AppState) -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Pill("✕", C.res) { set(d.copy(loans = d.loans.filter { it.id != l.id })) }
             }
-            FlowRow(Modifier.padding(top = 4.dp)) { listOf("Кредит", "Ипотека", "Кредитка", "Долг человеку").forEachIndexed { i, t -> ChipSel(t, l.kind.ordinal == i) { up(l.copy(kind = LoanKind.entries[i])) } } }
+            FlowRow(Modifier.padding(top = 4.dp)) { listOf("Кредит", "Ипотека", "Кредитка", "Долг человеку").forEachIndexed { i, t -> if (i != 2) ChipSel(t, l.kind.ordinal == i) { up(l.copy(kind = LoanKind.entries[i])) } } }
             FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else "Остаток долга") { key(l.id) { MoneyField(l.balance, { up(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, %") { key(l.id) { NumField(l.ratePct, { up(l.copy(ratePct = it)) }, 80.dp) } }
             if (l.kind == LoanKind.CARD) {
@@ -535,17 +570,17 @@ private fun WDone(d: AppState) {
             val xs = (0 until lastM).map { r.start.plusMonths(it.toLong()) }
             Text("Долг: с досрочкой и без", fontWeight = FontWeight.Bold)
             ProChart(listOf(
-                ChartSeries("с досрочкой", r.months.take(lastM).map { it.debtAll.toDouble() }, C.pre, area = true),
-                ChartSeries("без досрочки", r0.months.take(lastM).map { it.debtAll.toDouble() }, C.pay, dashed = true),
+                ChartSeries("Долг с досрочкой", r.months.take(lastM).map { it.debtAll.toDouble() }, C.pre, area = true),
+                ChartSeries("Долг без досрочки", r0.months.take(lastM).map { it.debtAll.toDouble() }, C.pay, dashed = true),
             ), xs, 190.dp)
             Spacer(Modifier.height(10.dp))
             Text("Платежи по кредитам в месяц", fontWeight = FontWeight.Bold)
             ProChart(listOf(
-                ChartSeries("по графику + досрочка", r.months.take(lastM).map { (it.loanPay + it.prepay).toDouble() }, C.pre),
-                ChartSeries("по графику с досрочкой", r.months.take(lastM).map { it.loanPay.toDouble() }, C.live),
-                ChartSeries("без досрочки", r0.months.take(lastM).map { it.loanPay.toDouble() }, C.pay, dashed = true),
+                ChartSeries("Всего на кредиты (платежи + досрочка)", r.months.take(lastM).map { (it.loanPay + it.prepay).toDouble() }, C.pre),
+                ChartSeries("Обязательный платёж при досрочке", r.months.take(lastM).map { it.loanPay.toDouble() }, C.live),
+                ChartSeries("Обязательный платёж без досрочки", r0.months.take(lastM).map { it.loanPay.toDouble() }, C.pay, dashed = true),
             ), xs, 170.dp)
-            Muted("Синяя — сколько всего уходит на кредиты (платежи + досрочка). Зелёная — обязательные платежи: с досрочкой они уменьшаются, а кредиты закрываются раньше.")
+            Muted("С досрочкой обязательные платежи (зелёная) падают быстрее, чем без неё (красная), а кредиты закрываются раньше. Синяя — сколько всего ты отдаёшь на кредиты по плану.")
             Spacer(Modifier.height(6.dp))
             KV("Сейчас долгов", rub(r.months.getOrNull(r.now.period.m)?.debtAll ?: 0))
             KV("Переплата процентами", "${thousands(r.overpay)} вместо ${thousands(r0.overpay)}", vColor = C.live)
