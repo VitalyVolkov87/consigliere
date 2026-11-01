@@ -35,4 +35,24 @@ class EngineTest {
         val a = Engine.compute(st).now.left; val b = Engine.compute(st2).now.left
         assertEquals(1000L, a - b)
     }
+
+    @Test fun salaryMatchesTable() {
+        val calc = Engine.compute(st)
+        val sb = StringBuilder()
+        var bad = 0
+        for (m in 0 until 24) for (q in 0..2) {
+            val a = calc.periods[m * 3 + q].income; val b = Defaults.INCOME[m][q]
+            if (kotlin.math.abs(a - b) > 2) { bad++; sb.append("m=$m q=$q calc=$a table=$b\n") }
+        }
+        println("SALARY DIFFS ($bad):\n$sb")
+        for (q in 0..2) for (m in 0..1) assertTrue("m=$m q=$q", kotlin.math.abs(calc.periods[m * 3 + q].income - Defaults.INCOME[m][q]) <= 2)
+    }
+
+    @Test fun capitalProjection() {
+        val r = Engine.compute(st)
+        val c = ru.vitaly.budget.engine.Capital.project(st, r)
+        println("CAPITAL phase=${c.phase} expense=${c.monthlyExpense} save=${r.months.map { it.save }.take(60)}")
+        c.milestones.forEach { println("MS ${it.title} ${it.ym}") }
+        println("CAP 10y=${c.points[120].capital} net0=${c.points[0].net}")
+    }
 }

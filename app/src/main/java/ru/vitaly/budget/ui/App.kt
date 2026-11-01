@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,11 +32,12 @@ import java.time.LocalDate
 fun App(vm: AppVM) {
     val s by vm.state.collectAsStateWithLifecycle()
     val r by vm.result.collectAsStateWithLifecycle()
+    val cap by vm.capital.collectAsStateWithLifecycle()
     val route = vm.stack.last()
     BackHandler(enabled = vm.stack.size > 1) { vm.back() }
 
     val title = when (route) {
-        is Route.Tab -> listOf("Сейчас", "План", "Долги", "Ещё")[route.i]
+        is Route.Tab -> listOf("Сейчас", "План", "Долги", "Капитал", "Ещё")[route.i]
         is Route.PeriodR -> r.periods.getOrNull(route.idx)?.let { "${d(it.start)} – ${d(it.end)}" } ?: "Период"
         is Route.PlanR -> if (route.id == null) "Новая покупка" else s.plans.firstOrNull { it.id == route.id }?.name ?: "Покупка"
         is Route.LoanR -> if (route.id == null) "Новый долг" else s.loans.firstOrNull { it.id == route.id }?.name ?: "Долг"
@@ -47,6 +49,11 @@ fun App(vm: AppVM) {
         Route.Purchases -> "Покупки"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
+        Route.Income -> "Доходы"
+        is Route.SalaryR -> if (route.id == null) "Новая работа" else "Зарплата"
+        is Route.EventR -> if (route.id == null) "Отпуск / отгул" else "Отпуск / отгул"
+        is Route.OtherIncomeR -> if (route.id == null) "Новый доход" else "Доход"
+        is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
     }
     Scaffold(
         topBar = {
@@ -59,9 +66,9 @@ fun App(vm: AppVM) {
         },
         bottomBar = {
             if (route is Route.Tab) NavigationBar {
-                val items = listOf(Icons.Filled.Schedule to "Сейчас", Icons.Filled.BarChart to "План", Icons.Filled.Home to "Долги", Icons.Filled.MoreHoriz to "Ещё")
+                val items = listOf(Icons.Filled.Schedule to "Сейчас", Icons.Filled.BarChart to "План", Icons.Filled.Home to "Долги", Icons.Filled.Savings to "Капитал", Icons.Filled.MoreHoriz to "Ещё")
                 items.forEachIndexed { i, (ic, t) ->
-                    NavigationBarItem(selected = route.i == i, onClick = { vm.tab(i) }, icon = { Icon(ic, t) }, label = { Text(t) })
+                    NavigationBarItem(selected = route.i == i, onClick = { vm.tab(i) }, icon = { Icon(ic, t) }, label = { Text(t, fontSize = 11.sp, maxLines = 1) })
                 }
             }
         },
@@ -78,9 +85,10 @@ fun App(vm: AppVM) {
                     0 -> NowScreen(vm, s, r)
                     1 -> PlanScreen(vm, s, r)
                     2 -> DebtsScreen(vm, s, r)
+                    3 -> CapitalScreen(vm, s, r, cap)
                     else -> MoreScreen(vm, s, r)
                 }
-                is Route.PeriodR -> PeriodScreen(vm, s, r, route.idx)
+                is Route.PeriodR -> key(route.idx) { PeriodScreen(vm, s, r, route.idx) }
                 is Route.PlanR -> key(route.id) { PlanEditScreen(vm, s, route.id) }
                 is Route.LoanR -> key(route.id) { LoanEditScreen(vm, s, route.id) }
                 is Route.PlannerR -> PlannerScreen(vm, s, r, route.strategyId)
@@ -89,8 +97,13 @@ fun App(vm: AppVM) {
                 Route.Bills -> BillsScreen(vm, s, r)
                 Route.Plans -> PlansScreen(vm, s)
                 Route.Purchases -> PurchasesScreen(vm, s, r)
-                Route.Accounts -> AccountsScreen(vm, s)
+                Route.Accounts -> AccountsScreen(vm, s, r)
                 Route.Settings -> SettingsScreen(vm, s)
+                Route.Income -> IncomeScreen(vm, s, r)
+                is Route.SalaryR -> key(route.id) { SalaryEditScreen(vm, s, r, route.id) }
+                is Route.EventR -> key(route.id) { EventEditScreen(vm, s, r, route.id) }
+                is Route.OtherIncomeR -> key(route.id) { OtherIncomeEditScreen(vm, s, r, route.id) }
+                is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
             }
         }
     }
@@ -116,7 +129,8 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
     var amount by remember { mutableStateOf<Long?>(null) }
     var name by remember { mutableStateOf("") }
     var cat by remember { mutableStateOf("") }
-    var acc by remember { mutableStateOf(s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull()?.id ?: "") }
+    var acc by remember { mutableStateOf(s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
+    var back by remember { mutableIntStateOf(0) }
     Column {
         Muted("Сумма", Modifier.align(Alignment.CenterHorizontally))
         MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp, placeholder = "0")
@@ -129,12 +143,14 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
         Muted("Категория (не обязательно)", Modifier.padding(top = 8.dp, bottom = 4.dp))
         FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
         Muted("Со счёта", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        AccountChips(s, acc) { acc = it }
+        FlowRow { s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
+        Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
+        FlowRow { listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, t -> ChipSel(t, back == i) { back = i } } }
         Muted("Без категории покупка просто уменьшает «на жизнь». Категории меняются в «Ещё → Покупки».")
         PrimaryButton("Записать") {
             val a = amount ?: return@PrimaryButton
             if (a <= 0) return@PrimaryButton
-            vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.toString(), name.trim(), cat, a, acc)) }
+            vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.minusDays(back.toLong()).toString(), name.trim(), cat, a, acc)) }
             vm.sheet.value = null
         }
     }
@@ -149,10 +165,17 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
     Column {
         Muted("Остатки на ${dy(r.today)} (конец дня). Подставлены прошлые значения — перепиши на текущие.")
         Spacer(Modifier.height(6.dp))
-        s.accounts.forEach { a -> FieldRow(a.name) { MoneyField(vals[a.id], { vals[a.id] = it }, width = 140.dp) } }
+        Text("В бюджете", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+        s.accounts.filter { it.inBudget }.forEach { a -> FieldRow(a.name + if (a.currency != "RUB") ", ${Rates.sign(a.currency)}" else "") { MoneyField(vals[a.id], { vals[a.id] = it }, width = 140.dp) } }
         cards.forEach { c -> FieldRow("${c.name} — долг") { MoneyField(debts[c.id], { debts[c.id] = it }, width = 140.dp) } }
-        val total = vals.values.sumOf { it ?: 0 }
-        KV("Всего на счетах", rub(total), bold = true)
+        val sav = s.accounts.filter { !it.inBudget }
+        if (sav.isNotEmpty()) {
+            Text("Накопления", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            sav.forEach { a -> FieldRow(a.name + if (a.currency != "RUB") ", ${Rates.sign(a.currency)}" else "") { MoneyField(vals[a.id], { vals[a.id] = it }, width = 140.dp) } }
+        }
+        val cur = vals.mapValues { it.value ?: 0L }
+        KV("В бюджете всего", rub(s.rub(cur) { it.inBudget }), bold = true)
+        if (sav.isNotEmpty()) KV("Накопления всего", rub(s.rub(cur) { !it.inBudget }))
         PrimaryButton("Сохранить") {
             val snap = Snapshot(r.today.toString(), vals.mapValues { it.value ?: 0L }, debts.mapValues { it.value ?: 0L })
             vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != snap.date } + snap) }

@@ -81,7 +81,7 @@ fun Dot(c: Color, size: Dp = 9.dp) = Box(Modifier.size(size).clip(CircleShape).b
 @Composable
 fun Legend(items: List<Triple<Color, String, Long>>) {
     Column {
-        items.chunked(2).forEach { row ->
+        items.filter { it.third != 0L }.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                 row.forEach { (c, t, v) ->
                     Row(Modifier.weight(1f).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

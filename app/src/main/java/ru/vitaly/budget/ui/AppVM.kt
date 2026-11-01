@@ -15,6 +15,11 @@ import ru.vitaly.budget.data.AppState
 import ru.vitaly.budget.data.Repo
 import ru.vitaly.budget.engine.Engine
 import ru.vitaly.budget.engine.Result
+import ru.vitaly.budget.engine.Capital
+import ru.vitaly.budget.engine.CapitalOut
+import ru.vitaly.budget.data.Rates
+import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 sealed class Route {
     data class Tab(val i: Int) : Route()
@@ -29,6 +34,11 @@ sealed class Route {
     data object Purchases : Route()
     data object Accounts : Route()
     data object Settings : Route()
+    data object Income : Route()
+    data class SalaryR(val id: String?) : Route()
+    data class EventR(val id: String?) : Route()
+    data class OtherIncomeR(val id: String?) : Route()
+    data class AccountR(val id: String?) : Route()
 }
 
 enum class Sheet { PURCHASE, BALANCES }
@@ -39,11 +49,26 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val result: StateFlow<Result> = repo.state.map { Engine.compute(it) }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Engine.compute(repo.state.value))
 
+    val capital: StateFlow<CapitalOut> = result.map { Capital.project(repo.state.value, it) }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Capital.project(repo.state.value, result.value))
+
+    init { refreshRates(false) }
+
+    fun refreshRates(force: Boolean) {
+        val st = repo.state.value
+        val needed = st.accounts.any { it.currency != "RUB" } || st.otherIncomes.any { it.currency != "RUB" }
+        if (!force && (!st.ratesAuto || !needed || st.ratesDate == LocalDate.now().toString())) return
+        viewModelScope.launch(Dispatchers.IO) {
+            Rates.fetch()?.let { (_, m) -> repo.update { it.copy(rates = m, ratesDate = LocalDate.now().toString()) } }
+        }
+    }
+
     val stack = mutableStateListOf<Route>(Route.Tab(0))
     val sheet = mutableStateOf<Sheet?>(null)
 
     fun update(f: (AppState) -> AppState) = repo.update(f)
     fun go(r: Route) { stack.add(r) }
     fun tab(i: Int) { stack.clear(); stack.add(Route.Tab(i)) }
+    fun replace(r: Route) { stack[stack.lastIndex] = r }
     fun back(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
 }

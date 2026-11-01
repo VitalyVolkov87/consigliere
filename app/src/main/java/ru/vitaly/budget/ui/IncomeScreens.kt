@@ -1,0 +1,257 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package ru.vitaly.budget.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ru.vitaly.budget.data.*
+import ru.vitaly.budget.engine.Result
+import ru.vitaly.budget.engine.Salary
+import ru.vitaly.budget.engine.WorkCal
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import kotlin.math.roundToLong
+
+private val evNames = listOf("🏖 Отпуск", "🕐 Отгул", "📅 За свой счёт")
+
+@Composable
+fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
+    val cal = WorkCal(s.holidays, s.workSaturdays)
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item { Section("Ближайшие поступления") }
+        item {
+            Card {
+                val next = r.payments.filter { !it.date.isBefore(r.today) }.take(6)
+                if (next.isEmpty()) Muted("нет — добавь зарплату или другой доход ниже")
+                next.forEach { p ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(d(p.date), fontWeight = FontWeight.SemiBold, modifier = Modifier.width(52.dp))
+                        Text("${p.emoji} ${p.title}", modifier = Modifier.weight(1f))
+                        Text("+" + money(p.amount), fontWeight = FontWeight.Bold, color = C.live)
+                    }
+                }
+                Muted("Если пришло не столько — впиши факт в карточке периода (План → период).")
+            }
+        }
+        item { Section("Зарплата", "+ работа", onRight = { vm.go(Route.SalaryR(null)) }) }
+        item {
+            Card {
+                if (s.salaries.isEmpty()) Muted("Расчёт по окладу с районным и северной, НДФЛ, отпусками. Нажми «+ работа».")
+                s.salaries.forEach { p ->
+                    val ym = YearMonth.from(r.today)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, fontWeight = FontWeight.SemiBold)
+                            Muted("оклад ${money(Salary.okladAt(p, ym))} · +${pct(p.rkPct + p.snPct)}% районный и северная · аванс ${p.advanceDay}-го, остаток ${p.salaryDay}-го")
+                        }
+                        Pill("›", C.acc) { vm.go(Route.SalaryR(p.id)) }
+                    }
+                }
+            }
+        }
+        item { Section("Отпуска, отгулы, за свой счёт", "+ добавить", onRight = { vm.go(Route.EventR(null)) }) }
+        item {
+            Card {
+                val evs = s.events.sortedByDescending { it.from }
+                if (evs.isEmpty()) Muted("Отпуск оплачивается отпускными (за 3 дня до начала), отгул и за свой счёт уменьшают зарплату.")
+                evs.forEach { e ->
+                    val f = runCatching { LocalDate.parse(e.from) }.getOrNull() ?: return@forEach
+                    val t = runCatching { LocalDate.parse(e.to) }.getOrNull() ?: return@forEach
+                    val prof = s.salaries.firstOrNull { it.id == e.profileId } ?: s.salaries.firstOrNull()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${evNames[e.kind.ordinal]} · ${d(f)}–${d(t)}", fontWeight = FontWeight.SemiBold)
+                            val days = ChronoUnit.DAYS.between(f, t).toInt() + 1
+                            Muted(if (e.kind == EventKind.VACATION && prof != null) Salary.vacation(prof, e, cal).let { v ->
+                                "$days ${dayWord(days)} · отпускные ${money(v.net)} ₽ ${if (e.factNet != null) "пришли" else "придут"} ${d(v.payDate)}" }
+                            else "$days ${dayWord(days)} · без оплаты")
+                        }
+                        Pill("›", C.acc) { vm.go(Route.EventR(e.id)) }
+                    }
+                }
+            }
+        }
+        item { Section("Другие доходы", "+ доход", onRight = { vm.go(Route.OtherIncomeR(null)) }) }
+        item {
+            Card {
+                if (s.otherIncomes.isEmpty()) Muted("Вторая работа, подработка, аренда, валютная зарплата, премия, налоговый вычет…")
+                s.otherIncomes.forEach { o ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${o.emoji} ${o.name}", fontWeight = FontWeight.SemiBold)
+                            Muted((if (o.date != null) "разово ${fmtDmy(o.date)}" else "каждый месяц ${o.day}-го") +
+                                if (o.currency != "RUB") " · ≈ ${money((o.amount * s.rate(o.currency)).roundToLong())} ₽" else "")
+                        }
+                        Text(money(o.amount) + " " + Rates.sign(o.currency), fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp)); Pill("›", C.acc) { vm.go(Route.OtherIncomeR(o.id)) }
+                    }
+                }
+            }
+        }
+        item { Section("По месяцам") }
+        val byMonth = r.payments.groupBy { YearMonth.from(it.date) }.toSortedMap().filterKeys { !it.isBefore(YearMonth.from(r.today)) }.entries.take(12)
+        byMonth.forEach { (ym, ps) ->
+            item {
+                Card {
+                    Row { Text(monthName(ym), fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Text(rub(ps.sumOf { it.amount }), fontWeight = FontWeight.Bold) }
+                    ps.forEach { p -> KV("${d(p.date)} ${p.emoji} ${p.title}", money(p.amount)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
+    val orig = s.salaries.firstOrNull { it.id == id }
+    val today = r.today
+    var p by remember { mutableStateOf(orig ?: SalaryProfile(newId(), "Работа", listOf(OkladStep(YearMonth.from(today).toString(), 0)),
+        ytdMonth = YearMonth.from(today).minusMonths(1).toString(), accountId = s.accounts.firstOrNull()?.id ?: "")) }
+    var ytdM by remember { mutableStateOf(fmtMy(p.ytdMonth)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Card {
+            FieldRow("Название") { TextFieldY(p.name, { p = p.copy(name = it) }, Modifier.width(200.dp)) }
+            Text("Оклад", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            p.oklad.forEachIndexed { i, st ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                    Muted("с ", Modifier.padding(end = 4.dp))
+                    var mt by remember(i, p.oklad.size) { mutableStateOf(fmtMy(st.from)) }
+                    TextFieldY(mt, { t -> mt = t; parseMy(t)?.let { ym -> p = p.copy(oklad = p.oklad.mapIndexed { j, x -> if (j == i) x.copy(from = ym.toString()) else x }) } },
+                        Modifier.width(90.dp), "мм.гггг", TextAlign.Center)
+                    Spacer(Modifier.weight(1f))
+                    MoneyField(st.amount, { v -> p = p.copy(oklad = p.oklad.mapIndexed { j, x -> if (j == i) x.copy(amount = v ?: 0) else x }) }, width = 120.dp)
+                    if (p.oklad.size > 1) { Spacer(Modifier.width(6.dp)); Pill("✕", C.res) { p = p.copy(oklad = p.oklad.filterIndexed { j, _ -> j != i }) } }
+                }
+            }
+            Pill("+ изменение оклада", C.acc) { p = p.copy(oklad = p.oklad + OkladStep(YearMonth.from(today).plusMonths(1).toString(), p.oklad.lastOrNull()?.amount ?: 0)) }
+            Spacer(Modifier.height(6.dp))
+            FieldRow("Районный коэффициент, %") { NumField(p.rkPct, { p = p.copy(rkPct = it) }) }
+            FieldRow("Северная надбавка, %") { NumField(p.snPct, { p = p.copy(snPct = it) }) }
+            FieldRow("Средний дневной для отпускных, ₽") { NumField(p.avgDaily, { p = p.copy(avgDaily = it) }, 110.dp) }
+            Muted("Есть в расчётном листке за отпуск: отпускные брутто ÷ оплаченные дни.")
+        }
+        Card {
+            Text("Дни выплат", fontWeight = FontWeight.Bold)
+            FieldRow("Аванс (за 1–15 число)") { IntField(p.advanceDay, { p = p.copy(advanceDay = it.coerceIn(1, 31)) }) }
+            FieldRow("Остаток за прошлый месяц") { IntField(p.salaryDay, { p = p.copy(salaryDay = it.coerceIn(1, 31)) }) }
+            FieldRow("Остаток за декабрь — в декабре до") { IntField(p.decemberDay, { p = p.copy(decemberDay = it.coerceIn(1, 31)) }) }
+            Muted("Если день выпадает на выходной — выплата в предыдущий рабочий день.")
+            Muted("Со счёта / на счёт", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, p.accountId) { p = p.copy(accountId = it) }
+        }
+        Card {
+            Text("НДФЛ", fontWeight = FontWeight.Bold)
+            Muted("Оклад и отпускные — 13% до 2,4 млн ₽ за год, сверх — 15%. Районный и северная — 13%. Для этого нужна база с начала года.")
+            FieldRow("Месяц, с которого считать (мм.гггг)") { TextFieldY(ytdM, { t -> ytdM = t; parseMy(t)?.let { p = p.copy(ytdMonth = it.toString()) } }, Modifier.width(90.dp), align = TextAlign.Center) }
+            FieldRow("База с начала года до этого месяца") { MoneyField(p.ytdBase, { p = p.copy(ytdBase = it ?: 0) }, width = 130.dp) }
+            Muted("Сумма оклада (без районного и северной) и отпускных брутто за январь — предыдущий месяц. Есть в расчётном листке «облагаемый доход с начала года».")
+        }
+        val cal = WorkCal(s.holidays, s.workSaturdays)
+        val from = YearMonth.from(today)
+        val (months, _) = Salary.calc(p, s.events, cal, from, from.plusMonths(11), s.salaries.size <= 1)
+        Section("Расчёт на год вперёд")
+        Card {
+            Row { listOf("месяц", "дни", "аванс", "остаток", "отпускн.").forEachIndexed { i, h -> Text(h, fontSize = 11.sp, modifier = Modifier.weight(if (i == 0) 1.3f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
+            months.filter { !it.ym.isBefore(from.minusMonths(1)) }.forEach { m ->
+                Row(Modifier.padding(vertical = 2.dp)) {
+                    Text(monthShort(m.ym), fontSize = 12.sp, modifier = Modifier.weight(1.3f))
+                    Text("${m.worked}/${m.norm}", fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                    Text(money(m.advance), fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                    Text(money(m.rest), fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                    Text(if (m.vacationNet > 0) money(m.vacationNet) else "", fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+                }
+            }
+            Muted("Дни — отработано / норма. Аванс приходит в этом месяце, остаток — в следующем. Ставка НДФЛ становится 15%, когда база с начала года превысит 2,4 млн.")
+        }
+        PrimaryButton("Сохранить") { vm.update { st -> st.copy(salaries = if (orig == null) st.salaries + p else st.salaries.map { if (it.id == p.id) p else it }) }; vm.back() }
+        if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(salaries = st.salaries.filter { it.id != orig.id }) }; vm.back() }
+    }
+}
+
+@Composable
+fun EventEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
+    val orig = s.events.firstOrNull { it.id == id }
+    var e by remember { mutableStateOf(orig ?: WorkEvent(newId(), EventKind.VACATION, r.today.plusDays(14).toString(), r.today.plusDays(27).toString(), profileId = s.salaries.firstOrNull()?.id ?: "")) }
+    var fT by remember { mutableStateOf(fmtDmy(e.from)) }
+    var tT by remember { mutableStateOf(fmtDmy(e.to)) }
+    var factD by remember { mutableStateOf(fmtDmy(e.factDate)) }
+    val cal = WorkCal(s.holidays, s.workSaturdays)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Segmented(evNames, e.kind.ordinal) { e = e.copy(kind = EventKind.entries[it]) }
+        Card {
+            FieldRow("С (дд.мм.гггг)") { TextFieldY(fT, { t -> fT = t; parseDmy(t)?.let { e = e.copy(from = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("По (включительно)") { TextFieldY(tT, { t -> tT = t; parseDmy(t)?.let { e = e.copy(to = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+            if (s.salaries.size > 1) {
+                Muted("Работа", Modifier.padding(top = 6.dp, bottom = 4.dp))
+                FlowRow { s.salaries.forEach { p -> ChipSel(p.name, e.profileId == p.id) { e = e.copy(profileId = p.id) } } }
+            }
+            val f = runCatching { LocalDate.parse(e.from) }.getOrNull(); val t = runCatching { LocalDate.parse(e.to) }.getOrNull()
+            if (f != null && t != null && !t.isBefore(f)) {
+                var wd = 0; var x = f; while (!x.isAfter(t)) { if (cal.isWork(x)) wd++; x = x.plusDays(1) }
+                Muted("рабочих дней пропущено: $wd — зарплата за них не начисляется")
+                val prof = s.salaries.firstOrNull { it.id == e.profileId } ?: s.salaries.firstOrNull()
+                if (e.kind == EventKind.VACATION && prof != null) {
+                    val v = Salary.vacation(prof, e, cal)
+                    Muted("оплачиваемых дней ${v.paidDays} (праздники не оплачиваются) · отпускные ≈ ${money(v.net)} ₽ на руки, ${d(v.payDate)}", color = C.live)
+                }
+            }
+        }
+        if (e.kind == EventKind.VACATION) Card {
+            Text("Если отпускные уже пришли", fontWeight = FontWeight.Bold)
+            FieldRow("Сколько пришло") { MoneyField(e.factNet, { e = e.copy(factNet = it) }, width = 130.dp) }
+            FieldRow("Когда (дд.мм.гггг)") { TextFieldY(factD, { t -> factD = t; e = e.copy(factDate = parseDmy(t)?.toString()) }, Modifier.width(130.dp), align = TextAlign.Center) }
+        }
+        PrimaryButton("Сохранить") { vm.update { st -> st.copy(events = if (orig == null) st.events + e else st.events.map { if (it.id == e.id) e else it }) }; vm.back() }
+        if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(events = st.events.filter { it.id != orig.id }) }; vm.back() }
+    }
+}
+
+@Composable
+fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
+    val orig = s.otherIncomes.firstOrNull { it.id == id }
+    var o by remember { mutableStateOf(orig ?: OtherIncome(newId(), "", amount = 0, day = 10, accountId = s.accounts.firstOrNull()?.id ?: "")) }
+    var dateT by remember { mutableStateOf(fmtDmy(o.date ?: r.today.toString())) }
+    var fromT by remember { mutableStateOf(o.from?.let { fmtMy(it) } ?: "") }
+    var toT by remember { mutableStateOf(o.to?.let { fmtMy(it) } ?: "") }
+    val once = o.date != null
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Segmented(listOf("Каждый месяц", "Один раз"), if (once) 1 else 0) { i ->
+            o = if (i == 1) o.copy(date = parseDmy(dateT)?.toString() ?: r.today.toString(), day = null) else o.copy(date = null, day = o.day ?: 10)
+        }
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextFieldY(o.emoji, { o = o.copy(emoji = it.take(2)) }, Modifier.width(52.dp), align = TextAlign.Center)
+                Spacer(Modifier.width(8.dp))
+                TextFieldY(o.name, { o = o.copy(name = it) }, Modifier.weight(1f), placeholder = "Что за доход")
+            }
+            FieldRow("Сумма на руки") { MoneyField(o.amount, { o = o.copy(amount = it ?: 0) }, width = 130.dp) }
+            Muted("Валюта", Modifier.padding(top = 4.dp, bottom = 4.dp))
+            FlowRow { Rates.popular.forEach { c -> ChipSel("${Rates.sign(c)} $c", o.currency == c) { o = o.copy(currency = c) } } }
+            if (o.currency != "RUB") Muted("≈ ${money((o.amount * s.rate(o.currency)).roundToLong())} ₽ по курсу ${pct(s.rate(o.currency))}")
+            if (once) FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dateT, { t -> dateT = t; parseDmy(t)?.let { o = o.copy(date = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+            else {
+                FieldRow("Число месяца") { IntField(o.day ?: 10, { o = o.copy(day = it.coerceIn(1, 31)) }) }
+                FieldRow("С месяца (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; o = o.copy(from = parseMy(t)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
+                FieldRow("По месяц") { TextFieldY(toT, { t -> toT = t; o = o.copy(to = parseMy(t)?.toString()) }, Modifier.width(100.dp), "без конца", TextAlign.Center) }
+            }
+            Muted("На счёт", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, o.accountId) { o = o.copy(accountId = it) }
+        }
+        PrimaryButton("Сохранить") {
+            val x = o.copy(name = o.name.ifBlank { "Доход" })
+            vm.update { st -> st.copy(otherIncomes = if (orig == null) st.otherIncomes + x else st.otherIncomes.map { if (it.id == x.id) x else it }) }
+            if (x.currency != "RUB") vm.refreshRates(false)
+            vm.back()
+        }
+        if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(otherIncomes = st.otherIncomes.filter { it.id != orig.id }) }; vm.back() }
+    }
+}

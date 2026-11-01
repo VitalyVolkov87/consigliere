@@ -12,10 +12,14 @@ data class Account(
     val kind: AccountKind = AccountKind.CARD,
     val color: Int = 0,
     val ratePct: Double = 0.0,
+    /** код валюты: RUB, USD, EUR, CNY… */
+    val currency: String = "RUB",
+    /** true — деньги этого счёта участвуют в бюджете («на жизнь», платежи). false — накопления, вне бюджета. */
+    val inBudget: Boolean = true,
 )
 
 @Serializable
-enum class AccountKind { CARD, SAVINGS, DEPOSIT, CASH }
+enum class AccountKind { CARD, SAVINGS, DEPOSIT, CASH, INVEST }
 
 /** Фактические остатки на дату (конец дня). cardDebt — долг по кредитным картам (id долга -> сумма). */
 @Serializable
@@ -99,9 +103,78 @@ data class Purchase(
     val accountId: String,
 )
 
+/* ---------------- доходы ---------------- */
+
+@Serializable
+enum class EventKind { VACATION, DAYOFF, UNPAID }
+
+/** Отпуск / отгул / за свой счёт. factNet/factDate — если отпускные уже пришли. */
+@Serializable
+data class WorkEvent(
+    val id: String,
+    val kind: EventKind,
+    val from: String,
+    val to: String,
+    val factNet: Long? = null,
+    val factDate: String? = null,
+    val profileId: String = "",
+)
+
+@Serializable
+data class OkladStep(val from: String, val amount: Long)
+
+/** Зарплата по окладу с северными: аванс за 1–15 число, остаток в следующем месяце. */
+@Serializable
+data class SalaryProfile(
+    val id: String,
+    val name: String,
+    val oklad: List<OkladStep>,
+    val rkPct: Double = 50.0,
+    val snPct: Double = 50.0,
+    /** средний дневной заработок для отпускных, брутто */
+    val avgDaily: Double = 0.0,
+    /** налоговая база (оклад + отпускные) с начала года на начало месяца ytdMonth */
+    val ytdMonth: String = "",
+    val ytdBase: Long = 0,
+    val advanceDay: Int = 25,
+    val salaryDay: Int = 10,
+    val decemberDay: Int = 29,
+    val accountId: String = "",
+)
+
+/** Другой доход: каждый месяц (day) или разовый (date). Сумма — в валюте currency, на руки. */
+@Serializable
+data class OtherIncome(
+    val id: String,
+    val name: String,
+    val emoji: String = "💵",
+    val amount: Long,
+    val currency: String = "RUB",
+    val day: Int? = null,
+    val date: String? = null,
+    val from: String? = null,
+    val to: String? = null,
+    val accountId: String = "",
+)
+
+/* ---------------- накопления ---------------- */
+
+@Serializable
+data class CapitalPlan(
+    /** откладывать каждый месяц, ₽ */
+    val monthly: Long = 0,
+    val from: String? = null,
+    /** после закрытия долгов стратегии направлять её деньги в накопления */
+    val afterDebts: Boolean = true,
+    /** ожидаемая доходность накоплений, % годовых (для прогноза) */
+    val returnPct: Double = 10.0,
+    /** подушка — сколько месяцев расходов */
+    val cushionMonths: Int = 6,
+)
+
 @Serializable
 data class AppState(
-    val version: Int = 1,
+    val version: Int = 2,
     val startMonth: String = "2026-11",
     val accounts: List<Account> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),
@@ -123,4 +196,23 @@ data class AppState(
     val liveOverride: Map<String, Long> = emptyMap(),
     /** для проверки: подменить «сегодня» */
     val fakeToday: String? = null,
-)
+    val horizonMonths: Int = 60,
+    val salaries: List<SalaryProfile> = emptyList(),
+    val events: List<WorkEvent> = emptyList(),
+    val otherIncomes: List<OtherIncome> = emptyList(),
+    /** нерабочие праздничные дни и рабочие субботы (yyyy-MM-dd); для лет без списка — стандартные праздники */
+    val holidays: List<String> = emptyList(),
+    val workSaturdays: List<String> = emptyList(),
+    /** курс: рублей за 1 единицу валюты */
+    val rates: Map<String, Double> = mapOf("RUB" to 1.0),
+    val ratesDate: String? = null,
+    /** обновлять курсы автоматически (по ЦБ) */
+    val ratesAuto: Boolean = true,
+    val capital: CapitalPlan = CapitalPlan(),
+) {
+    fun rate(cur: String): Double = if (cur == "RUB") 1.0 else rates[cur] ?: 0.0
+    fun acc(id: String): Account? = accounts.firstOrNull { it.id == id }
+    /** сумма остатков в рублях по счетам (filter) */
+    fun rub(balances: Map<String, Long>, filter: (Account) -> Boolean): Long =
+        balances.entries.sumOf { (id, v) -> val a = acc(id); if (a == null || !filter(a)) 0L else Math.round(v * rate(a.currency)) }
+}

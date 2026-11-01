@@ -35,7 +35,7 @@ fun PlanScreen(vm: AppVM, s: AppState, r: Result) {
                 }
                 val ms = r.months.drop(window).take(12)
                 StackedBars(
-                    ms.map { m -> listOf(m.loanPay to C.pay, m.bills to C.bill, m.prepay to C.pre, m.plans to C.big, m.live to C.live) },
+                    ms.map { m -> listOf(m.loanPay to C.pay, m.bills to C.bill, m.prepay to C.pre, m.plans to C.big, m.save to C.tiles[6], m.live to C.live) },
                     lines = listOf(ms.map { it.debtStrategy } to MaterialTheme.colorScheme.onSurface, ms.map { it.debtAll } to MaterialTheme.colorScheme.onSurface),
                     selected = r.now.period.m - window,
                 )
@@ -51,12 +51,13 @@ fun PlanScreen(vm: AppVM, s: AppState, r: Result) {
                     Text("на жизнь ", style = MaterialTheme.typography.bodySmall); Text(money(m.live), fontWeight = FontWeight.Bold, color = C.live)
                 }
                 Spacer(Modifier.height(6.dp))
-                StackBar(listOf(m.loanPay to C.pay, m.bills to C.bill, m.prepay to C.pre, m.plans to C.big, m.live to C.live,
+                StackBar(listOf(m.loanPay to C.pay, m.bills to C.bill, m.prepay to C.pre, m.plans to C.big, m.save to C.tiles[6], m.live to C.live,
                     (m.endMoney - m.startMoney).coerceAtLeast(0) to C.res), 10.dp)
                 Spacer(Modifier.height(4.dp))
                 val notes = buildList {
                     add("доход ${money(m.income)}")
                     if (m.prepay > 0) add("⚡ досрочно ${money(m.prepay)}")
+                    if (m.save > 0) add("🌱 в накопления ${money(m.save)}")
                     m.periods.flatMap { it.items }.filter { it.kind == ItemKind.PLAN }.forEach { add("${it.emoji} ${it.title} ${money(it.amount)}") }
                     add("долг ${thousands(m.debtStrategy)} / ${thousands(m.debtAll)}")
                 }

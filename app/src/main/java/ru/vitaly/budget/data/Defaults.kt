@@ -38,7 +38,48 @@ object Defaults {
         purchases = emptyList(),
         categories = listOf("Продукты", "Авто", "Дом", "Сын", "Кафе", "Аптека", "Подарки", "Одежда", "Другое"),
         incomeBase = INCOME,
+        salaries = listOf(SALARY),
+        events = EVENTS,
+        holidays = HOLIDAYS,
+        workSaturdays = WORK_SATURDAYS,
     )
+
+    val SALARY = SalaryProfile(
+        id = "main", name = "Основная работа",
+        oklad = listOf(OkladStep("2026-01", 137700)),
+        rkPct = 50.0, snPct = 50.0, avgDaily = 9627.1,
+        ytdMonth = "2026-10", ytdBase = 1924492,
+        accountId = "vc",
+    )
+
+    val EVENTS = listOf(
+        WorkEvent("e1", EventKind.VACATION, "2026-10-24", "2026-10-28", 41878, "2026-10-20"),
+        WorkEvent("e2", EventKind.DAYOFF, "2026-10-29", "2026-10-30"),
+        WorkEvent("e3", EventKind.VACATION, "2026-11-02", "2026-11-08", null, "2026-10-29"),
+    )
+
+    val HOLIDAYS = listOf(
+        "2026-01-01","2026-01-02","2026-01-05","2026-01-06","2026-01-07","2026-01-08","2026-01-09","2026-02-23","2026-03-09","2026-05-01","2026-05-11","2026-06-12","2026-11-04","2026-12-31",
+        "2027-01-01","2027-01-04","2027-01-05","2027-01-06","2027-01-07","2027-01-08","2027-02-22","2027-02-23","2027-03-08","2027-05-03","2027-05-10","2027-06-14","2027-11-04","2027-11-05","2027-12-31",
+        "2028-01-03","2028-01-04","2028-01-05","2028-01-06","2028-01-07","2028-02-23","2028-03-08","2028-05-01","2028-05-09","2028-06-12","2028-11-06",
+        "2029-01-01","2029-01-02","2029-01-03","2029-01-04","2029-01-05","2029-01-08","2029-02-23","2029-03-08","2029-05-01","2029-05-09","2029-06-12","2029-11-05",
+    )
+    val WORK_SATURDAYS = listOf("2027-02-20")
+
+    /** Перенос старых данных (версия 1) на новую схему. */
+    fun migrate(s: AppState): AppState {
+        var x = s
+        if (x.version < 2) {
+            x = x.copy(
+                version = 2,
+                salaries = if (x.salaries.isEmpty()) listOf(SALARY) else x.salaries,
+                events = if (x.events.isEmpty()) EVENTS else x.events,
+                holidays = if (x.holidays.isEmpty()) HOLIDAYS else x.holidays,
+                workSaturdays = if (x.workSaturdays.isEmpty()) WORK_SATURDAYS else x.workSaturdays,
+            )
+        }
+        return x
+    }
 
     /** Доход по периодам (1–9, 10–24, 25–конец) с ноября 2026, из таблицы. */
     val INCOME: List<List<Long>> = listOf(

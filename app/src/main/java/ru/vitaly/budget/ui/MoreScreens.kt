@@ -26,7 +26,8 @@ import java.time.YearMonth
 fun MoreScreen(vm: AppVM, s: AppState, r: Result) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         listOf(
-            Triple("📊", "Доходы и резерв", Route.IncomeReserve),
+            Triple("💰", "Доходы: зарплата, отпуска, другие", Route.Income),
+            Triple("📊", "Доходы и резерв по месяцам", Route.IncomeReserve),
             Triple("🧾", "Обязательные расходы", Route.Bills),
             Triple("🛍", "Запланированные покупки", Route.Plans),
             Triple("🛒", "Покупки и категории", Route.Purchases),
@@ -40,7 +41,6 @@ fun MoreScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        Muted("Доход по периодам пока взят из таблицы. Расчёт зарплаты по окладу, отпускам и НДФЛ — следующая версия. Факт дохода меняется в карточке периода.")
     }
 }
 
@@ -54,7 +54,7 @@ fun IncomeReserveScreen(vm: AppVM, s: AppState, r: Result) {
                 Muted("Доход по месяцам (столбики) и сколько нужно: платежи + обязательные + досрочка + покупки + жизнь (линия)")
                 Spacer(Modifier.height(6.dp))
                 StackedBars(ms.map { listOf(it.income to C.live) },
-                    lines = listOf(ms.map { it.loanPay + it.bills + it.prepay + it.plans + it.live } to C.pay))
+                    lines = listOf(ms.map { it.loanPay + it.bills + it.prepay + it.plans + it.save + it.live } to C.pay))
                 Row { ms.forEach { Text(it.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
             }
         }
@@ -140,41 +140,6 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun AccountsScreen(vm: AppVM, s: AppState) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
-        item { PrimaryButton("Ввести остатки на сегодня") { vm.sheet.value = Sheet.BALANCES } }
-        item { Section("Счета", "+ счёт", onRight = {
-            vm.update { st -> st.copy(accounts = st.accounts + Account(newId(), "Новый счёт", "", AccountKind.SAVINGS, st.accounts.size)) } }) }
-        item {
-            Card {
-                s.accounts.forEach { a ->
-                    var name by remember(a.id) { mutableStateOf(a.name) }
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                        Dot(C.tiles[a.color % C.tiles.size], 14.dp); Spacer(Modifier.width(8.dp))
-                        TextFieldY(name, { name = it; vm.update { st -> st.copy(accounts = st.accounts.map { x -> if (x.id == a.id) x.copy(name = it) else x }) } }, Modifier.weight(1f))
-                        Spacer(Modifier.width(6.dp))
-                        Pill("✕", C.res) { vm.update { st -> st.copy(accounts = st.accounts.filter { it.id != a.id }) } }
-                    }
-                }
-                Muted("Удалённый счёт пропадёт из ввода остатков. Старые остатки сохранятся.")
-            }
-        }
-        item { Section("История остатков") }
-        items(s.snapshots.sortedByDescending { it.date }) { sn ->
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(dy(LocalDate.parse(sn.date)), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text("${money(sn.balances.values.sum())} ₽", fontWeight = FontWeight.Bold)
-                }
-                sn.balances.forEach { (id, v) -> KV(s.accounts.firstOrNull { it.id == id }?.name ?: id, money(v)) }
-                sn.cardDebts.forEach { (id, v) -> KV((s.loans.firstOrNull { it.id == id }?.name ?: id) + ", долг", "−" + money(v), vColor = C.pay) }
-                if (s.snapshots.size > 1) Pill("удалить", C.pay) { vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != sn.date }) } }
             }
         }
     }

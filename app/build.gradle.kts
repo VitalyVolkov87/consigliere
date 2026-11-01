@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "ru.vitaly.budget"
     compileSdk = 35
+    testOptions { unitTests.all { it.testLogging { showStandardStreams = true; events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } } }
 
     defaultConfig {
         applicationId = "ru.vitaly.budget"

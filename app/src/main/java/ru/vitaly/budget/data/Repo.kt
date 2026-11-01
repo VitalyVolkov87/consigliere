@@ -15,7 +15,7 @@ class Repo(private val context: Context) {
     val state: StateFlow<AppState> = _state
 
     private fun load(): AppState = try {
-        if (file.exists()) json.decodeFromString<AppState>(file.readText()) else Defaults.state()
+        if (file.exists()) Defaults.migrate(json.decodeFromString<AppState>(file.readText())) else Defaults.state()
     } catch (e: Exception) {
         Defaults.state()
     }
@@ -38,7 +38,7 @@ class Repo(private val context: Context) {
     fun exportJson(): String = json.encodeToString(_state.value)
 
     fun importJson(text: String): Boolean = try {
-        val s = json.decodeFromString<AppState>(text)
+        val s = Defaults.migrate(json.decodeFromString<AppState>(text))
         _state.value = s; save(s); true
     } catch (e: Exception) {
         false

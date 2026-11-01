@@ -50,7 +50,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                         if (n.perDayLeft < n.perDayPlan) Muted("план был ${money(n.perDayPlan)} ₽/день — тратишь быстрее", color = C.pay)
                         else Muted("план ${money(n.perDayPlan)} ₽/день — укладываешься", color = C.live)
                         Muted("идёт ${n.dayOfPeriod}-й день из ${p.days} (${d(p.start)}–${d(p.end)})")
-                        if (n.nextIncomeDate != null) Muted("следующее поступление ${d(n.nextIncomeDate)}: +${money(n.nextIncome)}")
+                        if (n.nextIncomeDate != null) Muted("${d(n.nextIncomeDate)} придёт +${money(n.nextIncome)}", color = C.live)
                     }
                 }
             }
@@ -89,11 +89,12 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             Card(onClick = { vm.go(Route.PeriodR(p.idx)) }) {
                 KV("Было ${money(p.startMoney)}, пришло", signed(p.income), bold = true, vColor = C.live)
                 Spacer(Modifier.height(6.dp))
-                StackBar(listOf(p.loanPay to C.pay, p.bills to C.bill, p.prepay to C.pre, p.plans to C.big, p.live to C.live, p.endMoney.coerceAtLeast(0) to C.res))
+                StackBar(listOf(p.loanPay to C.pay, p.bills to C.bill, p.prepay to C.pre, p.plans to C.big, p.save to C.tiles[6], p.live to C.live, p.endMoney.coerceAtLeast(0) to C.res))
                 Spacer(Modifier.height(8.dp))
                 Legend(listOf(
                     Triple(C.pay, "Платежи по кредитам", p.loanPay), Triple(C.bill, "Обязательные", p.bills),
                     Triple(C.pre, "Досрочно", p.prepay), Triple(C.big, "Покупки по плану", p.plans),
+                    Triple(C.tiles[6], "В накопления", p.save),
                     Triple(C.live, "На жизнь", p.live), Triple(C.res, "Резерв", p.endMoney),
                 ))
                 Spacer(Modifier.height(6.dp))
@@ -109,12 +110,16 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
         val snap = s.snapshots.maxByOrNull { it.date }
         item { Section("Мои деньги", snap?.let { "изм. ${d(LocalDate.parse(it.date))} · обновить" } ?: "ввести", onRight = { vm.sheet.value = Sheet.BALANCES }) }
         item {
-            val accs = s.accounts
+            val accs = s.accounts.filter { it.inBudget }
             accs.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { a -> Tile(a.name, money(snap?.balances?.get(a.id) ?: 0), C.tiles[a.color % C.tiles.size], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
+                    row.forEach { a -> Tile(a.name, money(snap?.balances?.get(a.id) ?: 0) + if (a.currency != "RUB") " " + ru.vitaly.budget.data.Rates.sign(a.currency) else "", C.tiles[a.color % C.tiles.size], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
+            }
+            val savSum = snap?.let { st -> s.rub(st.balances) { !it.inBudget } } ?: 0L
+            if (s.accounts.any { !it.inBudget }) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Tile("🌱 Накопления (вне бюджета)", rub(savSum), C.tiles[6], Modifier.weight(1f)) { vm.tab(3) }
             }
             val cards = s.loans.filter { it.kind == LoanKind.CARD }
             if (cards.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
