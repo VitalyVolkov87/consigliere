@@ -216,23 +216,12 @@ private fun WWork(vm: AppVM, d: AppState, today: LocalDate, set: (AppState) -> U
     val (months, _) = ru.vitaly.budget.engine.Salary.calc(p, d.events, cal, ym, ym.plusMonths(2), true, d.tax)
     Card {
         Text("Получится на руки", fontWeight = FontWeight.Bold)
-        Row(Modifier.padding(top = 4.dp)) { listOf("месяц", "аванс", "зарплата", "всего").forEachIndexed { i, h -> Muted(h, Modifier.weight(if (i == 0) 1.2f else 1f)) } }
-        val shown = months.filter { !it.ym.isBefore(ym) }.take(3)
-        shown.forEach { m ->
-            Row(Modifier.padding(vertical = 3.dp)) {
-                Text(monthShort(m.ym), Modifier.weight(1.2f))
-                Text(money(m.advance), Modifier.weight(1f))
-                Text(money(m.rest), Modifier.weight(1f))
-                Text(money(m.advance + m.rest + m.vacationNet), Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            }
-        }
         val k = (p.rkPct + p.snPct) / 100
         val okl = Salary0.okladNow(p, today)
         val full = (okl * (1 + k) * (1 - (d.tax.main.firstOrNull()?.ratePct ?: 0.0) / 100)).roundToLong()
-        KV("Полный месяц без отпусков", rub(full), bold = true)
-        Muted("оклад ${money(okl)} × ${pct(1 + k)} (с надбавками) − налог ${pct(d.tax.main.firstOrNull()?.ratePct ?: 0.0)}%")
-
-        Muted("Аванс — за первую половину месяца, приходит ${p.advanceDay}-го. Зарплата — за весь месяц минус аванс, приходит ${p.salaryDay}-го следующего месяца. Налог ${d.tax.name} уже вычтен. Отпуска и праздники отмечаются в рабочем календаре после мастера.", Modifier.padding(top = 4.dp))
+        Big(rub(full), 26, C.live)
+        Muted("в обычный полный месяц: оклад ${money(okl)}${if (k > 0) " × ${pct(1 + k)} (с надбавками)" else ""} − налог ${pct(d.tax.main.firstOrNull()?.ratePct ?: 0.0)}%")
+        Text("Почему по месяцам сумма плавает:\n• аванс приходит за первую половину этого месяца, а остаток — за весь месяц уже в следующем; поэтому в месяце приходит «остаток за прошлый + аванс за текущий»;\n• в январе и мае аванс меньше — в первой половине месяца много праздников;\n• зарплату за декабрь часто платят до Нового года — тогда в январе приходит только аванс;\n• в отпуске зарплата меньше, а отпускные приходят заранее, за 3 дня до отпуска;\n• когда доход с начала года превысит ${money(d.tax.main.firstOrNull()?.upTo ?: 0)} ₽, налог станет выше;\n• премии приходят в отдельные месяцы.\nВсё это приложение учитывает само — по рабочему календарю, отпускам и премиям.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
     }
 }
 

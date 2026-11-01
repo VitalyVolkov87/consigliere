@@ -226,24 +226,20 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         }
         val cal = WorkCal(s.holidays, s.workSaturdays)
         val y0 = today.year + year
-        val (months, _) = Salary.calc(p, s.events, cal, YearMonth.of(y0, 1), YearMonth.of(y0, 12), s.salaries.size <= 1, s.tax)
-        Section("Расчёт по месяцам")
+        Section("Поступления по месяцам")
         Segmented(listOf("${today.year}", "${today.year + 1}"), year) { year = it }
         Card {
-            Row { listOf("месяц", "раб. дни", "аванс", "зарплата", "отпускн.").forEachIndexed { i, h -> Text(h, fontSize = 11.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(if (i == 0) 1.2f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
-            var tA = 0L; var tR = 0L; var tV = 0L
-            months.filter { it.ym.year == y0 }.forEach { m ->
-                tA += m.advance; tR += m.rest; tV += m.vacationNet
-                Row(Modifier.padding(vertical = 2.dp)) {
-                    Text(monthShort(m.ym), fontSize = 12.sp, modifier = Modifier.weight(1.2f))
-                    Text("${m.worked}/${m.norm}", fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-                    Text(money(m.advance), fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-                    Text(money(m.rest), fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
-                    Text(if (m.vacationNet > 0) money(m.vacationNet) else "", fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+            val (_, pays) = Salary.calc(p, s.events, cal, YearMonth.of(y0, 1), YearMonth.of(y0, 12), s.salaries.size <= 1, s.tax)
+            val byM = pays.filter { it.date.year == y0 }.groupBy { YearMonth.from(it.date) }.toSortedMap()
+            byM.forEach { (ym, ps) ->
+                Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(monthShort(ym), fontSize = 13.sp, modifier = Modifier.width(70.dp))
+                    Text(ps.sortedBy { it.date }.joinToString("  ") { "${it.date.dayOfMonth}-го ${money(it.amount)}" }, fontSize = 12.sp, modifier = Modifier.weight(1f), color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(money(ps.sumOf { it.amount }), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            KV("За год на руки", money(tA + tR + tV), bold = true)
-            Muted("Суммы на руки, ${Rates.sign(p.currency)}. Аванс приходит в этом месяце, зарплата — в следующем. Отпуска — в «Доходы → Отпуска».")
+            KV("За год на руки", money(byM.values.flatten().sumOf { it.amount }), bold = true)
+            Muted("Сколько и когда реально придёт на карту, ${Rates.sign(p.currency)}. В месяце приходит остаток за прошлый месяц и аванс за текущий, поэтому суммы по месяцам разные: меньше в январе и мае (праздники), в месяцы отпуска, после превышения порога налога.")
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(salaries = if (orig == null) st.salaries + p else st.salaries.map { if (it.id == p.id) p else it }) }; vm.back() }
         if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(salaries = st.salaries.filter { it.id != orig.id }) }; vm.back() }
