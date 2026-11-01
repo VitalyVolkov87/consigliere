@@ -197,7 +197,7 @@ fun EventEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             }
             val f = runCatching { LocalDate.parse(e.from) }.getOrNull(); val t = runCatching { LocalDate.parse(e.to) }.getOrNull()
             if (f != null && t != null && !t.isBefore(f)) {
-                var wd = 0; var x = f; while (!x.isAfter(t)) { if (cal.isWork(x)) wd++; x = x.plusDays(1) }
+                var wd = 0; var x: LocalDate = f; while (!x.isAfter(t)) { if (cal.isWork(x)) wd++; x = x.plusDays(1) }
                 Muted("рабочих дней пропущено: $wd — зарплата за них не начисляется")
                 val prof = s.salaries.firstOrNull { it.id == e.profileId } ?: s.salaries.firstOrNull()
                 if (e.kind == EventKind.VACATION && prof != null) {
