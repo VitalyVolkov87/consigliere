@@ -28,7 +28,8 @@ data class CapitalOut(
 object Capital {
     fun project(s: AppState, r: Result, years: Int = 25): CapitalOut {
         val snap = s.snapshots.maxByOrNull { it.date }
-        val startCap = snap?.let { s.rub(it.balances) { a -> !a.inBudget } } ?: 0L
+        val startCap = (snap?.let { s.rub(it.balances) { a -> !a.inBudget } } ?: 0L) +
+            s.funds.filter { f -> s.acc(f.accountId)?.inBudget ?: true }.sumOf { r.fundNow[it.id] ?: 0L }
         val ret = s.capital.returnPct / 1200.0
         val H = r.months.size
         val n = years * 12
@@ -44,7 +45,7 @@ object Capital {
             val debt = if (m < H) r.months[m].debtAll.toDouble() else r.sim.tracks.sumOf { it.balanceAfter(m) }
             val budget = if (m < H) r.months[m].endMoney.toDouble() else (r.months.lastOrNull()?.endMoney ?: 0L).toDouble()
             pts.add(CapPoint(ym, cap, contrib, debt, budget))
-            val add = if (m < H) r.months[m].save.toDouble() else lastSave.toDouble()
+            val add = if (m < H) (r.months[m].save + r.months[m].fund).toDouble() else lastSave.toDouble()
             cap = cap * (1 + ret) + add; contrib += add
         }
         val strat = r.strategyFinish.values.filterNotNull().maxOrNull()

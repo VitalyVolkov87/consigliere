@@ -18,14 +18,14 @@ object Defaults {
             )
         ),
         loans = listOf(
-            Loan("s30", "Сбер 30,4%", LoanKind.CREDIT, 101556, 30.4, 3260, 26, "ss", "snow", 1),
-            Loan("v29", "ВТБ 29%", LoanKind.CREDIT, 296317, 29.0, 9526, 26, "vc", "snow", 2),
-            Loan("s24", "Сбер 24,58%", LoanKind.CREDIT, 233686, 24.58, 8732, 12, "ss", "snow", 3),
-            Loan("v26", "ВТБ 26,4%", LoanKind.CREDIT, 852494, 26.4, 26821, 26, "vc", "snow", 4),
-            Loan("s14", "Сбер 14,6%", LoanKind.CREDIT, 687330, 14.6, 29334, 21, "ss", "snow", 5),
-            Loan("v10", "ВТБ 10,5%", LoanKind.CREDIT, 887807, 10.5, 31507, 10, "vc", "snow", 6),
-            Loan("mort", "Ипотека ВТБ 8,3%", LoanKind.MORTGAGE, 2608999, 8.3, 20991, 15, "vc", null, 0),
-            Loan("card", "Кредитка Сбер", LoanKind.CARD, 94529, 25.4, 0, 31, "sc", null, 0, note = "льготный период до 31.12"),
+            Loan("s30", "Сбер", LoanKind.CREDIT, 101556, 30.4, 3260, 26, "ss", "snow", 1),
+            Loan("v29", "ВТБ", LoanKind.CREDIT, 296317, 29.0, 9526, 26, "vc", "snow", 2),
+            Loan("s24", "Сбер", LoanKind.CREDIT, 233686, 24.58, 8732, 12, "ss", "snow", 3),
+            Loan("v26", "ВТБ", LoanKind.CREDIT, 852494, 26.4, 26821, 26, "vc", "snow", 4),
+            Loan("s14", "Сбер", LoanKind.CREDIT, 687330, 14.6, 29334, 21, "ss", "snow", 5),
+            Loan("v10", "ВТБ", LoanKind.CREDIT, 887807, 10.5, 31507, 10, "vc", "snow", 6),
+            Loan("mort", "Ипотека ВТБ", LoanKind.MORTGAGE, 2608999, 8.3, 20991, 15, "vc", null, 0),
+            Loan("card", "Кредитка Сбер", LoanKind.CARD, 94529, 25.4, 0, 25, "sc", null, 0, graceStart = "2026-09-02", graceDays = 120),
         ),
         strategies = listOf(
             Strategy("snow", "Снежный ком", "❄", 30000, "2027-02", true),
@@ -77,6 +77,13 @@ object Defaults {
                 holidays = if (x.holidays.isEmpty()) HOLIDAYS else x.holidays,
                 workSaturdays = if (x.workSaturdays.isEmpty()) WORK_SATURDAYS else x.workSaturdays,
             )
+        }
+        if (x.version < 3) {
+            val rx = Regex("""\s*\d+([.,]\d+)?\s*%\s*$""")
+            x = x.copy(version = 3, loans = x.loans.map { l ->
+                val n = l.copy(name = l.name.replace(rx, "").ifBlank { l.name })
+                if (n.kind == LoanKind.CARD && n.graceDays == 0 && n.id == "card") n.copy(graceStart = "2026-09-02", graceDays = 120, day = 25, note = "") else n
+            })
         }
         return x
     }

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -107,6 +109,26 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 }
             }
         }
+        item { Section("Отложено на цели", "+ цель", onRight = { vm.go(Route.FundR(null)) }) }
+        item {
+            Card {
+                if (s.funds.isEmpty()) Muted("Подушка, отпуск, ремонт, машина… Деньги остаются на твоей карте или копилке, но в «на жизнь» больше не входят. Можно откладывать каждый месяц до нужной суммы.")
+                s.funds.forEach { f ->
+                    val now = r.fundNow[f.id] ?: 0L
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${f.emoji} ${f.name}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(rub(now) + if (f.target > 0) " из ${money(f.target)}" else "", fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(6.dp)); Pill("›", C.acc) { vm.go(Route.FundR(f.id)) }
+                        }
+                        if (f.target > 0) ProgressBar(now.toFloat() / f.target, C.tiles[4], height = 6.dp)
+                        Muted(listOfNotNull(if (f.monthly > 0) "+${money(f.monthly)} ₽ каждый месяц" else null,
+                            if (f.target > 0) (r.fundDone[f.id]?.let { if (now >= f.target) "собрано" else "наберётся к ${monthName(it).lowercase()}" } ?: "при текущем темпе не наберётся") else null,
+                            s.acc(f.accountId)?.name).joinToString(" · "))
+                    }
+                }
+            }
+        }
         val sav = s.accounts.filter { !it.inBudget }
         val snap = s.snapshots.maxByOrNull { it.date }
         item { Section("Накопительные счета", "+ счёт", onRight = { vm.go(Route.AccountR(null)) }) }
@@ -191,3 +213,56 @@ fun CapitalChart(pts: List<CapPoint>) {
 }
 
 fun pct(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else String.format(java.util.Locale("ru"), "%.2f", v).trimEnd('0').trimEnd(',')
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun FundEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
+    val orig = s.funds.firstOrNull { it.id == id }
+    var f by remember { mutableStateOf(orig ?: ru.vitaly.budget.data.Fund(ru.vitaly.budget.data.newId(), "Подушка", "🛟", accountId = s.accounts.firstOrNull { it.inBudget && it.kind == ru.vitaly.budget.data.AccountKind.SAVINGS }?.id ?: s.accounts.firstOrNull()?.id ?: "")) }
+    var fromT by remember { mutableStateOf(f.from?.let { fmtMy(it) } ?: "") }
+    var initial by remember { mutableStateOf<Long?>(null) }
+    var opAmount by remember { mutableStateOf<Long?>(null) }
+    fun save(x: ru.vitaly.budget.data.Fund) = vm.update { st -> st.copy(funds = if (st.funds.any { it.id == x.id }) st.funds.map { if (it.id == x.id) x else it } else st.funds + x) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Card {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextFieldY(f.emoji, { f = f.copy(emoji = it.take(2)) }, Modifier.width(52.dp), align = TextAlign.Center)
+                Spacer(Modifier.width(8.dp))
+                TextFieldY(f.name, { f = f.copy(name = it) }, Modifier.weight(1f), placeholder = "На что")
+            }
+            FieldRow("Цель, ₽ (0 — без цели)") { MoneyField(f.target, { f = f.copy(target = it ?: 0) }, width = 130.dp) }
+            FieldRow("Откладывать в месяц (26-го)") { MoneyField(f.monthly, { f = f.copy(monthly = it ?: 0) }, width = 130.dp) }
+            FieldRow("начиная с (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; f = f.copy(from = parseMy(t)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
+            if (orig == null) FieldRow("Уже отложено сейчас") { MoneyField(initial, { initial = it }, width = 130.dp) }
+            Muted("Где лежат", Modifier.padding(top = 6.dp, bottom = 4.dp))
+            FlowRow { s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == f.accountId) { f = f.copy(accountId = a.id) } } }
+            Muted("Деньги физически остаются на этом счёте, но приложение больше не считает их своими «на жизнь». Ежемесячный взнос идёт строкой «Отложить» 26-го и уменьшает «на жизнь».")
+        }
+        if (orig != null) {
+            val now = r.fundNow[orig.id] ?: 0L
+            Card {
+                KV("Отложено сейчас", rub(now), bold = true)
+                r.fundDone[orig.id]?.let { if (orig.target > 0) KV(if (now >= orig.target) "Цель собрана" else "Наберётся", monthName(it)) }
+                FieldRow("Сумма") { MoneyField(opAmount, { opAmount = it }, width = 130.dp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("+ Отложить", Modifier.weight(1f)) { opAmount?.let { a -> save(f.copy(ops = f.ops + ru.vitaly.budget.data.FundOp(r.today.toString(), a))); f = f.copy(ops = f.ops + ru.vitaly.budget.data.FundOp(r.today.toString(), a)); opAmount = null } }
+                    SecondaryButton("− Взять", Modifier.weight(1f)) { opAmount?.let { a -> save(f.copy(ops = f.ops + ru.vitaly.budget.data.FundOp(r.today.toString(), -a))); f = f.copy(ops = f.ops + ru.vitaly.budget.data.FundOp(r.today.toString(), -a)); opAmount = null } }
+                }
+                Muted("«Взять» возвращает деньги в «на жизнь» (например, потратил подушку на ремонт машины).")
+                f.ops.sortedByDescending { it.date }.forEach { o ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                        Text(fmtDmy(o.date), modifier = Modifier.weight(1f))
+                        Text((if (o.amount > 0) "+" else "") + money(o.amount), fontWeight = FontWeight.SemiBold, color = if (o.amount > 0) C.live else C.pay)
+                        Spacer(Modifier.width(6.dp)); Pill("✕", C.res) { val x = f.copy(ops = f.ops - o); f = x; save(x) }
+                    }
+                }
+            }
+        }
+        PrimaryButton("Сохранить") {
+            var x = f.copy(name = f.name.ifBlank { "Цель" })
+            if (orig == null && (initial ?: 0) > 0) x = x.copy(ops = listOf(ru.vitaly.budget.data.FundOp(r.today.toString(), initial!!)))
+            save(x); vm.back()
+        }
+        if (orig != null) SecondaryButton("Удалить цель") { vm.update { st -> st.copy(funds = st.funds.filter { it.id != orig.id }) }; vm.back() }
+    }
+}

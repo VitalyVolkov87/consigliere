@@ -38,13 +38,14 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
     var acc by remember { mutableStateOf(orig?.accountId ?: s.accounts.firstOrNull()?.id ?: "") }
     var cat by remember { mutableStateOf(orig?.category ?: "") }
     var note by remember { mutableStateOf(orig?.note ?: "") }
+    var payoff by remember { mutableStateOf(orig?.payoffLoanId) }
     fun build(status: PlanStatus? = null): PlannedItem? {
         val dt = parseDmy(date) ?: return null
         val a = amount ?: return null
         val base = orig ?: PlannedItem(newId(), name, emoji, a, dt.toString())
         return when (status ?: base.status) {
-            PlanStatus.DONE -> base.copy(name = name, emoji = emoji, date = dt.toString(), status = PlanStatus.DONE, fact = a, accountId = acc, category = cat, note = note)
-            else -> base.copy(name = name, emoji = emoji, amount = a, date = dt.toString(), status = status ?: base.status, fact = null, accountId = acc, category = cat, note = note)
+            PlanStatus.DONE -> base.copy(name = name, emoji = emoji, date = dt.toString(), status = PlanStatus.DONE, fact = a, accountId = acc, category = cat, note = note, payoffLoanId = payoff)
+            else -> base.copy(name = name, emoji = emoji, amount = a, date = dt.toString(), status = status ?: base.status, fact = null, accountId = acc, category = cat, note = note, payoffLoanId = payoff)
         }
     }
     fun save(p: PlannedItem) = vm.update { st -> st.copy(plans = st.plans.filter { it.id != p.id } + p) }
@@ -66,6 +67,15 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
             Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
             FieldRow("Заметка") { TextFieldY(note, { note = it }, Modifier.width(200.dp)) }
+            val cards = s.loans.filter { it.kind == LoanKind.CARD }
+            if (cards.isNotEmpty()) {
+                Muted("Это погашение кредитки?", Modifier.padding(top = 6.dp, bottom = 4.dp))
+                FlowRow {
+                    ChipSel("нет", payoff == null) { payoff = null }
+                    cards.forEach { c -> ChipSel(c.title, payoff == c.id) { payoff = c.id } }
+                }
+                if (payoff != null) Muted("Сумма уменьшит долг по карте. Если долг к этой дате меньше — спишется только остаток.")
+            }
         }
         if (orig == null) {
             PrimaryButton("Запланировать") { build(PlanStatus.PLANNED)?.let { save(it); vm.back() } }
@@ -95,7 +105,7 @@ object Engine0 { fun today(s: AppState): LocalDate = ru.vitaly.budget.engine.Eng
 /* ---------------- редактирование долга ---------------- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LoanEditScreen(vm: AppVM, s: AppState, id: String?) {
+fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
     val orig = s.loans.firstOrNull { it.id == id }
     var l by remember { mutableStateOf(orig ?: Loan(newId(), "", LoanKind.CREDIT, 0, 0.0, 0, 1, s.accounts.firstOrNull()?.id ?: "")) }
     var rateText by remember { mutableStateOf(if (l.ratePct == 0.0) "" else l.ratePct.toString().replace(".", ",")) }
@@ -104,15 +114,41 @@ fun LoanEditScreen(vm: AppVM, s: AppState, id: String?) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Segmented(listOf("🏦 Кредит", "🏠 Ипотека", "💳 Кредитка", "🤝 Другу"), l.kind.ordinal) { l = l.copy(kind = LoanKind.entries[it]) }
         Card {
-            FieldRow(if (l.kind == LoanKind.FRIEND) "Кому" else "Название") { TextFieldY(l.name, { l = l.copy(name = it) }, Modifier.width(190.dp)) }
-            FieldRow("Остаток долга") { MoneyField(l.balance, { l = l.copy(balance = it ?: 0) }, width = 140.dp) }
+            FieldRow(if (l.kind == LoanKind.FRIEND) "Кому" else "Название (без %)") { TextFieldY(l.name, { l = l.copy(name = it) }, Modifier.width(190.dp)) }
+            FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else "Остаток долга") { MoneyField(l.balance, { l = l.copy(balance = it ?: 0) }, width = 140.dp) }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, % годовых") { TextFieldY(rateText, { rateText = it; it.replace(",", ".").toDoubleOrNull()?.let { r -> l = l.copy(ratePct = r) } }, Modifier.width(90.dp), align = TextAlign.End) }
+            if (l.kind == LoanKind.CARD) FieldRow("День обязательного платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
             if (l.kind != LoanKind.CARD) {
                 FieldRow(if (l.kind == LoanKind.FRIEND) "Отдаю в месяц" else "Платёж в месяц") { MoneyField(l.payment, { l = l.copy(payment = it ?: 0) }) }
                 FieldRow("День платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
             }
             Muted("Платится со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, l.accountId) { l = l.copy(accountId = it) }
             FieldRow("Заметка") { TextFieldY(l.note, { l = l.copy(note = it) }, Modifier.width(190.dp)) }
+        }
+        if (l.kind == LoanKind.CARD) Card {
+            Text("Льготный период", fontWeight = FontWeight.Bold)
+            var gsT by remember { mutableStateOf(fmtDmy(l.graceStart)) }
+            FieldRow("Начало (дд.мм.гггг)") { TextFieldY(gsT, { t -> gsT = t; l = l.copy(graceStart = parseDmy(t)?.toString()) }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("Длина, дней (0 — нет)") { IntField(l.graceDays, { l = l.copy(graceDays = it.coerceIn(0, 400)) }) }
+            graceEnd(l)?.let { Muted("без процентов до ${dy(it)} включительно", color = C.live) }
+            FieldRow("Обязательный платёж, % от долга") { NumField(l.minPct, { l = l.copy(minPct = it) }, 70.dp) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Не успел погасить — проценты за весь льготный срок")
+                    Muted("так считает большинство банков (Сбер, ВТБ, Альфа): с даты покупки")
+                }
+                androidx.compose.material3.Switch(l.retroInterest, { l = l.copy(retroInterest = it) })
+            }
+            Muted("Обязательный платёж = ${pct(l.minPct)}% долга + начисленные проценты. Погашение кредитки планируй в «Ещё → Запланированные покупки» (тип «погашение кредитки»): " +
+                "оно засчитывается в обязательный платёж. Если долг останется после льготного срока, начнут идти проценты по ставке.", Modifier.padding(top = 6.dp))
+            if (orig != null) {
+                val pays = r.cardPays.filter { it.third == orig.id && !it.first.isBefore(r.today) }.take(6)
+                Text("Платежи по плану", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                if (pays.isEmpty()) Muted("обязательных платежей нет — долг закрывается погашениями")
+                pays.forEach { (d0, a, _) -> KV(dy(d0), money(a)) }
+                KV("Проценты за весь план", money(r.cardInterest[orig.id] ?: 0), bold = true, vColor = if ((r.cardInterest[orig.id] ?: 0) > 0) C.pay else C.live)
+                Muted("Расчёт — по сохранённым данным; после изменения нажми «Сохранить».")
+            }
         }
         if (l.kind != LoanKind.CARD) Card {
             Text("Досрочное погашение", fontWeight = FontWeight.Bold)

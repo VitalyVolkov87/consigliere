@@ -40,7 +40,7 @@ fun App(vm: AppVM) {
         is Route.Tab -> listOf("Сейчас", "План", "Долги", "Капитал", "Ещё")[route.i]
         is Route.PeriodR -> r.periods.getOrNull(route.idx)?.let { "${d(it.start)} – ${d(it.end)}" } ?: "Период"
         is Route.PlanR -> if (route.id == null) "Новая покупка" else s.plans.firstOrNull { it.id == route.id }?.name ?: "Покупка"
-        is Route.LoanR -> if (route.id == null) "Новый долг" else s.loans.firstOrNull { it.id == route.id }?.name ?: "Долг"
+        is Route.LoanR -> if (route.id == null) "Новый долг" else s.loans.firstOrNull { it.id == route.id }?.title ?: "Долг"
         is Route.PlannerR -> s.strategies.firstOrNull { it.id == route.strategyId }?.let { "${it.emoji} ${it.name}" } ?: "Планировщик"
         is Route.BillR -> if (route.id == null) "Новый расход" else "Обязательный расход"
         Route.IncomeReserve -> "Доходы и резерв"
@@ -53,6 +53,7 @@ fun App(vm: AppVM) {
         is Route.SalaryR -> if (route.id == null) "Новая работа" else "Зарплата"
         is Route.EventR -> if (route.id == null) "Отпуск / отгул" else "Отпуск / отгул"
         is Route.OtherIncomeR -> if (route.id == null) "Новый доход" else "Доход"
+        is Route.FundR -> if (route.id == null) "Отложить на цель" else s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
     }
     Scaffold(
@@ -90,7 +91,7 @@ fun App(vm: AppVM) {
                 }
                 is Route.PeriodR -> key(route.idx) { PeriodScreen(vm, s, r, route.idx) }
                 is Route.PlanR -> key(route.id) { PlanEditScreen(vm, s, route.id) }
-                is Route.LoanR -> key(route.id) { LoanEditScreen(vm, s, route.id) }
+                is Route.LoanR -> key(route.id) { LoanEditScreen(vm, s, r, route.id) }
                 is Route.PlannerR -> PlannerScreen(vm, s, r, route.strategyId)
                 is Route.BillR -> key(route.id) { BillEditScreen(vm, s, route.id) }
                 Route.IncomeReserve -> IncomeReserveScreen(vm, s, r)
@@ -103,6 +104,7 @@ fun App(vm: AppVM) {
                 is Route.SalaryR -> key(route.id) { SalaryEditScreen(vm, s, r, route.id) }
                 is Route.EventR -> key(route.id) { EventEditScreen(vm, s, r, route.id) }
                 is Route.OtherIncomeR -> key(route.id) { OtherIncomeEditScreen(vm, s, r, route.id) }
+                is Route.FundR -> key(route.id) { FundEditScreen(vm, s, r, route.id) }
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
             }
         }
@@ -159,15 +161,15 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
 @Composable
 fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
     val last = s.snapshots.maxByOrNull { it.date }
-    val vals = remember { mutableStateMapOf<String, Long?>().apply { s.accounts.forEach { put(it.id, last?.balances?.get(it.id)) } } }
+    val vals = remember { mutableStateMapOf<String, Long?>().apply { s.accounts.forEach { put(it.id, if (it.inBudget) r.accountNow[it.id] ?: last?.balances?.get(it.id) else last?.balances?.get(it.id)) } } }
     val cards = s.loans.filter { it.kind == LoanKind.CARD }
-    val debts = remember { mutableStateMapOf<String, Long?>().apply { cards.forEach { put(it.id, last?.cardDebts?.get(it.id)) } } }
+    val debts = remember { mutableStateMapOf<String, Long?>().apply { cards.forEach { put(it.id, r.cardNow[it.id] ?: last?.cardDebts?.get(it.id)) } } }
     Column {
-        Muted("Остатки на ${dy(r.today)} (конец дня). Подставлены прошлые значения — перепиши на текущие.")
+        Muted("Остатки на ${dy(r.today)} (конец дня). Подставлено, сколько должно быть по расчёту — исправь на то, что видишь в банке.")
         Spacer(Modifier.height(6.dp))
         Text("В бюджете", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
         s.accounts.filter { it.inBudget }.forEach { a -> FieldRow(a.name + if (a.currency != "RUB") ", ${Rates.sign(a.currency)}" else "") { MoneyField(vals[a.id], { vals[a.id] = it }, width = 140.dp) } }
-        cards.forEach { c -> FieldRow("${c.name} — долг") { MoneyField(debts[c.id], { debts[c.id] = it }, width = 140.dp) } }
+        cards.forEach { c -> FieldRow("${c.title} — долг") { MoneyField(debts[c.id], { debts[c.id] = it }, width = 140.dp) } }
         val sav = s.accounts.filter { !it.inBudget }
         if (sav.isNotEmpty()) {
             Text("Накопления", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))

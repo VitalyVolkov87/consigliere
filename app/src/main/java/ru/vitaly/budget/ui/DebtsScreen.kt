@@ -51,7 +51,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
             item { Section("${st.emoji} ${st.name} · ${money(st.monthly)}/мес" + (st.startMonth?.let { " с ${monthShort(YearMonth.parse(it))}" } ?: ""), "планировщик ›", onRight = { vm.go(Route.PlannerR(st.id)) }) }
             item {
                 Card(onClick = { vm.go(Route.PlannerR(st.id)) }) {
-                    Gantt(ls.map { l -> l.name to (r.sim.tracks.firstOrNull { it.loan.id == l.id }?.closeMonth ?: Engine.LOAN_MONTHS) }, r.start)
+                    Gantt(ls.map { l -> l.title to (r.sim.tracks.firstOrNull { it.loan.id == l.id }?.closeMonth ?: Engine.LOAN_MONTHS) }, r.start)
                 }
             }
             item {
@@ -77,11 +77,11 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
 fun LoanRow(vm: AppVM, r: Result, l: Loan) {
     val t = r.sim.tracks.firstOrNull { it.loan.id == l.id }
     val curM = r.now.period.m
-    val bal = if (l.kind == LoanKind.CARD) r.periods.getOrNull(r.now.period.idx)?.cardDebtEnd ?: l.balance else (t?.balanceAfter(curM - 1)?.roundToLong() ?: l.balance)
+    val bal = if (l.kind == LoanKind.CARD) r.cardNow[l.id] ?: l.balance else (t?.balanceAfter(curM - 1)?.roundToLong() ?: l.balance)
     val close = t?.closeMonth?.let { r.start.plusMonths(it.toLong()) }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        KV("${kindEmoji(l.kind)} ${if (l.priority > 0 && l.strategyId != null) "${l.priority} · " else ""}${l.name}", money(bal), bold = true,
-            sub = listOfNotNull(if (l.payment > 0) "платёж ${money(l.payment)} · ${l.day}-го" else null, close?.let { "→ ${monthShort(it)}" }, l.note.ifEmpty { null }).joinToString(" · "),
+        KV("${kindEmoji(l.kind)} ${if (l.priority > 0 && l.strategyId != null) "${l.priority} · " else ""}${l.title}", money(bal), bold = true,
+            sub = if (l.kind == LoanKind.CARD) cardSub(r, l) else listOfNotNull(if (l.payment > 0) "платёж ${money(l.payment)} · ${l.day}-го" else null, close?.let { "→ ${monthShort(it)}" }, l.note.ifEmpty { null }).joinToString(" · "),
             onClick = { vm.go(Route.LoanR(l.id)) })
         val frac = if (l.balance > 0) (1f - bal.toFloat() / l.balance) else 1f
         ProgressBar(frac, if (l.strategyId != null) C.pre else C.pay.copy(alpha = .55f), height = 6.dp)
@@ -142,7 +142,7 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
                 Row { Muted(monthShort(r.start), Modifier.weight(1f)); Muted(monthShort(r.start.plusMonths(horizon - 1L))) }
                 tracks.forEachIndexed { i, t ->
                     Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.loanShades[i % C.loanShades.size]); Spacer(Modifier.width(6.dp))
-                        KV(t.loan.name, t.closeMonth?.let { "закрыт ${monthShort(r.start.plusMonths(it.toLong()))}" } ?: "—") }
+                        KV(t.loan.title, t.closeMonth?.let { "закрыт ${monthShort(r.start.plusMonths(it.toLong()))}" } ?: "—") }
                 }
             }
         }
@@ -169,7 +169,7 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
             val ms = r.months[m]
             val pre = ms.periods.sumOf { it.prepayByStrategy[sid] ?: 0 }
             val debt = tracks.sumOf { it.balanceAfter(m) }.roundToLong()
-            val closed = tracks.filter { it.closeMonth == m }.map { it.loan.name }
+            val closed = tracks.filter { it.closeMonth == m }.map { it.loan.title }
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(monthShort(ms.ym), fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
@@ -184,3 +184,15 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
     }
 }
 
+
+fun graceEnd(l: Loan): java.time.LocalDate? = l.graceStart?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.takeIf { l.graceDays > 0 }?.plusDays(l.graceDays.toLong())
+
+fun cardSub(r: Result, l: Loan): String {
+    val next = r.cardPays.firstOrNull { it.third == l.id && !it.first.isBefore(r.today) }
+    val ge = graceEnd(l)
+    return listOfNotNull(
+        ge?.let { if (it.isBefore(r.today)) "льготный период закончился" else "без % до ${dy(it)}" },
+        next?.let { "обязательный ${money(it.second)} · ${d(it.first)}" },
+        (r.cardInterest[l.id] ?: 0L).takeIf { it > 0 }?.let { "проценты по плану ${money(it)}" } ?: "без процентов по плану",
+    ).joinToString(" · ")
+}

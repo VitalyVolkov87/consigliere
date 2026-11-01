@@ -39,6 +39,7 @@ sealed class Route {
     data class EventR(val id: String?) : Route()
     data class OtherIncomeR(val id: String?) : Route()
     data class AccountR(val id: String?) : Route()
+    data class FundR(val id: String?) : Route()
 }
 
 enum class Sheet { PURCHASE, BALANCES }

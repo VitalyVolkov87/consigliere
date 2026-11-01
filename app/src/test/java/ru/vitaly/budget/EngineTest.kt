@@ -55,4 +55,24 @@ class EngineTest {
         c.milestones.forEach { println("MS ${it.title} ${it.ym}") }
         println("CAP 10y=${c.points[120].capital} net0=${c.points[0].net}")
     }
+
+    @Test fun creditCard() {
+        val r = Engine.compute(st)
+        println("CARD pays=${r.cardPays.take(4)} interest=${r.cardInterest} now=${r.cardNow}")
+        assertEquals(0L, r.cardInterest["card"])
+        val noPayoff = st.copy(plans = st.plans.filter { it.payoffLoanId == null })
+        val r2 = Engine.compute(noPayoff)
+        println("CARD no payoff pays=${r2.cardPays.take(6)} interest=${r2.cardInterest}")
+        assertTrue((r2.cardInterest["card"] ?: 0) > 0)
+    }
+
+    @Test fun fundsAndAccounts() {
+        val f = ru.vitaly.budget.data.Fund("f", "Подушка", target = 100000, monthly = 20000, accountId = "ss",
+            ops = listOf(ru.vitaly.budget.data.FundOp("2026-11-01", 30000)))
+        val st2 = st.copy(funds = listOf(f), purchases = listOf(ru.vitaly.budget.data.Purchase("p", "2026-11-01", "", "", 500, "sc")))
+        val a = Engine.compute(st); val b = Engine.compute(st2)
+        println("FUND now=${b.fundNow} done=${b.fundDone} liveNov ${a.months[0].live} -> ${b.months[0].live} acc=${b.accountNow}")
+        assertEquals(30000L, b.fundNow["f"])
+        assertEquals(6652L, b.accountNow["sc"])
+    }
 }

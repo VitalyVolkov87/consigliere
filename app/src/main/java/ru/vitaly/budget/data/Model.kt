@@ -49,7 +49,41 @@ data class Loan(
     val priority: Int = 0,
     val reduce: ReduceMode = ReduceMode.PAYMENT,
     val note: String = "",
+    /** кредитка: начало льготного периода (дата первой покупки / выписки), его длина в днях */
+    val graceStart: String? = null,
+    val graceDays: Int = 0,
+    /** кредитка: обязательный платёж, % от долга (плюс начисленные проценты) */
+    val minPct: Double = 3.0,
+    /** кредитка: при нарушении льготного периода проценты начисляются за весь льготный период */
+    val retroInterest: Boolean = true,
+) {
+    /** название со ставкой: «ВТБ 29%» */
+    val title: String get() = if (kind == LoanKind.FRIEND || ratePct == 0.0) name else "$name ${fmtRate(ratePct)}%"
+}
+
+fun fmtRate(v: Double): String {
+    val t = String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+    return t.replace('.', ',')
+}
+
+/** Отложено на цель (подушка, отпуск, ремонт). Деньги лежат на бюджетном счёте, но в «на жизнь» не входят. */
+@Serializable
+data class Fund(
+    val id: String,
+    val name: String,
+    val emoji: String = "🛟",
+    /** цель; 0 — без цели */
+    val target: Long = 0,
+    /** пополнять каждый месяц (26-го), пока не наберётся цель */
+    val monthly: Long = 0,
+    val from: String? = null,
+    val accountId: String = "",
+    /** ручные операции: + отложил, − взял */
+    val ops: List<FundOp> = emptyList(),
 )
+
+@Serializable
+data class FundOp(val date: String, val amount: Long, val note: String = "")
 
 @Serializable
 data class Strategy(
@@ -174,7 +208,7 @@ data class CapitalPlan(
 
 @Serializable
 data class AppState(
-    val version: Int = 2,
+    val version: Int = 3,
     val startMonth: String = "2026-11",
     val accounts: List<Account> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),
@@ -209,6 +243,7 @@ data class AppState(
     /** обновлять курсы автоматически (по ЦБ) */
     val ratesAuto: Boolean = true,
     val capital: CapitalPlan = CapitalPlan(),
+    val funds: List<Fund> = emptyList(),
 ) {
     fun rate(cur: String): Double = if (cur == "RUB") 1.0 else rates[cur] ?: 0.0
     fun acc(id: String): Account? = accounts.firstOrNull { it.id == id }

@@ -31,7 +31,7 @@ fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
             Card {
                 Muted("${d(p.start)} – ${d(p.end)} · ${p.label} · ${p.days} ${dayWord(p.days)}")
                 Spacer(Modifier.height(6.dp))
-                StackBar(listOf(p.loanPay to C.pay, p.bills to C.bill, p.prepay to C.pre, p.plans to C.big, p.save to C.tiles[6], p.live to C.live, p.endMoney.coerceAtLeast(0) to C.res), 16.dp)
+                StackBar(listOf(p.loanPay to C.pay, p.bills to C.bill, p.prepay to C.pre, p.plans to C.big, p.save to C.tiles[6], p.fund.coerceAtLeast(0) to C.tiles[4], p.live to C.live, p.endMoney.coerceAtLeast(0) to C.res), 16.dp)
                 Spacer(Modifier.height(8.dp))
                 KV("Было на начало", money(p.startMoney))
                 KV("+ Пришло", signed(p.income), vColor = C.live)
@@ -40,6 +40,7 @@ fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
                 KV("− Досрочно", money(p.prepay))
                 KV("− Покупки по плану", money(p.plans))
                 if (p.save > 0) KV("− В накопления", money(p.save))
+                if (p.fund != 0L) KV("− Отложено на цели", money(p.fund))
                 KV("− На жизнь", money(p.live))
                 KV("= Резерв на конец", money(p.endMoney), bold = true, vColor = if (p.endMoney < 0) C.pay else androidx.compose.ui.graphics.Color.Unspecified,
                     sub = "не трогать: это деньги на следующие периоды")
@@ -94,7 +95,7 @@ fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
             Card {
                 if (p.items.isEmpty()) Muted("нет операций")
                 p.items.forEach { it ->
-                    val color = when (it.kind) { ItemKind.INCOME -> C.live; ItemKind.LOAN -> C.pay; ItemKind.BILL -> C.bill; ItemKind.PLAN -> C.big; ItemKind.PREPAY -> C.pre; ItemKind.SAVE -> C.tiles[6] }
+                    val color = when (it.kind) { ItemKind.INCOME -> C.live; ItemKind.LOAN -> C.pay; ItemKind.BILL -> C.bill; ItemKind.PLAN -> C.big; ItemKind.PREPAY -> C.pre; ItemKind.SAVE -> C.tiles[6]; ItemKind.FUND -> C.tiles[4] }
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Dot(color); Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
