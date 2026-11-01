@@ -38,22 +38,16 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
         item {
             Card {
                 Muted("Осталось на жизнь до ${d(p.end)} включительно")
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Big(rub(n.left), 30, if (n.left < 0) C.pay else androidx.compose.ui.graphics.Color.Unspecified)
-                    Spacer(Modifier.weight(1f))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("${money(n.perDayLeft)} ₽", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (n.perDayLeft >= n.perDayPlan) C.live else C.pay)
-                        Muted("в день · ${n.daysLeft} ${dayWord(n.daysLeft)}")
-                    }
-                }
-                val expected = if (p.days > 0) p.live * n.daysLeft / p.days else 0L
-                PaceBar(if (p.live > 0) n.left.toFloat() / p.live else 0f, if (p.live > 0) expected.toFloat() / p.live else 0f)
+                Big(rub(n.left), 30, if (n.left < 0) C.pay else androidx.compose.ui.graphics.Color.Unspecified)
+                Spacer(Modifier.height(8.dp))
+                val frac = if (p.live > 0) (n.spent.toFloat() / p.live).coerceIn(0f, 1f) else 0f
+                ProgressBar(frac, if (n.left < 0) C.pay else C.live, height = 12.dp)
+                Spacer(Modifier.height(6.dp))
                 Row {
                     Muted("потрачено ${money(n.spent)} из ${money(p.live)}", Modifier.weight(1f))
-                    val diff = n.left - expected
-                    if (diff >= 0) Muted("на ${money(diff)} ₽ лучше плана", color = C.live) else Muted("на ${money(-diff)} ₽ больше плана", color = C.pay)
+                    Muted("${n.daysLeft} ${dayWord(n.daysLeft)} до ${n.nextIncomeDate?.let { "поступления" } ?: "конца периода"}")
                 }
-                Muted("Черта на полосе — сколько должно оставаться сегодня (${money(expected)} ₽), чтобы при равных тратах хватило до ${d(p.end)}. Полоса короче черты — тратишь быстрее плана.", Modifier.padding(top = 4.dp))
+                if (n.left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-n.left)} ₽ — разница уменьшит «на жизнь» в следующих периодах.", Modifier.padding(top = 4.dp), color = C.pay)
             }
         }
         // Ближайшие события
@@ -140,7 +134,9 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
             val cards = s.loans.filter { it.kind == LoanKind.CARD }
             if (cards.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                cards.take(2).forEach { c -> Tile("${c.title}, долг" + if (c.limit > 0) " · доступно ${money((c.limit - (r.cardNow[c.id] ?: c.balance)).coerceAtLeast(0))}" else "", "−" + money(r.cardNow[c.id] ?: c.balance), C.tiles[5], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
+                cards.take(2).forEach { c -> val debtC = r.cardNow[c.id] ?: c.balance
+                    if (c.limit > 0) Tile("${c.name} · доступно", money((c.limit - debtC).coerceAtLeast(0)), C.tiles[5], Modifier.weight(1f), sub = "долг ${money(debtC)} из ${money(c.limit)}") { vm.sheet.value = Sheet.BALANCES }
+                    else Tile("${c.name} · долг", "−" + money(debtC), C.tiles[5], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
                 if (cards.size == 1) Spacer(Modifier.weight(1f))
             }
         }

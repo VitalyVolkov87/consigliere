@@ -75,4 +75,16 @@ class EngineTest {
         assertEquals(30000L, b.fundNow["f"])
         assertEquals(6652L, b.accountNow["sc"])
     }
+
+    @Test fun wizardBalanceFix() {
+        val base = Defaults.state()
+        val broken = base.copy(version = 7, onboarded = true, fakeToday = "2026-11-02",
+            snapshots = base.snapshots.map { it.copy(balances = it.balances + ("sc" to 2152L)) })
+        val fixed = Defaults.migrate(broken)
+        println("SNAPS ${fixed.snapshots}")
+        val r = Engine.compute(fixed)
+        val p = r.now.period
+        println("NOW spent=${r.now.spent} left=${r.now.left} live=${p.live} start=${p.startMoney} snap=${p.snapshotDate} items=${p.items.filter { !it.date.isAfter(java.time.LocalDate.parse("2026-11-02")) }}")
+        assertEquals(5000L, r.now.spent)
+    }
 }

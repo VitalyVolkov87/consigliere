@@ -144,13 +144,14 @@ fun ChipSel(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun Tile(name: String, value: String, color: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun Tile(name: String, value: String, color: Color, modifier: Modifier = Modifier, sub: String? = null, onClick: (() -> Unit)? = null) {
     Column(modifier.clip(RoundedCornerShape(16.dp))
         .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.78f))))
         .let { if (onClick != null) it.clickable { onClick() } else it }
         .padding(10.dp).heightIn(min = 60.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Text(name, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp)
         Text(value, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (sub != null) Text(sub, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
     }
 }
 
