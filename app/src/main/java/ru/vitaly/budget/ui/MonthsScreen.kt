@@ -1,6 +1,12 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package ru.vitaly.budget.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -21,12 +27,14 @@ import ru.vitaly.budget.engine.Result
 import java.time.YearMonth
 
 /** Главный экран: все месяцы — прошлые, текущий, будущие. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     val cur = r.now.period.m.coerceIn(0, (r.months.size - 1).coerceAtLeast(0))
     var open by remember { mutableStateOf(setOf(cur)) }
     var window by remember { mutableIntStateOf((cur - 1).coerceAtLeast(0)) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
+    val hs = rememberScrollState()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card(Modifier.swipe({ window = (window - 6).coerceAtLeast(0) }, { window = (window + 6).coerceAtMost((r.months.size - 12).coerceAtLeast(0)) })) {
@@ -43,20 +51,34 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
                 )
                 Row { ms.forEach { Text(it.ym.month.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, java.util.Locale("ru")), fontSize = 10.sp, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) } }
                 Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow {
                     listOf(C.pay to "обязательное", C.big to "покупки", C.pre to "досрочка, накопления", C.live to "на жизнь").forEach { (c, t) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) { Dot(c, 8.dp); Spacer(Modifier.width(4.dp)); Text(t, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp, bottom = 2.dp)) { Dot(c, 8.dp); Spacer(Modifier.width(4.dp)); Text(t, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                     }
                 }
                 Muted("Сплошная линия — доход месяца, пунктир — сколько денег останется на счетах к концу месяца. Столбик — куда уходят деньги.")
             }
         }
-        itemsIndexed(r.months, key = { _, m -> m.m }) { i, m ->
-            MonthCard(vm, r, m, i == cur, i < cur, i in open) { open = if (i in open) open - i else open + i }
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Таблица по месяцам", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Muted("листай вбок →")
+            }
         }
+        stickyHeader { TableRowView(hs, true, null, null, header = true) }
+        itemsIndexed(r.months, key = { _, m -> m.m }) { i, m ->
+            Column {
+                TableRowView(hs, i == cur, i < cur, monthRow(m), onClick = { open = if (i in open) open - i else open + i })
+                if (i in open) {
+                    m.periods.forEach { p -> TableRowView(hs, p.idx == r.now.period.idx, false, periodRow(p), sub = true, onClick = { vm.go(Route.PeriodR(p.idx)) }) }
+                    MonthCard(vm, r, m, i == cur, i < cur, true) { open = open - i }
+                }
+            }
+        }
+        item { Muted("Нажми на месяц — появятся периоды между выплатами (1–9, 10–24, 25–конец) и подробности. Нажми на период — откроется его карточка.", Modifier.padding(6.dp)) }
         item { Muted("Учёт ведётся с ${monthName(r.start).lowercase()}: раньше данных нет. Прожитые месяцы остаются здесь.", Modifier.padding(8.dp)) }
     }
-    LaunchedEffect(Unit) { if (cur > 0) list.scrollToItem(cur + 1) }
+    LaunchedEffect(Unit) { if (cur > 0) list.scrollToItem(cur + 3) }
 }
 
 /** Куда уходит доход месяца. */
@@ -99,16 +121,7 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
                     Text(money(v), fontWeight = FontWeight.SemiBold)
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Text("Периоды между выплатами", fontWeight = FontWeight.SemiBold)
-            m.periods.forEach { p ->
-                Row(Modifier.fillMaxWidth().clickable { vm.go(Route.PeriodR(p.idx)) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${d(p.start)}–${d(p.end)}", fontWeight = if (p.idx == r.now.period.idx) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-                    if (p.income > 0) Text("+${money(p.income)}  ", color = C.live, fontSize = 13.sp)
-                    Text("на жизнь ${money(p.live)}", fontSize = 13.sp)
-                    Text("  ›", color = C.acc)
-                }
-            }
+
         }
     }
 }
@@ -125,5 +138,48 @@ private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold:
     Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f), fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
         Text(v, fontSize = 14.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold, color = c)
+    }
+}
+
+/** Колонки таблицы месяцев — как в исходной таблице. */
+private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки, цели", "На жизнь", "Остаток на счетах", "Долг всего", "Долг досрочных")
+
+private class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean)
+
+private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans + m.save + m.fund, m.live, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney)
+
+private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans + p.save + p.fund, p.live, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney)
+
+@Composable
+private fun TableRowView(hs: ScrollState, current: Boolean, past: Boolean?, row: TRow?, header: Boolean = false, sub: Boolean = false, onClick: (() -> Unit)? = null) {
+    val bg = when {
+        header -> MaterialTheme.colorScheme.background
+        current -> C.acc.copy(alpha = .16f)
+        sub -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainer
+    }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().background(bg).then(if (onClick != null) Modifier.clickable { onClick() } else Modifier).padding(vertical = if (header) 4.dp else 7.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(if (header) "Месяц" else row!!.label, Modifier.width(74.dp).padding(start = if (sub) 18.dp else 6.dp), fontSize = if (header) 10.sp else 13.sp,
+            fontWeight = if (header || sub) FontWeight.Normal else FontWeight.Bold, color = if (header || past == true) muted else MaterialTheme.colorScheme.onSurface, maxLines = 1)
+        Row(Modifier.horizontalScroll(hs)) {
+            cols.forEachIndexed { i, c ->
+                val w = if (i == 6) 92.dp else 84.dp
+                if (header) Text(c, Modifier.width(w).padding(end = 6.dp), fontSize = 10.sp, color = muted, textAlign = TextAlign.End, maxLines = 2, lineHeight = 11.sp)
+                else {
+                    val v = row!!.vals[i]
+                    val color = when (i) {
+                        0 -> C.live
+                        5 -> C.live
+                        6 -> if (row.endDrop) C.bill else MaterialTheme.colorScheme.onSurface
+                        7, 8 -> C.pay
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Text(if (v == 0L) "—" else if (i >= 7) thousands(v) else money(v), Modifier.width(w).padding(end = 6.dp), fontSize = if (sub) 12.sp else 13.sp,
+                        textAlign = TextAlign.End, color = if (past == true) color.copy(alpha = .6f) else color, fontWeight = if (i == 5 || i == 6) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                }
+            }
+        }
     }
 }

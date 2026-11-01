@@ -101,8 +101,8 @@ fun yellowBg(): Color = if (LocalDark.current) C.yellowDark else C.yellow
 
 /** Жёлтое поле ввода суммы. */
 @Composable
-fun MoneyField(value: Long?, onChange: (Long?) -> Unit, modifier: Modifier = Modifier, width: Dp = 110.dp, bold: Boolean = true, placeholder: String = "") {
-    var text by remember(value) { mutableStateOf(value?.let { money(it) } ?: "") }
+fun MoneyField(value: Long?, onChange: (Long?) -> Unit, modifier: Modifier = Modifier, width: Dp = 110.dp, bold: Boolean = true, placeholder: String = "0") {
+    var text by remember(value) { mutableStateOf(value?.takeIf { it != 0L }?.let { money(it) } ?: "") }
     BasicTextField(
         value = text,
         onValueChange = { t -> text = t; onChange(parseMoney(t)) },
