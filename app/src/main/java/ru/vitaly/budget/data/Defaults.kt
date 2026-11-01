@@ -42,7 +42,6 @@ object Defaults {
 
     /** Доход по периодам (1–9, 10–24, 25–конец) с ноября 2026, из таблицы. */
     val INCOME: List<List<Long>> = listOf(
-60
         listOf(0L, 65345L, 59900L),
         listOf(0L, 131779L, 239598L),
         listOf(0L, 0L, 79866L),

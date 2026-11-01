@@ -32,7 +32,7 @@ fun Ring(
         Canvas(Modifier.fillMaxSize()) {
             val sw = stroke.toPx()
             val r = (this.size.minDimension - sw) / 2
-            val tl = Offset(center.x - r, center.y - r)
+            val tl = Offset(this.center.x - r, this.center.y - r)
             drawArc(track, 0f, 360f, false, tl, Size(r * 2, r * 2), style = Stroke(sw))
             var a = -90f
             for ((f, c) in segments) {
@@ -43,7 +43,7 @@ fun Ring(
             if (inner.isNotEmpty()) {
                 val sw2 = sw * 0.5f
                 val r2 = r - sw - sw2
-                val tl2 = Offset(center.x - r2, center.y - r2)
+                val tl2 = Offset(this.center.x - r2, this.center.y - r2)
                 drawArc(track, 0f, 360f, false, tl2, Size(r2 * 2, r2 * 2), style = Stroke(sw2))
                 var a2 = -90f
                 for ((f, c) in inner) {
