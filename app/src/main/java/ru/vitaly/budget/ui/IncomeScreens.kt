@@ -53,7 +53,7 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(p.name, fontWeight = FontWeight.SemiBold)
-                            Muted("оклад ${money(Salary.okladAt(p, ym))} · +${pct(p.rkPct + p.snPct)}% районный и северная · аванс ${p.advanceDay}-го, остаток ${p.salaryDay}-го")
+                            Muted("оклад ${money(Salary.okladAt(p, ym))} · +${pct(p.rkPct + p.snPct)}% надбавки · аванс ${p.advanceDay}-го, остаток ${p.salaryDay}-го" + (s.acc(p.accountId)?.let { " · на ${it.name}" } ?: ""))
                         }
                         Pill("›", C.acc) { vm.go(Route.SalaryR(p.id)) }
                     }
@@ -122,6 +122,9 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Card {
             FieldRow("Название") { TextFieldY(p.name, { p = p.copy(name = it) }, Modifier.width(200.dp)) }
+            Text("Зарплата приходит на карту", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            AccountChips(s, p.accountId) { p = p.copy(accountId = it) }
+            if (p.accountId.isEmpty()) Muted("выбери карту — иначе остаток на ней не будет пересчитываться", color = C.pay)
             Text("Оклад", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             p.oklad.forEachIndexed { i, st ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
@@ -147,7 +150,6 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             FieldRow("Остаток за прошлый месяц") { IntField(p.salaryDay, { p = p.copy(salaryDay = it.coerceIn(1, 31)) }) }
             FieldRow("Остаток за декабрь — в декабре до") { IntField(p.decemberDay, { p = p.copy(decemberDay = it.coerceIn(1, 31)) }) }
             Muted("Если день выпадает на выходной — выплата в предыдущий рабочий день.")
-            Muted("Со счёта / на счёт", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, p.accountId) { p = p.copy(accountId = it) }
         }
         Card {
             Text("НДФЛ", fontWeight = FontWeight.Bold)

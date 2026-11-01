@@ -164,6 +164,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             }
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(loans = if (orig == null) st.loans + l else st.loans.map { if (it.id == l.id) l else it }) }; vm.back() }
+        if (orig != null) SecondaryButton("График и история платежей ›") { vm.go(Route.LoanHistR(orig.id)) }
         if (orig != null) SecondaryButton("Удалить долг") { vm.update { st -> st.copy(loans = st.loans.filter { it.id != orig.id }) }; vm.back() }
         Muted("Остаток — на начало плана (${s.startMonth}). Если изменилась ставка или платёж — поменяй здесь, план пересчитается.", Modifier.padding(top = 10.dp))
     }

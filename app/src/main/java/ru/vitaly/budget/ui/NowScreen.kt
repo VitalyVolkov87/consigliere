@@ -7,6 +7,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,14 +53,33 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                     val diff = n.left - expected
                     if (diff >= 0) Muted("на ${money(diff)} ₽ лучше плана", color = C.live) else Muted("на ${money(-diff)} ₽ больше плана", color = C.pay)
                 }
-                val upcoming = r.periods.drop(p.idx).take(3).flatMap { it.items }
-                    .filter { it.date.isAfter(n.today) && it.kind != ItemKind.FUND && it.kind != ItemKind.SAVE }.take(4)
-                if (upcoming.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(buildString {
-                        append("Дальше: ")
-                        append(upcoming.joinToString(" · ") { "${d(it.date)} ${it.emoji} ${if (it.kind == ItemKind.INCOME) "+" else "−"}${money(it.amount)}" })
-                    }, fontSize = 13.sp)
+            }
+        }
+        // Ближайшие события
+        val upcoming = r.periods.drop(p.idx).take(4).flatMap { it.items }
+            .filter { it.date.isAfter(n.today) && it.kind != ItemKind.FUND && it.kind != ItemKind.SAVE }.take(6)
+        if (upcoming.isNotEmpty()) {
+            item { Section("Ближайшие события") }
+            item {
+                Card {
+                    upcoming.forEach { e ->
+                        val inc = e.kind == ItemKind.INCOME
+                        val col = when (e.kind) { ItemKind.INCOME -> C.live; ItemKind.LOAN -> C.pay; ItemKind.BILL -> C.bill; ItemKind.PLAN -> C.big; else -> C.pre }
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.width(46.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(col.copy(alpha = .14f)).padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(e.date.dayOfMonth.toString(), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = col)
+                                Text(e.date.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale("ru")).take(3), fontSize = 10.sp, color = col)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("${e.emoji} ${e.title}", maxLines = 1)
+                                val dd = ChronoUnit.DAYS.between(n.today, e.date).toInt()
+                                Muted((if (dd == 1) "завтра" else "через $dd ${dayWord(dd)}") + if (e.account.isNotEmpty()) " · ${e.account}" else "")
+                            }
+                            Text((if (inc) "+" else "−") + money(e.amount), fontWeight = FontWeight.Bold, color = if (inc) C.live else MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
                 }
             }
         }
@@ -179,7 +200,7 @@ fun MonthPager(vm: AppVM, r: Result) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(monthName(mo.ym), fontWeight = FontWeight.Bold, fontSize = 17.sp)
                     if (page != cur) Text("к текущему", fontSize = 12.sp, color = C.acc, modifier = Modifier.clickable { scope.launch { state.animateScrollToPage(cur) } })
-                    else Muted("текущий месяц")
+                    else Muted(if (page == 0) "текущий · план начинается с этого месяца" else "текущий месяц")
                 }
                 Text(if (page < r.months.lastIndex) "›" else "", fontSize = 22.sp, modifier = Modifier.clickable(enabled = page < r.months.lastIndex) { scope.launch { state.animateScrollToPage(page + 1) } }.padding(horizontal = 8.dp))
             }

@@ -77,6 +77,8 @@ data class Fund(
     /** пополнять каждый месяц (26-го), пока не наберётся цель */
     val monthly: Long = 0,
     val from: String? = null,
+    /** к какому месяцу накопить (yyyy-MM); если задан — взнос считается сам */
+    val deadline: String? = null,
     val accountId: String = "",
     /** ручные операции: + отложил, − взял */
     val ops: List<FundOp> = emptyList(),
@@ -204,6 +206,8 @@ data class CapitalPlan(
     val returnPct: Double = 10.0,
     /** подушка — сколько месяцев расходов */
     val cushionMonths: Int = 6,
+    /** расходы в месяц для подушки и «жить на проценты»; 0 — считать автоматически */
+    val expense: Long = 0,
 )
 
 @Serializable

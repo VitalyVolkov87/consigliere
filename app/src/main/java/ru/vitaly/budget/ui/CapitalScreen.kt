@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
@@ -33,48 +34,80 @@ import kotlin.math.roundToLong
 @Composable
 fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
     var years by remember { mutableIntStateOf(1) }
+    var mode by remember { mutableIntStateOf(0) }
+    var showSettings by remember { mutableStateOf(false) }
     val yrs = listOf(5, 10, 20)[years]
     val pts = c.points.take(yrs * 12 + 1)
     val now = c.points.first()
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+    val today = YearMonthNow(r)
+    val hasDebts = s.loans.isNotEmpty()
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+        // 1. Итог
         item {
             Card {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("1 · Долги", "2 · Подушка", "3 · Инвестиции").forEachIndexed { i, t ->
-                        val on = i == c.phase; val done = i < c.phase
-                        Text((if (done) "✓ " else "") + t, fontSize = 13.sp, textAlign = TextAlign.Center,
-                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                            color = if (on) Color.White else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                .background(if (on) C.live else if (done) C.live.copy(alpha = .18f) else MaterialTheme.colorScheme.outlineVariant)
-                                .padding(vertical = 7.dp))
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                val fin = r.strategyFinish.values.filterNotNull().maxOrNull()
-                Muted(when (c.phase) {
-                    0 -> "Сейчас главное — закрыть дорогие кредиты${fin?.let { " (план — ${monthName(it).lowercase()})" } ?: ""}. После этого платежи и досрочка " +
-                        "(${money(c.savePerMonthAfterDebts)} ₽/мес) ${if (s.capital.afterDebts) "автоматически пойдут в накопления" else "освободятся — включи «направлять в накопления» ниже"}."
-                    1 -> "Долги под досрочку закрыты. Копим подушку: ${money(c.cushionTarget)} ₽ — ${s.capital.cushionMonths} месяцев расходов."
-                    else -> "Подушка есть. Всё, что откладываешь сверх неё, работает на доход."
-                })
-            }
-        }
-        item {
-            Card {
-                Row {
-                    Column(Modifier.weight(1f)) { Muted("Накопления сейчас"); Big(rub(c.startCapital), 24) }
+                Muted("Мои накопления")
+                Big(rub(c.startCapital), 30)
+                Row(Modifier.padding(top = 4.dp)) {
+                    Column(Modifier.weight(1f)) { Muted("откладываю в этом месяце"); Text("${money(c.savingNow)} ₽", fontWeight = FontWeight.Bold) }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                        Muted("Чистый капитал"); Big(rub(now.net.roundToLong()), 20, if (now.net < 0) C.pay else C.live)
+                        Muted("приносят в месяц"); Text("≈ ${money((c.startCapital * c.returnPct / 1200).roundToLong())} ₽", fontWeight = FontWeight.Bold, color = C.live)
                     }
                 }
-                Muted("Чистый капитал = накопления + деньги в бюджете − все долги. Цель пути — увести его из минуса и растить.")
+                Muted("Сюда входят счета вне бюджета (вклады, накопительные, брокерские) и цели накоплений.", Modifier.padding(top = 6.dp))
             }
         }
+        // 2. Дорожная карта
+        item { Section("Путь к финансовой свободе") }
         item {
             Card {
+                Muted("Текущий статус")
+                Text(listOf("Погашение кредитов", "Создание подушки безопасности", "Рост капитала")[c.phase], fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                Spacer(Modifier.height(10.dp))
+                Step(1, "Погасить кредиты", if (!hasDebts) "долгов нет" else c.debtsAt?.let { monthName(it) } ?: "нет плана досрочки",
+                    if (!hasDebts || c.debtsAt != null && !c.debtsAt.isAfter(today)) 2 else if (c.phase == 0) 1 else 0,
+                    if (hasDebts) "кредиты из плана досрочки. Потом ${money(c.savePerMonthAfterDebts)} ₽ в месяц " +
+                        (if (s.capital.afterDebts) "идут в накопления" else "освобождаются (включи «направлять в накопления» в настройках ниже)") else "")
+                Step(2, "Подушка безопасности ${money(c.cushionTarget)} ₽", c.cushionAt?.let { monthName(it) } ?: "не в горизонте прогноза",
+                    if (c.phase > 1) 2 else if (c.phase == 1) 1 else 0,
+                    "${s.capital.cushionMonths} мес. × ${money(c.monthlyExpense)} ₽ расходов. Запас на случай потери дохода.")
+                val m1 = c.points.firstOrNull { it.capital >= 1_000_000 }?.ym
+                Step(3, "Первый миллион", m1?.let { monthName(it) } ?: "не в горизонте прогноза",
+                    if (m1 != null && !m1.isAfter(today)) 2 else if (c.phase == 2) 1 else 0, "")
+                Step(4, "Жить на проценты", c.fiAt?.let { monthName(it) } ?: "не в горизонте прогноза",
+                    if (c.fiAt != null && !c.fiAt.isAfter(today)) 2 else 0,
+                    "капитал ${money(c.fiCapital)} ₽ при ${pct(c.returnPct)}% годовых даёт ${money(c.monthlyExpense)} ₽ в месяц — столько, сколько ты тратишь", last = true)
+                Muted("Даты — прогноз по текущему плану. Расходы и доходность меняются в «Настройках прогноза».", Modifier.padding(top = 6.dp))
+            }
+        }
+        // 3. Цели
+        item { Section("Цели накоплений") }
+        item {
+            Card {
+                if (s.funds.isEmpty()) Muted("Накопить на отпуск, ремонт, машину или подушку к нужной дате. Укажи сумму и срок — приложение посчитает взнос в месяц и учтёт его в бюджете.")
+                s.funds.forEach { f ->
+                    val fn = r.fundNow[f.id] ?: 0L
+                    Column(Modifier.fillMaxWidth().clickable { vm.go(Route.FundR(f.id)) }.padding(vertical = 6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${f.emoji} ${f.name}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(money(fn) + if (f.target > 0) " / ${money(f.target)}" else "", fontWeight = FontWeight.Bold)
+                        }
+                        if (f.target > 0) ProgressBar(fn.toFloat() / f.target, C.tiles[4], height = 6.dp)
+                        Muted(listOfNotNull((r.fundNext[f.id] ?: 0L).takeIf { it > 0 }?.let { "+${money(it)} ₽ в месяц" },
+                            if (f.target > 0) (if (fn >= f.target) "собрано ✓" else r.fundDone[f.id]?.let { "к ${monthName(it).lowercase()}" } ?: "в горизонте не наберётся") else null,
+                            s.acc(f.accountId)?.name?.let { "лежит: $it" }).joinToString(" · "))
+                    }
+                }
+                PrimaryButton("+ Новая цель") { vm.go(Route.FundR(null)) }
+            }
+        }
+        // 4. Прогноз
+        item { Section("Прогноз") }
+        item {
+            Card {
+                Segmented(listOf("Накопления", "С учётом долгов"), mode) { mode = it }
                 Segmented(listOf("5 лет", "10 лет", "20 лет"), years) { years = it }
-                CapitalChart(pts)
+                if (mode == 0) StackedArea(listOf(pts.map { (it.capital - it.contributed).coerceAtLeast(0.0) } to C.live, pts.map { it.contributed } to C.live.copy(alpha = .45f)), height = 170.dp)
+                else CapitalChart(pts)
                 Row(Modifier.fillMaxWidth()) {
                     for (k in 0..4) {
                         val p = pts[(pts.size - 1) * k / 4]
@@ -83,103 +116,107 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Legend(listOf(Triple(C.pay, "Долги", now.debt.roundToLong()), Triple(C.live, "Накопления", now.capital.roundToLong()),
-                    Triple(MaterialTheme.colorScheme.onSurface, "Чистый капитал", now.net.roundToLong())))
                 val end = pts.last()
-                Spacer(Modifier.height(6.dp))
-                KV("Через $yrs лет накоплено", rub(end.capital.roundToLong()), bold = true, vColor = C.live)
-                KV("из них внесено", rub(end.contributed.roundToLong()))
-                KV("доход от процентов", rub((end.capital - end.contributed).roundToLong()))
-                KV("пассивный доход тогда", "${money((end.capital * c.returnPct / 1200).roundToLong())} ₽/мес")
-            }
-        }
-        item { Section("Вехи") }
-        item {
-            Card {
-                c.milestones.forEach { m ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(m.emoji, fontSize = 20.sp); Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(m.title, fontWeight = FontWeight.SemiBold)
-                            if (m.sub.isNotEmpty()) Muted(m.sub)
-                        }
-                        Text(if (m.done) "✓" else m.ym?.let { monthShort(it) } ?: "> 25 лет", fontWeight = FontWeight.SemiBold,
-                            color = if (m.done) C.live else MaterialTheme.colorScheme.onSurface)
-                    }
+                if (mode == 0) {
+                    Legend(listOf(Triple(C.live.copy(alpha = .45f), "Внесено", end.contributed.roundToLong()), Triple(C.live, "Проценты", (end.capital - end.contributed).roundToLong())))
+                    KV("Через $yrs лет", rub(end.capital.roundToLong()), bold = true, vColor = C.live)
+                    KV("будут приносить", "${money((end.capital * c.returnPct / 1200).roundToLong())} ₽ в месяц")
+                } else {
+                    Legend(listOf(Triple(C.pay, "Долги", end.debt.roundToLong()), Triple(C.live, "Накопления", end.capital.roundToLong())))
+                    KV("Чистый капитал сейчас", rub(now.net.roundToLong()), vColor = if (now.net < 0) C.pay else C.live)
+                    KV("Через $yrs лет", rub(end.net.roundToLong()), bold = true, vColor = if (end.net < 0) C.pay else C.live)
+                    c.points.firstOrNull { it.net >= 0 }?.let { KV("Выход из минуса", monthName(it.ym)) }
+                    Muted("Чистый капитал = накопления + деньги в бюджете − все долги. Пунктир на графике — он.")
                 }
             }
         }
-        item { Section("Отложено на цели", "+ цель", onRight = { vm.go(Route.FundR(null)) }) }
-        item {
-            Card {
-                if (s.funds.isEmpty()) Muted("Подушка, отпуск, ремонт, машина… Деньги остаются на твоей карте или копилке, но в «на жизнь» больше не входят. Можно откладывать каждый месяц до нужной суммы.")
-                s.funds.forEach { f ->
-                    val now = r.fundNow[f.id] ?: 0L
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${f.emoji} ${f.name}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(rub(now) + if (f.target > 0) " из ${money(f.target)}" else "", fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(6.dp)); Pill("›", C.acc) { vm.go(Route.FundR(f.id)) }
-                        }
-                        if (f.target > 0) ProgressBar(now.toFloat() / f.target, C.tiles[4], height = 6.dp)
-                        Muted(listOfNotNull(if (f.monthly > 0) "+${money(f.monthly)} ₽ каждый месяц" else null,
-                            if (f.target > 0) (r.fundDone[f.id]?.let { if (now >= f.target) "собрано" else "наберётся к ${monthName(it).lowercase()}" } ?: "при текущем темпе не наберётся") else null,
-                            s.acc(f.accountId)?.name).joinToString(" · "))
-                    }
-                }
-            }
-        }
+        // 5. Где лежат
         val sav = s.accounts.filter { !it.inBudget }
         val snap = s.snapshots.maxByOrNull { it.date }
-        item { Section("Накопительные счета", "+ счёт", onRight = { vm.go(Route.AccountR(null)) }) }
+        item { Section("Счета для накоплений", "+ счёт", onRight = { vm.go(Route.AccountR(null)) }) }
         item {
             Card {
-                if (sav.isEmpty()) Muted("Пока нет. Добавь вклад, накопительный или брокерский счёт — или отметь существующий счёт как «не участвует в бюджете».")
+                if (sav.isEmpty()) Muted("Вклад, накопительный, брокерский или валютный счёт, который не тратишь на текущие расходы. Можно отметить существующий счёт: «Ещё → Счета» → выключить «Участвует в бюджете».")
                 sav.forEach { a ->
                     val bal = snap?.balances?.get(a.id) ?: 0L
                     val rubV = (bal * s.rate(a.currency)).roundToLong()
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { vm.go(Route.AccountR(a.id)) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Dot(C.tiles[a.color % C.tiles.size], 12.dp); Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(a.name, fontWeight = FontWeight.SemiBold)
-                            Muted(buildString {
-                                if (a.ratePct > 0) append("${pct(a.ratePct)}% · +${money((rubV * a.ratePct / 1200).roundToLong())} ₽/мес")
-                                if (a.currency != "RUB") { if (isNotEmpty()) append(" · "); append("${money(bal)} ${Rates.sign(a.currency)}") }
-                            })
+                            Muted(listOfNotNull(if (a.ratePct > 0) "${pct(a.ratePct)}% · +${money((rubV * a.ratePct / 1200).roundToLong())} ₽/мес" else null,
+                                if (a.currency != "RUB") "${money(bal)} ${Rates.sign(a.currency)}" else null).joinToString(" · "))
                         }
                         Text(rub(rubV), fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(6.dp)); Pill("›", C.acc) { vm.go(Route.AccountR(a.id)) }
                     }
                 }
             }
         }
-        item { Section("Как пополняются накопления") }
+        // 6. Настройки прогноза
         item {
+            Card(onClick = { showSettings = !showSettings }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("⚙ Настройки прогноза", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(if (showSettings) "▲" else "▼")
+                }
+                if (!showSettings) Muted("доходность ${pct(c.returnPct)}% · расходы ${money(c.monthlyExpense)} ₽/мес · подушка ${s.capital.cushionMonths} мес.")
+            }
+        }
+        if (showSettings) item {
             Card {
-                FieldRow("Откладывать каждый месяц, ₽") {
-                    MoneyField(s.capital.monthly, { v -> vm.update { it.copy(capital = it.capital.copy(monthly = v ?: 0)) } })
-                }
+                Text("Пополнение", fontWeight = FontWeight.Bold)
+                FieldRow("Откладывать каждый месяц, ₽") { MoneyField(s.capital.monthly, { v -> vm.update { it.copy(capital = it.capital.copy(monthly = v ?: 0)) } }) }
                 var fromT by remember { mutableStateOf(s.capital.from?.let { fmtMy(it) } ?: "") }
-                FieldRow("начиная с (мм.гггг)") {
-                    TextFieldY(fromT, { t -> fromT = t; vm.update { it.copy(capital = it.capital.copy(from = parseMy(t)?.toString())) } }, Modifier.width(100.dp), "сразу", TextAlign.End)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                FieldRow("начиная с (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; vm.update { it.copy(capital = it.capital.copy(from = parseMy(t)?.toString())) } }, Modifier.width(100.dp), "сразу", TextAlign.End) }
+                Muted("Переводится 26-го на счёт накоплений и уменьшает «на жизнь». Для накоплений к дате удобнее «Цели».")
+                if (hasDebts) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("После закрытия кредитов — в накопления")
-                        Muted("${money(c.savePerMonthAfterDebts)} ₽/мес: досрочка + бывшие платежи «снежного кома»")
+                        Text("После погашения кредитов направлять их деньги в накопления")
+                        Muted("${money(c.savePerMonthAfterDebts)} ₽ в месяц: досрочка + бывшие платежи")
                     }
                     Switch(s.capital.afterDebts, { v -> vm.update { it.copy(capital = it.capital.copy(afterDebts = v)) } })
                 }
-                FieldRow("Доходность для прогноза, % годовых") {
-                    NumField(s.capital.returnPct, { v -> vm.update { it.copy(capital = it.capital.copy(returnPct = v)) } })
+                Spacer(Modifier.height(8.dp))
+                Text("Доходность", fontWeight = FontWeight.Bold)
+                FieldRow("% годовых для прогноза") { NumField(s.capital.returnPct, { v -> vm.update { it.copy(capital = it.capital.copy(returnPct = v)) } }) }
+                Muted("Ориентир: вклады и накопительные счета — ставка банка; фонды акций — исторически выше, но с просадками. Прогноз без учёта инфляции и налога на проценты.")
+                Spacer(Modifier.height(8.dp))
+                Text("Расходы в месяц", fontWeight = FontWeight.Bold)
+                if (!c.expenseManual) {
+                    KV("на жизнь (среднее за 12 мес.)", money(c.expenseLive))
+                    KV("обязательные расходы", money(c.expenseBills))
                 }
+                KV("итого", rub(c.monthlyExpense), bold = true)
+                FieldRow("Задать вручную (0 — авто)") { MoneyField(s.capital.expense, { v -> vm.update { it.copy(capital = it.capital.copy(expense = v ?: 0)) } }, width = 120.dp) }
+                Muted("Платежи по кредитам не входят — к этому времени их не будет. Если после кредитов планируешь тратить больше — впиши свою сумму.")
+                Spacer(Modifier.height(8.dp))
                 FieldRow("Подушка, месяцев расходов") {
                     NumField(s.capital.cushionMonths.toDouble(), { v -> vm.update { it.copy(capital = it.capital.copy(cushionMonths = v.toInt().coerceIn(1, 36))) } }, 60.dp)
                 }
-                Muted("Расходы в месяц (на жизнь + обязательные, без кредитов): ~${money(c.monthlyExpense)} ₽. " +
-                    "Взнос в накопления — строка «🌱 В накопления» 26-го числа; он уменьшает сумму «на жизнь» в бюджете. " +
-                    "Прогноз без учёта инфляции и налога на проценты.")
+                Muted("Обычно советуют 3–6 месяцев.")
             }
+        }
+    }
+}
+
+/** Шаг дорожной карты: state 0 — впереди, 1 — сейчас, 2 — пройден. */
+@Composable
+fun Step(n: Int, title: String, date: String, state: Int, sub: String, last: Boolean = false) {
+    val col = when (state) { 2 -> C.live; 1 -> C.acc; else -> MaterialTheme.colorScheme.outlineVariant }
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(30.dp)) {
+            Box(Modifier.size(26.dp).clip(RoundedCornerShape(13.dp)).background(col), contentAlignment = Alignment.Center) {
+                Text(if (state == 2) "✓" else n.toString(), color = if (state == 0) MaterialTheme.colorScheme.onSurface else Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            if (!last) Box(Modifier.width(2.dp).weight(1f).background(MaterialTheme.colorScheme.outlineVariant))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f).padding(bottom = if (last) 0.dp else 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontWeight = if (state == 1) FontWeight.Bold else FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(date, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (state == 2) C.live else MaterialTheme.colorScheme.onSurface)
+            }
+            if (sub.isNotEmpty()) Muted(sub)
         }
     }
 }
@@ -218,8 +255,9 @@ fun pct(v: Double): String = if (v == Math.floor(v)) v.toLong().toString() else 
 @Composable
 fun FundEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
     val orig = s.funds.firstOrNull { it.id == id }
-    var f by remember { mutableStateOf(orig ?: ru.vitaly.budget.data.Fund(ru.vitaly.budget.data.newId(), "Подушка", "🛟", accountId = s.accounts.firstOrNull { it.inBudget && it.kind == ru.vitaly.budget.data.AccountKind.SAVINGS }?.id ?: s.accounts.firstOrNull()?.id ?: "")) }
+    var f by remember { mutableStateOf(orig ?: ru.vitaly.budget.data.Fund(ru.vitaly.budget.data.newId(), "", "🎯", deadline = java.time.YearMonth.from(r.today).plusMonths(12).toString(), accountId = s.accounts.firstOrNull { it.inBudget && it.kind == ru.vitaly.budget.data.AccountKind.SAVINGS }?.id ?: s.accounts.firstOrNull()?.id ?: "")) }
     var fromT by remember { mutableStateOf(f.from?.let { fmtMy(it) } ?: "") }
+    var dlT by remember { mutableStateOf(f.deadline?.let { fmtMy(it) } ?: "") }
     var initial by remember { mutableStateOf<Long?>(null) }
     var opAmount by remember { mutableStateOf<Long?>(null) }
     fun save(x: ru.vitaly.budget.data.Fund) = vm.update { st -> st.copy(funds = if (st.funds.any { it.id == x.id }) st.funds.map { if (it.id == x.id) x else it } else st.funds + x) }
@@ -230,8 +268,25 @@ fun FundEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 Spacer(Modifier.width(8.dp))
                 TextFieldY(f.name, { f = f.copy(name = it) }, Modifier.weight(1f), placeholder = "На что")
             }
-            FieldRow("Цель, ₽ (0 — без цели)") { MoneyField(f.target, { f = f.copy(target = it ?: 0) }, width = 130.dp) }
-            FieldRow("Откладывать в месяц (26-го)") { MoneyField(f.monthly, { f = f.copy(monthly = it ?: 0) }, width = 130.dp) }
+            FieldRow("Сколько накопить, ₽") { MoneyField(f.target, { f = f.copy(target = it ?: 0) }, width = 130.dp) }
+            Spacer(Modifier.height(6.dp))
+            Segmented(listOf("К дате", "По сумме в месяц"), if (f.deadline != null) 0 else 1) { i ->
+                f = if (i == 0) f.copy(deadline = f.deadline ?: java.time.YearMonth.from(r.today).plusMonths(12).toString()) else f.copy(deadline = null)
+                dlT = f.deadline?.let { fmtMy(it) } ?: ""
+            }
+            if (f.deadline != null) {
+                FieldRow("К какому месяцу (мм.гггг)") { TextFieldY(dlT, { t -> dlT = t; parseMy(t)?.let { f = f.copy(deadline = it.toString()) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+                val dl = f.deadline?.let { java.time.YearMonth.parse(it) }
+                if (dl != null && f.target > 0) {
+                    val cur = YearMonthNow(r)
+                    val left = ((dl.year * 12 + dl.monthValue) - (cur.year * 12 + cur.monthValue) + 1).coerceAtLeast(1)
+                    val have = (r.fundNow[f.id] ?: 0L) + (initial ?: 0L)
+                    Muted("нужно откладывать ≈ ${money(((f.target - have).coerceAtLeast(0) + left - 1) / left)} ₽ в месяц, $left мес.", color = C.live)
+                }
+            } else {
+                FieldRow("Откладывать в месяц (26-го)") { MoneyField(f.monthly, { f = f.copy(monthly = it ?: 0) }, width = 130.dp) }
+                r.fundDone[f.id]?.let { Muted("наберётся к ${monthName(it).lowercase()}", color = C.live) }
+            }
             FieldRow("начиная с (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; f = f.copy(from = parseMy(t)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
             if (orig == null) FieldRow("Уже отложено сейчас") { MoneyField(initial, { initial = it }, width = 130.dp) }
             Muted("Где лежат", Modifier.padding(top = 6.dp, bottom = 4.dp))
@@ -266,3 +321,5 @@ fun FundEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         if (orig != null) SecondaryButton("Удалить цель") { vm.update { st -> st.copy(funds = st.funds.filter { it.id != orig.id }) }; vm.back() }
     }
 }
+
+fun YearMonthNow(r: Result): java.time.YearMonth = java.time.YearMonth.from(r.today)

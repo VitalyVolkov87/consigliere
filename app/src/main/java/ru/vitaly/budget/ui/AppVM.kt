@@ -40,9 +40,10 @@ sealed class Route {
     data class OtherIncomeR(val id: String?) : Route()
     data class AccountR(val id: String?) : Route()
     data class FundR(val id: String?) : Route()
+    data class LoanHistR(val id: String) : Route()
 }
 
-enum class Sheet { PURCHASE, BALANCES }
+enum class Sheet { PURCHASE, INCOME, BALANCES }
 
 class AppVM(app: Application) : AndroidViewModel(app) {
     val repo = Repo(app)

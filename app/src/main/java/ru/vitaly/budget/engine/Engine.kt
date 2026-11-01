@@ -107,6 +107,8 @@ data class Result(
     /** отложено по целям на сегодня и месяц, когда цель наберётся */
     val fundNow: Map<String, Long>,
     val fundDone: Map<String, YearMonth?>,
+    /** ближайший плановый взнос по цели */
+    val fundNext: Map<String, Long>,
     /** кредитки: обязательные платежи (дата, сумма, id), переплата процентами, долг сейчас */
     val cardPays: List<Triple<LocalDate, Long, String>>,
     val cardInterest: Map<String, Long>,
@@ -316,8 +318,13 @@ object Engine {
                 val ym = start.plusMonths(m.toLong()); val d = ym.atDay(26)
                 val cur = opsD.filter { !it.first.isAfter(d) }.sumOf { it.second } + planned
                 if (fd.target > 0 && cur >= fd.target) { if (done == null) done = ym; continue }
-                if (ym.isBefore(from) || fd.monthly <= 0) continue
-                val add = if (fd.target > 0) min(fd.monthly, fd.target - cur) else fd.monthly
+                val dl = fd.deadline?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+                if (ym.isBefore(from)) continue
+                val need = if (dl != null && fd.target > 0) {
+                    if (ym.isAfter(dl)) 0L else { val left = (dl.year * 12 + dl.monthValue) - (ym.year * 12 + ym.monthValue) + 1; ceil((fd.target - cur).toDouble() / left).toLong() }
+                } else fd.monthly
+                if (need <= 0) continue
+                val add = if (fd.target > 0) min(need, fd.target - cur) else need
                 if (add > 0) { fundPlanned.add(Triple(d, add, fd)); planned += add }
                 if (fd.target > 0 && cur + add >= fd.target && done == null) done = ym
             }
@@ -538,7 +545,7 @@ object Engine {
 
         return Result(start, periods, months, sim, sim.totalInterest.roundToLong() + cardInterest.values.sum(), noPre.totalInterest.roundToLong(),
             stratFinish, allFinish, today, now, periods.firstOrNull()?.startMoney ?: 0, base?.first, payments, closeIdx,
-            accNow, lastSnap?.first, fundNow, fundDone, cardAuto.map { Triple(it.first, it.second, it.third.id) }, cardInterest, cardNow)
+            accNow, lastSnap?.first, fundNow, fundDone, state.funds.associate { f -> f.id to (fundPlanned.firstOrNull { it.third.id == f.id && !it.first.isBefore(today) }?.second ?: 0L) }, cardAuto.map { Triple(it.first, it.second, it.third.id) }, cardInterest, cardNow)
     }
 
     /** Сценарий: переплата и дата закрытия стратегии при другой сумме досрочки. */

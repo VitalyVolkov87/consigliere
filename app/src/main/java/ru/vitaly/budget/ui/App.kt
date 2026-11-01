@@ -53,6 +53,7 @@ fun App(vm: AppVM) {
         is Route.SalaryR -> if (route.id == null) "Новая работа" else "Зарплата"
         is Route.EventR -> if (route.id == null) "Отпуск / отгул" else "Отпуск / отгул"
         is Route.OtherIncomeR -> if (route.id == null) "Новый доход" else "Доход"
+        is Route.LoanHistR -> s.loans.firstOrNull { it.id == route.id }?.let { "График: ${it.title}" } ?: "График"
         is Route.FundR -> if (route.id == null) "Отложить на цель" else s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
     }
@@ -74,7 +75,7 @@ fun App(vm: AppVM) {
             }
         },
         floatingActionButton = {
-            if (route is Route.Tab && route.i <= 1) FloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(18.dp), containerColor = C.acc) {
+            if (route is Route.Tab && route.i <= 3) FloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(18.dp), containerColor = C.acc) {
                 Icon(Icons.Filled.Add, "Добавить", tint = androidx.compose.ui.graphics.Color.White)
             }
         },
@@ -104,6 +105,7 @@ fun App(vm: AppVM) {
                 is Route.SalaryR -> key(route.id) { SalaryEditScreen(vm, s, r, route.id) }
                 is Route.EventR -> key(route.id) { EventEditScreen(vm, s, r, route.id) }
                 is Route.OtherIncomeR -> key(route.id) { OtherIncomeEditScreen(vm, s, r, route.id) }
+                is Route.LoanHistR -> key(route.id) { LoanHistoryScreen(vm, s, r, route.id) }
                 is Route.FundR -> key(route.id) { FundEditScreen(vm, s, r, route.id) }
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
             }
@@ -119,10 +121,10 @@ fun App(vm: AppVM) {
 
 @Composable
 fun QuickAdd(vm: AppVM, s: AppState, r: Result, start: Sheet) {
-    var tab by remember { mutableIntStateOf(if (start == Sheet.BALANCES) 1 else 0) }
+    var tab by remember { mutableIntStateOf(start.ordinal) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        Segmented(listOf("🛒 Покупка", "💳 Остатки"), tab) { tab = it }
-        if (tab == 0) PurchaseForm(vm, s, r) else BalancesForm(vm, s, r)
+        Segmented(listOf("🛒 Трата", "💰 Доход", "💳 Остатки"), tab) { tab = it }
+        when (tab) { 0 -> PurchaseForm(vm, s, r); 1 -> IncomeForm(vm, s, r); else -> BalancesForm(vm, s, r) }
     }
 }
 
@@ -185,5 +187,34 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
         }
         val p = r.now.period
         Muted("После сохранения приложение сравнит остатки с планом периода ${d(p.start)}–${d(p.end)} и покажет, сколько потрачено.")
+    }
+}
+
+@Composable
+fun IncomeForm(vm: AppVM, s: AppState, r: Result) {
+    var amount by remember { mutableStateOf<Long?>(null) }
+    var name by remember { mutableStateOf("") }
+    var acc by remember { mutableStateOf(s.salaries.firstOrNull()?.accountId?.takeIf { it.isNotEmpty() } ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
+    var back by remember { mutableIntStateOf(0) }
+    Column {
+        Muted("Сколько пришло", Modifier.align(Alignment.CenterHorizontally))
+        MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp, placeholder = "0")
+        Spacer(Modifier.height(10.dp))
+        TextFieldY(name, { name = it }, Modifier.fillMaxWidth(), placeholder = "Откуда (премия, подработка, возврат…)")
+        val sugg = (s.otherIncomes.filter { it.date != null }.map { it.name } + listOf("Премия", "Подработка", "Возврат долга", "Кешбэк", "Продажа", "Подарок"))
+            .distinct().filter { it != name && (name.isEmpty() || it.contains(name, true)) }.take(6)
+        FlowRow(Modifier.padding(top = 6.dp)) { sugg.forEach { n -> ChipSel(n, false) { name = n } } }
+        Muted("На счёт", Modifier.padding(top = 4.dp, bottom = 4.dp))
+        FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
+        Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
+        FlowRow { listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, t -> ChipSel(t, back == i) { back = i } } }
+        Muted("Разовый доход прибавится к деньгам периода и увеличит «на жизнь». Зарплата считается сама — её сюда вносить не нужно.")
+        PrimaryButton("Записать доход", C.live) {
+            val a = amount ?: return@PrimaryButton
+            if (a <= 0) return@PrimaryButton
+            val inc = OtherIncome(newId(), name.trim().ifEmpty { "Доход" }, "💵", a, date = r.today.minusDays(back.toLong()).toString(), accountId = acc)
+            vm.update { st -> st.copy(otherIncomes = st.otherIncomes + inc) }
+            vm.sheet.value = null
+        }
     }
 }

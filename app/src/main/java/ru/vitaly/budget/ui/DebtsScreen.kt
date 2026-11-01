@@ -1,6 +1,9 @@
 package ru.vitaly.budget.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +31,8 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
     val m0 = r.now.period.m
     val cur = r.months.getOrNull(m0)
     val dS = cur?.debtStrategy ?: 0; val dA = cur?.debtAll ?: 0
+    val curYm = java.time.YearMonth.from(r.today)
+    fun closed(l: Loan): Boolean = l.kind != LoanKind.CARD && r.sim.tracks.firstOrNull { it.loan.id == l.id }?.closeMonth?.let { !r.start.plusMonths(it.toLong()).isAfter(curYm.minusMonths(1)) } == true
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card {
@@ -43,7 +48,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         s.strategies.forEach { st ->
-            val ls = s.loans.filter { it.strategyId == st.id && it.priority > 0 }.sortedBy { it.priority }
+            val ls = s.loans.filter { it.strategyId == st.id && it.priority > 0 && !closed(it) }.sortedBy { it.priority }
             item { Section("${st.emoji} ${st.name} · ${money(st.monthly)}/мес" + (st.startMonth?.let { " с ${monthShort(YearMonth.parse(it))}" } ?: ""), "планировщик ›", onRight = { vm.go(Route.PlannerR(st.id)) }) }
             item {
                 Card(onClick = { vm.go(Route.PlannerR(st.id)) }) {
@@ -56,10 +61,24 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        val others = s.loans.filter { it.strategyId == null || it.priority <= 0 }
+        val others = s.loans.filter { (it.strategyId == null || it.priority <= 0) && !closed(it) }
         if (others.isNotEmpty()) {
             item { Section("Только по графику") }
             item { Card { others.forEach { l -> LoanRow(vm, r, l) } } }
+        }
+        val done = s.loans.filter { closed(it) }
+        if (done.isNotEmpty()) {
+            item { Section("Погашенные") }
+            item {
+                Card {
+                    done.forEach { l ->
+                        val t = r.sim.tracks.first { it.loan.id == l.id }
+                        KV("✓ ${l.title}", "закрыт ${monthShort(r.start.plusMonths(t.closeMonth!!.toLong()))}", vColor = C.live,
+                            sub = "выплачено ${money(t.months.sumOf { it.pmt + it.prepay }.roundToLong())} · проценты ${money(t.months.sumOf { it.interest }.roundToLong())}",
+                            onClick = { vm.go(Route.LoanHistR(l.id)) })
+                    }
+                }
+            }
         }
         item {
             PrimaryButton("+ Добавить долг") { vm.go(Route.LoanR(null)) }
@@ -191,4 +210,55 @@ fun cardSub(r: Result, l: Loan): String {
         next?.let { "обязательный ${money(it.second)} · ${d(it.first)}" },
         (r.cardInterest[l.id] ?: 0L).takeIf { it > 0 }?.let { "проценты по плану ${money(it)}" } ?: "без процентов по плану",
     ).joinToString(" · ")
+}
+
+/** График и история платежей по кредиту. */
+@Composable
+fun LoanHistoryScreen(vm: AppVM, s: AppState, r: Result, id: String) {
+    val l = s.loans.firstOrNull { it.id == id } ?: return
+    val curM = (java.time.YearMonth.from(r.today).let { (it.year - r.start.year) * 12 + it.monthValue - r.start.monthValue })
+    if (l.kind == LoanKind.CARD) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+            Card {
+                KV("Долг сейчас", rub(r.cardNow[l.id] ?: 0), bold = true)
+                KV("Проценты по плану", rub(r.cardInterest[l.id] ?: 0))
+                Muted(cardSub(r, l))
+            }
+            Section("Обязательные платежи")
+            Card { r.cardPays.filter { it.third == l.id }.forEach { (d0, a, _) -> KV(dy(d0), money(a), vColor = if (d0.isBefore(r.today)) C.res else androidx.compose.ui.graphics.Color.Unspecified) } }
+        }
+        return
+    }
+    val t = r.sim.tracks.firstOrNull { it.loan.id == id } ?: return
+    val last = t.closeMonth ?: (t.months.size - 1)
+    val rows = t.months.take(last + 1)
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item {
+            Card {
+                KV("Остаток на начало плана (${monthShort(r.start)})", rub(l.balance))
+                KV("Всего выплачено", rub(rows.sumOf { it.pmt + it.prepay }.roundToLong()), bold = true)
+                KV("из них проценты", rub(rows.sumOf { it.interest }.roundToLong()), vColor = C.pay)
+                KV("из них досрочно", rub(rows.sumOf { it.prepay }.roundToLong()), vColor = C.pre)
+                KV(if (t.closeMonth != null && t.closeMonth < curM) "Закрыт" else "Закроется", t.closeMonth?.let { monthName(r.start.plusMonths(it.toLong())) } ?: "—", bold = true)
+                Muted("Прошлые месяцы — как платилось по плану; ${if (l.strategyId != null) "досрочка — по плану или по тому, что ты вписал в периоды" else "платежи по графику"}.")
+            }
+        }
+        item {
+            Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                listOf("месяц", "платёж", "проценты", "досрочно", "остаток").forEachIndexed { i, h ->
+                    Text(h, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(if (i == 0) 1.1f else 1f), textAlign = if (i == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End)
+                }
+            }
+        }
+        items(rows.size) { m ->
+            val x = rows[m]
+            val past = m < curM; val cur = m == curM
+            val col = if (past) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+            Row(Modifier.fillMaxWidth().background(if (cur) C.acc.copy(alpha = .1f) else androidx.compose.ui.graphics.Color.Transparent).padding(horizontal = 4.dp, vertical = 4.dp)) {
+                val cells = listOf(monthShort(r.start.plusMonths(m.toLong())), money(x.pmt.roundToLong()), money(x.interest.roundToLong()), if (x.prepay > 0.5) money(x.prepay.roundToLong()) else "", money(x.b2.roundToLong()))
+                cells.forEachIndexed { i, c -> Text(c, fontSize = 12.sp, color = if (i == 3) C.pre else col, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.weight(if (i == 0) 1.1f else 1f), textAlign = if (i == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End) }
+            }
+        }
+    }
 }

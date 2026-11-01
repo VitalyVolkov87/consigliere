@@ -23,6 +23,18 @@ data class CapitalOut(
     val phase: Int,
     val returnPct: Double,
     val savePerMonthAfterDebts: Long,
+    /** из чего сложились расходы: на жизнь и обязательные (среднее за 12 мес.); true — задано вручную */
+    val expenseLive: Long,
+    val expenseBills: Long,
+    val expenseManual: Boolean,
+    val debtsAt: YearMonth?,
+    val allDebtsAt: YearMonth?,
+    val cushionAt: YearMonth?,
+    val fiAt: YearMonth?,
+    /** капитал, проценты с которого покрывают расходы */
+    val fiCapital: Long,
+    /** сколько сейчас уходит в накопления в месяц (взносы + цели) */
+    val savingNow: Long,
 )
 
 object Capital {
@@ -35,7 +47,9 @@ object Capital {
         val n = years * 12
         // расходы на жизнь без кредитов: средний месяц следующего года
         val ms = r.months.drop(r.now.period.m).take(12)
-        val expense = if (ms.isEmpty()) 0L else ms.sumOf { it.live + it.bills } / ms.size
+        val eLive = if (ms.isEmpty()) 0L else ms.sumOf { it.live } / ms.size
+        val eBills = if (ms.isEmpty()) 0L else ms.sumOf { it.bills } / ms.size
+        val expense = if (s.capital.expense > 0) s.capital.expense else eLive + eBills
         val cushion = expense * s.capital.cushionMonths
         val lastSave = r.months.lastOrNull()?.save ?: 0L
         val pts = ArrayList<CapPoint>(n + 1)
@@ -54,14 +68,14 @@ object Capital {
         val cushionAt = if (cushion > 0) first { it.capital >= cushion } else null
         val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret >= expense } else null
         val ms2 = buildList {
-            if (strat != null) add(Milestone("❄", "Закрыты кредиты под досрочку", strat, "дальше их деньги идут в накопления", !strat.isAfter(today)))
-            r.allFinish?.let { add(Milestone("🏠", "Нет ни одного долга (с ипотекой)", it, "", !it.isAfter(today))) }
-            add(Milestone("🛟", "Подушка на ${s.capital.cushionMonths} мес.", cushionAt, "${(cushion / 1000)} тыс ₽ — расходы на жизнь и обязательные", cushionAt?.let { !it.isAfter(today) } ?: false))
+            if (strat != null) add(Milestone("❄", "Погашены кредиты из плана досрочки", strat, "дальше эти деньги идут в накопления", !strat.isAfter(today)))
+            r.allFinish?.let { add(Milestone("🏁", "Все долги погашены", it, "включая те, что платятся только по графику", !it.isAfter(today))) }
+            add(Milestone("🛟", "Подушка безопасности", cushionAt, "${s.capital.cushionMonths} × ${expense / 1000} тыс ₽ расходов в месяц = ${cushion / 1000} тыс ₽", cushionAt?.let { !it.isAfter(today) } ?: false))
             for (goal in listOf(1_000_000L, 5_000_000L, 10_000_000L)) {
                 val at = first { it.capital >= goal }
                 if (at != null) add(Milestone("🌱", "Капитал ${goal / 1_000_000} млн ₽", at, "", !at.isAfter(today)))
             }
-            add(Milestone("🏝", "Проценты покрывают расходы", fiAt, "${expense / 1000} тыс ₽ в месяц при ${s.capital.returnPct.toString().removeSuffix(".0")}% годовых", fiAt?.let { !it.isAfter(today) } ?: false))
+            add(Milestone("🏝", "Можно жить на проценты", fiAt, "доход от накоплений ≥ ${expense / 1000} тыс ₽ в месяц (твои расходы)", fiAt?.let { !it.isAfter(today) } ?: false))
         }.sortedBy { it.ym ?: YearMonth.of(9999, 1) }
         val phase = when {
             strat != null && strat.isAfter(today) -> 0
@@ -69,6 +83,8 @@ object Capital {
             else -> 2
         }
         val afterDebts = s.strategies.sumOf { st -> st.monthly + s.loans.filter { it.strategyId == st.id && it.priority > 0 }.sumOf { it.payment } }
-        return CapitalOut(pts, ms2, startCap, expense, cushion, phase, s.capital.returnPct, afterDebts)
+        return CapitalOut(pts, ms2, startCap, expense, cushion, phase, s.capital.returnPct, afterDebts, eLive, eBills, s.capital.expense > 0,
+            strat, r.allFinish, cushionAt, fiAt, if (ret > 0) (expense / ret).toLong() else 0L,
+            r.months.getOrNull(r.now.period.m)?.let { it.save + it.fund } ?: 0L)
     }
 }
