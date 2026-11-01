@@ -85,8 +85,27 @@ object Defaults {
     }
 
     /** Временная заготовка: данные Виталия в полях мастера, без запланированных покупок. */
-    fun vitaly(): AppState = state().copy(plans = emptyList(), onboarded = false,
-        salaries = listOf(SALARY.copy(vacationDays = 44)))
+    fun vitaly(): AppState {
+        val st = state()
+        // остатки кредитов на 1 января 2026 (пересчитаны назад от остатков на ноябрь по графику)
+        val jan = mapOf("s24" to 269036L, "v26" to 924196L, "s14" to 883668L, "v10" to 1114158L, "mort" to 2637363L)
+        return st.copy(
+            startMonth = "2026-01", plans = emptyList(), onboarded = false,
+            salaries = listOf(SALARY.copy(vacationDays = 44)),
+            tax = TaxSettings(ytdMonth = "2026-01", ytdBase = 0),
+            loans = st.loans.map { l ->
+                when (l.id) {
+                    "v29" -> l.copy(balance = 300_000, startDate = "2026-07-19", receiveToAccount = false)
+                    "s30" -> l.copy(balance = 100_000, startDate = "2026-08-17", receiveToAccount = false)
+                    else -> jan[l.id]?.let { l.copy(balance = it) } ?: l
+                }
+            },
+            events = listOf(
+                WorkEvent("e0a", EventKind.VACATION, "2026-03-23", "2026-04-03", null, "2026-03-19"),
+                WorkEvent("e0b", EventKind.VACATION, "2026-07-01", "2026-07-31", null, "2026-06-25"),
+            ) + EVENTS,
+        )
+    }
 
     /** Чистый лист для нового пользователя: одна карта, без долгов и доходов. */
     fun empty(today: java.time.LocalDate): AppState = AppState(

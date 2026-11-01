@@ -384,8 +384,10 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
     val free = remember(d.loans, d.bills, d.salaries, d.otherIncomes) {
         val z = d.copy(strategies = d.strategies.map { it.copy(monthly = 0) })
         val rr = Engine.compute(z)
-        val ms = rr.months.drop(rr.now.period.m).take(12)
-        if (ms.isEmpty()) 0L else ms.sumOf { it.income - it.loanPay - it.bills } / ms.size
+        val from = st0Month(d, rr)
+        val ms = rr.months.drop(from).take(12)
+        // «обычный месяц» (медиана), как и для денег на жизнь: свободно = доход − платежи − постоянные − покупки по плану
+        ms.map { it.income - it.loanPay - it.bills - it.plans }.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
     }
     val maxV = (free / 1000 * 1000).coerceAtLeast(2000)
     val ids = d.loans.filter { it.strategyId == st.id && it.priority > 0 }.sortedBy { it.priority }
@@ -408,7 +410,7 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
             set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = sl.toLong()) else it }))
         }
         Row { Muted("1 000", Modifier.weight(1f)); Muted("засечки — 10, 20, 30… тыс", Modifier.weight(2f)); Muted(money(maxV)) }
-        Muted("Максимум — ${money(maxV)} ₽: столько в среднем остаётся от дохода после платежей по кредитам и постоянных расходов. Но из этих же денег ты живёшь, поэтому смотри ниже, сколько останется на жизнь.")
+        Muted("Максимум — ${money(maxV)} ₽: столько в обычный месяц остаётся от дохода после платежей по кредитам, постоянных расходов и покупок по плану (с месяца начала досрочки). Досрочка + деньги на жизнь ≈ этой сумме. Ниже видно, сколько останется на жизнь.")
         var stT by remember { mutableStateOf(st.startMonth?.let { fmtMy(it) } ?: "") }
         FieldRow("Начать с месяца (мм.гггг)") { TextFieldY(stT, { t -> stT = t; set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(startMonth = parseMy(t)?.toString()) else it })) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -624,3 +626,8 @@ private fun Modifier.androidxPointer(min: Float, max: Float, pad: androidx.compo
         fun v(x: Float) = min + (max - min) * ((x - p) / (size.width - 2 * p)).coerceIn(0f, 1f)
         detectHorizontalDragGestures(onDragEnd = onDone) { ch, _ -> onChange(v(ch.position.x)) }
     }
+
+private fun st0Month(d: AppState, r: ru.vitaly.budget.engine.Result): Int {
+    val sm = d.strategies.firstOrNull()?.startMonth?.let { runCatching { YearMonth.parse(it) }.getOrNull() } ?: return r.now.period.m
+    return ((sm.year - r.start.year) * 12 + sm.monthValue - r.start.monthValue).coerceIn(r.now.period.m, (r.months.size - 1).coerceAtLeast(0))
+}

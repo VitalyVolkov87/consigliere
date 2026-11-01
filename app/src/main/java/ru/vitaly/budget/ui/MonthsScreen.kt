@@ -32,6 +32,9 @@ import java.time.YearMonth
 fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     val cur = r.now.period.m.coerceIn(0, (r.months.size - 1).coerceAtLeast(0))
     var selM by remember { mutableIntStateOf(cur) }
+    var openM by remember { mutableStateOf<Int?>(cur) }
+    // показываем только колонки, в которых есть данные
+    val vis = remember(r) { cols.indices.filter { c -> c == 0 || c == 6 || c == 7 || r.months.any { monthRow(it).vals[c] != 0L } } }
     var selP by remember { mutableStateOf<Int?>(null) }
     var showPast by remember { mutableStateOf(false) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
@@ -45,7 +48,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
                 Muted("листай вбок →")
             }
         }
-        stickyHeader { TableRowView(hs, true, null, null, header = true) }
+        stickyHeader { TableRowView(hs, vis, true, null, null, header = true) }
         if (cur > 0) item {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { showPast = !showPast }.padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text((if (showPast) "▾ " else "▸ ") + "Прошлые периоды (${cur} мес.)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -54,13 +57,14 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
         }
         itemsIndexed(r.months.filterIndexed { i, _ -> showPast || i >= cur }, key = { _, m -> m.m }) { _, m -> val i = m.m
             Column {
-                TableRowView(hs, i == cur, i < cur, monthRow(m), selected = i == selM && selP == null, onClick = { selM = i; selP = null })
-                if (i == selM) m.periods.forEach { p ->
-                    TableRowView(hs, p.idx == r.now.period.idx, false, periodRow(p), sub = true, selected = selP == p.idx, onClick = { selP = if (selP == p.idx) null else p.idx })
+                TableRowView(hs, vis, i == cur, i < cur, monthRow(m).let { if (openM == i) it.copy(label = "▾ " + it.label) else it.copy(label = "▸ " + it.label) }, selected = i == selM && selP == null,
+                    onClick = { if (selM == i && selP == null) openM = if (openM == i) null else i else { selM = i; selP = null; openM = i } })
+                if (i == openM) m.periods.forEach { p ->
+                    TableRowView(hs, vis, p.idx == r.now.period.idx, false, periodRow(p), sub = true, selected = selP == p.idx, onClick = { selM = i; selP = if (selP == p.idx) null else p.idx })
                 }
             }
         }
-        item { Muted("Нажми на месяц — вверху появятся его подробности, а в таблице — периоды между выплатами (1–9, 10–24, 25–конец). Нажми на период — вверху будут его данные.", Modifier.padding(6.dp)) }
+        item { Muted("Нажми на месяц — вверху появятся его подробности, а в таблице раскроются периоды между выплатами (1–9, 10–24, 25–конец). Повторное нажатие сворачивает. Нажми на период — вверху будут его данные. Колонки без данных (например, «Долг», если кредитов нет) скрыты.", Modifier.padding(6.dp)) }
         item { Muted("Учёт ведётся с ${monthName(r.start).lowercase()}: раньше данных нет. Прожитые месяцы остаются здесь.", Modifier.padding(8.dp)) }
     }
     }
@@ -128,16 +132,16 @@ private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold:
 }
 
 /** Колонки таблицы месяцев — как в исходной таблице. */
-private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки, цели", "На жизнь", "Остаток на счетах", "Долг всего", "Долг досрочных")
+private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Остаток на счетах", "Долг всего", "Долг досрочных")
 
-private class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean)
+private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean)
 
-private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans + m.save + m.fund, m.live, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney)
+private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney)
 
-private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans + p.save + p.fund, p.live, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney)
+private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans, p.save + p.fund, p.live, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney)
 
 @Composable
-private fun TableRowView(hs: ScrollState, current: Boolean, past: Boolean?, row: TRow?, header: Boolean = false, sub: Boolean = false, selected: Boolean = false, onClick: (() -> Unit)? = null) {
+private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past: Boolean?, row: TRow?, header: Boolean = false, sub: Boolean = false, selected: Boolean = false, onClick: (() -> Unit)? = null) {
     val bg = when {
         header -> MaterialTheme.colorScheme.background
         selected -> C.acc.copy(alpha = .32f)
@@ -151,20 +155,21 @@ private fun TableRowView(hs: ScrollState, current: Boolean, past: Boolean?, row:
         Text(if (header) "Месяц" else row!!.label, Modifier.width(74.dp).padding(start = if (sub) 18.dp else 6.dp), fontSize = if (header) 10.sp else 13.sp,
             fontWeight = if (header || sub) FontWeight.Normal else FontWeight.Bold, color = if (header || past == true) muted else MaterialTheme.colorScheme.onSurface, maxLines = 1)
         Row(Modifier.horizontalScroll(hs)) {
-            cols.forEachIndexed { i, c ->
-                val w = if (i == 6) 92.dp else 84.dp
+            vis.forEach { i -> val c = cols[i]
+                val w = if (i == 7) 92.dp else 84.dp
                 if (header) Text(c, Modifier.width(w).padding(end = 6.dp), fontSize = 10.sp, color = muted, textAlign = TextAlign.End, maxLines = 2, lineHeight = 11.sp)
                 else {
                     val v = row!!.vals[i]
                     val color = when (i) {
                         0 -> C.live
-                        5 -> C.live
-                        6 -> if (row.endDrop) C.bill else MaterialTheme.colorScheme.onSurface
-                        7, 8 -> C.pay
+                        5 -> C.tiles[6]
+                        6 -> C.live
+                        7 -> if (row.endDrop) C.bill else MaterialTheme.colorScheme.onSurface
+                        8, 9 -> C.pay
                         else -> MaterialTheme.colorScheme.onSurface
                     }
-                    Text(if (v == 0L) "—" else if (i >= 7) thousands(v) else money(v), Modifier.width(w).padding(end = 6.dp), fontSize = if (sub) 12.sp else 13.sp,
-                        textAlign = TextAlign.End, color = if (past == true) color.copy(alpha = .6f) else color, fontWeight = if (i == 5 || i == 6) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    Text(if (v == 0L) "—" else if (i >= 8) thousands(v) else money(v), Modifier.width(w).padding(end = 6.dp), fontSize = if (sub) 12.sp else 13.sp,
+                        textAlign = TextAlign.End, color = if (past == true) color.copy(alpha = .6f) else color, fontWeight = if (i == 6 || i == 7) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                 }
             }
         }
