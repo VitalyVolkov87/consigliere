@@ -149,6 +149,53 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
                 }
             }
         }
+        item { Section("Порядок досрочного погашения") }
+        item {
+            Card {
+                Muted("Вся досрочка идёт в первый кредит списка, пока он не закроется, потом во второй и так далее.")
+                ls.forEachIndexed { i, l ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                        Text("${i + 1}.", fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
+                        Column(Modifier.weight(1f)) { Text(l.title); Muted("${money(l.balance)} ₽ · платёж ${money(l.payment)}") }
+                        if (i > 0) Pill("↑", C.acc) { setOrder(vm, sid, ls.map { it.id }.toMutableList().apply { add(i - 1, removeAt(i)) }) }
+                        Spacer(Modifier.width(4.dp))
+                        if (i < ls.lastIndex) Pill("↓", C.acc) { setOrder(vm, sid, ls.map { it.id }.toMutableList().apply { add(i + 1, removeAt(i)) }) }
+                    }
+                }
+            }
+        }
+        item {
+            val variants = remember(s) {
+                listOf(
+                    "Сначала самые дорогие" to "ставка выше — гасится первым; обычно минимальная переплата" to ls.sortedByDescending { it.ratePct },
+                    "Сначала самые маленькие" to "быстрее закрываются кредиты и освобождаются платежи" to ls.sortedBy { it.balance },
+                    "Больше платёж на рубль долга" to "каждый закрытый кредит освобождает максимум денег" to ls.sortedByDescending { if (it.balance > 0) it.payment.toDouble() / it.balance else 0.0 },
+                ).map { (nd, o) -> Triple(nd, o.map { it.id }, Engine.orderScenario(s, sid, o.map { it.id })) }
+            }
+            val curRes = remember(s) { Engine.orderScenario(s, sid, ls.map { it.id }) }
+            val best = variants.minByOrNull { it.third.first }
+            Card {
+                Text("Сравнение стратегий", fontWeight = FontWeight.Bold)
+                Muted("Расчёт при досрочке ${money(st.monthly)} ₽/мес. Переплата — проценты по кредитам этого плана.")
+                KV("Сейчас: твой порядок", money(curRes.first), bold = true, sub = curRes.second?.let { "закрытие ${monthShort(it)}" } ?: "")
+                variants.forEach { (nd, ids, res) ->
+                    val (name, desc) = nd
+                    val same = ids == ls.map { it.id }
+                    Column(Modifier.padding(top = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(name + if (res == best?.third) " ★" else "", fontWeight = FontWeight.SemiBold, color = if (res == best?.third) C.live else MaterialTheme.colorScheme.onSurface)
+                                Muted(desc)
+                                Muted("переплата ${money(res.first)}" + (res.second?.let { " · закрытие ${monthShort(it)}" } ?: "") +
+                                    (curRes.first - res.first).let { if (it > 0) " · экономия ${money(it)}" else if (it < 0) " · дороже на ${money(-it)}" else "" })
+                            }
+                            if (same) Muted("✓ сейчас") else Pill("применить", C.acc) { setOrder(vm, sid, ids) }
+                        }
+                    }
+                }
+                best?.let { if (it.second != ls.map { l -> l.id }) Muted("★ — минимальная переплата. Можно выбрать другой порядок, если важнее быстрее закрыть отдельные кредиты.", Modifier.padding(top = 8.dp)) }
+            }
+        }
         item { Section("Долг по кредитам стратегии") }
         item {
             Card {
@@ -261,4 +308,8 @@ fun LoanHistoryScreen(vm: AppVM, s: AppState, r: Result, id: String) {
             }
         }
     }
+}
+
+fun setOrder(vm: AppVM, sid: String, ids: List<String>) = vm.update { st ->
+    st.copy(loans = st.loans.map { l -> val i = ids.indexOf(l.id); if (l.strategyId == sid && i >= 0) l.copy(priority = i + 1) else l })
 }

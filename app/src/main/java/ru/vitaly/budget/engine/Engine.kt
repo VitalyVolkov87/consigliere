@@ -548,6 +548,17 @@ object Engine {
             accNow, lastSnap?.first, fundNow, fundDone, state.funds.associate { f -> f.id to (fundPlanned.firstOrNull { it.third.id == f.id && !it.first.isBefore(today) }?.second ?: 0L) }, cardAuto.map { Triple(it.first, it.second, it.third.id) }, cardInterest, cardNow)
     }
 
+    /** Сценарий: другой порядок погашения в стратегии. Возвращает переплату по её кредитам и месяц закрытия. */
+    fun orderScenario(state: AppState, strategyId: String, order: List<String>): Pair<Long, YearMonth?> {
+        val start = YearMonth.parse(state.startMonth)
+        val loans = state.loans.map { l -> val i = order.indexOf(l.id); if (l.strategyId == strategyId && i >= 0) l.copy(priority = i + 1) else l }
+        val out = simulate(loans, state.strategies, start, LOAN_MONTHS) { _, _, cap -> cap }
+        val ts = out.tracks.filter { it.loan.strategyId == strategyId && it.loan.priority > 0 }
+        val interest = ts.sumOf { t -> t.months.sumOf { it.interest } }.roundToLong()
+        val fin = if (ts.isEmpty() || ts.any { it.closeMonth == null }) null else start.plusMonths(ts.maxOf { it.closeMonth!! }.toLong())
+        return interest to fin
+    }
+
     /** Сценарий: переплата и дата закрытия стратегии при другой сумме досрочки. */
     fun scenario(state: AppState, strategyId: String, monthly: Long): Pair<Long, YearMonth?> {
         val start = YearMonth.parse(state.startMonth)

@@ -121,6 +121,27 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             if (l.kind != LoanKind.CARD) {
                 FieldRow(if (l.kind == LoanKind.FRIEND) "Отдаю в месяц" else "Платёж в месяц") { MoneyField(l.payment, { l = l.copy(payment = it ?: 0) }) }
                 FieldRow("День платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
+                val st0 = java.time.YearMonth.parse(s.startMonth)
+                val n = ru.vitaly.budget.engine.Engine.nper(l.balance.toDouble(), l.ratePct, l.payment.toDouble())
+                var endT by remember { mutableStateOf(if (n in 1..599) fmtMy(st0.plusMonths(n - 1L).toString()) else "") }
+                FieldRow("Последний платёж (мм.гггг)") {
+                    TextFieldY(endT, { t -> endT = t
+                        parseMy(t)?.let { ym ->
+                            val k = (ym.year - st0.year) * 12 + ym.monthValue - st0.monthValue + 1
+                            if (k > 0 && l.balance > 0) l = l.copy(payment = kotlin.math.ceil(ru.vitaly.budget.engine.Engine.annuity(l.balance.toDouble(), l.ratePct, k)).toLong())
+                        } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center)
+                }
+                Muted(when {
+                    l.balance <= 0 || l.payment <= 0 -> "Укажи платёж или дату последнего платежа — второе посчитается само."
+                    n >= 600 -> "Платёж не покрывает проценты — долг не уменьшается."
+                    else -> "По графику: $n мес., последний платёж ${monthName(st0.plusMonths(n - 1L)).lowercase()}, переплата ≈ ${money((n * l.payment - l.balance).coerceAtLeast(0))} ₽. " +
+                        "Платёж и дата связаны: меняешь одно — пересчитывается другое."
+                }, color = if (n >= 600 && l.payment > 0) C.pay else null)
+                LaunchedEffect(l.payment, l.balance, l.ratePct) {
+                    val nn = ru.vitaly.budget.engine.Engine.nper(l.balance.toDouble(), l.ratePct, l.payment.toDouble())
+                    val cur = parseMy(endT)?.let { (it.year - st0.year) * 12 + it.monthValue - st0.monthValue + 1 }
+                    if (nn in 1..599 && cur != nn) endT = fmtMy(st0.plusMonths(nn - 1L).toString())
+                }
             }
             Muted("Платится со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, l.accountId) { l = l.copy(accountId = it) }
             FieldRow("Заметка") { TextFieldY(l.note, { l = l.copy(note = it) }, Modifier.width(190.dp)) }
