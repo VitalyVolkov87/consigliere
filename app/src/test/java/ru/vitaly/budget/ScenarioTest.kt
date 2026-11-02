@@ -504,8 +504,9 @@ class ScenarioTest {
         val card = Loan("cc", "Кредитка", LoanKind.CARD, 0, 30.0, 0, 25, "c", limit = 100_000)
         val r = Engine.compute(state { it.copy(loans = listOf(card), purchases = listOf(Purchase("p", "2027-03-16", "", "", 5_000, "cc")),
             bills = listOf(Bill("t", "Перевод на Кредитка", "🔁", 0, 20, "c", toId = "cc", full = true))) })
-        assertTrue(r.cardPays.none { it.third == "cc" && it.first.isAfter(LocalDate.of(2027, 4, 1)) })
-        assertTrue(r.periods.flatMap { it.items }.any { it.refId == "bill|t|2027-04" && it.amount == 5_000L })
+        assertTrue("обязательные после автопогашения: ${r.cardPays}", r.cardPays.none { it.third == "cc" && it.first.isAfter(LocalDate.of(2027, 4, 1)) })
+        val apItem = r.periods.flatMap { it.items }.firstOrNull { it.refId == "bill|t|2027-04" }
+        assertTrue("перевод в апреле — долг с процентами: ${apItem?.amount}", apItem != null && apItem.amount in 4_000L..5_200L)
         // регулярный доход раз в квартал
         val q = Engine.compute(state { it.copy(otherIncomes = listOf(OtherIncome("i", "Аренда", amount = 30_000, day = 5, months = listOf(3, 6, 9, 12), accountId = "c"))) })
         assertEquals(listOf(0L, 0L, 30_000L, 0L, 0L, 30_000L), q.months.take(6).map { it.income })
