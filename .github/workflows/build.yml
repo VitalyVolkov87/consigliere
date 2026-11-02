@@ -27,6 +27,8 @@ jobs:
         run: echo "$KS_B64" | base64 -d > $RUNNER_TEMP/release.jks && echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
       - name: Build APK
         run: gradle :app:assembleRelease --no-daemon --stacktrace
+      - name: Show signer
+        run: keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | grep -E "Owner|SHA256:" | head -3
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk Dengi-${{ github.run_number }}.apk && cp app/build/outputs/apk/release/app-release.apk Dengi.apk
       - uses: actions/upload-artifact@v4
