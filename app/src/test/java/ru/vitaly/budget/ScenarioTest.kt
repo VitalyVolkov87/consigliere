@@ -410,7 +410,7 @@ class ScenarioTest {
     }
 
     @Test fun loanPayDiag() {
-        val r = Engine.compute(Defaults.vitaly().copy(fakeToday = "2026-11-02"))
+        val r = Engine.compute(VitalyData.vitaly().copy(fakeToday = "2026-11-02"))
         listOf("2029-04", "2029-05", "2029-06", "2029-07").forEach { ym ->
             val m = r.months.first { it.ym == YearMonth.parse(ym) }
             println("PAYS $ym " + m.periods.flatMap { it.items }.filter { it.kind == ItemKind.LOAN }.joinToString { "${it.title}=${it.amount}" })
@@ -418,7 +418,7 @@ class ScenarioTest {
     }
 
     @Test fun liveBindDiag() {
-        val s = Defaults.vitaly().copy(fakeToday = "2026-11-02")
+        val s = VitalyData.vitaly().copy(fakeToday = "2026-11-02")
         val r = Engine.compute(s)
         r.months.drop(3).take(16).forEach { m ->
             println("LIVE ${m.ym} live=${m.live} end=${m.endMoney} inc=${m.income} loan=${m.loanPay} pre=${m.prepay} bind=${m.periods.map { it.liveBind }}")
