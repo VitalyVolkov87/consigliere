@@ -312,7 +312,7 @@ private fun WBills(d: AppState, set: (AppState) -> Unit) {
 @Composable
 private fun WLoans(d: AppState, set: (AppState) -> Unit) {
     fun up(l: Loan) = set(d.copy(loans = d.loans.map { if (it.id == l.id) l else it }))
-    Muted("Остатки — на начало ${monthName(YearMonth.parse(d.startMonth)).lowercase()}. Платёж или дату последнего платежа можно уточнить позже в карточке кредита.", Modifier.padding(4.dp))
+    Muted("Остаток — на любую дату, например из приложения банка. Приложение само пересчитает его на начало учёта по графику платежей.", Modifier.padding(4.dp))
     Muted("Кредитные карты — на шаге «Счета».", Modifier.padding(4.dp))
     d.loans.filter { it.kind != LoanKind.CARD }.forEach { l ->
         Card {
@@ -325,6 +325,7 @@ private fun WLoans(d: AppState, set: (AppState) -> Unit) {
             }
             FlowRow(Modifier.padding(top = 4.dp)) { listOf("Кредит", "Ипотека", "Кредитка", "Долг человеку").forEachIndexed { i, t -> if (i != 2) ChipSel(t, l.kind.ordinal == i) { up(l.copy(kind = LoanKind.entries[i])) } } }
             FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else "Остаток долга") { key(l.id) { MoneyField(l.balance, { up(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
+            if (l.kind != LoanKind.CARD) FieldRow("Остаток на дату") { DateText(l.balanceDate ?: "${d.startMonth}-01", { up(l.copy(balanceDate = it.ifBlank { null })) }, Modifier.width(130.dp)) }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, %") { key(l.id) { NumField(l.ratePct, { up(l.copy(ratePct = it)) }, 80.dp) } }
             if (l.kind == LoanKind.CARD) {
                 FieldRow("Кредитный лимит") { key(l.id) { MoneyField(l.limit, { up(l.copy(limit = it ?: 0)) }, width = 130.dp) } }
@@ -487,14 +488,16 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
 private fun WLive(d: AppState, set: (AppState) -> Unit) {
     val r = remember(d) { Engine.compute(d) }
     val ms = r.months.drop(r.now.period.m).take(12)
-    val typical = ms.map { it.live }.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
+    // здесь — только то, что остаётся от дохода месяца (без запаса на счетах): так видно, как досрочка меняет сумму
+    val lv = ms.map { flowLive(it) }
+    val typical = lv.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
     val typIncome = ms.map { it.income }.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
     Card {
         Text("Останется на жизнь", fontWeight = FontWeight.Bold)
         Muted("в обычный месяц — около ${money(typical)} ₽")
-        LabeledBars(ms.map { it.live }, ms.map { it.ym })
-        Muted("Это деньги на еду, транспорт, развлечения — после платежей, досрочки, целей и покупок по плану.")
-        val low = ms.filter { it.live < typical * 0.85 }
+        LabeledBars(lv, ms.map { it.ym })
+        Muted("Это деньги на еду, транспорт, развлечения — из дохода месяца после платежей, досрочки, целей и покупок по плану. Запас, который уже лежит на счетах, приложение потом добавит сверху, распределив по месяцам.")
+        val low = ms.filter { flowLive(it) < typical * 0.85 }
         if (low.isNotEmpty()) {
             Text("Почему в некоторых месяцах меньше", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
             low.forEach { m ->
@@ -503,16 +506,16 @@ private fun WLive(d: AppState, set: (AppState) -> Unit) {
                     if (m.income < typIncome * 0.9) add("доход меньше обычного на ${money(typIncome - m.income)} (отпуск, праздники или выплата в другом месяце)")
                     if (m.prepay > st0(d) && m.prepay > 0) add("досрочка больше обычной")
                 }
-                Text("${monthName(m.ym)}: ${money(m.live)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+                Text("${monthName(m.ym)}: ${money(flowLive(m))}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                 Muted(if (reasons.isEmpty()) "на этот месяц приходятся крупные платежи следующих месяцев" else reasons.joinToString("; "))
             }
-            Muted("Приложение заранее откладывает на крупные траты и бедные месяцы из соседних, поэтому просадка распределяется на несколько месяцев, а не случается внезапно.", Modifier.padding(top = 4.dp))
+            Muted("В приложении такие просадки сглаживаются: оно заранее откладывает на крупные траты и бедные месяцы из соседних, поэтому просадка распределяется на несколько месяцев, а не случается внезапно.", Modifier.padding(top = 4.dp))
         }
     }
     val st = d.strategies.firstOrNull()
     if (st != null) Card {
         Text("Подобрать досрочку под нужную сумму", fontWeight = FontWeight.Bold)
-        var want by remember { mutableStateOf<Long?>(typical) }
+        var want by remember(typical) { mutableStateOf<Long?>(typical) }
         FieldRow("на жизнь в обычный месяц") { MoneyField(want, { want = it }, width = 130.dp) }
         var msg by remember { mutableStateOf("") }
         PrimaryButton("Подобрать") {
@@ -520,7 +523,7 @@ private fun WLive(d: AppState, set: (AppState) -> Unit) {
             fun typ(x: Long): Long {
                 val dd = d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = x) else it })
                 val rr = Engine.compute(dd)
-                return rr.months.drop(rr.now.period.m).take(12).map { it.live }.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
+                return rr.months.drop(rr.now.period.m).take(12).map { flowLive(it) }.sorted().let { if (it.isEmpty()) 0L else it[it.size / 2] }
             }
             if (typ(1000) < w) { msg = "Даже с минимальной досрочкой в обычный месяц на жизнь меньше ${money(w)} ₽ — проверь доходы и постоянные расходы."; return@PrimaryButton }
             var lo = 1000L; var hi = 300_000L
@@ -533,6 +536,9 @@ private fun WLive(d: AppState, set: (AppState) -> Unit) {
         Muted("«Обычный месяц» — середина за год: половина месяцев с бо́льшей суммой, половина — с меньшей.")
     }
 }
+
+/** на жизнь из дохода месяца — без запаса на счетах */
+private fun flowLive(m: ru.vitaly.budget.engine.MonthSum) = (m.income - m.loanPay - m.bills - m.plans - m.prepay - m.save - m.fund).coerceAtLeast(0)
 
 private fun st0(d: AppState) = d.strategies.firstOrNull()?.monthly ?: 0L
 

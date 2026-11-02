@@ -136,6 +136,10 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 }
             }
             FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else if (l.isFuture) "Сумма кредита" else "Остаток долга") { MoneyField(l.balance, { l = l.copy(balance = it ?: 0) }, width = 140.dp) }
+            if (l.kind != LoanKind.CARD && !l.isFuture) {
+                FieldRow("Остаток на дату") { DateText(l.balanceDate ?: "${s.startMonth}-01", { l = l.copy(balanceDate = it.ifBlank { null }) }, Modifier.width(140.dp)) }
+                if (l.balanceDate != null) l.balanceAt(java.time.YearMonth.parse(s.startMonth)).let { b0 -> if (b0 != l.balance) Muted("на начало учёта (${monthName(java.time.YearMonth.parse(s.startMonth)).lowercase()}, до платежа) ≈ ${money(b0)} ₽") }
+            }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, % годовых") { TextFieldY(rateText, { rateText = it; it.replace(",", ".").toDoubleOrNull()?.let { r -> l = l.copy(ratePct = r) } }, Modifier.width(90.dp), align = TextAlign.End) }
             if (l.kind == LoanKind.CARD) FieldRow("День обязательного платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
             if (l.kind != LoanKind.CARD) {
@@ -255,7 +259,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         PrimaryButton("Сохранить") { if (underpay) return@PrimaryButton; vm.update { st -> st.copy(loans = if (orig == null) st.loans + l else st.loans.map { if (it.id == l.id) l else it }) }; vm.back() }
         if (orig != null) SecondaryButton("График и история платежей ›") { vm.go(Route.LoanHistR(orig.id)) }
         if (orig != null) SecondaryButton("Удалить долг") { vm.remove("Удалено") { st -> st.copy(loans = st.loans.filter { it.id != orig.id }) }; vm.back() }
-        Muted(if (l.isFuture) "Будущий кредит: до даты получения его нет в долгах, первый платёж — через месяц после получения." else "Остаток — на начало учёта (${monthName(java.time.YearMonth.parse(s.startMonth)).lowercase()}). Если изменилась ставка или платёж — поменяй здесь, план пересчитается.", Modifier.padding(top = 10.dp))
+        Muted(if (l.isFuture) "Будущий кредит: до даты получения его нет в долгах, первый платёж — через месяц после получения." else "Остаток — на выбранную дату (конец дня), например из приложения банка. Если изменилась ставка или платёж — поменяй здесь, план пересчитается.", Modifier.padding(top = 10.dp))
     }
 }
 

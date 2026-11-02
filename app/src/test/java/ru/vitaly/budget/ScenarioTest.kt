@@ -501,6 +501,16 @@ class ScenarioTest {
         assertEquals(97_837L, r.periods.flatMap { it.items }.single { it.refId == "t" }.amount)
     }
 
+    @Test fun loanBalanceOnDate() {
+        val l = Loan("l", "Кредит", LoanKind.CREDIT, 100_000, 12.0, 8885, 15, "c")
+        // до платежа ноября — как на начало ноября
+        assertEquals(100_000L, l.copy(balanceDate = "2026-11-10").balanceAt(YearMonth.of(2026, 11)))
+        // после платежа ноября: остаток до платежа = (после + платёж) / (1 + 1%)
+        assertEquals(Math.round((100_000 + 8885) / 1.01), l.copy(balanceDate = "2026-11-20").balanceAt(YearMonth.of(2026, 11)))
+        // дата раньше начала учёта — катим вперёд по графику
+        assertEquals(Math.round(100_000 * 1.01 - 8885), l.copy(balanceDate = "2026-10-01").balanceAt(YearMonth.of(2026, 11)))
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),

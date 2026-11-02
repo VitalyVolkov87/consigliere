@@ -173,7 +173,7 @@ object Engine {
         minMonths: Int = 0,
         prepay: (Int, Strategy, Long) -> Long,
     ): SimOut {
-        val ls = loans.filter { it.kind != LoanKind.CARD }
+        val ls = loans.filter { it.kind != LoanKind.CARD }.map { if (it.balanceDate != null) it.copy(balance = it.balanceAt(start)) else it }
         // будущие кредиты: месяц получения (индекс от начала плана)
         val off = IntArray(ls.size) { k ->
             ls[k].startDate?.let { runCatching { YearMonth.from(LocalDate.parse(it)) }.getOrNull() }?.let { sm ->

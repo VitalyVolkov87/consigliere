@@ -79,8 +79,25 @@ data class Loan(
     val dailyInterest: Boolean = true,
     /** минимальная сумма частичной досрочки; меньшие суммы копятся до этой */
     val minPrepay: Long = 0,
+    /** дата, на которую введён остаток долга (yyyy-MM-dd, конец дня); null — на начало учёта */
+    val balanceDate: String? = null,
 ) {
     val isFuture: Boolean get() = startDate != null
+    /** остаток, приведённый к началу месяца start (до платежа этого месяца) */
+    fun balanceAt(start: java.time.YearMonth): Long {
+        val d = balanceDate?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: return balance
+        if (startDate != null || balance <= 0) return balance
+        val dm = java.time.YearMonth.from(d)
+        // первый ещё не сделанный платёж
+        val first = if (d.dayOfMonth >= day.coerceAtMost(dm.lengthOfMonth())) dm.plusMonths(1) else dm
+        var b = balance.toDouble()
+        val r = ratePct / 1200.0
+        val diffPay = payType == PayType.DIFF
+        var ym = first
+        while (ym.isAfter(start)) { ym = ym.minusMonths(1); b = if (diffPay) b + payment else (b + payment) / (1 + r) }
+        while (ym.isBefore(start)) { b = if (diffPay) b - payment else b * (1 + r) - payment; ym = ym.plusMonths(1); if (b <= 0) return 0 }
+        return Math.round(b)
+    }
     /** название со ставкой: «ВТБ 29%» */
     /** ставка сейчас — с учётом изменений */
     val rateNow: Double get() {
