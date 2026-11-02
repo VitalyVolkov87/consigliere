@@ -91,9 +91,13 @@ fun App(vm: AppVM) {
             }
         },
         floatingActionButton = {
-            if (route is Route.Tab && route.i <= 2) FloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(18.dp), containerColor = C.acc,
-                modifier = Modifier.padding(bottom = if (route.i == 0) 168.dp else 0.dp)) {
-                Icon(Icons.Filled.Add, "Добавить", tint = androidx.compose.ui.graphics.Color.White)
+            if (route is Route.Tab && route.i <= 2) {
+                // на «Сегодня» кнопка стоит над закреплённым блоком счетов — поднимаем на его высоту
+                val lift = if (route.i == 0) (vm.pinnedHeight.value - 8.dp).coerceAtLeast(0.dp) else 0.dp
+                SmallFloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(14.dp), containerColor = C.acc,
+                    modifier = Modifier.padding(bottom = lift).size(48.dp)) {
+                    Icon(Icons.Filled.Add, "Добавить", tint = androidx.compose.ui.graphics.Color.White)
+                }
             }
         },
         containerColor = MaterialTheme.colorScheme.background,

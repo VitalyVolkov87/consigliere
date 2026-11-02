@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -258,7 +259,9 @@ private fun PinnedMoney(vm: AppVM, s: AppState, r: Result, showAll: Boolean, tog
             T(c.name, if (c.limit > 0) money((c.limit - debtC).coerceAtLeast(0)) + " ₽" else "−" + money(debtC) + " ₽", C.tiles[5],
                 if (c.limit > 0) "доступно · долг ${money(debtC)}" else "долг по карте", androidx.compose.material.icons.Icons.Filled.CreditScore) } +
         s.accounts.filter { !it.inBudget }.map { a -> T(a.name, money(snap?.balances?.get(a.id) ?: 0L) + " ₽", C.tiles[6], "накопления, не в бюджете", iconOf(a)) }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
+    val dens = androidx.compose.ui.platform.LocalDensity.current
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp,
+        modifier = Modifier.onGloballyPositioned { c -> vm.pinnedHeight.value = with(dens) { c.size.height.toDp() } }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) { Muted("Остаток на картах и счетах"); Text(rub(onAccounts), fontWeight = FontWeight.Bold, fontSize = 17.sp) }

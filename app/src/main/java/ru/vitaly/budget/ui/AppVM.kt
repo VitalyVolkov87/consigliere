@@ -21,6 +21,7 @@ import ru.vitaly.budget.engine.CapitalOut
 import ru.vitaly.budget.data.Rates
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import androidx.compose.ui.unit.dp
 
 sealed class Route {
     data class Tab(val i: Int) : Route()
@@ -86,6 +87,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun update(f: (AppState) -> AppState) = repo.update(f)
 
     /** удаление с возможностью отменить в течение нескольких секунд */
+    /** высота закреплённого блока счетов на «Сегодня» — чтобы кнопка «+» его не перекрывала */
+    val pinnedHeight = mutableStateOf(0.dp)
     val undo = mutableStateOf<Pair<String, AppState>?>(null)
     fun remove(label: String, f: (AppState) -> AppState) {
         val prev = repo.state.value
