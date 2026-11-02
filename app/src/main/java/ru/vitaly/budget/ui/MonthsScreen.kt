@@ -17,6 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
@@ -198,25 +205,23 @@ private fun DetailPane(vm: AppVM, s: AppState, r: Result, m: MonthSum, p: ru.vit
     val debtS = p?.debtStrategyEnd ?: m.debtStrategy
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)
         .background(MaterialTheme.colorScheme.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(12.dp)) {
+        var wf by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+        val hint = if (end >= start) "К концу ${if (p != null) "периода" else "месяца"} остаток на счетах вырастет на ${money(end - start)}: доход больше расходов, разница откладывается в резерв."
+            else "Расходы больше дохода на ${money(start - end)} — они покрываются остатком на счетах, оставшимся с прошлых месяцев (берём из резерва)."
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            if (p != null) Pill("операции ›", C.acc) { vm.go(Route.PeriodR(p.idx)) }
+            if (p != null) { Pill("операции ›", C.acc) { vm.go(Route.PeriodR(p.idx)) }; Spacer(Modifier.width(4.dp)) }
+            Icon(if (wf) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (wf) "Свернуть график" else "Показать график",
+                Modifier.size(32.dp).clip(CircleShape).clickable { wf = !wf }.padding(4.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(4.dp))
-        var wf by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
-        if (wf) Waterfall(start, inc, loans, bills, pre, other, end)
-        else Row(Modifier.padding(top = 4.dp)) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) { Cell2("На начало", money(start)); Cell2("+ Доход", money(inc), C.live) }
-            Column(Modifier.weight(1f).padding(start = 8.dp)) { Cell2("− На жизнь", money(live), C.live); Cell2("= На конец", money(end), if (end < start) C.bill else MaterialTheme.colorScheme.onSurface, true) }
+        if (wf) Waterfall(start, inc, loans, bills, pre, other, end, hint)
+        else {
+            Row(Modifier.padding(top = 2.dp)) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) { Cell2("На начало", money(start)); Cell2("+ Доход", money(inc), C.live) }
+                Column(Modifier.weight(1f).padding(start = 8.dp)) { Cell2("− На жизнь", money(live), C.live); Cell2("= На конец", money(end), if (end < start) C.bill else MaterialTheme.colorScheme.onSurface, true) }
+            }
+            Explain(hint, Modifier.padding(top = 2.dp))
         }
-        Text(if (wf) "свернуть график ▴" else "показать график ▾", Modifier.fillMaxWidth().clickable { wf = !wf }.padding(vertical = 4.dp), fontSize = 12.sp, color = C.acc, textAlign = TextAlign.Center)
-        Row(Modifier.padding(top = 2.dp)) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) { Cell2("Долг всего", thousands(debt), C.pay) }
-            if (debtS != debt && debtS > 0) Column(Modifier.weight(1f).padding(start = 8.dp)) { Cell2("Гашу досрочно", thousands(debtS), C.pay) }
-            else Spacer(Modifier.weight(1f))
-        }
-        Explain(if (end >= start) "К концу ${if (p != null) "периода" else "месяца"} остаток на счетах вырастет на ${money(end - start)}: доход больше расходов, разница откладывается в резерв."
-            else "Расходы больше дохода на ${money(start - end)} — они покрываются остатком на счетах, оставшимся с прошлых месяцев (берём из резерва).", Modifier.padding(top = 4.dp))
     }
 }
 
@@ -264,7 +269,7 @@ fun MonthsChart(r: Result, sel: YearMonth?, onPick: (YearMonth) -> Unit) {
  *  Резерв — двухцветный крайний столбик: берём — у «начала» сверху оранжевая часть, которая уйдёт в этот месяц
  *  (снизу — то, что останется к концу); откладываем — у «конца» сверху синяя прибавка к тому, что было в начале. */
 @Composable
-fun Waterfall(start: Long, inc: Long, loans: Long, bills: Long, pre: Long, other: Long, end: Long) {
+fun Waterfall(start: Long, inc: Long, loans: Long, bills: Long, pre: Long, other: Long, end: Long, hint: String = "") {
     data class B(val label: String, val from: Long, val to: Long, val color: Color, val text: String)
     val reserve = end - start
     val flows = ArrayList<B>()
@@ -278,7 +283,7 @@ fun Waterfall(start: Long, inc: Long, loans: Long, bills: Long, pre: Long, other
     val ink = MaterialTheme.colorScheme.onSurface.toArgb()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val n = flows.size + 2
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(180.dp).padding(top = 6.dp)) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(140.dp).padding(top = 2.dp)) {
         val top = 14.dp.toPx(); val bottom = 16.dp.toPx()
         val h = size.height - top - bottom
         fun y(v: Long) = top + h * (mx - v).toFloat() / (mx - mn)
@@ -313,8 +318,12 @@ fun Waterfall(start: Long, inc: Long, loans: Long, bills: Long, pre: Long, other
         } else bar(last, 0, end, C.res)
         txt(shortK(end), last, y(end) - 3.dp.toPx(), pv); txt("конец", last, size.height - 3.dp.toPx(), pl)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 2.dp)) {
-        if (reserve < 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.big, 8.dp); Spacer(Modifier.width(4.dp)); Muted("часть остатка уйдёт в этот месяц (взять из резерва ${money(-reserve)})") }
-        if (reserve > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.acc, 8.dp); Spacer(Modifier.width(4.dp)); Muted("прибавка к остатку (отложить в резерв ${money(reserve)})") }
+    var open by remember { mutableStateOf(false) }
+    if (reserve != 0L) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(top = 2.dp)) {
+        Dot(if (reserve < 0) C.big else C.acc, 8.dp); Spacer(Modifier.width(6.dp))
+        Text(if (reserve < 0) "взять из резерва ${money(-reserve)}" else "отложить в резерв ${money(reserve)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(6.dp))
+        Icon(Icons.Outlined.Info, "Пояснение", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    if (open && hint.isNotEmpty()) Muted(hint, Modifier.padding(top = 2.dp))
 }
