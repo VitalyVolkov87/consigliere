@@ -641,6 +641,25 @@ class ScenarioTest {
         assertEquals(50_000L, r.accountNow["c"])
     }
 
+    @Test fun prepayReducedWhenMoneyShort() {
+        // денег мало, досрочка 50 000 в марте — уменьшается так, чтобы хватило на всё
+        val r = Engine.compute(state("2027-03-02") { it.copy(snapshots = listOf(Snapshot("2027-03-01", mapOf("c" to 20_000, "c2" to 0))), startMonth = "2027-03",
+            loans = listOf(Loan("l", "Кредит", LoanKind.CREDIT, 300_000, 20.0, 10_000, 5, "c", "s", 1)),
+            strategies = listOf(Strategy("s", "Досрочка", "⚡", 50_000, null, false)),
+            otherIncomes = listOf(OtherIncome("i", "Доход", amount = 30_000, day = 10, accountId = "c"))) })
+        assertTrue("досрочка снижена: ${r.prepayCut}", r.prepayCut.isNotEmpty())
+        assertTrue(r.periods.drop(r.now.period.idx).take(3).all { it.endMoney >= -100 })
+    }
+
+    @Test fun prepayTargetOverride() {
+        val loans = listOf(Loan("a", "A", LoanKind.CREDIT, 100_000, 20.0, 5_000, 5, "c", "s", 1), Loan("b", "B", LoanKind.CREDIT, 100_000, 10.0, 5_000, 5, "c", "s", 2))
+        val r = Engine.compute(state { it.copy(loans = loans, strategies = listOf(Strategy("s", "Досрочка", "⚡", 10_000, null, false)),
+            prepayTarget = mapOf("s|3" to "b"), otherIncomes = listOf(OtherIncome("i", "Доход", amount = 100_000, day = 1, accountId = "c"))) })
+        val tb = r.sim.tracks.first { it.loan.id == "b" }; val ta = r.sim.tracks.first { it.loan.id == "a" }
+        assertTrue(tb.months[3].prepay > 9_000); assertEquals(0.0, ta.months[3].prepay, 0.5)
+        assertTrue(ta.months[4].prepay > 9_000)
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),
