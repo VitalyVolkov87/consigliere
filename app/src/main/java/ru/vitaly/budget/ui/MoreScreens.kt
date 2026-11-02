@@ -57,11 +57,11 @@ fun IncomeReserveScreen(vm: AppVM, s: AppState, r: Result) {
         }
         item {
             Card {
-                Row { listOf("мес" to 1.1f, "доход" to 1f, "нужно" to 1f, "резерв ±" to 1.1f, "в резерве" to 1.1f).forEach { (t, w) -> Muted(t, Modifier.weight(w)) } }
+                Row(verticalAlignment = Alignment.CenterVertically) { listOf("мес" to 1.1f, "доход" to 1f, "нужно" to 1f, "резерв ±" to 1.1f, "в резерве" to 1.1f).forEach { (t, w) -> Muted(t, Modifier.weight(w)) } }
                 ms.forEach { m ->
                     val need = m.loanPay + m.bills + m.prepay + m.plans + m.live
                     val flow = m.endMoney - m.startMoney
-                    Row(Modifier.padding(vertical = 4.dp)) {
+                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(monthShort(m.ym), Modifier.weight(1.1f), fontSize = 13.sp)
                         Text(thousands(m.income).replace(" тыс", ""), Modifier.weight(1f), fontSize = 13.sp)
                         Text(thousands(need).replace(" тыс", ""), Modifier.weight(1f), fontSize = 13.sp)

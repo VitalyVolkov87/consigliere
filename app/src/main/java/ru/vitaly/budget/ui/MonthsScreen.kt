@@ -157,7 +157,7 @@ private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (header) "Месяц" else row!!.label, Modifier.width(74.dp).padding(start = if (sub) 18.dp else 6.dp), fontSize = if (header) 10.sp else 13.sp,
             fontWeight = if (header || sub) FontWeight.Normal else FontWeight.Bold, color = if (header || past == true) muted else MaterialTheme.colorScheme.onSurface, maxLines = 1)
-        Row(Modifier.horizontalScroll(hs)) {
+        Row(Modifier.horizontalScroll(hs), verticalAlignment = Alignment.CenterVertically) {
             vis.forEach { i -> val c = cols[i]
                 val w = if (i == 7 || i == 8) 92.dp else 84.dp
                 if (header) Text(c, Modifier.width(w).padding(end = 6.dp), fontSize = 10.sp, color = muted, textAlign = TextAlign.End, maxLines = 2, lineHeight = 11.sp)

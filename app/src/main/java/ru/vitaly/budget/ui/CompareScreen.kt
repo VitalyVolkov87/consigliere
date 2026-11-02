@@ -44,7 +44,7 @@ fun CompareScreen(vm: AppVM, s: AppState, r: Result, otherId: String) {
             ), xs, 200.dp)
         }
         Card {
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1.3f))
                 Text(nameA, Modifier.weight(1f), fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 2, fontSize = 13.sp)
                 Text(nameB, Modifier.weight(1f), fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 2, fontSize = 13.sp)

@@ -324,7 +324,7 @@ fun LoanHistoryScreen(vm: AppVM, s: AppState, r: Result, id: String) {
             }
         }
         item {
-            Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+            Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf("месяц", "платёж", "проценты", "досрочно", "остаток").forEachIndexed { i, h ->
                     Text(h, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(if (i == 0) 1.1f else 1f), textAlign = if (i == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End)
                 }
@@ -334,7 +334,7 @@ fun LoanHistoryScreen(vm: AppVM, s: AppState, r: Result, id: String) {
             val x = rows[m]
             val past = m < curM; val cur = m == curM
             val col = if (past) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-            Row(Modifier.fillMaxWidth().background(if (cur) C.acc.copy(alpha = .1f) else androidx.compose.ui.graphics.Color.Transparent).padding(horizontal = 4.dp, vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().background(if (cur) C.acc.copy(alpha = .1f) else androidx.compose.ui.graphics.Color.Transparent).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val cells = listOf(monthShort(r.start.plusMonths(m.toLong())), money(x.pmt.roundToLong()), money(x.interest.roundToLong()), if (x.prepay > 0.5) money(x.prepay.roundToLong()) else "", money(x.b2.roundToLong()))
                 cells.forEachIndexed { i, c -> Text(c, fontSize = 12.sp, color = if (i == 3) C.pre else col, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier.weight(if (i == 0) 1.1f else 1f), textAlign = if (i == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End) }
