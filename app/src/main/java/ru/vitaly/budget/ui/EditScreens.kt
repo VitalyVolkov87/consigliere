@@ -146,7 +146,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 if (l.balanceDate != null) l.balanceAt(java.time.YearMonth.parse(s.startMonth)).let { b0 -> if (b0 != l.balance) Muted("на начало учёта (${monthName(java.time.YearMonth.parse(s.startMonth)).lowercase()}, до платежа) ≈ ${money(b0)} ₽") }
             }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, % годовых") { TextFieldY(rateText, { rateText = it; it.replace(",", ".").toDoubleOrNull()?.let { r -> l = l.copy(ratePct = r) } }, Modifier.width(90.dp), align = TextAlign.End) }
-            if (l.kind == LoanKind.CARD) FieldRow("День обязательного платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
+            if (l.kind == LoanKind.CARD) FieldRow("Обязательный платёж списывается, число") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
             if (l.kind != LoanKind.CARD) {
                 val dif = l.payType == PayType.DIFF
                 if (l.kind != LoanKind.FRIEND) Segmented(listOf("Аннуитет (платёж равный)", "Дифференцированный"), l.payType.ordinal) { l = l.copy(payType = PayType.entries[it]) }

@@ -166,6 +166,8 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
                 Muted("долг = лимит − доступно = ${money(l.balance)} ₽")
             } else FieldRow("Долг сейчас") { key(l.id) { MoneyField(l.balance, { upL(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
             FieldRow("Ставка после льготного периода, %") { key(l.id) { NumField(l.ratePct, { upL(l.copy(ratePct = it)) }, 80.dp) } }
+            FieldRow("Обязательный платёж списывается, число") { key(l.id) { IntField(l.day, { upL(l.copy(day = it.coerceIn(1, 31))) }) } }
+            FieldRow("Обязательный платёж, % от долга") { key(l.id) { NumField(l.minPct, { upL(l.copy(minPct = it)) }, 80.dp) } }
             FieldRow("Льготный период, дней") { key(l.id) { IntField(l.graceDays, { upL(l.copy(graceDays = it.coerceIn(0, 400))) }) } }
             var gs by remember(l.id) { mutableStateOf(fmtDmy(l.graceStart)) }
             FieldRow("начался (дд.мм.гггг)") { DateText(gs, { t -> gs = t; parseDmy(t)?.let { upL(l.copy(graceStart = it.toString())) } }, Modifier.width(144.dp), "дд.мм.гггг", TextAlign.Center) }

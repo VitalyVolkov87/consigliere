@@ -352,7 +352,7 @@ fun LoanHistoryScreen(vm: AppVM, s: AppState, r: Result, id: String) {
                 KV("Проценты по плану", rub(r.cardInterest[l.id] ?: 0))
                 Muted(cardSub(r, l))
             }
-            Section("Обязательные платежи")
+            Section("Обязательные платежи · ${l.day}-го", "изменить", onRight = { vm.go(Route.LoanR(l.id)) })
             Card { r.cardPays.filter { it.third == l.id }.forEach { (d0, a, _) -> KV(dy(d0), money(a), vColor = if (d0.isBefore(r.today)) C.res else androidx.compose.ui.graphics.Color.Unspecified) } }
         }
         return
