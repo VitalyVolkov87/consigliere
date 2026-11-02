@@ -64,16 +64,16 @@ data class Period(
     val liveEdge: Boolean = false,
     /** сверка с введёнными остатками в этом периоде */
     val recon: Recon? = null,
-)
-
-/** Сверка: сколько должно быть по расчёту на дату ввода и сколько введено. Разница — незаписанные траты (минус) или доходы (плюс). */
-data class Recon(val date: LocalDate, val expected: Long, val actual: Long, val cardExpected: Long, val cardActual: Long) {
-    /** незаписанные траты: деньги меньше расчёта + долг по картам больше расчёта */
-    val unrecorded: Long get() = (expected - actual) + (cardActual - cardExpected)
-} {
+) {
     val days: Int get() = (ChronoUnit.DAYS.between(start, end) + 1).toInt()
     val label: String get() = listOf("начало месяца", "середина месяца", "конец месяца")[q]
     val surplus: Long get() = income - loanPay - bills - plans - prepay - save - fund
+}
+
+/** Сверка: сколько должно быть по расчёту на дату ввода и сколько введено. */
+data class Recon(val date: LocalDate, val expected: Long, val actual: Long, val cardExpected: Long, val cardActual: Long) {
+    /** незаписанные траты: деньги меньше расчёта + долг по картам больше расчёта (минус — денег больше расчёта) */
+    val unrecorded: Long get() = (expected - actual) + (cardActual - cardExpected)
 }
 
 data class MonthSum(
