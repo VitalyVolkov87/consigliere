@@ -141,7 +141,9 @@ data class Result(
     val accountShort: List<AccShort> = emptyList(),
 )
 
-data class AccShort(val date: LocalDate, val accountId: String, val missing: Long, val title: String)
+/** Нехватка на счёте: start — остаток сейчас, steps — операции до даты нехватки (дата, что, ±сумма), spare — сколько на других счетах свободно без ущерба их платежам. */
+data class AccShort(val date: LocalDate, val accountId: String, val missing: Long, val title: String,
+    val start: Long = 0, val steps: List<Triple<LocalDate, String, Long>> = emptyList(), val spare: Map<String, Long> = emptyMap())
 
 /* ---------------- расчёт ---------------- */
 
@@ -902,10 +904,22 @@ object Engine {
                 if (t.from in budgetAcc && t.to in budgetAcc) { evs.add(Ev(d, t.from, -t.amount, "перевод")); evs.add(Ev(d, t.to, t.amount, "перевод")) }
             }
             val seen = HashSet<String>()
-            for (e in evs.sortedWith(compareBy<Ev>({ it.date }, { -it.delta }))) {
+            val start0 = HashMap(bal)
+            val minBal = HashMap(bal)
+            val sorted = evs.sortedWith(compareBy<Ev>({ it.date }, { -it.delta }))
+            for (e in sorted) {
                 val b = (bal[e.acc] ?: 0L) + e.delta; bal[e.acc] = b
-                if (e.delta < 0 && b < 0 && e.acc !in seen) { seen += e.acc; accShort.add(AccShort(e.date, e.acc, -b, e.title)) }
+                if (b < (minBal[e.acc] ?: 0L)) minBal[e.acc] = b
+                if (e.delta < 0 && b < 0 && e.acc !in seen) {
+                    seen += e.acc
+                    val steps = sorted.filter { it.acc == e.acc && !it.date.isAfter(e.date) }.takeWhile { it !== e }.map { Triple(it.date, it.title, it.delta) } + Triple(e.date, e.title, e.delta)
+                    accShort.add(AccShort(e.date, e.acc, -b, e.title, start0[e.acc] ?: 0L, steps))
+                }
             }
+            // свободно на других счетах: самый низкий остаток впереди (ниже его не опустится, даже если перевести)
+            val spare = minBal.mapValues { (k, v) -> minOf(v, start0[k] ?: 0L).coerceAtLeast(0) } +
+                state.accounts.filter { !it.inBudget && it.currency == "RUB" }.associate { it.id to (accNow[it.id] ?: 0L).coerceAtLeast(0) }
+            for (i in accShort.indices) accShort[i] = accShort[i].copy(spare = spare)
         }
         val fundNow = state.funds.associate { it.id to fundAt(it, today) }
         val cardNow = cardLoans.associate { it.id to cardDebtAt(it.id, today) }
