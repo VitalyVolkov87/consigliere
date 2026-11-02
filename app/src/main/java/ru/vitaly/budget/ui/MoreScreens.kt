@@ -113,7 +113,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
                     Row(Modifier.fillMaxWidth().clickable { vm.go(Route.PlanR(pl.id)) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(fmtDmy(pl.date).take(5), Modifier.width(48.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("${pl.emoji} ${pl.name}", Modifier.weight(1f), maxLines = 1)
-                        Text(money(pl.amount), fontWeight = FontWeight.SemiBold)
+                        Text(money(r.planAmount[pl.id] ?: pl.amount), fontWeight = FontWeight.SemiBold)
                         Text("  ›", color = C.acc)
                     }
                 }

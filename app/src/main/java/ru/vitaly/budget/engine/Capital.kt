@@ -61,6 +61,7 @@ object Capital {
         val pts = ArrayList<CapPoint>(n + 1)
         var cap = startCap.toDouble(); var contrib = startCap.toDouble()
         val cur = YearMonth.from(r.today)
+        val snapYm = snap?.date?.let { runCatching { YearMonth.from(java.time.LocalDate.parse(it)) }.getOrNull() }
         var yearInt = 0.0; var prevYearInt = 0.0
         for (m in 0..n) {
             val ym = r.start.plusMonths(m.toLong())
@@ -69,8 +70,10 @@ object Capital {
             // в сегодняшних деньгах — делим на накопленную инфляцию
             val k = if (s.capital.realMoney && infl > 0 && ym.isAfter(cur)) Math.pow(1 + infl, ((ym.year - cur.year) * 12 + ym.monthValue - cur.monthValue) / 12.0) else 1.0
             pts.add(CapPoint(ym, cap / k, contrib / k, debt / k, budget / k))
-            val add = if (m < H) (r.months[m].save + r.months[m].fund).toDouble() else lastSave.toDouble()
-            val inc = cap * ret
+            // капитал взят из последнего ввода остатков: взносы и проценты до него уже в нём
+            val counted = snapYm == null || ym.isAfter(snapYm)
+            val add = if (!counted) 0.0 else if (m < H) (r.months[m].save + r.months[m].fund).toDouble() else lastSave.toDouble()
+            val inc = if (counted) cap * ret else 0.0
             // НДФЛ с процентов банк не удерживает: платится по уведомлению до 1 декабря следующего года.
             // В пределах плана он стоит в «Обязательных» (из бюджета); дальше — вычитаем из накоплений в декабре.
             if (m >= H && ym.monthValue == 12) cap -= (prevYearInt - s.capital.taxFreeInterest).coerceAtLeast(0.0) * 0.13

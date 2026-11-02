@@ -511,6 +511,45 @@ class ScenarioTest {
         assertEquals(Math.round(100_000 * 1.01 - 8885), l.copy(balanceDate = "2026-10-01").balanceAt(YearMonth.of(2026, 11)))
     }
 
+    /* ---------------- аудит движка ---------------- */
+
+    @Test fun planAmountMatchesTable() {
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 50_000, 36.5, 0, 25, "c", limit = 100_000)
+        val r = Engine.compute(state { it.copy(loans = listOf(card),
+            plans = listOf(PlannedItem("t", "Перевод", amount = 50_000, date = "2027-04-30", accountId = "c", payoffLoanId = "cc", payoffFull = true))) })
+        val inTable = r.periods.flatMap { it.items }.single { it.refId == "t" }.amount
+        assertEquals(inTable, r.planAmount["t"])
+        assertTrue("после обязательных платежей долг меньше 50 000: $inTable", inTable < 50_000)
+    }
+
+    @Test fun cardInterestAccruesBeforePartialPayoff() {
+        // 0,1% в день, без льготного периода; 10 января гасим половину
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 100_000, 36.5, 0, 25, "c", limit = 200_000, minPct = 1.0)
+        val r = Engine.compute(state { it.copy(loans = listOf(card), snapshots = listOf(Snapshot("2026-12-31", mapOf("c" to 100_000, "c2" to 0))),
+            plans = listOf(PlannedItem("t", "Перевод", amount = 50_000, date = "2027-01-10", status = PlanStatus.DONE, fact = 50_000, accountId = "c", payoffLoanId = "cc"))) })
+        // 100 000 × 0,1% × 10 дней + 50 000 × 0,1% × 15 дней = 1 750
+        assertEquals(50_000L + 1_750L, r.periods[2].cardDebtEnd)
+    }
+
+    @Test fun cardPurchaseNotCountedTwice() {
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 0, 0.0, 0, 25, "c", limit = 100_000)
+        fun run(buy: Boolean) = Engine.compute(state("2027-03-15") { it.copy(loans = listOf(card), live = it.live.copy(fixedMonthly = 30_000),
+            purchases = if (buy) listOf(Purchase("p", "2027-01-12", "", "", 10_000, "cc")) else emptyList(),
+            plans = listOf(PlannedItem("t", "Перевод", amount = 1, date = "2027-02-20", accountId = "c", payoffLoanId = "cc", payoffFull = true))) })
+        val a = run(false); val b = run(true)
+        val feb = { r: ru.vitaly.budget.engine.Result -> r.months.first { it.ym == YearMonth.of(2027, 2) }.endMoney }
+        // трата в пределах «на жизнь»: деньги со счёта ушли один раз — платежами по карте
+        assertEquals(feb(a), feb(b))
+        assertEquals(0L, b.cardNow["cc"])
+    }
+
+    @Test fun monthlyFundCountsManualTopUp() {
+        val fd = Fund("f", "Подушка", monthly = 5_000, ops = listOf(FundOp("2027-02-05", 5_000)))
+        val r = Engine.compute(state("2027-02-10") { it.copy(funds = listOf(fd)) })
+        val feb = r.months.first { it.ym == YearMonth.of(2027, 2) }
+        assertEquals(5_000L, feb.fund)
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),

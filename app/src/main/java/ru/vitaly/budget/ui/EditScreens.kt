@@ -65,6 +65,7 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
         }
         Card {
             if (payoff == null || !full || orig?.status == PlanStatus.DONE) FieldRow(if (payoff != null) "Сумма" else "Цена") { MoneyField(amount, { amount = it }, width = 140.dp) }
+            else orig?.let { o -> vm.result.value.planAmount[o.id] }?.let { a -> KV("Весь долг на эту дату", money(a)); Muted("по расчёту: долг после обязательных платежей плюс проценты к этой дате") }
             if (orig != null && orig.status == PlanStatus.PLANNED && amount != null && amount != orig.amount)
                 Muted("было в плане ${money(orig.amount)} · ${if (amount!! < orig.amount) "дешевле на ${money(orig.amount - amount!!)} — вернётся в «на жизнь»" else "дороже на ${money(amount!! - orig.amount)}"}")
             FieldRow("Дата (дд.мм.гггг)") { DateText(date, { date = it }, Modifier.width(144.dp), align = TextAlign.End) }
