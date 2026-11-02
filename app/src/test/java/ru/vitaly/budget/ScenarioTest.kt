@@ -27,7 +27,7 @@ class ScenarioTest {
         f(Loan(id, id, LoanKind.CREDIT, bal, rate, pay, day, "c", dailyInterest = daily))
 
     private fun sim(loans: List<Loan>, strategies: List<Strategy> = emptyList(), start: YearMonth = jan, prepay: (Int, Strategy, Long) -> Long = { _, _, c -> c }) =
-        Engine.simulate(loans, strategies, start, Engine.LOAN_MONTHS, 0, prepay)
+        Engine.simulate(loans, strategies, start, Engine.LOAN_MONTHS, 0, prepay = prepay)
 
     private fun state(today: String = "2027-03-15", f: (AppState) -> AppState = { it }) = f(AppState(
         startMonth = "2027-01", fakeToday = today, onboarded = true, horizonMonths = 36,
