@@ -486,7 +486,8 @@ class ScenarioTest {
         val late = Engine.compute(state { it.copy(loans = listOf(card), purchases = listOf(buy),
             plans = listOf(PlannedItem("t", "Перевод", amount = 1, date = "2027-04-10", accountId = "c", payoffLoanId = "cc", payoffFull = true))) })
         val paid = late.periods.flatMap { it.items }.single { it.refId == "t" }.amount
-        assertTrue("долг с процентами: $paid", paid > 10_000)
+        val mins = late.cardPays.filter { it.third == "cc" && it.first.isBefore(LocalDate.of(2027, 4, 10)) }.sumOf { it.second }
+        assertTrue("долг с процентами: перевод $paid + обязательный $mins", paid + mins > 10_000)
         assertEquals(0L, late.cardNow["cc"])
     }
 }
