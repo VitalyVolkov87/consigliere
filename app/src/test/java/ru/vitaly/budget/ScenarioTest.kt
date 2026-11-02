@@ -606,6 +606,15 @@ class ScenarioTest {
         assertTrue("в текущем периоде не тратим его разом", rich.now.left <= base.now.left + 1)
     }
 
+    @Test fun cardDebtEnteredMidMonthIgnoresEarlierPayment() {
+        // учёт с ноября, остатки и долг по карте впервые введены 03.11; платёж по карте 1-го уже в этом долге
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 97_837, 25.4, 0, 1, "c", limit = 100_000)
+        val r = Engine.compute(state("2027-03-03") { it.copy(startMonth = "2027-03", loans = listOf(card),
+            snapshots = listOf(Snapshot("2027-03-03", mapOf("c" to 50_000, "c2" to 0), mapOf("cc" to 97_837)))) })
+        assertEquals(97_837L, r.cardNow["cc"])
+        assertTrue(r.cardPays.none { it.first.isBefore(LocalDate.of(2027, 3, 4)) })
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),

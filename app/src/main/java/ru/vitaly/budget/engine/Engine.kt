@@ -447,8 +447,9 @@ object Engine {
             val pays = (0 until H).map { m -> val ym = start.plusMonths(m.toLong()); ym.atDay(c.day.coerceIn(1, ym.lengthOfMonth())) }
             val offs = allPlans.filter { it.payoffLoanId == c.id }
                 .mapNotNull { p -> runCatching { LocalDate.parse(p.date) }.getOrNull()?.let { it to p } }
-                .filter { !it.first.isBefore(firstStart) }.sortedBy { it.first }
-            var last = firstStart.minusDays(1); var paidSince = 0.0; var total = 0.0
+                .filter { !it.first.isBefore(firstStart) && (cut == null || it.first.isAfter(cut)) }.sortedBy { it.first }
+            // остатки впервые введены внутри плана: долг на эту дату уже учитывает всё, что было до неё
+            var last = cut ?: firstStart.minusDays(1); var paidSince = 0.0; var total = 0.0
             var retroDone = ge == null || !ge.isAfter(firstStart)
             var oi = 0
             // покупки с кредитки увеличивают долг
@@ -476,6 +477,7 @@ object Engine {
                 prevSnap = d
             }
             for (pd in pays) {
+                if (cut != null && !pd.isAfter(cut)) continue
                 while (true) {
                     val tb = if (bi < cbuys.size && !cbuys[bi].first.isAfter(pd)) cbuys[bi].first else null
                     val to = if (oi < offs.size && !offs[oi].first.isAfter(pd)) offs[oi].first else null
