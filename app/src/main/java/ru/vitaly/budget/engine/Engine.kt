@@ -66,7 +66,7 @@ data class Period(
     val recon: Recon? = null,
 ) {
     val days: Int get() = (ChronoUnit.DAYS.between(start, end) + 1).toInt()
-    val label: String get() = listOf("начало месяца", "середина месяца", "конец месяца")[q]
+    val label: String get() = listOf("начало", "середина", "конец")[q]
     val surplus: Long get() = income - loanPay - bills - plans - prepay - save - fund
 }
 
