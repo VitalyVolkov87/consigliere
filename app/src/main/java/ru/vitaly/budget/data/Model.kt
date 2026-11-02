@@ -339,7 +339,7 @@ data class CapitalPlan(
 @Serializable
 data class LiveSettings(
     /** на сколько месяцев вперёд смотреть, выравнивая сумму; 0 — до конца плана */
-    val horizonMonths: Int = 12,
+    val horizonMonths: Int = 0,
     /** перерасход/экономия: 0 — разложить на оставшиеся месяцы ступеньки, 1 — в резерв, 2 — на следующий период */
     val overspend: Int = 0,
     /** рост суммы на жизнь, % в год (с января каждого года) */

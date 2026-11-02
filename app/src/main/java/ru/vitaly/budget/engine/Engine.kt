@@ -6,6 +6,7 @@ import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -617,7 +618,7 @@ object Engine {
             }
             val stp = if (p >= cIdx) cur else plan
             val bindK = stp.bind[p]
-            val rec = if (wgt[p] == 0.0) 0L else max(0L, (stp.rate[p] * wgt[p]).roundToLong() + adj)
+            val rec = if (wgt[p] == 0.0) 0L else max(0L, floor(stp.rate[p] * wgt[p]).toLong() + adj) // вниз: округление не уводит остаток в минус
             val manual = state.liveOverride["$m|$q"]
             val fixed = if (lset.fixedMonthly > 0 && weight[p] > 0) (lset.fixedMonthly * weight[p] * gf(p)).roundToLong() else null
             val live = manual ?: fixed ?: rec

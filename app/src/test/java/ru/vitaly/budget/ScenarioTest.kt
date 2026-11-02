@@ -401,17 +401,18 @@ class ScenarioTest {
     private fun liveOf(r: ru.vitaly.budget.engine.Result, ym: String) = r.months.first { it.ym == YearMonth.parse(ym) }.live
 
     @Test fun staircaseHoldsUntilTightPoint() {
-        val r = Engine.compute(liveState { it.copy(plans = listOf(PlannedItem("big", "Ремонт", amount = 300_000, date = "2027-07-15"))) })
+        val r = Engine.compute(liveState { it.copy(plans = listOf(PlannedItem("big", "Ремонт", amount = 300_000, date = "2027-07-15")), live = it.live.copy(horizonMonths = 12)) })
         val first = (1..6).map { liveOf(r, "2027-%02d".format(it)) }
         println("STAIR ${r.months.take(14).map { it.live }} bind=${r.periods[0].liveBind}")
         assertTrue("до покупки сумма ровная: $first", first.max() - first.min() <= 3)
-        assertEquals(LocalDate.of(2027, 7, 24), r.periods[0].liveBind)
+        // узкое место — день перед ближайшим доходом после покупки
+        assertEquals(LocalDate.of(2027, 8, 9), r.periods[0].liveBind)
         assertTrue("после покупки ступенька вверх", liveOf(r, "2027-09") > first[0] + 15_000)
         assertTrue("остаток не уходит в минус", r.periods.take(40).all { it.endMoney >= -2 })
     }
 
     @Test fun noDriftWhenNothingChanges() {
-        val f: (AppState) -> AppState = { it.copy(plans = listOf(PlannedItem("big", "Ремонт", amount = 300_000, date = "2027-07-15"))) }
+        val f: (AppState) -> AppState = { it.copy(plans = listOf(PlannedItem("big", "Ремонт", amount = 300_000, date = "2027-07-15")), live = it.live.copy(horizonMonths = 12)) }
         val a = Engine.compute(liveState("2027-01-02", f)); val b = Engine.compute(liveState("2027-01-27", f))
         for (i in 4 until 60) assertTrue("период $i: ${a.periods[i].live} vs ${b.periods[i].live}", abs(a.periods[i].live - b.periods[i].live) <= 2)
     }
@@ -459,5 +460,9 @@ class ScenarioTest {
         println("H12 ${h12.months.take(24).map { it.live }}\nH24 ${h24.months.take(24).map { it.live }}")
         assertTrue("с горизонтом 24 откладывать начинаем сразу", liveOf(h12, "2027-02") > liveOf(h24, "2027-02") + 10_000)
         assertTrue(h24.periods.take(70).all { it.endMoney >= -2 })
+        // весь план: ступеньки только растут
+        val all = Engine.compute(liveState(f = f))
+        val ls = all.months.take(36).map { it.live }
+        assertTrue("без провалов: $ls", ls.zipWithNext().all { (x, y) -> y >= x - 3 })
     }
 }
