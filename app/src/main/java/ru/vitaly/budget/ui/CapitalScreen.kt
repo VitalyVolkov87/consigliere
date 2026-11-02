@@ -182,7 +182,7 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                     Muted("Ориентир: вклады и накопительные счета — ставка банка; фонды акций — исторически выше, но с просадками. Можно указать ставку у накопительного счёта — тогда возьмётся она.")
                 }
                 FieldRow("Проценты без налога за год, ₽") { MoneyField(s.capital.taxFreeInterest, { v -> vm.update { it.copy(capital = it.capital.copy(taxFreeInterest = v ?: 0)) } }, width = 120.dp) }
-                Muted("1 млн × максимальная ключевая ставка за год. С процентов сверх — НДФЛ 13%, он учтён в прогнозе.")
+                Muted("1 млн × максимальная ключевая ставка за год. Налог с процентов сверх этой суммы (13%) банк не удерживает — налоговая присылает уведомление, заплатить нужно до 1 декабря следующего года. Он стоит в обязательных платежах декабря и заранее уменьшает «на жизнь»; проценты за месяцы до начала учёта оценены по стартовому остатку.")
                 Spacer(Modifier.height(8.dp))
                 Text("Инфляция", fontWeight = FontWeight.Bold)
                 FieldRow("% в год") { NumField(s.capital.inflationPct, { v -> vm.update { it.copy(capital = it.capital.copy(inflationPct = v)) } }) }

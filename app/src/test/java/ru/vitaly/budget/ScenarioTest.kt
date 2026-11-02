@@ -1,0 +1,381 @@
+package ru.vitaly.budget
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import ru.vitaly.budget.data.*
+import ru.vitaly.budget.engine.Capital
+import ru.vitaly.budget.engine.Engine
+import ru.vitaly.budget.engine.ItemKind
+import ru.vitaly.budget.engine.Salary
+import ru.vitaly.budget.engine.WorkCal
+import java.time.LocalDate
+import java.time.YearMonth
+import kotlin.math.abs
+import kotlin.math.pow
+
+/** Сценарии на синтетических данных: кредиты, досрочка, зарплата, налоги, вклады, траты, разбор уведомлений. */
+class ScenarioTest {
+    private val jan = YearMonth.of(2027, 1)
+    private fun near(exp: Double, act: Double, tol: Double, msg: String = "") =
+        assertTrue("$msg ожидалось ≈$exp, получено $act", abs(exp - act) <= tol)
+
+    private fun loan(id: String = "l", bal: Long = 100_000, rate: Double = 12.0, pay: Long = 8885, day: Int = 15, daily: Boolean = false, f: (Loan) -> Loan = { it }) =
+        f(Loan(id, id, LoanKind.CREDIT, bal, rate, pay, day, "c", dailyInterest = daily))
+
+    private fun sim(loans: List<Loan>, strategies: List<Strategy> = emptyList(), start: YearMonth = jan, prepay: (Int, Strategy, Long) -> Long = { _, _, c -> c }) =
+        Engine.simulate(loans, strategies, start, Engine.LOAN_MONTHS, 0, prepay)
+
+    private fun state(today: String = "2027-03-15", f: (AppState) -> AppState = { it }) = f(AppState(
+        startMonth = "2027-01", fakeToday = today, onboarded = true, horizonMonths = 36,
+        accounts = listOf(Account("c", "Карта"), Account("c2", "Вторая карта")),
+        snapshots = listOf(Snapshot("2027-01-01", mapOf("c" to 100_000, "c2" to 0))),
+        holidays = Defaults.HOLIDAYS, workSaturdays = Defaults.WORK_SATURDAYS,
+    ))
+
+    /* ---------------- кредиты ---------------- */
+
+    @Test fun annuityClosesOnSchedule() {
+        val pay = Engine.annuity(100_000.0, 12.0, 12)
+        near(8884.88, pay, 0.01, "аннуитет")
+        val t = sim(listOf(loan(pay = 8885))).tracks[0]
+        assertEquals(11, t.closeMonth)
+        near(12 * 8884.88 - 100_000, t.months.sumOf { it.interest }, 15.0, "переплата")
+        assertTrue(t.months.all { it.b2 >= 0 })
+    }
+
+    @Test fun zeroRateLoan() {
+        val t = sim(listOf(loan(rate = 0.0, pay = 10_000))).tracks[0]
+        assertEquals(9, t.closeMonth)
+        assertEquals(0.0, t.months.sumOf { it.interest }, 0.001)
+    }
+
+    @Test fun dailyInterestCountsDays() {
+        // ставка 36,5% — ровно 0,1% в день
+        val t = sim(listOf(loan(bal = 100_000, rate = 36.5, pay = 5_000, daily = true)), start = YearMonth.of(2027, 2)).tracks[0]
+        near(3100.0, t.months[0].interest, 0.01, "15.01→15.02 = 31 день")
+        near(t.months[1].bo * 0.001 * 28, t.months[1].interest, 0.01, "15.02→15.03 = 28 дней")
+        // високосный год: делим на 366
+        val t2 = sim(listOf(loan(bal = 100_000, rate = 36.6, pay = 5_000, daily = true)), start = YearMonth.of(2028, 3)).tracks[0]
+        near(100_000 * 0.366 * 29 / 366, t2.months[0].interest, 0.01, "февраль 2028 — 29 дней")
+    }
+
+    @Test fun differentiatedPayments() {
+        val t = sim(listOf(loan(bal = 120_000, rate = 12.0, pay = 10_000) { it.copy(payType = PayType.DIFF) })).tracks[0]
+        assertEquals(11, t.closeMonth)
+        near(11_200.0, t.months[0].pmt, 0.01, "первый платёж")
+        near(10_100.0, t.months[11].pmt, 0.01, "последний платёж")
+        near(7_800.0, t.months.sumOf { it.interest }, 0.01, "переплата")
+        assertTrue("платежи убывают", t.months.take(12).zipWithNext().all { (a, b) -> b.pmt < a.pmt })
+    }
+
+    @Test fun underpaidLoanIsCappedAndFlagged() {
+        val out = sim(listOf(loan(bal = 1_000_000, rate = 24.0, pay = 10_000)))
+        assertTrue(out.underpaid.contains("l"))
+        val c = out.tracks[0].closeMonth
+        assertNotNull(c)
+        assertTrue("закрыт за ~10 лет, а не за 400 мес.: $c", c!! in 115..125)
+        assertTrue("нет миллиардов", out.totalInterest < 2_000_000)
+    }
+
+    @Test fun rateChangeRecalculatesPayment() {
+        val p24 = Engine.annuity(100_000.0, 12.0, 24).toLong() + 1
+        val l = loan(pay = p24) { it.copy(changes = listOf(RateChange("2028-01", 24.0))) }
+        val t = sim(listOf(l)).tracks[0]
+        val bal12 = t.months[11].b2
+        near(Engine.annuity(bal12, 24.0, 12), t.months[12].pmt, 1.0, "новый платёж на оставшийся срок")
+        assertTrue("срок прежний: ${t.closeMonth}", t.closeMonth in 22..24)
+        // с явным платежом
+        val t2 = sim(listOf(loan(pay = p24) { it.copy(changes = listOf(RateChange("2028-01", 24.0, 3_000))) })).tracks[0]
+        near(3_000.0, t2.months[12].pmt, 0.01)
+        assertTrue((t2.closeMonth ?: 999) > 24)
+    }
+
+    @Test fun skippedPaymentExtendsTerm() {
+        val base = sim(listOf(loan())).tracks[0]
+        val t = sim(listOf(loan { it.copy(skips = listOf("2027-03")) })).tracks[0]
+        assertEquals(0.0, t.months[2].pmt, 0.001)
+        assertTrue("долг вырос на проценты", t.months[2].b2 > t.months[2].bo)
+        assertEquals(base.closeMonth!! + 1, t.closeMonth)
+    }
+
+    @Test fun futureLoanAppearsOnDate() {
+        val l = loan(bal = 300_000, rate = 24.0, pay = 8_631) { it.copy(startDate = "2027-04-10") }
+        val t = sim(listOf(l)).tracks[0]
+        for (m in 0..2) { assertEquals(0.0, t.months[m].b2, 0.001); assertEquals(0.0, t.months[m].pmt, 0.001) }
+        near(300_000.0, t.months[3].b2, 0.01, "получен в апреле, платежа нет")
+        near(8_631.0, t.months[4].pmt, 0.01, "первый платёж в мае")
+        assertTrue(t.months[4].b2 < 300_000)
+    }
+
+    @Test fun strategyOrderAndSnowball() {
+        val a = loan("a", 50_000, 20.0, 2_500) { it.copy(strategyId = "s", priority = 1) }
+        val b = loan("b", 50_000, 10.0, 2_500) { it.copy(strategyId = "s", priority = 2) }
+        val st = Strategy("s", "s", monthly = 10_000, snowball = true)
+        val with = sim(listOf(a, b), listOf(st))
+        val without = sim(listOf(a, b), listOf(st)) { _, _, _ -> 0L }
+        val ca = with.tracks[0].closeMonth!!; val cb = with.tracks[1].closeMonth!!
+        assertTrue("первым закрывается кредит с приоритетом 1", ca < cb)
+        // до закрытия A досрочка в B не идёт
+        assertTrue((0 until ca).all { with.tracks[1].months[it].prepay == 0.0 })
+        assertTrue(cb < without.tracks[1].closeMonth!!)
+        assertTrue(with.totalInterest < without.totalInterest)
+        // снежный ком: после закрытия A её платёж добавляется к досрочке B
+        val m = ca + 2
+        assertTrue("лимит после закрытия вырос: ${with.caps[m]["s"]}", (with.caps[m]["s"] ?: 0) >= 10_000 + 2_500 - 1)
+    }
+
+    @Test fun minimumPrepayAccumulates() {
+        val l = loan(bal = 500_000, rate = 12.0, pay = 11_200) { it.copy(strategyId = "s", priority = 1, minPrepay = 20_000) }
+        val st = Strategy("s", "s", monthly = 5_000, snowball = false)
+        val t = sim(listOf(l), listOf(st)).tracks[0]
+        val pre = t.months.take(12).map { it.prepay }
+        assertTrue("каждая досрочка ≥ минимума: $pre", pre.filter { it > 0 }.all { it >= 20_000 - 0.01 })
+        near(60_000.0, pre.sum(), 0.01, "за год 3 взноса по 20 000")
+        assertEquals(0.0, pre[0], 0.001)
+        near(20_000.0, pre[3], 0.01)
+    }
+
+    @Test fun reducePaymentVsTerm() {
+        fun run(mode: ReduceMode) = sim(listOf(loan(bal = 200_000, rate = 15.0, pay = 9_700) { it.copy(strategyId = "s", priority = 1, reduce = mode) }),
+            listOf(Strategy("s", "s", monthly = 0))) { m, _, _ -> if (m == 2) 50_000L else 0L }.tracks[0]
+        val p = run(ReduceMode.PAYMENT); val t = run(ReduceMode.TERM)
+        assertTrue("платёж уменьшился", p.months[3].pmt < 9_700 - 100)
+        near(9_700.0, t.months[3].pmt, 0.01, "при сокращении срока платёж прежний")
+        assertTrue("срок короче: ${t.closeMonth} < ${p.closeMonth}", t.closeMonth!! < p.closeMonth!!)
+        assertTrue("сокращать срок выгоднее", t.months.sumOf { it.interest } < p.months.sumOf { it.interest })
+    }
+
+    @Test fun earlyStopKeepsHorizon() {
+        val out = Engine.simulate(listOf(loan()), emptyList(), jan, Engine.LOAN_MONTHS, 36) { _, _, _ -> 0L }
+        assertTrue(out.tracks[0].months.size >= 36)
+        assertTrue("дальше закрытия не считаем", out.tracks[0].months.size < 100)
+    }
+
+    /* ---------------- весь план ---------------- */
+
+    private fun portfolio() = state { s ->
+        s.copy(
+            loans = listOf(
+                loan("m", 2_000_000, 9.0, 20_000, 5) { it.copy(kind = LoanKind.MORTGAGE) },
+                loan("a", 300_000, 25.0, 12_000, 10, daily = true) { it.copy(strategyId = "s", priority = 1) },
+                loan("b", 150_000, 18.0, 7_000, 20) { it.copy(strategyId = "s", priority = 2, payType = PayType.DIFF, payment = 5_000) },
+                loan("f", 200_000, 22.0, 7_500, 25) { it.copy(startDate = "2027-06-25", strategyId = "s", priority = 3) },
+            ),
+            strategies = listOf(Strategy("s", "Снежный ком", monthly = 15_000)),
+            otherIncomes = listOf(OtherIncome("i", "Зарплата", amount = 120_000, day = 10, accountId = "c")),
+            bills = listOf(Bill("k", "Квартплата", amount = 8_000, day = 20, accountId = "c")),
+        )
+    }
+
+    @Test fun wholePlanIsConsistent() {
+        val s = portfolio()
+        val r = Engine.compute(s)
+        assertTrue("с досрочкой переплата меньше", r.overpay <= r.overpayNoPrepay)
+        r.sim.tracks.forEach { t -> t.months.forEach { m -> assertFalse(m.b2.isNaN()); assertTrue("${t.loan.id} ${m.b2}", m.b2 >= 0) } }
+        r.periods.forEach { p -> assertTrue("live ≥ 0", p.live >= 0) }
+        assertTrue(r.sim.underpaid.isEmpty())
+        // будущий кредит: деньги пришли доходом в день получения
+        assertTrue(r.periods.flatMap { it.items }.any { it.kind == ItemKind.INCOME && it.date == LocalDate.of(2027, 6, 25) && it.amount == 200_000L })
+        // месяц: доход − расходы − на жизнь = изменение остатка (резерв)
+        r.months.drop(3).take(12).forEach { m ->
+            val reserve = m.endMoney - m.startMoney
+            val calc = m.income - m.loanPay - m.bills - m.plans - m.prepay - m.save - m.fund - m.live
+            assertTrue("${m.ym}: резерв $reserve, по статьям $calc", abs(reserve - calc) <= 3)
+        }
+    }
+
+    @Test fun periodBoundsFromSettings() {
+        val r = Engine.compute(state { it.copy(periodDays = listOf(5, 20)) })
+        assertEquals(4, r.periods[0].end.dayOfMonth)
+        assertEquals(5, r.periods[1].start.dayOfMonth)
+        assertEquals(19, r.periods[1].end.dayOfMonth)
+        assertEquals(20, r.periods[2].start.dayOfMonth)
+    }
+
+    /* ---------------- траты и остатки ---------------- */
+
+    @Test fun purchaseVsBalanceSnapshot() {
+        val snap = Snapshot("2027-03-10", mapOf("c" to 50_000, "c2" to 0))
+        fun acc(vararg p: Purchase) = Engine.compute(state { it.copy(snapshots = it.snapshots + snap, purchases = p.toList()) }).accountNow["c"]
+        assertEquals(50_000L, acc())
+        // до ввода остатков — уже в них, не списывается повторно
+        assertEquals(50_000L, acc(Purchase("p1", "2027-03-08", "", "", 1_000, "c")))
+        // в день ввода остатков, галочка снята — уже в остатках
+        assertEquals(50_000L, acc(Purchase("p2", "2027-03-10", "", "", 1_000, "c", fromBalance = false)))
+        // галочка «уменьшить остаток» — списывается
+        assertEquals(49_000L, acc(Purchase("p3", "2027-03-10", "", "", 1_000, "c", fromBalance = true)))
+        // после ввода остатков — списывается
+        assertEquals(48_500L, acc(Purchase("p4", "2027-03-12", "", "", 1_500, "c")))
+    }
+
+    @Test fun purchaseReducesLeftOnce() {
+        val s = state { it.copy(otherIncomes = listOf(OtherIncome("i", "Доход", amount = 60_000, day = 10, accountId = "c"))) }
+        val a = Engine.compute(s).now.left
+        val b = Engine.compute(s.copy(purchases = listOf(Purchase("p", "2027-03-14", "", "", 2_000, "c")))).now.left
+        assertEquals(2_000L, a - b)
+    }
+
+    @Test fun transferBetweenBudgetAccounts() {
+        val r0 = Engine.compute(state())
+        val r = Engine.compute(state { it.copy(transfers = listOf(Transfer("t", "2027-02-01", "c", "c2", 5_000))) })
+        assertEquals((r0.accountNow["c"] ?: 0) - 5_000, r.accountNow["c"])
+        assertEquals((r0.accountNow["c2"] ?: 0) + 5_000, r.accountNow["c2"])
+        assertEquals(r0.now.left, r.now.left)
+    }
+
+    @Test fun creditCardPurchaseRaisesDebt() {
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 0, 30.0, 0, 25, "c", limit = 100_000)
+        val s = state { it.copy(loans = listOf(card)) }
+        val r = Engine.compute(s.copy(purchases = listOf(Purchase("p", "2027-03-01", "", "", 7_000, "cc"))))
+        assertEquals(7_000L, r.cardNow["cc"])
+        assertEquals(0L, Engine.compute(s).cardNow["cc"])
+    }
+
+    /* ---------------- доходы ---------------- */
+
+    @Test fun irregularIncomeUsesCautiousAmount() {
+        val r = Engine.compute(state { it.copy(otherIncomes = listOf(OtherIncome("i", "Подработка", amount = 30_000, day = 5, minAmount = 10_000, accountId = "c"))) })
+        r.months.take(12).forEach { assertEquals(10_000L, it.income) }
+    }
+
+    @Test fun billsGrowWithInflation() {
+        val r = Engine.compute(state("2027-01-15") { it.copy(bills = listOf(Bill("b", "Квартплата", amount = 10_000, day = 20)), capital = it.capital.copy(inflationPct = 10.0)) })
+        fun bill(ym: String) = r.months.first { it.ym == YearMonth.parse(ym) }.bills
+        assertEquals(10_000L, bill("2027-12"))
+        assertEquals(11_000L, bill("2028-01"))
+        assertEquals(12_100L, bill("2029-01"))
+    }
+
+    @Test fun taxBrackets() {
+        near(28_000.0, Salary.taxOn(2_300_000.0, 200_000.0, TaxSettings.RF_MAIN), 0.01, "13% → 15% на 2,4 млн")
+        near(28_000.0, Salary.taxOn(4_900_000.0, 200_000.0, TaxSettings.RF_NORTH), 0.01, "северные: 13% → 15% на 5 млн")
+        near(13_000.0, Salary.taxOn(0.0, 100_000.0, TaxSettings.RF_MAIN), 0.01)
+        near(0.0, Salary.taxOn(0.0, 0.0, TaxSettings.RF_MAIN), 0.0)
+    }
+
+    private val cal = WorkCal(Defaults.HOLIDAYS, Defaults.WORK_SATURDAYS)
+    private fun prof(f: (SalaryProfile) -> SalaryProfile = { it }) = f(SalaryProfile("p", "Работа", listOf(OkladStep("2025-01", 100_000)), rkPct = 50.0, snPct = 50.0))
+
+    @Test fun vacationAverageByMonths() {
+        val d = LocalDate.of(2027, 7, 1)
+        near(200_000.0 / 29.3, Salary.avgDailyVacation(prof(), emptyList(), cal, d), 0.01, "постоянная зарплата")
+        val raised = prof { it.copy(oklad = it.oklad + OkladStep("2027-01", 150_000)) }
+        val a12 = Salary.avgDailyVacation(raised.copy(avgMonths = 12), emptyList(), cal, d)
+        val a6 = Salary.avgDailyVacation(raised.copy(avgMonths = 6), emptyList(), cal, d)
+        near((6 * 200_000.0 + 6 * 300_000.0) / (12 * 29.3), a12, 0.01, "12 мес.")
+        near(300_000.0 / 29.3, a6, 0.01, "6 мес.")
+        // вручную заданный средний главнее
+        assertEquals(5_000.0, Salary.avgDailyVacation(raised.copy(avgDaily = 5_000.0), emptyList(), cal, d), 0.001)
+        // отпускные: оплачиваемые дни × средний
+        val e = WorkEvent("v", EventKind.VACATION, "2027-07-05", "2027-07-18")
+        val v = Salary.vacation(prof(), e, cal, 0.13, listOf(e))
+        assertEquals(14, v.paidDays)
+        near(14 * 200_000.0 / 29.3, v.gross, 0.5)
+    }
+
+    @Test fun sickLeave() {
+        val e = WorkEvent("s", EventKind.SICK, "2027-03-01", "2027-03-10")
+        val daily = 24 * 200_000.0 / 730
+        val v100 = Salary.vacation(prof { it.copy(sickMaxDaily = 100_000) }, e, cal, 0.13, listOf(e))
+        assertEquals(10, v100.paidDays)
+        near(daily * 10, v100.gross, 0.5, "100%")
+        val v60 = Salary.vacation(prof { it.copy(sickPct = 60, sickMaxDaily = 100_000) }, e, cal, 0.13, listOf(e))
+        near(daily * 10 * 0.6, v60.gross, 0.5, "60%")
+        val cap = Salary.vacation(prof { it.copy(sickMaxDaily = 5_000) }, e, cal, 0.13, listOf(e))
+        near(50_000.0, cap.gross, 0.5, "не больше максимума в день")
+        assertEquals(LocalDate.of(2027, 3, 20), cap.payDate)
+        near(cap.gross * 0.87, cap.net.toDouble(), 1.0)
+    }
+
+    @Test fun sickLeaveReducesSalaryAndPaysBenefit() {
+        val p = prof { it.copy(accountId = "c", sickMaxDaily = 100_000) }
+        val e = WorkEvent("s", EventKind.SICK, "2027-03-01", "2027-03-10", profileId = "p")
+        val (ms, pays) = Salary.calc(p, listOf(e), cal, jan, YearMonth.of(2027, 6), true)
+        val (ms0, _) = Salary.calc(p, emptyList(), cal, jan, YearMonth.of(2027, 6), true)
+        val mar = ms.first { it.ym == YearMonth.of(2027, 3) }; val mar0 = ms0.first { it.ym == YearMonth.of(2027, 3) }
+        assertTrue("за больничные дни оклад не начисляется", mar.earned < mar0.earned)
+        assertTrue(pays.any { it.title.startsWith("Больничный") && it.date == LocalDate.of(2027, 3, 20) })
+    }
+
+    @Test fun salaryIndexation() {
+        val p = prof { it.copy(indexPct = 10.0, indexMonth = 1) }
+        val now = YearMonth.now()
+        val j = generateSequence(now.plusMonths(1)) { it.plusMonths(1) }.first { it.monthValue == 1 }
+        assertEquals(100_000L, Salary.okladAt(p, j.minusMonths(1)))
+        assertEquals(110_000L, Salary.okladAt(p, j))
+        assertEquals(121_000L, Salary.okladAt(p, j.plusMonths(12)))
+        assertEquals(100_000L, Salary.okladAt(prof(), j.plusMonths(12)))
+    }
+
+    /* ---------------- вклады и налог на проценты ---------------- */
+
+    private fun deposit(start: String = "2027-01", bal: Long = 2_000_000, rate: Double = 20.0) = state("2027-03-15") { s ->
+        s.copy(startMonth = start, horizonMonths = 36,
+            accounts = s.accounts + Account("d", "Вклад", kind = AccountKind.DEPOSIT, inBudget = false, ratePct = rate),
+            snapshots = listOf(Snapshot("$start-01", mapOf("c" to 500_000, "d" to bal))))
+    }
+
+    @Test fun depositTaxIsBilledNextDecember() {
+        val r = Engine.compute(deposit())
+        val items = r.periods.flatMap { it.items }.filter { it.key.startsWith("deptax|") }
+        val t2027 = items.single { it.key == "deptax|2027" }
+        assertEquals(LocalDate.of(2028, 12, 1), t2027.date)
+        assertEquals(ItemKind.BILL, t2027.kind)
+        val interest = 2_000_000 * ((1 + 0.2 / 12).pow(12) - 1)
+        near((interest - 210_000) * 0.13, t2027.amount.toDouble(), 50.0, "13% сверх необлагаемой суммы")
+        assertTrue("за 2026 (до начала плана) налога нет", items.none { it.key == "deptax|2026" })
+        // в декабре 2028 налог стоит в обязательных и уменьшает «на жизнь» заранее
+        val dec = r.months.first { it.ym == YearMonth.of(2028, 12) }
+        assertTrue(dec.bills >= t2027.amount)
+    }
+
+    @Test fun depositTaxEstimatesMonthsBeforeStart() {
+        val r = Engine.compute(deposit(start = "2027-06"))
+        val t = r.periods.flatMap { it.items }.single { it.key == "deptax|2027" }
+        // 5 мес. до начала оценены по стартовому остатку + 7 мес. с капитализацией
+        val est = 2_000_000 * 0.2 / 12 * 5 + 2_000_000 * ((1 + 0.2 / 12).pow(7) - 1)
+        near((est - 210_000) * 0.13, t.amount.toDouble(), 50.0)
+    }
+
+    @Test fun smallDepositNoTax() {
+        val r = Engine.compute(deposit(bal = 500_000, rate = 15.0))
+        assertTrue(r.periods.flatMap { it.items }.none { it.key.startsWith("deptax|") })
+    }
+
+    @Test fun depositTaxCanBeConfirmed() {
+        val s = deposit().let { it.copy(billPaid = mapOf("deptax|2027" to 30_000L)) }
+        val t = Engine.compute(s).periods.flatMap { it.items }.single { it.key == "deptax|2027" }
+        assertEquals(30_000L, t.amount); assertTrue(t.done)
+    }
+
+    @Test fun capitalUsesAccountRateAndRealMoney() {
+        val s = deposit()
+        val r = Engine.compute(s)
+        val c = Capital.project(s, r)
+        assertEquals(20.0, c.returnPct, 0.001)
+        val real = Capital.project(s.copy(capital = s.capital.copy(inflationPct = 10.0, realMoney = true)), r)
+        val i = c.points.indexOfFirst { it.ym == YearMonth.of(2029, 3) }
+        near(c.points[i].capital / 1.1.pow(2.0), real.points[i].capital, 1.0, "в сегодняшних деньгах")
+    }
+
+    /* ---------------- уведомления банка ---------------- */
+
+    @Test fun bankNotifications() {
+        fun p(t: String) = BankParser.parse(t)
+        assertEquals(350L to "PYATEROCHKA", p("СЧЁТ1234 12:30 Покупка 350р PYATEROCHKA Баланс: 10 000р"))
+        assertEquals(1_235L to "MAGNIT", p("Покупка, карта *1234. 1 234,56 RUB. MAGNIT. Доступно 10 000 RUB"))
+        assertEquals(2_500L, p("Оплата 2 500 ₽ Яндекс Такси, остаток 15 300 ₽")?.first)
+        assertEquals(990L, p("Списание 990 руб. Подписка")?.first)
+        assertNull("зачисление — не трата", p("Зачисление 50 000р от ООО НЕДРА Баланс: 60 000р"))
+        assertNull("перевод от — не трата", p("Перевод от Иван И. 1 000 ₽"))
+        assertNull("код подтверждения", p("Код для оплаты 1 500 ₽: 1234. Никому не сообщайте"))
+        assertNull("отказ", p("Отказ в покупке 3 000р: недостаточно средств"))
+        assertNull("без суммы", p("Покупка в магазине"))
+        assertEquals(500L, p("Перевод 500 ₽ Ивану И. Баланс 1 000 ₽")?.first)
+        assertTrue(BankParser.relevant("ru.sberbankmobile")); assertFalse(BankParser.relevant("org.telegram.messenger"))
+    }
+}

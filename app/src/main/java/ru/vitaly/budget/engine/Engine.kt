@@ -416,6 +416,18 @@ object Engine {
         // предварительно: потоки периодов (без жизни)
         data class Flow(val start: LocalDate, val end: LocalDate, val items: List<PeriodItem>, val income: Long, val loanPay: Long, val bills: Long, val plans: Long, val prepay: Long, val save: Long, val fund: Long, val preBy: Map<String, Long>, val canBy: Map<String, Long>, val cash: Long? = null)
         val flows = ArrayList<Flow>(NP)
+        // вклады и накопительные счета со ставкой: проценты по годам → НДФЛ платится сам по уведомлению до 1 декабря следующего года
+        val rateAcc = state.accounts.filter { !it.inBudget && it.ratePct > 0 }
+        val rateIds = rateAcc.map { it.id }.toSet()
+        val depStart = base?.second?.balances?.let { b -> rateAcc.sumOf { a -> (b[a.id] ?: 0L) * state.rate(a.currency) } } ?: 0.0
+        val depRate = if (rateAcc.isEmpty()) 0.0 else {
+            val w = base?.second?.balances?.let { b -> rateAcc.sumOf { (b[it.id] ?: 0L).toDouble() } } ?: 0.0
+            if (w > 0) rateAcc.sumOf { it.ratePct * (base!!.second.balances[it.id] ?: 0L) } / w else rateAcc.map { it.ratePct }.average()
+        }
+        var depBal = depStart
+        val depInt = HashMap<Int, Double>()
+        // месяцы года начала плана до старта — оценка по стартовому остатку
+        if (depStart > 0 && start.monthValue > 1) depInt[start.year] = depStart * depRate / 1200 * (start.monthValue - 1)
         for (m in 0 until H) {
             val ym = start.plusMonths(m.toLong())
             for (q in 0..2) {
@@ -458,6 +470,15 @@ object Engine {
                     items.add(PeriodItem(ItemKind.LOAN, "${c.title}: обязательный платёж", a, cd, c.id, state.confirmed.containsKey(k), "💳", accName[c.accountId] ?: "", c.accountId, k, ca))
                 }
                 var bl = 0L
+                if (ym.monthValue == 12 && q == qOfDay(1, bd1, bd2)) {
+                    val y = ym.year - 1
+                    val tax = depInt[y]?.let { i -> (i - state.capital.taxFreeInterest).coerceAtLeast(0.0) * 0.13 }?.roundToLong() ?: 0L
+                    if (tax > 0) {
+                        val key = "deptax|$y"
+                        val a = state.billPaid[key] ?: tax; bl += a
+                        items.add(PeriodItem(ItemKind.BILL, "НДФЛ с процентов по вкладам за $y", a, ym.atDay(1), "deptax", state.billPaid.containsKey(key), "🧾", "", "", key, tax))
+                    }
+                }
                 for (b in state.bills) {
                     if (b.months.isNotEmpty() && ym.monthValue !in b.months) continue
                     val day = b.day.coerceIn(1, ym.lengthOfMonth())
@@ -511,6 +532,16 @@ object Engine {
                     items.add(PeriodItem(ItemKind.FUND, (if (o.amount >= 0) "Отложил: " else "Взял из «") + fd.name + (if (o.amount < 0) "»" else ""), o.amount, od, fd.id, true, fd.emoji, accName[fd.accountId] ?: "", fd.accountId))
                 }
                 items.sortBy { it.date }
+                if (rateAcc.isNotEmpty()) {
+                    // пополнения вкладов: план накоплений и переводы на счета со ставкой; снятия — переводы с них
+                    depBal += items.filter { it.kind == ItemKind.SAVE && (it.refId == null || state.transfers.any { t -> t.id == it.refId && t.to in rateIds }) }.sumOf { it.amount }
+                    depBal -= state.transfers.filter { t -> t.from in rateIds && runCatching { LocalDate.parse(t.date) }.getOrNull()?.let { !it.isBefore(ps) && !it.isAfter(pe) } == true }.sumOf { it.amount }
+                    if (q == 2) {
+                        val i = depBal.coerceAtLeast(0.0) * depRate / 1200
+                        depBal += i
+                        depInt[ym.year] = (depInt[ym.year] ?: 0.0) + i
+                    }
+                }
                 if (cut != null && !ps.isAfter(cut)) {
                     // всё, что было до первого ввода остатков, уже учтено в них: показываем, но в движение денег не берём
                     val after = items.filter { it.date.isAfter(cut) }

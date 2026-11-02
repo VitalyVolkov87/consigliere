@@ -36,7 +36,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     // показываем только колонки, в которых есть данные
     val vis = remember(r) {
         val allPrepaid = r.months.all { it.debtStrategy == it.debtAll }
-        cols.indices.filter { c -> (c == 0 || c == 6 || c == 7 || r.months.any { monthRow(it).vals[c] != 0L }) && !(c == 9 && allPrepaid) }
+        cols.indices.filter { c -> (c == 0 || c == 6 || c == 7 || c == 8 || r.months.any { monthRow(it).vals[c] != 0L }) && !(c == 10 && allPrepaid) }
     }
     var selP by remember { mutableStateOf<Int?>(null) }
     var showPast by remember { mutableStateOf(false) }
@@ -135,13 +135,13 @@ private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold:
 }
 
 /** Колонки таблицы месяцев — как в исходной таблице. */
-private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Остаток на счетах", "Долг всего", "Долг досрочных")
+private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Резерв: + отложить, − взять", "Остаток на счетах", "Долг всего", "Долг досрочных")
 
 private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean)
 
-private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney)
+private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney - m.startMoney, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney)
 
-private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans, p.save + p.fund, p.live, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney)
+private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans, p.save + p.fund, p.live, p.endMoney - p.startMoney, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney)
 
 @Composable
 private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past: Boolean?, row: TRow?, header: Boolean = false, sub: Boolean = false, selected: Boolean = false, onClick: (() -> Unit)? = null) {
@@ -159,7 +159,7 @@ private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past
             fontWeight = if (header || sub) FontWeight.Normal else FontWeight.Bold, color = if (header || past == true) muted else MaterialTheme.colorScheme.onSurface, maxLines = 1)
         Row(Modifier.horizontalScroll(hs)) {
             vis.forEach { i -> val c = cols[i]
-                val w = if (i == 7) 92.dp else 84.dp
+                val w = if (i == 7 || i == 8) 92.dp else 84.dp
                 if (header) Text(c, Modifier.width(w).padding(end = 6.dp), fontSize = 10.sp, color = muted, textAlign = TextAlign.End, maxLines = 2, lineHeight = 11.sp)
                 else {
                     val v = row!!.vals[i]
@@ -167,12 +167,13 @@ private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past
                         0 -> C.live
                         5 -> C.tiles[6]
                         6 -> C.live
-                        7 -> if (row.endDrop) C.bill else MaterialTheme.colorScheme.onSurface
-                        8, 9 -> C.pay
+                        7 -> if (v < 0) C.bill else C.pre
+                        8 -> if (row.endDrop) C.bill else MaterialTheme.colorScheme.onSurface
+                        9, 10 -> C.pay
                         else -> MaterialTheme.colorScheme.onSurface
                     }
-                    Text(if (v == 0L) "—" else if (i >= 8) thousands(v) else money(v), Modifier.width(w).padding(end = 6.dp), fontSize = if (sub) 12.sp else 13.sp,
-                        textAlign = TextAlign.End, color = if (past == true) color.copy(alpha = .6f) else color, fontWeight = if (i == 6 || i == 7) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    Text(if (v == 0L) "—" else if (i >= 9) thousands(v) else if (i == 7) signed(v) else money(v), Modifier.width(w).padding(end = 6.dp), fontSize = if (sub) 12.sp else 13.sp,
+                        textAlign = TextAlign.End, color = if (past == true) color.copy(alpha = .6f) else color, fontWeight = if (i in 6..8) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                 }
             }
         }
@@ -212,6 +213,7 @@ private fun DetailPane(vm: AppVM, r: Result, m: MonthSum, p: ru.vitaly.budget.en
                 Cell2("− Досрочка", money(pre))
                 Cell2("− Покупки, цели", money(other))
                 Cell2("− На жизнь", money(live), C.live)
+                Cell2(if (end >= start) "Резерв: отложить" else "Резерв: взять", money(kotlin.math.abs(end - start)), if (end < start) C.bill else C.pre)
                 Cell2("= На конец", money(end), if (end < start) C.bill else MaterialTheme.colorScheme.onSurface, true)
                 Cell2("Долг досрочных", thousands(debtS), C.pay)
             }

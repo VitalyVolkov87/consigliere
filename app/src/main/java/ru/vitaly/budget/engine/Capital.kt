@@ -61,21 +61,21 @@ object Capital {
         val pts = ArrayList<CapPoint>(n + 1)
         var cap = startCap.toDouble(); var contrib = startCap.toDouble()
         val cur = YearMonth.from(r.today)
-        var yearInt = 0.0
+        var yearInt = 0.0; var prevYearInt = 0.0
         for (m in 0..n) {
             val ym = r.start.plusMonths(m.toLong())
-            if (ym.monthValue == 1) yearInt = 0.0
             val debt = if (m < H) r.months[m].debtAll.toDouble() else r.sim.tracks.sumOf { it.balanceAfter(m) }
             val budget = if (m < H) r.months[m].endMoney.toDouble() else (r.months.lastOrNull()?.endMoney ?: 0L).toDouble()
             // в сегодняшних деньгах — делим на накопленную инфляцию
             val k = if (s.capital.realMoney && infl > 0 && ym.isAfter(cur)) Math.pow(1 + infl, ((ym.year - cur.year) * 12 + ym.monthValue - cur.monthValue) / 12.0) else 1.0
             pts.add(CapPoint(ym, cap / k, contrib / k, debt / k, budget / k))
             val add = if (m < H) (r.months[m].save + r.months[m].fund).toDouble() else lastSave.toDouble()
-            var inc = cap * ret
-            // НДФЛ с процентов сверх необлагаемой суммы за год
-            val free = (s.capital.taxFreeInterest - yearInt).coerceAtLeast(0.0)
+            val inc = cap * ret
+            // НДФЛ с процентов банк не удерживает: платится по уведомлению до 1 декабря следующего года.
+            // В пределах плана он стоит в «Обязательных» (из бюджета); дальше — вычитаем из накоплений в декабре.
+            if (m >= H && ym.monthValue == 12) cap -= (prevYearInt - s.capital.taxFreeInterest).coerceAtLeast(0.0) * 0.13
+            if (ym.monthValue == 12) { prevYearInt = yearInt + inc; yearInt = -inc }
             yearInt += inc
-            if (inc > free) inc -= (inc - free) * 0.13
             cap += inc + add; contrib += add
         }
         val strat = r.strategyFinish.values.filterNotNull().maxOrNull()
@@ -84,7 +84,7 @@ object Capital {
         val cushionAt = if (cushion > 0) first { it.capital >= cushion } else null
         // расходы растут с инфляцией: в номинале сравниваем с выросшими расходами
         fun expAt(p: CapPoint): Double = if (infl > 0 && !s.capital.realMoney && p.ym.isAfter(today)) expense * Math.pow(1 + infl, ((p.ym.year - today.year) * 12 + p.ym.monthValue - today.monthValue) / 12.0) else expense.toDouble()
-        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret * 0.87 >= expAt(it) } else null
+        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret * 0.87 >= expAt(it) } // 0.87 — после НДФЛ else null
         val ms2 = buildList {
             if (strat != null) add(Milestone("❄", "Погашены кредиты из плана досрочки", strat, "дальше эти деньги идут в накопления", !strat.isAfter(today)))
             r.allFinish?.let { add(Milestone("🏁", "Все долги погашены", it, "включая те, что платятся только по графику", !it.isAfter(today))) }
