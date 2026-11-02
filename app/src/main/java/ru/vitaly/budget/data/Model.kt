@@ -27,6 +27,8 @@ data class Snapshot(
     val date: String,
     val balances: Map<String, Long>,
     val cardDebts: Map<String, Long> = emptyMap(),
+    /** когда введены (мс): траты того же дня, записанные позже, в остатки ещё не вошли */
+    val created: Long = 0,
 )
 
 /** С месяца from ставка становится ratePct; payment > 0 — новый платёж (иначе пересчитывается на оставшийся срок). */
@@ -194,8 +196,10 @@ data class Purchase(
     val category: String,
     val amount: Long,
     val accountId: String,
-    /** true — трата ещё не отражена во введённых остатках (вычитать), false — уже учтена в них. null — по дате относительно ввода остатков. */
+    /** устарело: раньше — галочка «уменьшить остаток» */
     val fromBalance: Boolean? = null,
+    /** когда записана (мс) */
+    val created: Long = 0,
 )
 
 /* ---------------- доходы ---------------- */
@@ -334,11 +338,22 @@ data class OtherIncome(
     val from: String? = null,
     val to: String? = null,
     val accountId: String = "",
-    /** нерегулярный доход: amount — в среднем, minAmount — сколько закладывать в план (осторожно) */
+    /** сумма плавает: от minAmount до maxAmount; в расчёт идёт по use (0 — минимум, 1 — среднее, 2 — максимум, 3 — своя = amount) */
     val minAmount: Long? = null,
+    val maxAmount: Long? = null,
+    val use: Int = 1,
     /** месяцы поступления (1..12), пусто — каждый месяц */
     val months: List<Int> = emptyList(),
-)
+) {
+    val floating: Boolean get() = minAmount != null && maxAmount != null
+    /** сумма, которая идёт в расчёт */
+    val effective: Long get() = if (!floating) amount else when (use) {
+        0 -> minAmount!!
+        1 -> (minAmount!! + maxAmount!!) / 2
+        2 -> maxAmount!!
+        else -> amount
+    }
+}
 
 /* ---------------- накопления ---------------- */
 
@@ -401,7 +416,7 @@ data class Transfer(val id: String, val date: String, val from: String, val to: 
 
 @Serializable
 data class AppState(
-    val version: Int = 8,
+    val version: Int = 9,
     val startMonth: String = "2026-11",
     val accounts: List<Account> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),

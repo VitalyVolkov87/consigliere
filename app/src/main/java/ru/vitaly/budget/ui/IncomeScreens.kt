@@ -139,9 +139,9 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                         Column(Modifier.weight(1f)) {
                             Text("${o.emoji} ${o.name}", fontWeight = FontWeight.SemiBold)
                             Muted((if (o.date != null) "разово ${fmtDmy(o.date)}" else "каждый месяц ${o.day}-го") +
-                                if (o.currency != "RUB") " · ≈ ${money((o.amount * s.rate(o.currency)).roundToLong())} ₽" else "")
+                                (if (o.floating) " · ${money(o.minAmount!!)}–${money(o.maxAmount!!)}" else "") + if (o.currency != "RUB") " · ≈ ${money((o.effective * s.rate(o.currency)).roundToLong())} ₽" else "")
                         }
-                        Text(money(o.amount) + " " + Rates.sign(o.currency), fontWeight = FontWeight.Bold)
+                        Text((if (o.floating) "≈ " else "") + money(o.effective) + " " + Rates.sign(o.currency), fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(6.dp)); Pill("›", C.acc) { vm.go(Route.OtherIncomeR(o.id)) }
                     }
                 }
@@ -354,16 +354,10 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 Spacer(Modifier.width(8.dp))
                 TextFieldY(o.name, { o = o.copy(name = it) }, Modifier.weight(1f), placeholder = "Что за доход")
             }
-            FieldRow("Сумма на руки") { MoneyField(o.amount, { o = o.copy(amount = it ?: 0) }, width = 130.dp) }
-            if (!once) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                    Column(Modifier.weight(1f)) { Text("Сумма плавает"); Muted("подработка, чаевые, сдельная оплата") }
-                    androidx.compose.material3.Switch(o.minAmount != null, { v -> o = o.copy(minAmount = if (v) o.amount / 2 else null) })
-                }
-                if (o.minAmount != null) {
-                    FieldRow("Закладывать в план") { MoneyField(o.minAmount, { o = o.copy(minAmount = it ?: 0) }, width = 130.dp) }
-                    Muted("В план идёт осторожная сумма, чтобы не потратить то, чего не будет. Когда деньги придут — подтверди фактическую сумму, лишнее добавится к «на жизнь».")
-                }
+            if (once) FieldRow("Сумма на руки") { MoneyField(o.amount, { o = o.copy(amount = it ?: 0, minAmount = null, maxAmount = null) }, width = 130.dp) }
+            else {
+                IncomeAmount(o) { o = it }
+                Muted("Сумма конкретного месяца правится в нём самом: нажми на доход в «Месяцах» или «Сегодня».")
             }
             Muted("Валюта", Modifier.padding(top = 4.dp, bottom = 4.dp))
             CurrencyChips(vm, s, o.currency) { o = o.copy(currency = it) }

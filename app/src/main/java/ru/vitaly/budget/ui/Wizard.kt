@@ -75,7 +75,13 @@ fun Wizard(vm: AppVM, s0: AppState) {
             if (step == 0) SecondaryButton("Пропустить", Modifier.weight(1f)) { skipAsk = true }
             else SecondaryButton("Назад", Modifier.weight(1f)) { step-- }
             if (step < stepTitles.lastIndex) PrimaryButton(if (step == 0) "Начать" else "Далее", modifier = Modifier.weight(1f)) { step++ }
-            else PrimaryButton("Готово", C.live, Modifier.weight(1f)) { val x = d.copy(onboarded = true); vm.update { x }; vm.tab(0) }
+            else PrimaryButton("Готово", C.live, Modifier.weight(1f)) {
+                // долг по кредиткам — в тот же ввод остатков (один источник)
+                val last = d.snapshots.maxByOrNull { it.date }
+                val cards = d.loans.filter { it.kind == LoanKind.CARD }.associate { it.id to it.balance }
+                val snaps = if (last == null || cards.isEmpty()) d.snapshots else d.snapshots.map { if (it === last) it.copy(cardDebts = it.cardDebts + cards) else it }
+                val x = d.copy(onboarded = true, snapshots = snaps); vm.update { x }; vm.tab(0)
+            }
         }
     }
     }
@@ -126,7 +132,7 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     var balD by remember { mutableStateOf(fmtDmy(snap?.date ?: today.toString())) }
     val balDate = parseDmy(balD)?.takeIf { !it.isAfter(today) } ?: today
     fun setBal(id: String, v: Long) {
-        val sn = (snap ?: Snapshot(balDate.toString(), emptyMap())).copy(date = balDate.toString())
+        val sn = (snap ?: Snapshot(balDate.toString(), emptyMap())).copy(date = balDate.toString(), created = System.currentTimeMillis())
         set(d.copy(snapshots = d.snapshots.filter { it.date != snap?.date && it.date != sn.date } + sn.copy(balances = sn.balances + (id to v))))
     }
     fun up(a: Account) = set(d.copy(accounts = d.accounts.map { if (it.id == a.id) a else it }))

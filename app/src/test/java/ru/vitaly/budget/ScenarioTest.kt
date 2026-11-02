@@ -205,10 +205,8 @@ class ScenarioTest {
         assertEquals(50_000L, acc())
         // до ввода остатков — уже в них, не списывается повторно
         assertEquals(50_000L, acc(Purchase("p1", "2027-03-08", "", "", 1_000, "c")))
-        // в день ввода остатков, галочка снята — уже в остатках
-        assertEquals(50_000L, acc(Purchase("p2", "2027-03-10", "", "", 1_000, "c", fromBalance = false)))
-        // галочка «уменьшить остаток» — списывается
-        assertEquals(49_000L, acc(Purchase("p3", "2027-03-10", "", "", 1_000, "c", fromBalance = true)))
+        // в день ввода остатков — уже в них
+        assertEquals(50_000L, acc(Purchase("p2", "2027-03-10", "", "", 1_000, "c")))
         // после ввода остатков — списывается
         assertEquals(48_500L, acc(Purchase("p4", "2027-03-12", "", "", 1_500, "c")))
     }
@@ -238,9 +236,40 @@ class ScenarioTest {
 
     /* ---------------- доходы ---------------- */
 
-    @Test fun irregularIncomeUsesCautiousAmount() {
-        val r = Engine.compute(state { it.copy(otherIncomes = listOf(OtherIncome("i", "Подработка", amount = 30_000, day = 5, minAmount = 10_000, accountId = "c"))) })
-        r.months.take(12).forEach { assertEquals(10_000L, it.income) }
+    @Test fun floatingIncomeUsesChosenAmount() {
+        fun inc(use: Int) = Engine.compute(state { it.copy(otherIncomes = listOf(OtherIncome("i", "Подработка", amount = 25_000, day = 5, minAmount = 10_000, maxAmount = 30_000, use = use, accountId = "c"))) }).months[3].income
+        assertEquals(10_000L, inc(0)); assertEquals(20_000L, inc(1)); assertEquals(30_000L, inc(2)); assertEquals(25_000L, inc(3))
+        // постоянная сумма
+        assertEquals(25_000L, Engine.compute(state { it.copy(otherIncomes = listOf(OtherIncome("i", "Аренда", amount = 25_000, day = 5, accountId = "c"))) }).months[3].income)
+    }
+
+    @Test fun sameDayPurchaseAfterBalanceEntryCounts() {
+        // остатки введены сегодня в 12:00; трата сегодня в 15:00 — в них ещё не вошла
+        val noon = java.time.LocalDate.of(2027, 3, 10).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val snap = Snapshot("2027-03-10", mapOf("c" to 50_000, "c2" to 0), created = noon)
+        fun acc(p: Purchase) = Engine.compute(state("2027-03-10") { it.copy(snapshots = it.snapshots + snap, purchases = listOf(p)) }).accountNow["c"]
+        assertEquals(49_000L, acc(Purchase("p", "2027-03-10", "", "", 1_000, "c", created = noon + 3 * 3_600_000)))
+        assertEquals(50_000L, acc(Purchase("p", "2027-03-10", "", "", 1_000, "c", created = noon - 3_600_000)))
+    }
+
+    @Test fun firstEntryMidPeriodGivesRemainingDaysOnly() {
+        // первый ввод остатков 05.03 (вечером, в тот же день): период 1–9 марта — на жизнь только за 6–9 марта
+        val r = Engine.compute(state("2027-03-05") { it.copy(startMonth = "2027-03",
+            snapshots = listOf(Snapshot("2027-03-05", mapOf("c" to 100_000, "c2" to 0), created = 0)),
+            otherIncomes = listOf(OtherIncome("i", "Доход", amount = 90_000, day = 10, accountId = "c")), live = it.live.copy(fixedMonthly = 31_000)) })
+        assertEquals(4_000L, r.periods[0].live)     // 4 дня × 1 000
+        assertEquals(15_000L, r.periods[1].live)    // 10–24 марта
+    }
+
+    @Test fun reconciliationShowsExpectedVsEntered() {
+        val r = Engine.compute(state("2027-03-12") { it.copy(
+            snapshots = it.snapshots + Snapshot("2027-03-12", mapOf("c" to 90_000, "c2" to 0)),
+            purchases = listOf(Purchase("p", "2027-03-11", "", "", 3_000, "c"))) })
+        val rc = r.now.period.recon!!
+        // по расчёту = деньги на начало периода − записанная трата
+        assertEquals(r.now.period.startMoney - 3_000, rc.expected)
+        assertEquals(90_000L, rc.actual)
+        assertEquals(rc.expected - 90_000, rc.unrecorded)
     }
 
     @Test fun billsGrowWithInflation() {
@@ -438,21 +467,7 @@ class ScenarioTest {
         assertTrue("разложен, а не вычтен разом", r.periods[c + 1].live > 0)
     }
 
-    @Test fun overspendToReserve() {
-        val base = overspend(1, 0); val r = overspend(1, 60_000)
-        val c = r.now.period.idx
-        for (i in c + 1 until 60) assertEquals(base.periods[i].live, r.periods[i].live)
-        assertTrue(r.periods[c].endMoney < base.periods[c].endMoney)
-    }
 
-    @Test fun overspendToNextPeriod() {
-        val base = overspend(2, 0); val r = overspend(2, 60_000)
-        val c = r.now.period.idx
-        val over = 60_000 - r.periods[c].live
-        assertEquals(maxOf(0L, base.periods[c + 1].live - over), r.periods[c + 1].live)
-        val cut = (c + 1 until 60).sumOf { base.periods[it].live - r.periods[it].live }
-        near(over.toDouble(), cut.toDouble(), 5.0)
-    }
 
     @Test fun fixedMonthlyAndGrowth() {
         val fx = Engine.compute(liveState { it.copy(live = it.live.copy(fixedMonthly = 50_000)) })
@@ -526,7 +541,7 @@ class ScenarioTest {
         // 0,1% в день, без льготного периода; 10 января гасим половину
         val card = Loan("cc", "Кредитка", LoanKind.CARD, 100_000, 36.5, 0, 25, "c", limit = 200_000, minPct = 1.0)
         val r = Engine.compute(state { it.copy(loans = listOf(card), snapshots = listOf(Snapshot("2026-12-31", mapOf("c" to 100_000, "c2" to 0))),
-            plans = listOf(PlannedItem("t", "Перевод", amount = 50_000, date = "2027-01-10", status = PlanStatus.DONE, fact = 50_000, accountId = "c", payoffLoanId = "cc"))) })
+            plans = listOf(PlannedItem("t", "Перевод", amount = 50_000, date = "2027-01-10", accountId = "c", payoffLoanId = "cc"))) })
         // 100 000 × 0,1% × 10 дней + 50 000 × 0,1% × 15 дней = 1 750
         assertEquals(50_000L + 1_750L, r.periods[2].cardDebtEnd)
     }

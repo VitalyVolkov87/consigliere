@@ -192,12 +192,12 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
         if (sav.isNotEmpty()) KV("Накопления всего", rub(s.rub(cur) { !it.inBudget }))
         PrimaryButton("Сохранить") {
             val dd = date ?: return@PrimaryButton
-            val snap = Snapshot(dd.toString(), vals.mapValues { it.value ?: 0L }, debts.mapValues { it.value ?: 0L })
+            val snap = Snapshot(dd.toString(), vals.mapValues { it.value ?: 0L }, debts.mapValues { it.value ?: 0L }, System.currentTimeMillis())
             vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != snap.date } + snap) }
             vm.sheet.value = null
         }
         val p = r.now.period
-        Muted("После сохранения приложение сравнит остатки с планом периода ${d(p.start)}–${d(p.end)} и покажет, сколько потрачено.")
+        Muted("После сохранения в операциях периода ${d(p.start)}–${d(p.end)} появится сверка: сколько было бы по расчёту и сколько введено. Разница — незаписанные траты.")
     }
 }
 
@@ -218,23 +218,24 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
         }
     }
     val plan = if (it.kind == K.PLAN) st0.plans.firstOrNull { p -> p.id == it.refId } else null
-    if (plan != null) { PlanConfirm(vm, plan, it); return }
+    if (plan != null) { PlanQuick(vm, plan); return }
+    val regular = it.planned != null
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Text("${it.emoji} ${it.title}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Muted("${dy(it.date)}${if (it.account.isNotEmpty()) " · ${it.account}" else ""}")
-        Muted("Уже учтено в расчёте — менять нужно, только если что-то пошло не по плану.", Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(10.dp))
         if (!skipped) {
-            it.planned?.let { p -> KV("По расчёту", money(p)) }
-            FieldRow(if (inc) "Пришло на самом деле" else "Заплачено на самом деле") { MoneyField(v, { x -> v = x }, width = 150.dp) }
-            PrimaryButton("Сохранить сумму") { setAmount(v ?: it.amount); vm.confirm.value = null }
-            if (it.done) SecondaryButton("Вернуть расчётную сумму") { setAmount(null); vm.confirm.value = null }
+            if (regular && it.done) KV("По расчёту", money(it.planned!!))
+            FieldRow(if (regular) "Сумма в этот раз" else "Сумма") { MoneyField(v, { x -> v = x }, width = 150.dp) }
+            PrimaryButton("Сохранить") { setAmount(v ?: it.amount); vm.confirm.value = null }
+            if (it.done) SecondaryButton("Как по расчёту (${money(it.planned ?: it.amount)})") { setAmount(null); vm.confirm.value = null }
             when (it.kind) {
-                K.INCOME -> SecondaryButton("Не пришло") { setAmount(0); vm.confirm.value = null }
+                K.INCOME -> SecondaryButton("В этот раз не будет") { setAmount(0); vm.confirm.value = null }
                 K.BILL, K.SAVE, K.PLAN -> SecondaryButton("В этом месяце не плачу") { setAmount(0); vm.confirm.value = null }
                 K.PREPAY -> SecondaryButton("В этом периоде не вношу") { setAmount(0); vm.confirm.value = null }
                 else -> {}
             }
+            Muted("Остальные месяцы не меняются. Изменить сумму насовсем — в настройке этого платежа или дохода.", Modifier.padding(top = 6.dp))
         }
         if (loan != null) {
             Spacer(Modifier.height(10.dp))
@@ -278,12 +279,6 @@ fun PurchaseEditScreen(vm: AppVM, s: AppState, id: String) {
                 s.accounts.forEach { a -> ChipSel(a.name, a.id == p.accountId) { p = p.copy(accountId = a.id) } }
                 s.loans.filter { it.kind == LoanKind.CARD }.forEach { c -> ChipSel("💳 ${c.name}", c.id == p.accountId) { p = p.copy(accountId = c.id) } }
             }
-            val pd = runCatching { LocalDate.parse(p.date) }.getOrNull()
-            val sd = s.snapshots.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.maxOrNull()
-            if (pd != null && sd != null && !sd.isBefore(pd)) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                androidx.compose.material3.Checkbox(p.fromBalance ?: false, { p = p.copy(fromBalance = it) })
-                Column(Modifier.weight(1f)) { Text("Уменьшить остаток на счёте"); Muted("Остатки введены ${d(sd)} — если трата уже видна в них, галочка не нужна.") }
-            }
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(purchases = st.purchases.map { if (it.id == p.id) p else it }) }; vm.back() }
         SecondaryButton("Удалить") { vm.remove("Трата удалена") { st -> st.copy(purchases = st.purchases.filter { it.id != p.id }) }; vm.back() }
@@ -291,37 +286,27 @@ fun PurchaseEditScreen(vm: AppVM, s: AppState, id: String) {
 }
 
 
-/** Подтверждение плановой покупки/перевода — тот же лист, что для платежей и доходов. */
+/** Разовая трата или перевод на дату: сумма, дата, удалить. */
 @Composable
-private fun PlanConfirm(vm: AppVM, p: PlannedItem, it: ru.vitaly.budget.engine.PeriodItem) {
-    var v by remember { mutableStateOf<Long?>(p.fact ?: it.amount) }
+private fun PlanQuick(vm: AppVM, p: PlannedItem) {
+    val r = vm.result.value
+    var v by remember { mutableStateOf<Long?>(r.planAmount[p.id] ?: p.amount) }
+    var dT by remember { mutableStateOf(fmtDmy(p.date)) }
+    var full by remember { mutableStateOf(p.payoffFull) }
     fun upd(f: (PlannedItem) -> PlannedItem) { vm.update { st -> st.copy(plans = st.plans.map { x -> if (x.id == p.id) f(x) else x }) }; vm.confirm.value = null }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Text("${p.emoji} ${p.name}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        Muted("${dy(it.date)}${if (it.account.isNotEmpty()) " · ${it.account}" else ""}")
         Spacer(Modifier.height(10.dp))
-        KV(if (p.payoffFull) "Весь долг на эту дату" else "По плану", money(vm.result.value.planAmount[p.id]?.takeIf { p.status != PlanStatus.DONE } ?: p.amount))
-        payoffBreakdown(vm.state.value, vm.result.value, p)?.let { Muted(it, Modifier.padding(bottom = 4.dp)) }
-        FieldRow(if (p.payoffLoanId != null) "Переведено на самом деле" else "Заплатил на самом деле") { MoneyField(v, { x -> v = x }, width = 150.dp) }
-        var acc by remember { mutableStateOf(p.accountId) }
-        if (p.accountId.isEmpty() || acc != p.accountId) {
-            Muted(if (p.payoffLoanId != null) "С какого счёта" else "Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp))
-            FlowRow { vm.state.value.accounts.filter { a -> a.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
+        if (p.payoffLoanId != null) Segmented(listOf("Весь долг на дату", "Своя сумма"), if (full) 0 else 1) { full = it == 0 }
+        if (full) {
+            KV("Весь долг на эту дату", money(r.planAmount[p.id] ?: p.amount))
+            payoffBreakdown(vm.state.value, r, p)?.let { Muted(it, Modifier.padding(bottom = 4.dp)) }
+        } else FieldRow("Сумма") { MoneyField(v, { x -> v = x }, width = 150.dp) }
+        FieldRow("Дата") { DateText(dT, { dT = it }, Modifier.width(144.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
+        PrimaryButton("Сохранить") { upd { x -> x.copy(amount = if (full) x.amount else (v ?: x.amount), payoffFull = full, date = parseDmy(dT)?.toString() ?: x.date) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("Удалить", Modifier.weight(1f)) { vm.remove("Удалено") { st -> st.copy(plans = st.plans.filter { x -> x.id != p.id }) }; vm.confirm.value = null }
+            SecondaryButton("Подробнее ›", Modifier.weight(1f)) { vm.confirm.value = null; vm.go(Route.PlanR(p.id)) }
         }
-        if (p.status != PlanStatus.DONE) {
-            val today = vm.result.value.today
-            val early = LocalDate.parse(p.date).isAfter(today)
-            PrimaryButton((if (p.payoffLoanId != null) "✓ Переведено" else "✓ Куплено") + if (early) " сегодня" else "", C.live) {
-                upd { x -> x.copy(status = PlanStatus.DONE, fact = v ?: x.amount, payoffFull = false, accountId = acc, date = if (early) today.toString() else x.date) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton("Перенести на месяц", Modifier.weight(1f)) { upd { x -> x.copy(date = LocalDate.parse(x.date).plusMonths(1).toString()) } }
-                SecondaryButton("Не будет", Modifier.weight(1f)) { upd { x -> x.copy(status = PlanStatus.CANCELLED) } }
-            }
-        } else {
-            PrimaryButton("Сохранить сумму") { upd { x -> x.copy(fact = v ?: x.amount, accountId = acc) } }
-            SecondaryButton("Вернуть в план") { upd { x -> x.copy(status = PlanStatus.PLANNED, fact = null) } }
-        }
-        SecondaryButton("Открыть полностью ›") { vm.confirm.value = null; vm.go(Route.PlanR(p.id)) }
     }
 }

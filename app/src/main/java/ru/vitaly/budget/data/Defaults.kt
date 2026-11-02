@@ -152,6 +152,16 @@ object Defaults {
                 x.copy(version = 8, snapshots = x.snapshots.map { if (it.date == "2026-10-31") it.copy(balances = it.balances + ("sc" to 7152L)) else it } + base.copy(date = "2026-11-02"))
             else x.copy(version = 8)
         }
+        if (x.version < 9) {
+            // без деления на «план» и «факт»: у операции одна сумма; отменённые — удалены
+            x = x.copy(version = 9,
+                plans = x.plans.filter { it.status != PlanStatus.CANCELLED }.map { p ->
+                    if (p.status == PlanStatus.DONE) p.copy(amount = p.fact ?: p.amount, fact = null, status = PlanStatus.PLANNED, payoffFull = false) else p.copy(fact = null)
+                },
+                // «плавающий» доход: раньше в план шла осторожная сумма minAmount, amount — среднее
+                otherIncomes = x.otherIncomes.map { o -> if (o.minAmount != null && o.maxAmount == null) o.copy(maxAmount = maxOf(o.minAmount, 2 * o.amount - o.minAmount), use = 0) else o },
+            )
+        }
         return x
     }
 

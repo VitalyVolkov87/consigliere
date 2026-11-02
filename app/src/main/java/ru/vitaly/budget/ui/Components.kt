@@ -228,7 +228,7 @@ fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: Strin
 /** Из чего сложилась сумма «весь долг на дату»: долг сейчас − обязательные платежи и другие переводы до даты + проценты. */
 fun payoffBreakdown(s: ru.vitaly.budget.data.AppState, r: ru.vitaly.budget.engine.Result, p: ru.vitaly.budget.data.PlannedItem): String? {
     val cardId = p.payoffLoanId ?: return null
-    if (!p.payoffFull || p.status == ru.vitaly.budget.data.PlanStatus.DONE) return null
+    if (!p.payoffFull) return null
     val total = r.planAmount[p.id] ?: return null
     val d = runCatching { java.time.LocalDate.parse(p.date) }.getOrNull() ?: return null
     if (!d.isAfter(r.today)) return null

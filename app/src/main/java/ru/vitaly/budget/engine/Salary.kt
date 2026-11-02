@@ -279,7 +279,7 @@ object Salary {
         }
         val from = fromMonth.atDay(1); val to = toMonth.atEndOfMonth()
         for (o in s.otherIncomes) {
-            val rub = ((o.minAmount ?: o.amount) * s.rate(o.currency)).roundToLong()
+            val rub = (o.effective * s.rate(o.currency)).roundToLong()
             if (o.date != null) {
                 val d = runCatching { LocalDate.parse(o.date) }.getOrNull() ?: continue
                 if (!d.isBefore(from) && !d.isAfter(to)) out.add(Payment(d, rub, o.name, o.id, o.emoji, o.accountId))

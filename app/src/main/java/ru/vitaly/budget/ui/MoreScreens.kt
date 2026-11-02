@@ -104,11 +104,11 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
     val hist = r.months.drop((r.now.period.m - 6).coerceAtLeast(0)).take(12)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).swipe({ ym = ym.minusMonths(1) }, { ym = ym.plusMonths(1) }), contentPadding = PaddingValues(bottom = 96.dp)) {
         item { MonthsChart(r, ym) { ym = it } }
-        val upcoming = s.plans.filter { it.status == PlanStatus.PLANNED }.sortedBy { it.date }
-        item { Section("Запланированные траты", "+ запланировать", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
+        val upcoming = s.plans.filter { runCatching { !LocalDate.parse(it.date).isBefore(r.today) }.getOrDefault(false) }.sortedBy { it.date }
+        item { Section("Траты впереди", "все ›", onRight = { vm.go(Route.Plans) }) }
         item {
             Card {
-                if (upcoming.isEmpty()) Muted("Нет. Крупную покупку лучше запланировать заранее — приложение начнёт откладывать на неё из «на жизнь».")
+                if (upcoming.isEmpty()) Muted("Нет. Крупную трату лучше записать заранее, на её дату — приложение начнёт откладывать на неё из «на жизнь».")
                 upcoming.forEach { pl ->
                     Row(Modifier.fillMaxWidth().clickable { vm.go(Route.PlanR(pl.id)) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(fmtDmy(pl.date).take(5), Modifier.width(48.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -139,7 +139,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         fun group(title: String, kinds: Set<ru.vitaly.budget.engine.ItemKind>, add: String?, onAdd: (() -> Unit)?) {
-            val g = items.filter { it.kind in kinds && (it.kind != ru.vitaly.budget.engine.ItemKind.PLAN || it.done) }
+            val g = items.filter { it.kind in kinds }
             item { Section(title, add ?: "", onRight = onAdd) }
             item {
                 Card {
@@ -156,7 +156,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         group("Обязательные", setOf(ru.vitaly.budget.engine.ItemKind.LOAN, ru.vitaly.budget.engine.ItemKind.BILL), "+ постоянный платёж") { vm.go(Route.BillR(null)) }
-        group("Сделано по плану", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), null, null)
+        group("Траты отдельной строкой", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), null, null)
         if (items.any { it.kind == ru.vitaly.budget.engine.ItemKind.PREPAY || it.kind == ru.vitaly.budget.engine.ItemKind.SAVE || it.kind == ru.vitaly.budget.engine.ItemKind.FUND })
             group("Досрочка и накопления", setOf(ru.vitaly.budget.engine.ItemKind.PREPAY, ru.vitaly.budget.engine.ItemKind.SAVE, ru.vitaly.budget.engine.ItemKind.FUND), null, null)
         val lim = s.catLimits.filterValues { it > 0 }

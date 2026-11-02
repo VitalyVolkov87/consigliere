@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.vitaly.budget.data.AppState
 import ru.vitaly.budget.data.LoanKind
-import ru.vitaly.budget.data.PlanStatus
 import ru.vitaly.budget.engine.ItemKind
 import ru.vitaly.budget.engine.Result
 import java.time.LocalDate
@@ -125,11 +124,12 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
             val purchIdx = ops.size
             ps.forEach { pu -> ops.add(Triple(LocalDate.parse(pu.date), "🛒 " + pu.name.ifEmpty { pu.category.ifEmpty { "Трата" } } + (pu.category.takeIf { it.isNotEmpty() && pu.name.isNotEmpty() }?.let { " · $it" } ?: ""), -pu.amount)); opItems.add(null) }
-            val unrec = if (isCur || past) (spent - ps.sumOf { it.amount }).coerceAtLeast(0) else 0L
+            val rc = p.recon
+            val unrec = rc?.unrecorded ?: 0L
             Section(if (isCur) "С ${d(p.start)} по сегодня" else "Операции ${d(p.start)} – ${d(p.end)}", "все ›", onRight = { vm.tab(2) })
             Card {
                 val order = ops.indices.sortedWith(compareByDescending<Int> { ops[it].first }.thenBy { it })
-                if (order.isEmpty() && unrec == 0L) Muted("Пока ничего. Нажми «+», чтобы записать трату, или внеси остатки — траты посчитаются сами.")
+                if (order.isEmpty() && rc == null) Muted("Пока ничего. Нажми «+», чтобы записать трату, или внеси остатки — незаписанные траты посчитаются сами.")
                 order.forEach { i ->
                     val (dt, t, v) = ops[i]
                     val item = opItems[i]
@@ -140,10 +140,14 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                         Text((if (v > 0) "+" else "−") + money(kotlin.math.abs(v)), fontWeight = FontWeight.SemiBold, color = if (v > 0) C.live else if (item?.kind == ItemKind.LOAN) C.pay else MaterialTheme.colorScheme.onSurface)
                     }
                 }
-                if (unrec > 0) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("", Modifier.width(44.dp))
-                    Column(Modifier.weight(1f)) { Text("Не записано"); Muted("по остаткам на счетах") }
-                    Text("−" + money(unrec), fontWeight = FontWeight.SemiBold)
+                if (rc != null && unrec != 0L) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(d(rc.date), Modifier.width(44.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (unrec > 0) "Не записано" else "Денег больше расчёта")
+                        Muted("на счетах по расчёту ${money(rc.expected)}, введено ${money(rc.actual)}" +
+                            if (rc.cardActual != rc.cardExpected) "\nдолг по кредиткам по расчёту ${money(rc.cardExpected)}, введено ${money(rc.cardActual)}" else "")
+                    }
+                    Text((if (unrec > 0) "−" else "+") + money(kotlin.math.abs(unrec)), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -161,7 +165,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                                 Muted("${t.app} · ${runCatching { d(LocalDate.parse(t.date)) }.getOrDefault(t.date)} → ${s.acc(accId)?.name ?: s.loans.firstOrNull { it.id == accId }?.name ?: "счёт"}")
                             }
                             Pill("записать", C.live) {
-                                vm.update { st -> st.copy(purchases = st.purchases + ru.vitaly.budget.data.Purchase(ru.vitaly.budget.data.newId(), t.date, t.merchant, "", t.amount, accId)) }
+                                vm.update { st -> st.copy(purchases = st.purchases + ru.vitaly.budget.data.Purchase(ru.vitaly.budget.data.newId(), t.date, t.merchant, "", t.amount, accId, created = System.currentTimeMillis())) }
                                 ru.vitaly.budget.data.BankQueue.remove(ctx, t.id)
                             }
                             Spacer(Modifier.width(6.dp))
@@ -196,22 +200,6 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                             Text((if (inc) "+" else "−") + money(e.amount), fontWeight = FontWeight.Bold, color = if (inc) C.live else MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                }
-            }
-        }
-        // Запланированные траты, дата которых подошла
-        val pending = if (!isCur) emptyList() else r.periods.subList((p.idx - 3).coerceAtLeast(0), p.idx + 1).flatMap { it.items }
-            .filter { it.kind == ItemKind.PLAN && !it.done }.sortedBy { it.date }
-        if (pending.isNotEmpty()) {
-            item { Section("Траты по плану") }
-            item {
-                Card {
-                    pending.forEach { e ->
-                        ActionRow(e.emoji, "${e.title} · ${d(e.date)}", "−" + money(e.amount) + if (e.account.isNotEmpty()) " · ${e.account}" else "") {
-                            Pill(if (e.date.isAfter(n.today)) "›" else "Купил?", C.acc) { vm.openItem(e) }
-                        }
-                    }
-                    Muted("Купил — отметь и впиши фактическую цену; передумал — перенеси или отмени.")
                 }
             }
         }

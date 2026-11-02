@@ -62,7 +62,15 @@ data class Period(
     val liveBind: LocalDate? = null,
     /** ступенька упёрлась в край горизонта (а не в «узкое место») */
     val liveEdge: Boolean = false,
-) {
+    /** сверка с введёнными остатками в этом периоде */
+    val recon: Recon? = null,
+)
+
+/** Сверка: сколько должно быть по расчёту на дату ввода и сколько введено. Разница — незаписанные траты (минус) или доходы (плюс). */
+data class Recon(val date: LocalDate, val expected: Long, val actual: Long, val cardExpected: Long, val cardActual: Long) {
+    /** незаписанные траты: деньги меньше расчёта + долг по картам больше расчёта */
+    val unrecorded: Long get() = (expected - actual) + (cardActual - cardExpected)
+} {
     val days: Int get() = (ChronoUnit.DAYS.between(start, end) + 1).toInt()
     val label: String get() = listOf("начало месяца", "середина месяца", "конец месяца")[q]
     val surplus: Long get() = income - loanPay - bills - plans - prepay - save - fund
@@ -284,8 +292,15 @@ object Engine {
     }
 
     /** Трата уменьшает остатки, введённые на дату d (не входит в них). */
-    fun posted(pu: Purchase, d: LocalDate): Boolean =
-        pu.fromBalance ?: (runCatching { LocalDate.parse(pu.date) }.getOrNull()?.isAfter(d) ?: false)
+    fun posted(pu: Purchase, sn: Snapshot): Boolean {
+        pu.fromBalance?.let { return it }
+        val pd = runCatching { LocalDate.parse(pu.date) }.getOrNull() ?: return false
+        val sd = runCatching { LocalDate.parse(sn.date) }.getOrNull() ?: return false
+        if (pd != sd) return pd.isAfter(sd)
+        // тот же день: остатки введены «сейчас» — траты, записанные после ввода, в них ещё не вошли
+        val entered = if (sn.created > 0) java.time.Instant.ofEpochMilli(sn.created).atZone(java.time.ZoneId.systemDefault()).toLocalDate() else null
+        return entered == sd && pu.created > sn.created
+    }
 
     fun ckey(p: Payment) = "inc|${p.sourceId}|${p.date}|${p.title}"
 
@@ -309,9 +324,11 @@ object Engine {
             (0 until H).mapNotNull { m ->
                 val ym = start.plusMonths(m.toLong())
                 if (!billActive(b, ym)) null
-                else PlannedItem("bill|${b.id}|$ym", b.name, "🔁", b.amount, ym.atDay(b.day.coerceIn(1, ym.lengthOfMonth())).toString(),
-                    status = if (state.billPaid.containsKey("${b.id}|$ym")) PlanStatus.DONE else PlanStatus.PLANNED, fact = state.billPaid["${b.id}|$ym"],
-                    accountId = b.accountId, payoffLoanId = b.toId, payoffFull = b.full)
+                else state.billPaid["${b.id}|$ym"].let { ov ->
+                    // своя сумма в этом месяце заменяет «весь долг»
+                    PlannedItem("bill|${b.id}|$ym", b.name, "🔁", ov ?: b.amount, ym.atDay(b.day.coerceIn(1, ym.lengthOfMonth())).toString(),
+                        accountId = b.accountId, payoffLoanId = b.toId, payoffFull = b.full && ov == null)
+                }
             }
         }
         val infl = state.capital.inflationPct / 100
@@ -355,8 +372,8 @@ object Engine {
                 cardAuto.filter { YearMonth.from(it.first) == ym }.sumOf { it.second }
             val billsM = state.bills.filter { billActive(it, ym) && it.toId == null }.sumOf { it.amount }
             val preM = strategies.sumOf { st -> (0..2).sumOf { q -> prepayP["${st.id}|$m|$q"] ?: 0L } }
-            val plansM = allPlans.filter { it.status != PlanStatus.CANCELLED && runCatching { YearMonth.from(LocalDate.parse(it.date)) == ym }.getOrDefault(false) }
-                .sumOf { payoffEff[it.id] ?: if (it.status == PlanStatus.DONE) (it.fact ?: it.amount) else it.amount }
+            val plansM = allPlans.filter { runCatching { YearMonth.from(LocalDate.parse(it.date)) == ym }.getOrDefault(false) }
+                .sumOf { payoffEff[it.id] ?: it.amount }
             return (incomeM.getOrElse(m) { 0L } - loansM - billsM - preM - plansM).coerceAtLeast(0)
         }
         fun saveFor(m: Int): Long {
@@ -402,15 +419,15 @@ object Engine {
             val gs = c.graceStart?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             val ge = if (gs != null && c.graceDays > 0) gs.plusDays(c.graceDays.toLong()) else null
             val pays = (0 until H).map { m -> val ym = start.plusMonths(m.toLong()); ym.atDay(c.day.coerceIn(1, ym.lengthOfMonth())) }
-            val offs = allPlans.filter { it.payoffLoanId == c.id && it.status != PlanStatus.CANCELLED }
+            val offs = allPlans.filter { it.payoffLoanId == c.id }
                 .mapNotNull { p -> runCatching { LocalDate.parse(p.date) }.getOrNull()?.let { it to p } }
                 .filter { !it.first.isBefore(firstStart) }.sortedBy { it.first }
             var last = firstStart.minusDays(1); var paidSince = 0.0; var total = 0.0
             var retroDone = ge == null || !ge.isAfter(firstStart)
             var oi = 0
             // покупки с кредитки увеличивают долг
-            val cbuys = state.purchases.filter { it.accountId == c.id }.mapNotNull { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { it to pu.amount } }
-                .filter { cut == null || it.first.isAfter(cut) }.filter { base == null || it.first.isAfter(base.first) }.sortedBy { it.first }
+            val cbuys = state.purchases.filter { it.accountId == c.id && (base == null || posted(it, base.second)) }
+                .mapNotNull { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { it to pu.amount } }.sortedBy { it.first }
             var bi = 0
             var pending = 0.0
             // ввод фактического долга по карте: с этой даты считаем от него (проценты, обязательный платёж, «весь долг»)
@@ -424,7 +441,7 @@ object Engine {
                     last = maxOf(last, d)
                 }
                 // траты с отметкой «ещё не списана» в введённый долг не вошли
-                val notIn = state.purchases.filter { pu -> pu.accountId == c.id && runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isAfter(d) && (prevSnap == null || it.isAfter(prevSnap)) } == true && posted(pu, d) }.sumOf { it.amount }
+                val notIn = state.purchases.filter { pu -> pu.accountId == c.id && runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isAfter(d) && (prevSnap == null || it.isAfter(prevSnap)) } == true && posted(pu, sn) }.sumOf { it.amount }
                 val fact = (sn.cardDebts[c.id] ?: 0L) + notIn
                 val corr = fact - debt.roundToLong()
                 debt = fact.toDouble()
@@ -454,15 +471,15 @@ object Engine {
                             pending += debt * c.ratePct / 100 / 365 * ChronoUnit.DAYS.between(accFrom, d).coerceAtLeast(0)
                             last = maxOf(last, d)
                         }
-                        if (p.status != PlanStatus.DONE && p.payoffFull && debt > 0.5 && (ge == null || d.isAfter(ge))) {
+                        if (p.payoffFull && debt > 0.5 && (ge == null || d.isAfter(ge))) {
                             // весь долг: банк начислит проценты на дату погашения
                             var acc = pending
                             pending = 0.0
                             if (!retroDone && c.retroInterest) { acc += debt * c.ratePct / 100 / 365 * c.graceDays; retroDone = true }
                             debt += acc; total += acc; if (acc >= 0.5) tl.add(CardEv(d, acc.roundToLong()))
                         }
-                        val want = if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else if (p.payoffFull) Math.round(debt) else p.amount
-                        val eff = if (p.status == PlanStatus.DONE) want else min(want.toDouble(), debt).roundToLong().coerceAtLeast(0)
+                        val want = if (p.payoffFull) Math.round(debt) else p.amount
+                        val eff = min(want.toDouble(), debt).roundToLong().coerceAtLeast(0)
                         payoffEff[p.id] = eff; debt -= eff; paidSince += eff; tl.add(CardEv(d, -eff))
                     } else if (ts != null) { applySnap(ts, csnaps[si].second); si++ }
                     else break
@@ -601,15 +618,14 @@ object Engine {
                 }
                 var pl = 0L
                 for (p in allPlans) {
-                    if (p.status == PlanStatus.CANCELLED) continue
                     val d = runCatching { LocalDate.parse(p.date) }.getOrNull() ?: continue
                     if (d.isBefore(ps) || d.isAfter(pe)) continue
-                    val a = if (p.payoffLoanId != null && payoffEff.containsKey(p.id)) payoffEff[p.id]!!
-                        else if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else p.amount
+                    val a = payoffEff[p.id] ?: p.amount
                     if (a <= 0L) continue
                     pl += a
-                    items.add(PeriodItem(ItemKind.PLAN, p.name, a, d, p.id, p.status == PlanStatus.DONE, p.emoji, accName[p.accountId] ?: "", p.accountId,
-                        if (p.id.startsWith("bill|")) p.id.removePrefix("bill|") else "", if (p.id.startsWith("bill|")) p.amount else null))
+                    val bk = if (p.id.startsWith("bill|")) p.id.removePrefix("bill|") else ""
+                    items.add(PeriodItem(ItemKind.PLAN, p.name, a, d, p.id, bk.isNotEmpty() && state.billPaid.containsKey(bk), p.emoji, accName[p.accountId] ?: "", p.accountId,
+                        bk, if (bk.isNotEmpty()) state.bills.firstOrNull { it.id == bk.substringBefore("|") }?.amount else null))
                 }
                 var pr = 0L
                 val preBy = HashMap<String, Long>(); val canBy = HashMap<String, Long>()
@@ -667,7 +683,14 @@ object Engine {
         // префиксы для ровной суммы на жизнь
         val surplus = LongArray(NP) { flows[it].cash ?: (flows[it].income - flows[it].loanPay - flows[it].bills - flows[it].plans - flows[it].prepay - flows[it].save - flows[it].fund) }
         // периоды целиком до первого ввода остатков — история: на жизнь в них не распределяем
-        val weight = DoubleArray(NP) { val f = flows[it]; if (cut != null && !f.end.isAfter(cut)) 0.0 else (ChronoUnit.DAYS.between(f.start, f.end) + 1).toDouble() / f.start.lengthOfMonth() }
+        // период, где впервые введены остатки, — только оставшиеся дни: что было до ввода, неизвестно
+        val cutFrom: LocalDate? = cut?.let { c ->
+            val entered = base!!.second.created.takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+            if (entered == c) c else c.plusDays(1)
+        }
+        val weight = DoubleArray(NP) { val f = flows[it]
+            val from = if (cutFrom != null && cutFrom.isAfter(f.start)) cutFrom else f.start
+            if (from.isAfter(f.end)) 0.0 else (ChronoUnit.DAYS.between(from, f.end) + 1).toDouble() / f.start.lengthOfMonth() }
         // ---- «на жизнь»: ступеньки от фиксированной точки ----
         // Ровная сумма держится до самой «узкой» точки впереди (там денег впритык), после неё — следующая ступенька.
         // Ступеньки считаются от начала плана, поэтому не «плывут» с каждым новым периодом; меняются только от фактов.
@@ -715,7 +738,7 @@ object Engine {
             // факт расходится с планом (перерасход, другой доход) — по выбранному правилу
             val dev = startMoney - expectedNext
             var adj = 0L
-            if (p >= cIdx && p > anchor) when (lset.overspend) {
+            if (p >= cIdx && p > anchor) when (0) {
                 0 -> if (p == cIdx) cur = stair(p, startMoney.toDouble(), plan.win[p])
                      else if (abs(dev) > 1) cur = stair(p, startMoney.toDouble(), cur.win[p])
                 2 -> adj = if (p == cIdx) {
@@ -731,9 +754,10 @@ object Engine {
             val fixed = if (lset.fixedMonthly > 0 && weight[p] > 0) (lset.fixedMonthly * weight[p] * gf(p)).roundToLong() else null
             val live = manual ?: fixed ?: rec
 
-            val purchases = state.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(f.start) && !it.isAfter(f.end) && (cut == null || it.isAfter(cut)) } == true }
+            val purchases = state.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(f.start) && !it.isAfter(f.end) } == true && (cut == null || posted(pu, base!!.second)) }
             val snap = snaps.lastOrNull { !it.first.isBefore(f.start) && !it.first.isAfter(f.end) && (cut == null || it.first.isAfter(cut)) }
             var spentKnown: Long
+            var recon: Recon? = null
             if (snap != null) {
                 val d = snap.first
                 val live_ = f.items.filter { cut == null || it.date.isAfter(cut) }
@@ -744,9 +768,13 @@ object Engine {
                 // расхождение введённого долга по картам с расчётом — неучтённые траты с карт
                 for (c in cardLoans) for ((sd, _) in snaps) if (!sd.isBefore(f.start) && !sd.isAfter(d)) cardDelta += snapCorr["${c.id}|$sd"] ?: 0L
                 val cardIds = cardLoans.map { it.id }.toSet()
-                val cardBuys = purchases.filter { it.accountId in cardIds && !LocalDate.parse(it.date).isAfter(d) && !posted(it, d) }.sumOf { it.amount }
+                val cardBuys = purchases.filter { it.accountId in cardIds && !LocalDate.parse(it.date).isAfter(d) && !posted(it, snap.second) }.sumOf { it.amount }
                 val spentFact = startMoney + inTo - outTo - moneyS + cardDelta + cardBuys
-                val after = purchases.filter { posted(it, d) }.sumOf { it.amount }
+                val recCash = purchases.filter { it.accountId !in cardIds && !LocalDate.parse(it.date).isAfter(d) && !posted(it, snap.second) }.sumOf { it.amount }
+                val earm = earmarked(d)
+                val cAct = cardLoans.sumOf { c -> snap.second.cardDebts[c.id] ?: cardDebtAt(c.id, d) }
+                recon = Recon(d, startMoney + inTo - outTo - recCash + earm, moneyS + earm, cAct - cardDelta, cAct)
+                val after = purchases.filter { posted(it, snap.second) }.sumOf { it.amount }
                 spentKnown = spentFact + after
             } else {
                 spentKnown = purchases.sumOf { it.amount }
@@ -773,7 +801,7 @@ object Engine {
             val cd = cardLoans.sumOf { cardDebtAt(it.id, f.end) }
             periods.add(Period(p, m, q, f.start, f.end, f.income, f.loanPay, f.bills, f.plans, f.prepay, f.save, f.fund, f.preBy, f.canBy,
                 live, rec, manual != null, startMoney, endMoney, purchases.sumOf { it.amount }, spentKnown,
-                snap?.first, cd, dS.roundToLong(), (dA + cd).roundToLong(), f.items, if (bindK >= 0 && weight[p] > 0) flows[bindK].end else null, bindK >= 0 && bindK == stp.win[p] - 1 && stp.win[p] < NP))
+                snap?.first, cd, dS.roundToLong(), (dA + cd).roundToLong(), f.items, if (bindK >= 0 && weight[p] > 0) flows[bindK].end else null, bindK >= 0 && bindK == stp.win[p] - 1 && stp.win[p] < NP, recon))
         }
 
         val months = (0 until H).map { m ->
@@ -791,7 +819,7 @@ object Engine {
         val curIdx = periods.indexOfFirst { !today.isBefore(it.start) && !today.isAfter(it.end) }.let { if (it < 0) (if (today.isBefore(firstStart)) 0 else periods.lastIndex) else it }
         val cp = periods[curIdx]
         val spentNow = if (cp.snapshotDate != null) cp.spentKnown else state.purchases.filter { pu ->
-            runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(cp.start) && !it.isAfter(today) && (cut == null || it.isAfter(cut)) } == true
+            runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(cp.start) && !it.isAfter(today) } == true && (cut == null || posted(pu, base!!.second))
         }.sumOf { it.amount }
         val dayOf = (ChronoUnit.DAYS.between(cp.start, today) + 1).toInt().coerceIn(1, cp.days)
         val daysLeft = (cp.days - dayOf + 1).coerceAtLeast(1)
@@ -822,14 +850,14 @@ object Engine {
                         ItemKind.INCOME -> add(it.accountId, it.amount)
                         ItemKind.FUND -> {}
                         ItemKind.SAVE -> if (it.accountId.isNotEmpty()) add(it.accountId, -it.amount)
-                        ItemKind.PLAN -> if (it.done) add(it.accountId, -it.amount)
+                        ItemKind.PLAN -> add(it.accountId, -it.amount)
                         else -> add(it.accountId, -it.amount)
                     }
                 }
             }
             for (pu in state.purchases) {
                 val d = runCatching { LocalDate.parse(pu.date) }.getOrNull() ?: continue
-                if (posted(pu, from) && !d.isAfter(today)) add(pu.accountId, -pu.amount)
+                if (posted(pu, lastSnap.second) && !d.isAfter(today)) add(pu.accountId, -pu.amount)
             }
             for (t in state.transfers) {
                 val d = runCatching { LocalDate.parse(t.date) }.getOrNull() ?: continue

@@ -27,31 +27,28 @@ fun AccountChips(s: AppState, selected: String, unknown: Boolean = false, onSele
         if (unknown) ChipSel("Пока не знаю", selected.isEmpty()) { onSelect("") }
         s.accounts.forEach { a -> ChipSel(a.name, a.id == selected) { onSelect(a.id) } }
     }
-    if (unknown && selected.isEmpty()) Muted("Деньги учтутся из общего бюджета, счёт можно выбрать потом — например, когда отметишь оплату.")
+    if (unknown && selected.isEmpty()) Muted("Деньги учтутся из общего бюджета, счёт можно выбрать потом.")
 }
 
-/* ---------------- карточка запланированной покупки ---------------- */
+/* ---------------- карточка разовой траты / перевода на дату ---------------- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
     val orig = s.plans.firstOrNull { it.id == id }
     var name by remember { mutableStateOf(orig?.name ?: "") }
     var emoji by remember { mutableStateOf(orig?.emoji ?: "🛍") }
-    var amount by remember { mutableStateOf(orig?.let { it.fact ?: it.amount }) }
-    var date by remember { mutableStateOf(orig?.date?.let { LocalDate.parse(it).format(dmyF) } ?: Engine0.today(s).format(dmyF)) }
+    var amount by remember { mutableStateOf(orig?.amount) }
+    var date by remember { mutableStateOf(orig?.date?.let { LocalDate.parse(it).format(dmyF) } ?: Engine0.today(s).plusDays(7).format(dmyF)) }
     var acc by remember { mutableStateOf(orig?.accountId ?: "") }
     var cat by remember { mutableStateOf(orig?.category ?: "") }
     var note by remember { mutableStateOf(orig?.note ?: "") }
     val payoff = orig?.payoffLoanId
     var full by remember { mutableStateOf(orig?.payoffFull ?: false) }
-    fun build(status: PlanStatus? = null): PlannedItem? {
+    fun build(): PlannedItem? {
         val dt = parseDmy(date) ?: return null
         val a = amount ?: return null
         val base = orig ?: PlannedItem(newId(), name, emoji, a, dt.toString())
-        return when (status ?: base.status) {
-            PlanStatus.DONE -> base.copy(name = name, emoji = emoji, date = dt.toString(), status = PlanStatus.DONE, fact = a, accountId = acc, category = cat, note = note, payoffLoanId = payoff, payoffFull = false)
-            else -> base.copy(name = name, emoji = emoji, amount = a, date = dt.toString(), status = status ?: base.status, fact = null, accountId = acc, category = cat, note = note, payoffLoanId = payoff, payoffFull = payoff != null && full)
-        }
+        return base.copy(name = name.trim().ifEmpty { "Трата" }, emoji = emoji, amount = a, date = dt.toString(), accountId = acc, category = cat, note = note, payoffLoanId = payoff, payoffFull = payoff != null && full)
     }
     fun save(p: PlannedItem) = vm.update { st -> st.copy(plans = st.plans.filter { it.id != p.id } + p) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
@@ -59,55 +56,29 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextFieldY(emoji, { emoji = it.take(2) }, Modifier.width(52.dp), align = TextAlign.Center)
                 Spacer(Modifier.width(8.dp))
-                TextFieldY(name, { name = it }, Modifier.weight(1f), placeholder = "Что купить")
+                TextFieldY(name, { name = it }, Modifier.weight(1f), placeholder = "Что")
             }
-            if (orig != null) Muted(when (orig.status) { PlanStatus.DONE -> if (payoff != null) "✓ переведено" else "✓ куплено"; PlanStatus.CANCELLED -> "отменено"; else -> "запланировано" }, Modifier.padding(top = 6.dp))
         }
         Card {
-            if (payoff == null || !full || orig?.status == PlanStatus.DONE) FieldRow(if (payoff != null) "Сумма" else "Цена") { MoneyField(amount, { amount = it }, width = 140.dp) }
-            else orig?.let { o -> vm.result.value.planAmount[o.id] }?.let { a -> KV("Весь долг на эту дату", money(a)); Muted(payoffBreakdown(s, vm.result.value, orig!!) ?: "по расчёту: долг после обязательных платежей плюс проценты к этой дате") }
-            if (orig != null && orig.status == PlanStatus.PLANNED && amount != null && amount != orig.amount)
-                Muted("было в плане ${money(orig.amount)} · ${if (amount!! < orig.amount) "дешевле на ${money(orig.amount - amount!!)} — вернётся в «на жизнь»" else "дороже на ${money(amount!! - orig.amount)}"}")
-            FieldRow("Дата (дд.мм.гггг)") { DateText(date, { date = it }, Modifier.width(144.dp), align = TextAlign.End) }
+            s.loans.firstOrNull { it.id == payoff }?.let { c ->
+                Muted("Перевод на кредитку «${c.name}»: уменьшит долг по карте и засчитается в обязательный платёж.", Modifier.padding(bottom = 6.dp))
+                Segmented(listOf("Весь долг на дату", "Своя сумма"), if (full) 0 else 1) { full = it == 0 }
+            }
+            if (payoff != null && full) {
+                orig?.let { o -> vm.result.value.planAmount[o.id] }?.let { a -> KV("Весь долг на эту дату", money(a)) }
+                orig?.let { payoffBreakdown(s, vm.result.value, it) }?.let { Muted(it) }
+            } else FieldRow("Сумма") { MoneyField(amount, { amount = it }, width = 140.dp) }
+            FieldRow("Дата") { DateText(date, { date = it }, Modifier.width(144.dp), align = TextAlign.End) }
             Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, acc, unknown = true) { acc = it }
             if (payoff == null) {
                 Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
                 FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
             }
             FieldRow("Заметка") { TextFieldY(note, { note = it }, Modifier.width(200.dp)) }
-            s.loans.firstOrNull { it.id == payoff }?.let { c ->
-                Muted("Перевод на кредитку «${c.name}»: уменьшит долг по карте и засчитается в обязательный платёж.", Modifier.padding(top = 6.dp))
-                if (orig?.status != PlanStatus.DONE) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("Весь долг на дату"); Muted("сумма посчитается сама, с процентами") }
-                    androidx.compose.material3.Switch(full, { full = it })
-                }
-            }
+            Muted("Трата отдельной строкой: деньги на неё откладываются заранее из «на жизнь». Сумма или дата изменились — просто поправь, план пересчитается.", Modifier.padding(top = 6.dp))
         }
-        if (orig == null) {
-            PrimaryButton("Запланировать") { build(PlanStatus.PLANNED)?.let { save(it); vm.back() } }
-        } else {
-            val today = Engine0.today(s)
-            val early = parseDmy(date)?.isAfter(today) == true
-            // отметить можно и заранее — тогда дата операции становится сегодняшней (деньги ушли сегодня)
-            if (orig.status != PlanStatus.DONE) PrimaryButton((if (payoff != null) "✓ Переведено" else "✓ Куплено") + if (early) " сегодня" else "", C.live) {
-                if (early) date = today.format(dmyF)
-                build(PlanStatus.DONE)?.let { save(it); vm.back() }
-            }
-            else PrimaryButton("Сохранить") { build()?.let { save(it); vm.back() } }
-            if (orig.status == PlanStatus.PLANNED) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton("Сохранить план", Modifier.weight(1f)) { build()?.let { save(it); vm.back() } }
-                SecondaryButton("Перенести +1 мес", Modifier.weight(1f)) {
-                    parseDmy(date)?.plusMonths(1)?.let { nd -> date = nd.format(dmyF); build()?.let { save(it) } }
-                }
-            }
-            if (orig.status == PlanStatus.DONE) SecondaryButton("Вернуть в план") { build(PlanStatus.PLANNED)?.let { save(it) } }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton(if (orig.status == PlanStatus.CANCELLED) "Восстановить" else "Отменить", Modifier.weight(1f)) {
-                    build(if (orig.status == PlanStatus.CANCELLED) PlanStatus.PLANNED else PlanStatus.CANCELLED)?.let { save(it); vm.back() }
-                }
-                SecondaryButton("Удалить", Modifier.weight(1f)) { vm.remove("Удалено") { st -> st.copy(plans = st.plans.filter { it.id != orig.id }) }; vm.back() }
-            }
-        }
+        PrimaryButton("Сохранить") { build()?.let { save(it); vm.back() } }
+        if (orig != null) SecondaryButton("Удалить") { vm.remove("Удалено") { st -> st.copy(plans = st.plans.filter { it.id != orig.id }) }; vm.back() }
     }
 }
 
@@ -357,16 +328,17 @@ fun BillsScreen(vm: AppVM, s: AppState, r: Result) {
 
 @Composable
 fun PlansScreen(vm: AppVM, s: AppState) {
+    val today = Engine0.today(s)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
-        item { PrimaryButton("+ Запланировать покупку") { vm.go(Route.PlanR(null)) } }
-        listOf(PlanStatus.PLANNED to "Запланировано", PlanStatus.DONE to "Куплено", PlanStatus.CANCELLED to "Отменено").forEach { (st, title) ->
-            val list = s.plans.filter { it.status == st }.sortedBy { it.date }
+        item { PrimaryButton("+ Трата на дату") { vm.go(Route.PlanR(null)) } }
+        listOf("Впереди" to { d: LocalDate -> !d.isBefore(today) }, "Прошли" to { d: LocalDate -> d.isBefore(today) }).forEach { (title, f) ->
+            val list = s.plans.filter { runCatching { f(LocalDate.parse(it.date)) }.getOrDefault(false) }.sortedBy { it.date }.let { if (title == "Прошли") it.reversed() else it }
             if (list.isNotEmpty()) {
-                item { Section(title, money(list.sumOf { it.fact ?: it.amount })) }
+                item { Section(title, money(list.sumOf { vm.result.value.planAmount[it.id] ?: it.amount })) }
                 item {
                     Card {
                         list.forEach { p ->
-                            ActionRow(p.emoji, p.name, "${d(LocalDate.parse(p.date))} · ${money(p.fact ?: p.amount)}" + (if (p.fact != null && p.fact != p.amount) " (план ${money(p.amount)})" else "")) {
+                            ActionRow(p.emoji, p.name, "${d(LocalDate.parse(p.date))} · ${money(vm.result.value.planAmount[p.id] ?: p.amount)}") {
                                 Pill("›", C.acc) { vm.go(Route.PlanR(p.id)) }
                             }
                         }

@@ -147,17 +147,7 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                 listOf(6 to "6 мес.", 12 to "12 мес.", 24 to "24 мес.", 0 to "весь план").forEach { (v, t) -> ChipSel(t, ls.horizonMonths == v) { setL { it.copy(horizonMonths = v) } } }
             }
             Muted("Сумма «на жизнь» одинаковая ступеньками: до самой «узкой» точки впереди (где денег впритык) или до края горизонта. Длиннее горизонт — ровнее сумма, но откладывать на будущие траты начнёшь раньше. Ступеньки считаются от начала плана и не пересчитываются сами по себе — только когда факт расходится с планом или ты меняешь данные.")
-            Text("Потратил больше или меньше плана", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
-            listOf(
-                "Разложить на оставшиеся месяцы ступеньки" to "следующие периоды до «узкой» точки станут чуть меньше или больше",
-                "В резерв" to "сумма на жизнь не меняется, разница копится или берётся из остатка",
-                "На следующий период" to "вся разница — в ближайший период",
-            ).forEachIndexed { i, (t, sub) ->
-                Row(Modifier.fillMaxWidth().clickable { setL { it.copy(overspend = i) } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.RadioButton(ls.overspend == i, { setL { it.copy(overspend = i) } })
-                    Column(Modifier.weight(1f)) { Text(t); Muted(sub) }
-                }
-            }
+            Muted("Потратил больше или меньше — это факт: разница сама раскладывается на следующие периоды до «узкой» точки.", Modifier.padding(top = 6.dp))
             FieldRow("Рост на жизнь, % в год") { NumField(ls.growthPct, { v -> setL { it.copy(growthPct = v.coerceIn(0.0, 50.0)) } }, 70.dp) }
             Muted("С каждым январём сумма растёт на этот процент — под инфляцию. 0 — без роста.")
             FieldRow("Своя сумма в месяц") { MoneyField(ls.fixedMonthly.takeIf { it > 0 }, { v -> setL { it.copy(fixedMonthly = v ?: 0) } }, width = 120.dp, placeholder = "авто") }
