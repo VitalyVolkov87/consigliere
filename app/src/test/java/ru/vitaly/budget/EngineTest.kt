@@ -100,4 +100,14 @@ class EngineTest {
         assertTrue(v29.months[octIdx].b2 in 280_000.0..300_000.0)
         assertTrue(s30.months[octIdx].b2 in 95_000.0..100_000.0)
     }
+
+    @Test fun vitalyNoPrepayDiag() {
+        val st = Defaults.vitaly().copy(fakeToday = "2026-11-02", onboarded = true)
+        val r0 = Engine.compute(st.copy(strategies = st.strategies.map { it.copy(monthly = 0, snowball = false) }))
+        println("R0 overpay=${r0.overpay} card=${r0.cardInterest} simInt=${r0.sim.totalInterest}")
+        r0.sim.tracks.forEach { t -> println("R0 ${t.loan.id} close=${t.closeMonth} b60=${t.balanceAfter(60)} b120=${t.balanceAfter(120)} int=${t.months.sumOf { it.interest }} pay0=${t.months.getOrNull(12)?.pmt}") }
+        val r = Engine.compute(st)
+        println("R overpay=${r.overpay} card=${r.cardInterest}")
+        r.sim.tracks.forEach { t -> println("R ${t.loan.id} close=${t.closeMonth} int=${t.months.sumOf { it.interest }}") }
+    }
 }
