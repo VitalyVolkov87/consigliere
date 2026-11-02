@@ -59,14 +59,17 @@ fun Section(title: String, right: String = "", onRight: (() -> Unit)? = null) {
 @Composable
 fun Muted(text: String, modifier: Modifier = Modifier, color: Color? = null) {
     val c = color ?: MaterialTheme.colorScheme.onSurfaceVariant
-    // длинные пояснения сворачиваются до первой фразы
+    // длинные пояснения скрыты за кнопкой «Пояснение»
     if (text.length <= 180) { Text(text, style = MaterialTheme.typography.bodySmall, color = c, modifier = modifier); return }
     var open by androidx.compose.runtime.saveable.rememberSaveable(text.take(60)) { androidx.compose.runtime.mutableStateOf(false) }
-    val first = text.substringBefore(". ").substringBefore(":\n").substringBefore("\n")
-    val short = if (first.length in 20..150) first.trimEnd('.', ':') + "…" else text.take(110).trimEnd() + "…"
-    androidx.compose.foundation.layout.Column(modifier.clickable { open = !open }) {
-        Text(if (open) text else short, style = MaterialTheme.typography.bodySmall, color = c)
-        Text(if (open) "свернуть ▴" else "подробнее ▾", style = MaterialTheme.typography.bodySmall, color = C.acc)
+    androidx.compose.foundation.layout.Column(modifier) {
+        Row(Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable { open = !open }.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(androidx.compose.material.icons.Icons.Outlined.Info, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(5.dp))
+            Text(if (open) "Скрыть пояснение" else "Пояснение", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (open) Text(text, style = MaterialTheme.typography.bodySmall, color = c, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

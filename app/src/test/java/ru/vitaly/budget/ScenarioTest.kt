@@ -380,6 +380,14 @@ class ScenarioTest {
         assertTrue(BankParser.relevant("ru.sberbankmobile")); assertFalse(BankParser.relevant("org.telegram.messenger"))
     }
 
+    @Test fun loanPayDiag() {
+        val r = Engine.compute(Defaults.vitaly().copy(fakeToday = "2026-11-02"))
+        listOf("2029-04", "2029-05", "2029-06", "2029-07").forEach { ym ->
+            val m = r.months.first { it.ym == YearMonth.parse(ym) }
+            println("PAYS $ym " + m.periods.flatMap { it.items }.filter { it.kind == ItemKind.LOAN }.joinToString { "${it.title}=${it.amount}" })
+        }
+    }
+
     @Test fun liveBindDiag() {
         val s = Defaults.vitaly().copy(fakeToday = "2026-11-02")
         val r = Engine.compute(s)
