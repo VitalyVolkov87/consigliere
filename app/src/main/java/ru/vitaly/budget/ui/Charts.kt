@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +93,8 @@ fun StackedBars(
     labelEvery: Int = 0,
     /** подписывать каждый слой внутри столбика (если помещается) */
     segLabels: Boolean = false,
+    /** свои подписи над столбиками (вместо суммы) */
+    topLabels: List<String>? = null,
 ) {
     val maxV = maxOf(stacks.maxOfOrNull { s -> s.sumOf { it.first.coerceAtLeast(0) } } ?: 1L, lines.maxOfOrNull { l -> l.first.maxOrNull() ?: 0L } ?: 0L).coerceAtLeast(1)
     val ink = MaterialTheme.colorScheme.onSurface
@@ -116,7 +120,7 @@ fun StackedBars(
             }
             if (labelEvery > 0 && i % labelEvery == 0) {
                 val tot = s.sumOf { it.first.coerceAtLeast(0) }
-                if (tot > 0) drawContext.canvas.nativeCanvas.drawText(shortK(tot), x + bw / 2, y - 3.dp.toPx(), paint)
+                if (tot > 0) drawContext.canvas.nativeCanvas.drawText(topLabels?.getOrNull(i) ?: shortK(tot), x + bw / 2, y - 3.dp.toPx(), paint)
             }
             if (i == selected) drawRect(ink, Offset(x - 2, top), Size(bw + 4, hh), style = Stroke(2.dp.toPx()))
         }
@@ -183,6 +187,26 @@ fun LineChart(series: List<Pair<List<Double>, Color>>, mark: Int = -1, height: D
                 drawLine(ink, Offset(mark * step, 0f), Offset(mark * step, size.height), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
                 drawCircle(ink, 5.dp.toPx(), Offset(mark * step, y))
             }
+        }
+    }
+}
+
+
+/** Кольцо долей с подписью в центре. */
+@Composable
+fun Donut(slices: List<Pair<Long, Color>>, center: String, sub: String, size: Dp = 140.dp) {
+    val tot = slices.sumOf { it.first.coerceAtLeast(0) }.coerceAtLeast(1)
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val st = 20.dp.toPx(); val sz = Size(this.size.width - st, this.size.height - st); val tl = Offset(st / 2, st / 2)
+            drawArc(track, 0f, 360f, false, tl, sz, style = Stroke(st))
+            var a = -90f
+            slices.forEach { (v, c) -> if (v > 0) { val sw = 360f * v / tot; drawArc(c, a, (sw - 1.5f).coerceAtLeast(0.5f), false, tl, sz, style = Stroke(st)); a += sw } }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(center, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

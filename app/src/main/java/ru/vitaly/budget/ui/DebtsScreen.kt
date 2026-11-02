@@ -65,15 +65,22 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay.copy(alpha = .55f), 8.dp); Spacer(Modifier.width(4.dp)); Muted("остальные") }
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("Платежи в месяц", fontWeight = FontWeight.Bold)
-                StackedBars(win.map { listOf(it.loanPay to C.pay, it.prepay to C.pre) }, height = 150.dp, labelEvery = if (n <= 12) 1 else 6, segLabels = n <= 12)
+                Text("Из чего состоит платёж", fontWeight = FontWeight.Bold)
+                val comp = win.map { mo ->
+                    val i = mo.m
+                    val intr = r.sim.tracks.sumOf { it.months.getOrNull(i)?.interest ?: 0.0 }.roundToLong()
+                    val pmt = r.sim.tracks.sumOf { it.months.getOrNull(i)?.pmt ?: 0.0 }.roundToLong()
+                    Triple(intr.coerceAtMost(pmt), (pmt - intr).coerceAtLeast(0), mo.prepay)
+                }
+                StackedBars(comp.map { (i, b, p) -> listOf(i to C.pay, b to C.live, p to C.pre) }, height = 150.dp, labelEvery = if (n <= 12) 1 else 6,
+                    topLabels = comp.map { (i, b, p) -> val t = i + b + p; if (t > 0) "${i * 100 / t}%" else "" })
                 MonthAxis(win.map { it.ym })
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay, 8.dp); Spacer(Modifier.width(4.dp)); Muted("обязательные (по графику)") }
-                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre, 8.dp); Spacer(Modifier.width(4.dp)); Muted("досрочно") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay, 8.dp); Spacer(Modifier.width(4.dp)); Muted("проценты") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.live, 8.dp); Spacer(Modifier.width(4.dp)); Muted("гасит долг") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre, 8.dp); Spacer(Modifier.width(4.dp)); Muted("досрочка") }
                 }
-                Muted("над столбиком — всего, внутри — обязательные и досрочка, тыс ₽")
-                win.firstOrNull()?.let { Muted("Сейчас: ${money(it.loanPay)} по графику + ${money(it.prepay)} досрочно в месяц") }
+                comp.firstOrNull()?.let { (i, b, p) -> Muted("Сейчас в месяц: проценты ${money(i)}, тело долга ${money(b)}, досрочка ${money(p)}. Над столбиком — доля процентов.") }
             }
         }
         s.strategies.forEach { st ->

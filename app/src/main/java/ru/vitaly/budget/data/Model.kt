@@ -114,7 +114,7 @@ data class Fund(
 )
 
 @Serializable
-data class FundOp(val date: String, val amount: Long, val note: String = "")
+data class FundOp(val date: String, val amount: Long, val note: String = "", /** счёт, где лежат эти деньги; пусто — счёт цели */ val accountId: String = "")
 
 @Serializable
 data class Strategy(

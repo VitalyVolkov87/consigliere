@@ -178,10 +178,14 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
         item { Section("Траты на жизнь", "+ трата", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
         item {
             Card {
-                StackBar(byCat.mapIndexed { i, (_, v) -> v to C.catColors[i % (C.catColors.size - 1)] } + (other to C.res), 12.dp)
-                Spacer(Modifier.height(6.dp))
-                byCat.forEachIndexed { i, (c, v) -> Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.catColors[i % (C.catColors.size - 1)]); Spacer(Modifier.width(6.dp)); KV(c, money(v)) } }
-                if (other > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.res); Spacer(Modifier.width(6.dp)); KV(if (past) "Другое (не записано)" else "Ещё не потрачено", money(other)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Donut(byCat.mapIndexed { i, (_, v) -> v to C.catColors[i % (C.catColors.size - 1)] } + (other to C.res), money(life), if (past) "потрачено" else "на жизнь")
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        byCat.forEachIndexed { i, (c, v) -> Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.catColors[i % (C.catColors.size - 1)]); Spacer(Modifier.width(6.dp)); KV(c, money(v)) } }
+                        if (other > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.res); Spacer(Modifier.width(6.dp)); KV(if (past) "Не записано" else "Ещё не потрачено", money(other)) }
+                    }
+                }
                 Muted(if (past) "Сколько ушло помимо обязательных и плановых покупок. Если сверял остатки — по ним; всё, что не записано вручную, — в «Другое»." else "Месяц ещё впереди: показан план на жизнь.")
             }
         }

@@ -50,6 +50,7 @@ sealed class Route {
     data object Currencies : Route()
     data class CompareR(val id: String) : Route()
     data class TransferR(val id: String) : Route()
+    data class GoalR(val id: String) : Route()
 }
 
 enum class Sheet { PURCHASE, INCOME, BALANCES }
@@ -100,7 +101,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     /** нажатие на операцию: покупка по плану — карточка, остальное — подтверждение суммы */
     fun openItem(it: ru.vitaly.budget.engine.PeriodItem) {
         when (it.kind) {
-            ru.vitaly.budget.engine.ItemKind.PLAN -> if (it.refId?.startsWith("bill|") == true) confirm.value = it else go(Route.PlanR(it.refId))
+            ru.vitaly.budget.engine.ItemKind.PLAN -> confirm.value = it
             ru.vitaly.budget.engine.ItemKind.FUND -> {}
             ru.vitaly.budget.engine.ItemKind.SAVE -> when {
                 it.key.isNotEmpty() -> confirm.value = it

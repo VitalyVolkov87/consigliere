@@ -68,6 +68,7 @@ fun App(vm: AppVM) {
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
         is Route.CompareR -> "Сравнение профилей"
         is Route.TransferR -> "Перевод"
+        is Route.GoalR -> s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
     }
     Scaffold(
         topBar = {
@@ -90,7 +91,8 @@ fun App(vm: AppVM) {
             }
         },
         floatingActionButton = {
-            if (route is Route.Tab && route.i <= 2) FloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(18.dp), containerColor = C.acc) {
+            if (route is Route.Tab && route.i <= 2) FloatingActionButton(onClick = { vm.sheet.value = Sheet.PURCHASE }, shape = RoundedCornerShape(18.dp), containerColor = C.acc,
+                modifier = Modifier.padding(bottom = if (route.i == 0) 168.dp else 0.dp)) {
                 Icon(Icons.Filled.Add, "Добавить", tint = androidx.compose.ui.graphics.Color.White)
             }
         },
@@ -131,6 +133,7 @@ fun App(vm: AppVM) {
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
                 is Route.CompareR -> key(route.id) { CompareScreen(vm, s, r, route.id) }
                 is Route.TransferR -> key(route.id) { TransferEditScreen(vm, s, route.id) }
+                is Route.GoalR -> key(route.id) { GoalScreen(vm, s, r, route.id) }
             }
             val u = vm.undo.value
             if (u != null) {
@@ -207,6 +210,8 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
             else -> if (a == null) st.copy(confirmed = st.confirmed - it.key) else st.copy(confirmed = st.confirmed + (it.key to a))
         }
     }
+    val plan = if (it.kind == K.PLAN) st0.plans.firstOrNull { p -> p.id == it.refId } else null
+    if (plan != null) { PlanConfirm(vm, plan, it); return }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
         Text("${it.emoji} ${it.title}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Muted("${dy(it.date)}${if (it.account.isNotEmpty()) " · ${it.account}" else ""}")
@@ -275,5 +280,31 @@ fun PurchaseEditScreen(vm: AppVM, s: AppState, id: String) {
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(purchases = st.purchases.map { if (it.id == p.id) p else it }) }; vm.back() }
         SecondaryButton("Удалить") { vm.remove("Трата удалена") { st -> st.copy(purchases = st.purchases.filter { it.id != p.id }) }; vm.back() }
+    }
+}
+
+
+/** Подтверждение плановой покупки/перевода — тот же лист, что для платежей и доходов. */
+@Composable
+private fun PlanConfirm(vm: AppVM, p: PlannedItem, it: ru.vitaly.budget.engine.PeriodItem) {
+    var v by remember { mutableStateOf<Long?>(p.fact ?: it.amount) }
+    fun upd(f: (PlannedItem) -> PlannedItem) { vm.update { st -> st.copy(plans = st.plans.map { x -> if (x.id == p.id) f(x) else x }) }; vm.confirm.value = null }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+        Text("${p.emoji} ${p.name}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Muted("${dy(it.date)}${if (it.account.isNotEmpty()) " · ${it.account}" else ""}")
+        Spacer(Modifier.height(10.dp))
+        KV("По плану", money(p.amount))
+        FieldRow(if (p.payoffLoanId != null) "Переведено на самом деле" else "Заплатил на самом деле") { MoneyField(v, { x -> v = x }, width = 150.dp) }
+        if (p.status != PlanStatus.DONE) {
+            PrimaryButton(if (p.payoffLoanId != null) "✓ Переведено" else "✓ Куплено", C.live) { upd { x -> x.copy(status = PlanStatus.DONE, fact = v ?: x.amount, payoffFull = false) } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Перенести на месяц", Modifier.weight(1f)) { upd { x -> x.copy(date = LocalDate.parse(x.date).plusMonths(1).toString()) } }
+                SecondaryButton("Не будет", Modifier.weight(1f)) { upd { x -> x.copy(status = PlanStatus.CANCELLED) } }
+            }
+        } else {
+            PrimaryButton("Сохранить сумму") { upd { x -> x.copy(fact = v ?: x.amount) } }
+            SecondaryButton("Вернуть в план") { upd { x -> x.copy(status = PlanStatus.PLANNED, fact = null) } }
+        }
+        SecondaryButton("Открыть полностью ›") { vm.confirm.value = null; vm.go(Route.PlanR(p.id)) }
     }
 }

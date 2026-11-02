@@ -87,25 +87,7 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
         }
         // 3. Цели
         item { Section("Цели накоплений") }
-        item {
-            Card {
-                if (s.funds.isEmpty()) Muted("Накопить на отпуск, ремонт, машину или подушку к нужной дате. Укажи сумму и срок — приложение посчитает взнос в месяц и учтёт его в бюджете.")
-                s.funds.forEach { f ->
-                    val fn = r.fundNow[f.id] ?: 0L
-                    Column(Modifier.fillMaxWidth().clickable { vm.go(Route.FundR(f.id)) }.padding(vertical = 6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${f.emoji} ${f.name}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(money(fn) + if (f.target > 0) " / ${money(f.target)}" else "", fontWeight = FontWeight.Bold)
-                        }
-                        if (f.target > 0) ProgressBar(fn.toFloat() / f.target, C.tiles[4], height = 6.dp)
-                        Muted(listOfNotNull((r.fundNext[f.id] ?: 0L).takeIf { it > 0 }?.let { "+${money(it)} ₽ в месяц" },
-                            if (f.target > 0) (if (fn >= f.target) "собрано ✓" else r.fundDone[f.id]?.let { "к ${monthName(it).lowercase()}" } ?: "в горизонте не наберётся") else null,
-                            s.acc(f.accountId)?.name?.let { "лежит: $it" }).joinToString(" · "))
-                    }
-                }
-                PrimaryButton("+ Новая цель") { vm.go(Route.FundR(null)) }
-            }
-        }
+        item { GoalsList(vm, s, r) }
         // 4. Прогноз
         item { Section("Прогноз") }
         item {

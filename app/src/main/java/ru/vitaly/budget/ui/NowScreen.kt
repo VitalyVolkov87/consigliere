@@ -5,6 +5,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import ru.vitaly.budget.data.Bill
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,20 +43,68 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
     val daysToIncome = n.nextIncomeDate?.let { ChronoUnit.DAYS.between(n.today, it).toInt() } ?: n.daysLeft
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val bank by ru.vitaly.budget.data.BankQueue.items.collectAsState()
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
+    var showAll by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Card {
-                Muted("Осталось на жизнь до ${d(p.end)} включительно")
-                Big(rub(n.left), 30, if (n.left < 0) C.pay else androidx.compose.ui.graphics.Color.Unspecified)
-                Spacer(Modifier.height(8.dp))
-                val frac = if (p.live > 0) (n.spent.toFloat() / p.live).coerceIn(0f, 1f) else 0f
-                ProgressBar(frac, if (n.left < 0) C.pay else C.live, height = 12.dp)
-                Spacer(Modifier.height(6.dp))
-                Row {
-                    Muted("потрачено ${money(n.spent)} из ${money(p.live)}", Modifier.weight(1f))
-                    Muted("${n.daysLeft} ${dayWord(n.daysLeft)} до ${n.nextIncomeDate?.let { "поступления" } ?: "конца периода"}")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val frac = if (p.live > 0) (n.spent.toFloat() / p.live).coerceIn(0f, 1f) else 0f
+                    Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+                        val track = MaterialTheme.colorScheme.surfaceContainerHighest
+                        val col = if (n.left < 0) C.pay else C.live
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            val st = 12.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - st, size.height - st)
+                            val tl = androidx.compose.ui.geometry.Offset(st / 2, st / 2)
+                            drawArc(track, 0f, 360f, false, tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(st))
+                            drawArc(col, -90f, 360f * frac, false, tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(st, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${(frac * 100).toInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("потрачено", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Muted("Осталось на жизнь до ${d(p.end)}")
+                        Big(rub(n.left), 28, if (n.left < 0) C.pay else C.live)
+                        Muted("потрачено ${money(n.spent)} из ${money(p.live)}")
+                        Muted(n.nextIncomeDate?.let { "$daysToIncome ${dayWord(daysToIncome)} $toWhat" } ?: "${n.daysLeft} ${dayWord(n.daysLeft)} до конца периода")
+                    }
                 }
-                if (n.left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-n.left)} ₽ — разница уменьшит «на жизнь» в следующих периодах.", Modifier.padding(top = 4.dp), color = C.pay)
+                if (n.left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-n.left)} ₽.", Modifier.padding(top = 6.dp), color = C.pay)
+            }
+        }
+        // траты и платежи с начала периода по сегодня
+        item {
+            val ops = ArrayList<Triple<LocalDate, String, Long>>() // дата, название, сумма со знаком
+            val opItems = ArrayList<ru.vitaly.budget.engine.PeriodItem?>()
+            val ps = s.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(p.start) && !it.isAfter(n.today) } == true }
+            p.items.filter { !it.date.isAfter(n.today) && it.kind != ItemKind.FUND && it.amount != 0L }.forEach { e ->
+                ops.add(Triple(e.date, "${e.emoji} ${e.title}", if (e.kind == ItemKind.INCOME) e.amount else -e.amount)); opItems.add(e)
+            }
+            val purchIdx = ops.size
+            ps.forEach { pu -> ops.add(Triple(LocalDate.parse(pu.date), "🛒 " + pu.name.ifEmpty { pu.category.ifEmpty { "Трата" } } + (pu.category.takeIf { it.isNotEmpty() && pu.name.isNotEmpty() }?.let { " · $it" } ?: ""), -pu.amount)); opItems.add(null) }
+            val unrec = (n.spent - ps.sumOf { it.amount }).coerceAtLeast(0)
+            Section("С ${d(p.start)} по сегодня", "все ›", onRight = { vm.tab(2) })
+            Card {
+                val order = ops.indices.sortedWith(compareByDescending<Int> { ops[it].first }.thenBy { it })
+                if (order.isEmpty() && unrec == 0L) Muted("Пока ничего. Нажми «+», чтобы записать трату, или внеси остатки — траты посчитаются сами.")
+                order.forEach { i ->
+                    val (dt, t, v) = ops[i]
+                    val item = opItems[i]
+                    val pu = if (i >= purchIdx) ps[i - purchIdx] else null
+                    Row(Modifier.fillMaxWidth().clickable { if (item != null) vm.openItem(item) else if (pu != null) vm.go(Route.PurchaseR(pu.id)) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(d(dt), Modifier.width(44.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(t, Modifier.weight(1f), maxLines = 1)
+                        Text((if (v > 0) "+" else "−") + money(kotlin.math.abs(v)), fontWeight = FontWeight.SemiBold, color = if (v > 0) C.live else if (item?.kind == ItemKind.LOAN) C.pay else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                if (unrec > 0) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("", Modifier.width(44.dp))
+                    Column(Modifier.weight(1f)) { Text("Не записано"); Muted("по остаткам на счетах") }
+                    Text("−" + money(unrec), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
         // траты из уведомлений банка — ждут подтверждения
@@ -122,62 +175,41 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        // Траты периода
-        item { Section("Траты с ${d(p.start)}", "история ›", onRight = { vm.tab(2) }) }
-        item {
-            Card(onClick = { vm.tab(2) }) {
-                val ps = s.purchases.filter { pu -> runCatching { java.time.LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(p.start) && !it.isAfter(p.end) } == true }
-                val byCat = ps.groupBy { it.category.ifEmpty { "Без категории" } }.mapValues { e -> e.value.sumOf { it.amount } }.toList().sortedByDescending { it.second }
-                val other = (n.spent - ps.sumOf { it.amount }).coerceAtLeast(0)
-                if (byCat.isEmpty() && other == 0L) Muted("Пока ничего. Нажми «+», чтобы записать трату, или сверь остатки — приложение посчитает траты само.")
-                StackBar(byCat.mapIndexed { i, (_, v) -> v to C.catColors[i % (C.catColors.size - 1)] } + (other to C.res), 10.dp)
-                Spacer(Modifier.height(6.dp))
-                byCat.take(5).forEachIndexed { i, (c, v) -> Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.catColors[i % (C.catColors.size - 1)]); Spacer(Modifier.width(6.dp)); KV(c, money(v)) } }
-                if (other > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.res); Spacer(Modifier.width(6.dp)); KV("Другое (не записано)", money(other)) }
+    }
+    // закреплённый снизу блок: деньги на счетах и кредитках
+    PinnedMoney(vm, s, r, showAll) { showAll = !showAll }
+    }
+}
+
+@Composable
+private fun PinnedMoney(vm: AppVM, s: AppState, r: Result, showAll: Boolean, toggle: () -> Unit) {
+    val snap = s.snapshots.maxByOrNull { it.date }
+    val accs = s.accounts.filter { it.inBudget }
+    val cards = s.loans.filter { it.kind == LoanKind.CARD }
+    fun accVal(id: String) = r.accountNow[id] ?: snap?.balances?.get(id) ?: 0L
+    val onAccounts = accs.sumOf { a -> Math.round(accVal(a.id) * s.rate(a.currency)) }
+    val cardAvail = cards.filter { it.limit > 0 }.sumOf { c -> (c.limit - (r.cardNow[c.id] ?: c.balance)).coerceAtLeast(0) }
+    data class T(val name: String, val value: String, val color: androidx.compose.ui.graphics.Color, val sub: String?)
+    val tiles = accs.map { a -> T(a.name, money(accVal(a.id)) + if (a.currency != "RUB") " " + ru.vitaly.budget.data.Rates.sign(a.currency) else " ₽", C.tiles[a.color % C.tiles.size],
+        s.funds.filter { f -> f.accountId == a.id }.sumOf { f -> r.fundNow[f.id] ?: 0L }.takeIf { it > 0 }?.let { "на цели ${money(it)}" }) } +
+        cards.map { c -> val debtC = r.cardNow[c.id] ?: c.balance
+            T("💳 ${c.name}", if (c.limit > 0) money((c.limit - debtC).coerceAtLeast(0)) + " ₽" else "−" + money(debtC) + " ₽", C.tiles[5], if (c.limit > 0) "доступно · долг ${money(debtC)}" else "долг") } +
+        s.accounts.filter { !it.inBudget }.map { a -> T("🌱 ${a.name}", money(snap?.balances?.get(a.id) ?: 0L) + " ₽", C.tiles[6], "накопления") }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) { Muted("На счетах"); Text(rub(onAccounts), fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                if (cards.any { it.limit > 0 }) Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) { Muted("Доступно по кредиткам"); Text(rub(cardAvail), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = C.tiles[5]) }
             }
-        }
-        item {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton("📜 Все расходы", Modifier.weight(1f)) { vm.tab(2) }
-                SecondaryButton("🧾 Постоянные", Modifier.weight(1f)) { vm.go(Route.Bills) }
-            }
-        }
-        // Мои деньги
-        val snap = s.snapshots.maxByOrNull { it.date }
-        item { Section("Мои деньги", "сверить ›", onRight = { vm.sheet.value = Sheet.BALANCES }) }
-        item {
-            val accs = s.accounts.filter { it.inBudget }
-            accs.chunked(2).forEach { row ->
+            val shown = if (showAll) tiles else tiles.take(2)
+            shown.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { a -> Tile(a.name + (s.funds.filter { f -> f.accountId == a.id }.sumOf { f -> r.fundNow[f.id] ?: 0L }.takeIf { it > 0 }?.let { " · не трогать ${money(it)}" } ?: ""), money(r.accountNow[a.id] ?: snap?.balances?.get(a.id) ?: 0) + if (a.currency != "RUB") " " + ru.vitaly.budget.data.Rates.sign(a.currency) else "", C.tiles[a.color % C.tiles.size], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
+                    row.forEach { t -> Tile(t.name, t.value, t.color, Modifier.weight(1f).heightIn(min = 76.dp), sub = t.sub) { vm.sheet.value = Sheet.BALANCES } }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            r.accountNowFrom?.let { Muted("Остатки: введены ${d(it)}, дальше пересчитаны по покупкам, платежам и поступлениям. Сверить — нажми на плитку.", Modifier.padding(bottom = 8.dp)) }
-            val fundSum = r.fundNow.values.sum()
-            if (s.funds.isNotEmpty()) Muted("Из них отложено на цели: ${money(fundSum)} ₽ — в «на жизнь» не входит.", Modifier.padding(bottom = 8.dp))
-            val savSum = snap?.let { st -> s.rub(st.balances) { !it.inBudget } } ?: 0L
-            if (s.accounts.any { !it.inBudget }) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                Tile("🌱 Накопления (вне бюджета)", rub(savSum), C.tiles[6], Modifier.weight(1f)) { vm.tab(3) }
-            }
-            val cards = s.loans.filter { it.kind == LoanKind.CARD }
-            if (cards.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                cards.take(2).forEach { c -> val debtC = r.cardNow[c.id] ?: c.balance
-                    if (c.limit > 0) Tile("${c.name} · доступно", money((c.limit - debtC).coerceAtLeast(0)), C.tiles[5], Modifier.weight(1f), sub = "долг ${money(debtC)} из ${money(c.limit)}") { vm.sheet.value = Sheet.BALANCES }
-                    else Tile("${c.name} · долг", "−" + money(debtC), C.tiles[5], Modifier.weight(1f)) { vm.sheet.value = Sheet.BALANCES } }
-                if (cards.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-        // Долги
-        item { Section("Долги", r.strategyFinish.values.firstOrNull()?.let { "досрочные — до ${monthName(it).lowercase()}" } ?: "", onRight = { vm.tab(4) }) }
-        item {
-            Card(onClick = { vm.tab(4) }) {
-                val m = r.months.getOrNull(p.m)
-                val dS = m?.debtStrategy ?: 0; val dA = m?.debtAll ?: 0
-                Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre); Spacer(Modifier.width(6.dp)); KV("Гашу досрочно", mln(dS), bold = true) }
-                Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay.copy(alpha = .55f)); Spacer(Modifier.width(6.dp)); KV("Все долги", mln(dA)) }
-                StackBar(listOf(dS to C.pre, (dA - dS) to C.pay.copy(alpha = .55f)), 12.dp)
-            }
+            if (tiles.size > 2) Text(if (showAll) "свернуть ▴" else "ещё ${tiles.size - 2} ▾", Modifier.fillMaxWidth().clickable { toggle() }.padding(vertical = 4.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
