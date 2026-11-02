@@ -174,11 +174,10 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
         item {
             Card {
                 FieldRow("Досрочка в месяц") { MoneyField(st.monthly, { v -> if (v != null) vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(monthly = v) else it }) } }) }
-                var startText by remember(st.startMonth) { mutableStateOf(st.startMonth ?: "") }
-                FieldRow("С месяца (гггг-мм)") {
-                    TextFieldY(startText, { t -> startText = t
-                        val ok = runCatching { YearMonth.parse(t) }.isSuccess
-                        if (ok || t.isEmpty()) vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(startMonth = t.ifEmpty { null }) else it }) } }, Modifier.width(110.dp))
+                var startText by remember(st.startMonth) { mutableStateOf(st.startMonth?.let { fmtMy(it) } ?: "") }
+                FieldRow("Начать с месяца") {
+                    DateText(startText, { t -> startText = t
+                        vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(startMonth = parseMy(t)?.toString()) else it }) } }, Modifier.width(144.dp), "сразу", month = true)
                 }
                 FieldRow("+ освободившиеся платежи") {
                     Pill(if (st.snowball) "вкл" else "выкл", C.live, filled = st.snowball) { vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(snowball = !it.snowball) else it }) } }
@@ -187,6 +186,29 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
                     IntField(st.prepayDay, { v -> vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(prepayDay = v.coerceIn(0, 31)) else it }) } })
                 }
                 Muted("Некоторые банки принимают частичную досрочку только в дату платежа — тогда впиши этот день.")
+                Text("При досрочке банк", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                val modes = ls.map { it.reduce }.distinct()
+                Segmented(listOf("уменьшает платёж", "уменьшает срок"), if (modes.size == 1) modes[0].ordinal else -1) { i ->
+                    vm.update { a -> a.copy(loans = a.loans.map { if (it.strategyId == sid && it.priority > 0) it.copy(reduce = ReduceMode.entries[i]) else it }) }
+                }
+                if (modes.size > 1) Muted("у кредитов стратегии сейчас разные режимы — выбери один, чтобы задать всем")
+                val cmp = remember(s) {
+                    ReduceMode.entries.map { md -> Engine.scenario(s.copy(loans = s.loans.map { if (it.strategyId == sid && it.priority > 0) it.copy(reduce = md) else it }), sid, st.monthly) }
+                }
+                Row(Modifier.padding(top = 6.dp)) {
+                    listOf("Уменьшать платёж", "Уменьшать срок").forEachIndexed { i, t ->
+                        Column(Modifier.weight(1f)) {
+                            Muted(t); Text("переплата ${money(cmp[i].first)}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Muted(cmp[i].second?.let { "свободен ${monthShort(it)}" } ?: "")
+                        }
+                    }
+                }
+                Muted("«Платёж» — после каждой досрочки обязательный платёж меньше, и при снежном коме эта разница тоже идёт в досрочку. «Срок» — платёж прежний, кредит закрывается раньше. Режим должен совпадать с тем, что ты выбираешь в банке при досрочке.")
+                val manual = s.prepayOverride.keys.count { it.startsWith("$sid|") }
+                if (manual > 0) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                    Muted("Ручные правки досрочки в отдельных периодах: $manual", Modifier.weight(1f))
+                    Pill("сбросить", C.res) { vm.update { a -> a.copy(prepayOverride = a.prepayOverride.filterKeys { !it.startsWith("$sid|") }) } }
+                }
             }
         }
         item { Section("Порядок досрочного погашения") }
@@ -254,6 +276,13 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
                 val vals = r.months.take(horizon).map { it.loanPay.toDouble() }
                 LineChart(listOf(vals to C.pay), height = 90.dp)
                 Row { Muted("${money(r.months.first().loanPay)} ₽", Modifier.weight(1f)); Muted("${money(r.months.getOrNull(horizon - 1)?.loanPay ?: 0)} ₽") }
+                // почему платёж растёт: новые кредиты, смена ставки, кредитка
+                val ev = buildList {
+                    s.loans.filter { it.isFuture }.forEach { l -> runCatching { java.time.YearMonth.from(java.time.LocalDate.parse(l.startDate)).plusMonths(1) }.getOrNull()?.let { add(it to "начинаются платежи по ${l.title} (+${money(l.payment)})") } }
+                    s.loans.forEach { l -> l.changes.forEach { c -> runCatching { java.time.YearMonth.parse(c.from) }.getOrNull()?.let { add(it to "${l.name}: ставка ${fmtRate(c.ratePct)}%" + if (c.payment > 0) ", платёж ${money(c.payment)}" else "") } } }
+                }.filter { (ym, _) -> !ym.isBefore(r.start) && ym.isBefore(r.start.plusMonths(horizon.toLong())) }.sortedBy { it.first }
+                ev.forEach { (ym, t) -> Muted("${monthShort(ym)}: $t") }
+                if (s.loans.any { it.kind == LoanKind.CARD }) Muted("В сумму входят и обязательные платежи по кредитке — они меняются вместе с её долгом.")
             }
         }
         item { Section("Что если вносить другую сумму") }
@@ -264,23 +293,6 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
                 KV("Переплата по стратегии", rub(scen.first), bold = true)
                 KV("Свободен", scen.second?.let { monthName(it) } ?: "—", bold = true)
                 PrimaryButton("Применить к плану") { vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(monthly = slider.roundToLong()) else it }) } }
-            }
-        }
-        item { Section("По месяцам (досрочку можно менять)") }
-        items(horizon) { m ->
-            val ms = r.months[m]
-            val pre = ms.periods.sumOf { it.prepayByStrategy[sid] ?: 0 }
-            val debt = tracks.sumOf { it.balanceAfter(m) }.roundToLong()
-            val closed = tracks.filter { it.closeMonth == m }.map { it.loan.title }
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(monthShort(ms.ym), fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp))
-                    Column(Modifier.weight(1f)) { Muted("платежи ${money(ms.loanPay)}"); Muted("долг ${thousands(debt)}") }
-                    val k = "$sid|$m|2"
-                    MoneyField(pre, { v -> vm.update { a -> a.copy(prepayOverride = if (v == null) a.prepayOverride - k else a.prepayOverride + (k to v)) } }, width = 96.dp)
-                }
-                if (closed.isNotEmpty()) Muted("✓ закрыт: ${closed.joinToString()}", color = C.live)
-                if (s.prepayOverride.containsKey("$sid|$m|2")) Pill("по рекомендации", C.acc) { vm.update { a -> a.copy(prepayOverride = a.prepayOverride - "$sid|$m|2") } }
             }
         }
     }
