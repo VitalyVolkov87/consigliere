@@ -431,7 +431,7 @@ class ScenarioTest {
     private fun liveState(today: String = "2027-01-02", f: (AppState) -> AppState = { it }) = f(AppState(
         startMonth = "2027-01", fakeToday = today, onboarded = true, horizonMonths = 48,
         accounts = listOf(Account("c", "Карта")),
-        snapshots = listOf(Snapshot("2027-01-01", mapOf("c" to 100_000))),
+        snapshots = listOf(Snapshot("2026-12-31", mapOf("c" to 100_000))),
         otherIncomes = listOf(OtherIncome("i", "Доход", amount = 100_000, day = 10, accountId = "c")),
         holidays = Defaults.HOLIDAYS, workSaturdays = Defaults.WORK_SATURDAYS,
     ))
