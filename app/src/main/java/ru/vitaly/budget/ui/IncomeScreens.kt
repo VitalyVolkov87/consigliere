@@ -97,6 +97,39 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
+        val morts = s.loans.filter { it.kind == LoanKind.MORTGAGE }
+        if (morts.isNotEmpty()) {
+            item { Section("Налоговый вычет по ипотеке") }
+            item {
+                Card {
+                    Muted("Можно вернуть 13% от уплаченных процентов по ипотеке (с процентов до 3 млн ₽ — до 390 000 ₽ за всё время) и 13% от стоимости жилья (до 260 000 ₽). За год — не больше НДФЛ, удержанного с зарплаты. Деньги приходят после подачи 3-НДФЛ в следующем году, обычно через 1–3 месяца.")
+                    val y = r.today.year
+                    var capLeft = 390_000L
+                    for (yy in (y - 1)..(y + 5)) {
+                        val interest = morts.sumOf { l -> r.sim.tracks.firstOrNull { it.loan.id == l.id }?.months?.withIndex()?.filter { (i, _) -> r.start.plusMonths(i.toLong()).year == yy }?.sumOf { it.value.interest } ?: 0.0 }
+                        if (interest < 1 || capLeft <= 0) continue
+                        val ms = r.months.filter { it.ym.year == yy }
+                        val ndfl = if (ms.size == 12) (ms.sumOf { it.income } / 0.87 * 0.13).roundToLong() else Long.MAX_VALUE
+                        val ded = minOf((minOf(interest, 3_000_000.0) * 0.13).roundToLong(), capLeft, ndfl)
+                        capLeft -= ded
+                        val name = "Вычет по ипотеке за $yy"
+                        val added = s.otherIncomes.firstOrNull { it.name == name }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("За $yy год ≈ ${money(ded)} ₽", fontWeight = FontWeight.SemiBold)
+                                Muted("проценты ${money(interest.roundToLong())} ₽ × 13%" + (if (ded == ndfl) " · ограничено НДФЛ за год" else "") +
+                                    (if (r.start.year == yy && r.start.monthValue > 1) " · с ${monthName(r.start).lowercase()}, раньше — по справке банка" else ""))
+                            }
+                            if (added != null) Pill("✓ ${added.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let { "%02d.%02d.%d".format(it.dayOfMonth, it.monthValue, it.year) } ?: "в плане"}", C.live) { vm.go(Route.OtherIncomeR(added.id)) }
+                            else Pill("запланировать", C.acc) {
+                                vm.update { st -> st.copy(otherIncomes = st.otherIncomes + OtherIncome(newId(), name, "🧾", ded, date = "${yy + 1}-05-15", accountId = st.salaries.firstOrNull()?.accountId ?: "")) }
+                            }
+                        }
+                    }
+                    Muted("Запланированный вычет придёт как разовый доход 15 мая следующего года. Нажмите на него, чтобы поправить дату, сумму или счёт. Эти деньги удобно направить в досрочку.", Modifier.padding(top = 8.dp))
+                }
+            }
+        }
         item { Section("Другие доходы", "+ доход", onRight = { vm.go(Route.OtherIncomeR(null)) }) }
         item {
             Card {

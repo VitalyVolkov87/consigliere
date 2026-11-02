@@ -378,7 +378,7 @@ object Engine {
         val cardAuto = ArrayList<Triple<LocalDate, Long, Loan>>()
         val payoffEff = HashMap<String, Long>()
         val cardInterest = HashMap<String, Long>()
-        val cardCorr = HashMap<String, Long>()
+        val snapCorr = HashMap<String, Long>()
         for (c in cardLoans) {
             var debt = (cardDebt[c.id] ?: 0L).toDouble()
             val tl = ArrayList<CardEv>(); cardTimeline[c.id] = tl
@@ -396,31 +396,55 @@ object Engine {
                 .filter { cut == null || it.first.isAfter(cut) }.filter { base == null || it.first.isAfter(base.first) }.sortedBy { it.first }
             var bi = 0
             var pending = 0.0
-            for (pd in pays) {
-                while (bi < cbuys.size && !cbuys[bi].first.isAfter(pd)) {
-                    val (bd, ba) = cbuys[bi]; bi++
-                    // проценты на прежний долг — до даты покупки, дальше на новый
-                    if (debt > 0.5 && (ge == null || bd.isAfter(ge))) {
-                        val accFrom = if (ge != null && ge.isAfter(last)) ge else last
-                        pending += debt * c.ratePct / 100 / 365 * ChronoUnit.DAYS.between(accFrom, bd).coerceAtLeast(0)
-                    }
-                    if (debt <= 0.5 || ge == null || bd.isAfter(ge)) last = maxOf(last, bd)
-                    debt += ba; tl.add(CardEv(bd, ba))
+            // ввод фактического долга по карте: с этой даты считаем от него (проценты, обязательный платёж, «весь долг»)
+            val csnaps = snaps.filter { (d, sn) -> c.id in sn.cardDebts && !d.isBefore(firstStart) && (base == null || d.isAfter(base.first)) }
+            var si = 0
+            var prevSnap: LocalDate? = base?.first
+            fun applySnap(d: LocalDate, sn: Snapshot) {
+                if (debt > 0.5 && (ge == null || d.isAfter(ge))) {
+                    val accFrom = if (ge != null && ge.isAfter(last)) ge else last
+                    pending += debt * c.ratePct / 100 / 365 * ChronoUnit.DAYS.between(accFrom, d).coerceAtLeast(0)
+                    last = maxOf(last, d)
                 }
-                while (oi < offs.size && !offs[oi].first.isAfter(pd)) {
-                    val (d, p) = offs[oi]; oi++
-                    if (p.status != PlanStatus.DONE && p.payoffFull && debt > 0.5 && (ge == null || d.isAfter(ge))) {
-                        // весь долг: банк начислит проценты на дату погашения
-                        val accFrom = if (ge != null && ge.isAfter(last)) ge else last
-                        var acc = pending + debt * c.ratePct / 100 / 365 * ChronoUnit.DAYS.between(accFrom, d).coerceAtLeast(0)
-                        pending = 0.0
-                        if (!retroDone && c.retroInterest) { acc += debt * c.ratePct / 100 / 365 * c.graceDays; retroDone = true }
-                        debt += acc; total += acc; if (acc >= 0.5) tl.add(CardEv(d, acc.roundToLong()))
-                        last = d
-                    }
-                    val want = if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else if (p.payoffFull) Math.round(debt) else p.amount
-                    val eff = if (p.status == PlanStatus.DONE) want else min(want.toDouble(), debt).roundToLong().coerceAtLeast(0)
-                    payoffEff[p.id] = eff; debt -= eff; paidSince += eff; tl.add(CardEv(d, -eff))
+                // траты с отметкой «ещё не списана» в введённый долг не вошли
+                val notIn = state.purchases.filter { pu -> pu.accountId == c.id && runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isAfter(d) && (prevSnap == null || it.isAfter(prevSnap)) } == true && posted(pu, d) }.sumOf { it.amount }
+                val fact = (sn.cardDebts[c.id] ?: 0L) + notIn
+                val corr = fact - debt.roundToLong()
+                debt = fact.toDouble()
+                if (debt <= 0.5) { pending = 0.0; paidSince = 0.0 }
+                if (corr != 0L) { tl.add(CardEv(d, corr)); snapCorr["${c.id}|$d"] = corr }
+                prevSnap = d
+            }
+            for (pd in pays) {
+                while (true) {
+                    val tb = if (bi < cbuys.size && !cbuys[bi].first.isAfter(pd)) cbuys[bi].first else null
+                    val to = if (oi < offs.size && !offs[oi].first.isAfter(pd)) offs[oi].first else null
+                    val ts = if (si < csnaps.size && csnaps[si].first.isBefore(pd)) csnaps[si].first else null
+                    if (tb != null && (to == null || !tb.isAfter(to)) && (ts == null || !tb.isAfter(ts))) {
+                        val (bd, ba) = cbuys[bi]; bi++
+                        // проценты на прежний долг — до даты покупки, дальше на новый
+                        if (debt > 0.5 && (ge == null || bd.isAfter(ge))) {
+                            val accFrom = if (ge != null && ge.isAfter(last)) ge else last
+                            pending += debt * c.ratePct / 100 / 365 * ChronoUnit.DAYS.between(accFrom, bd).coerceAtLeast(0)
+                        }
+                        if (debt <= 0.5 || ge == null || bd.isAfter(ge)) last = maxOf(last, bd)
+                        debt += ba; tl.add(CardEv(bd, ba))
+                    } else if (to != null && (ts == null || !to.isAfter(ts))) {
+                        val (d, p) = offs[oi]; oi++
+                        if (p.status != PlanStatus.DONE && p.payoffFull && debt > 0.5 && (ge == null || d.isAfter(ge))) {
+                            // весь долг: банк начислит проценты на дату погашения
+                            val accFrom = if (ge != null && ge.isAfter(last)) ge else last
+                            var acc = pending + debt * c.ratePct / 100 / 365 * ChronoUnit.DAYS.between(accFrom, d).coerceAtLeast(0)
+                            pending = 0.0
+                            if (!retroDone && c.retroInterest) { acc += debt * c.ratePct / 100 / 365 * c.graceDays; retroDone = true }
+                            debt += acc; total += acc; if (acc >= 0.5) tl.add(CardEv(d, acc.roundToLong()))
+                            last = d
+                        }
+                        val want = if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else if (p.payoffFull) Math.round(debt) else p.amount
+                        val eff = if (p.status == PlanStatus.DONE) want else min(want.toDouble(), debt).roundToLong().coerceAtLeast(0)
+                        payoffEff[p.id] = eff; debt -= eff; paidSince += eff; tl.add(CardEv(d, -eff))
+                    } else if (ts != null) { applySnap(ts, csnaps[si].second); si++ }
+                    else break
                 }
                 if (debt <= 0.5) { paidSince = 0.0; last = pd; pending = 0.0; continue }
                 var interest = pending; pending = 0.0
@@ -441,7 +465,7 @@ object Engine {
             cardInterest[c.id] = total.roundToLong()
         }
         fun cardDebtAt(id: String, d: LocalDate): Long =
-            ((cardDebt[id] ?: 0L) + (cardTimeline[id]?.filter { !it.date.isAfter(d) }?.sumOf { it.delta } ?: 0L) + (cardCorr[id] ?: 0L)).coerceAtLeast(0)
+            ((cardDebt[id] ?: 0L) + (cardTimeline[id]?.filter { !it.date.isAfter(d) }?.sumOf { it.delta } ?: 0L)).coerceAtLeast(0)
 
         // ---- отложено на цели (деньги лежат на бюджетных счетах)
         val fundPlanned = ArrayList<Triple<LocalDate, Long, Fund>>()
@@ -699,12 +723,8 @@ object Engine {
                 val inTo = live_.filter { it.kind == ItemKind.INCOME && !it.date.isAfter(d) }.sumOf { it.amount }
                 val moneyS = state.rub(snap.second.balances) { a -> a.inBudget } - earmarked(d)
                 var cardDelta = 0L
-                for (c in cardLoans) {
-                    val expected = cardDebtAt(c.id, d)
-                    val factC = snap.second.cardDebts[c.id] ?: expected
-                    cardDelta += factC - expected
-                    cardCorr[c.id] = (cardCorr[c.id] ?: 0L) + factC - expected
-                }
+                // расхождение введённого долга по картам с расчётом — неучтённые траты с карт
+                for (c in cardLoans) for ((sd, _) in snaps) if (!sd.isBefore(f.start) && !sd.isAfter(d)) cardDelta += snapCorr["${c.id}|$sd"] ?: 0L
                 val cardIds = cardLoans.map { it.id }.toSet()
                 val cardBuys = purchases.filter { it.accountId in cardIds && !LocalDate.parse(it.date).isAfter(d) && !posted(it, d) }.sumOf { it.amount }
                 val spentFact = startMoney + inTo - outTo - moneyS + cardDelta + cardBuys

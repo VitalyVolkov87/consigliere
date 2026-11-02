@@ -491,6 +491,16 @@ class ScenarioTest {
         assertTrue("после перевода долга нет — обязательных платежей тоже", late.cardPays.none { it.third == "cc" && it.first.isAfter(LocalDate.of(2027, 4, 10)) })
     }
 
+    @Test fun cardDebtFromLaterSnapshot() {
+        // в начале долг 10 000, потом пользователь ввёл фактический долг 97 837 — дальше считаем от него
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 10_000, 0.0, 0, 25, "c", limit = 100_000)
+        val r = Engine.compute(state { it.copy(loans = listOf(card), fakeToday = "2027-03-05",
+            snapshots = it.snapshots + Snapshot("2027-03-02", mapOf("c" to 100_000, "c2" to 0), cardDebts = mapOf("cc" to 97_837)),
+            plans = listOf(PlannedItem("t", "Перевод", amount = 1, date = "2027-03-20", accountId = "c", payoffLoanId = "cc", payoffFull = true))) })
+        assertEquals(97_837L, r.cardNow["cc"])
+        assertEquals(97_837L, r.periods.flatMap { it.items }.single { it.refId == "t" }.amount)
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),
