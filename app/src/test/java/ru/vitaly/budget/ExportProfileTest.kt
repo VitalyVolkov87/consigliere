@@ -13,6 +13,9 @@ class ExportProfileTest {
         val s = Defaults.migrate(VitalyData.vitaly().copy(onboarded = true))
         val json = Json { encodeDefaults = true; prettyPrint = true }
         File("build").mkdirs()
-        File("build/vitaly-profile.json").writeText(json.encodeToString<AppState>(s))
+        val text = json.encodeToString<AppState>(s)
+        File("build/vitaly-profile.json").writeText(text)
+        // в лог одной строкой (base64), чтобы забрать без артефактов
+        println("PROFILE_B64:" + java.util.Base64.getEncoder().encodeToString(text.toByteArray()))
     }
 }
