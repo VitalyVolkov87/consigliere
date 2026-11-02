@@ -84,7 +84,7 @@ object Capital {
         val cushionAt = if (cushion > 0) first { it.capital >= cushion } else null
         // расходы растут с инфляцией: в номинале сравниваем с выросшими расходами
         fun expAt(p: CapPoint): Double = if (infl > 0 && !s.capital.realMoney && p.ym.isAfter(today)) expense * Math.pow(1 + infl, ((p.ym.year - today.year) * 12 + p.ym.monthValue - today.monthValue) / 12.0) else expense.toDouble()
-        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret * 0.87 >= expAt(it) } // 0.87 — после НДФЛ else null
+        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret * 0.87 >= expAt(it) } else null // 0.87 — после НДФЛ
         val ms2 = buildList {
             if (strat != null) add(Milestone("❄", "Погашены кредиты из плана досрочки", strat, "дальше эти деньги идут в накопления", !strat.isAfter(today)))
             r.allFinish?.let { add(Milestone("🏁", "Все долги погашены", it, "включая те, что платятся только по графику", !it.isAfter(today))) }
