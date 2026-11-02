@@ -214,3 +214,13 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> 
         Text(text, fontWeight = FontWeight.SemiBold)
     }
 }
+
+
+/** Маленькая круглая серая кнопка-пиктограмма (по высоте строки текста). onClick = null — просто значок. */
+@Composable
+fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, size: Dp = 26.dp, onClick: (() -> Unit)? = null) {
+    Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        .let { if (onClick != null) it.clickable { onClick() } else it }, contentAlignment = Alignment.Center) {
+        Icon(icon, desc, Modifier.size(size * 0.55f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

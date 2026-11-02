@@ -64,9 +64,19 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
         item { Section("Отпуска, отгулы, за свой счёт") }
         item { PrimaryButton("📅 Рабочий календарь: праздники, отпуска, отгулы") { vm.go(Route.WorkCalendar) } }
         item {
-            Card {
-                val evs = s.events.sortedByDescending { it.from }
-                if (evs.isEmpty()) Muted("Отпуск оплачивается отпускными (за 3 дня до начала), отгул и за свой счёт уменьшают зарплату.")
+            var yr by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(r.today.year) }
+            Card(Modifier.swipe({ yr-- }, { yr++ })) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("‹", fontSize = 22.sp, modifier = Modifier.clickable { yr-- }.padding(horizontal = 10.dp))
+                    Text("$yr", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 17.sp, textAlign = TextAlign.Center)
+                    Text("›", fontSize = 22.sp, modifier = Modifier.clickable { yr++ }.padding(horizontal = 10.dp))
+                }
+                val evs = s.events.filter { runCatching { LocalDate.parse(it.from).year == yr || LocalDate.parse(it.to).year == yr }.getOrDefault(false) }.sortedBy { it.from }
+                s.salaries.firstOrNull()?.let { prof ->
+                    val used = evs.filter { it.kind == EventKind.VACATION && LocalDate.parse(it.from).year == yr }.sumOf { Salary.vacation(prof, it, cal, events = s.events).paidDays }
+                    Muted("отпуск: запланировано $used из ${prof.vacationDays} дней", Modifier.fillMaxWidth().padding(bottom = 4.dp), color = if (used > prof.vacationDays) C.pay else null)
+                }
+                if (evs.isEmpty()) Muted("В $yr году нет отпусков и отгулов. Отпуск оплачивается отпускными (за 3 дня до начала), отгул и за свой счёт уменьшают зарплату.")
                 evs.forEach { e ->
                     val f = runCatching { LocalDate.parse(e.from) }.getOrNull() ?: return@forEach
                     val t = runCatching { LocalDate.parse(e.to) }.getOrNull() ?: return@forEach
@@ -81,33 +91,6 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                         }
                         Pill("›", C.acc) { vm.go(Route.EventR(e.id)) }
                     }
-                }
-            }
-        }
-        val morts = s.loans.filter { it.kind == LoanKind.MORTGAGE }
-        if (morts.isNotEmpty()) {
-            item { Section("Налоговый вычет по ипотеке") }
-            item {
-                Card {
-                    Muted("Можно вернуть 13% от уплаченных процентов по ипотеке (с процентов до 3 млн ₽ — до 390 000 ₽ за всё время) и 13% от стоимости жилья (до 260 000 ₽). Деньги приходят после подачи 3-НДФЛ, обычно через 1–3 месяца.")
-                    val y = r.today.year
-                    for (yy in listOf(y - 1, y)) {
-                        val interest = morts.sumOf { l -> r.sim.tracks.firstOrNull { it.loan.id == l.id }?.months?.withIndex()?.filter { (i, _) -> r.start.plusMonths(i.toLong()).year == yy }?.sumOf { it.value.interest } ?: 0.0 }
-                        if (interest < 1) continue
-                        val ded = (minOf(interest, 3_000_000.0) * 0.13).roundToLong()
-                        val name = "Вычет по ипотеке за $yy"
-                        val added = s.otherIncomes.any { it.name == name }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text("За $yy год ≈ ${money(ded)} ₽", fontWeight = FontWeight.SemiBold)
-                                Muted("проценты ${money(interest.roundToLong())} ₽ × 13%" + if (r.start.year == yy && r.start.monthValue > 1) " (с ${monthName(r.start).lowercase()}, раньше — по справке банка)" else "")
-                            }
-                            if (added) Muted("✓ добавлен") else Pill("добавить", C.acc) {
-                                vm.update { st -> st.copy(otherIncomes = st.otherIncomes + OtherIncome(newId(), name, "🧾", ded, date = "${yy + 1}-05-15", accountId = st.salaries.firstOrNull()?.accountId ?: "")) }
-                            }
-                        }
-                    }
-                    Muted("Добавится как доход 15 мая следующего года — дату и сумму можно поправить в «Другие доходы». Эти деньги удобно направить в досрочку.", Modifier.padding(top = 6.dp))
                 }
             }
         }

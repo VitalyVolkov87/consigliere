@@ -565,7 +565,7 @@ private fun WDone(d: AppState) {
         KV("Платежи по кредитам", money(ms.sumOf { it.loanPay } / n))
         KV("Постоянные платежи", money(ms.sumOf { it.bills } / n))
         if (ms.any { it.prepay > 0 }) KV("Досрочка", money(ms.sumOf { it.prepay } / n))
-        if (ms.any { it.plans > 0 }) KV("Покупки по плану", money(ms.sumOf { it.plans } / n))
+        if (ms.any { it.plans > 0 }) KV("Траты по плану", money(ms.sumOf { it.plans } / n))
         if (ms.any { it.fund + it.save > 0 }) KV("Накопления и цели", money(ms.sumOf { it.fund + it.save } / n))
         KV("На жизнь", money(ms.sumOf { it.live } / n), bold = true, vColor = C.live)
         val rest = ms.sumOf { it.income - it.loanPay - it.bills - it.prepay - it.plans - it.fund - it.save - it.live } / n

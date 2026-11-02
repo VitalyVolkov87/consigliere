@@ -89,6 +89,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     /** удаление с возможностью отменить в течение нескольких секунд */
     /** высота закреплённого блока счетов на «Сегодня» — чтобы кнопка «+» его не перекрывала */
     val pinnedHeight = mutableStateOf(0.dp)
+    /** счётчик записанных операций: экраны прокручиваются к списку операций */
+    val opsTick = androidx.compose.runtime.mutableIntStateOf(0)
     val undo = mutableStateOf<Pair<String, AppState>?>(null)
     fun remove(label: String, f: (AppState) -> AppState) {
         val prev = repo.state.value

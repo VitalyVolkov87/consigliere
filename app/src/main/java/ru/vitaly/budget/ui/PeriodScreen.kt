@@ -38,7 +38,7 @@ fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
                 KV("− Платежи по кредитам", money(p.loanPay))
                 KV("− Обязательные расходы", money(p.bills))
                 KV("− Досрочно", money(p.prepay))
-                KV("− Покупки по плану", money(p.plans))
+                KV("− Траты по плану", money(p.plans))
                 if (p.save > 0) KV("− В накопления", money(p.save))
                 if (p.fund != 0L) KV("− Отложено на цели", money(p.fund))
                 KV("− На жизнь", money(p.live))

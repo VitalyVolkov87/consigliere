@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
@@ -86,7 +87,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
 /** Куда уходит доход месяца. */
 fun spendParts(m: MonthSum): List<Triple<Color, String, Long>> = listOf(
     Triple(C.pay, "Платежи по кредитам", m.loanPay), Triple(C.bill, "Постоянные платежи", m.bills),
-    Triple(C.big, "Покупки по плану", m.plans), Triple(C.pre, "Досрочное погашение", m.prepay),
+    Triple(C.big, "Траты по плану", m.plans), Triple(C.pre, "Досрочное погашение", m.prepay),
     Triple(C.tiles[6], "В накопления", m.save), Triple(C.tiles[4], "Отложено на цели", m.fund),
     Triple(C.live, "Свободно на жизнь", m.live),
 )
@@ -108,7 +109,7 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
         Ledger("+ доход", money(m.income), C.live)
         Ledger("− платежи, покупки, досрочка", money(out))
         Ledger("− на жизнь", money(m.live))
-        Ledger("= останется к концу месяца", money(m.endMoney), if (m.endMoney < m.startMoney) C.bill else MaterialTheme.colorScheme.onSurface, bold = true)
+        Ledger("= останется к концу месяца", money(m.endMoney), if (m.endMoney < m.startMoney, m.periods.any { it.liveIsManual }) C.bill else MaterialTheme.colorScheme.onSurface, bold = true)
         Muted(if (m.endMoney >= m.startMoney) "остаток вырастет на ${money(m.endMoney - m.startMoney)} и перейдёт в следующий месяц"
             else "расходы больше дохода на ${money(m.startMoney - m.endMoney)} — они покрываются деньгами, оставшимися с прошлых месяцев")
         if (past || current) Muted(if (spent > 0) "потрачено на жизнь: ${money(spent)} из ${money(m.live)}" else "трат не записано", Modifier.padding(top = 4.dp))
@@ -144,13 +145,13 @@ private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold:
 }
 
 /** Колонки таблицы месяцев — как в исходной таблице. */
-private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Резерв ±", "Остаток на счетах", "Долг всего", "Гашу досрочно")
+private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Траты по плану", "Накопления, цели", "На жизнь", "Резерв ±", "Остаток на счетах", "Долг всего", "Гашу досрочно")
 
-private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean)
+private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean, val manualLive: Boolean = false)
 
 private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney - m.startMoney, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney)
 
-private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans, p.save + p.fund, p.live, p.endMoney - p.startMoney, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney)
+private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans, p.save + p.fund, p.live, p.endMoney - p.startMoney, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney, p.liveIsManual)
 
 @Composable
 private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past: Boolean?, row: TRow?, header: Boolean = false, sub: Boolean = false, selected: Boolean = false, onClick: (() -> Unit)? = null) {
@@ -181,8 +182,11 @@ private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past
                         9, 10 -> C.pay
                         else -> MaterialTheme.colorScheme.onSurface
                     }
-                    Text(if (v == 0L) "—" else if (i >= 9) thousands(v) else if (i == 7) signed(v) else money(v), Modifier.width(w).padding(end = 6.dp), fontSize = if (sub) 12.sp else 13.sp,
-                        textAlign = TextAlign.End, color = if (past == true) color.copy(alpha = .6f) else color, fontWeight = if (i in 6..8) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    Row(Modifier.width(w).padding(end = 6.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        if (i == 6 && row.manualLive) { Icon(Icons.Filled.Lock, "задано вручную", Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(3.dp)) }
+                        Text(if (v == 0L) "—" else if (i >= 9) thousands(v) else if (i == 7) signed(v) else money(v), fontSize = if (sub) 12.sp else 13.sp,
+                            textAlign = TextAlign.End, color = if (past == true) color.copy(alpha = .6f) else color, fontWeight = if (i in 6..8) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    }
                 }
             }
         }
@@ -256,7 +260,7 @@ fun MonthsChart(r: Result, sel: YearMonth?, onPick: (YearMonth) -> Unit) {
             modifier = Modifier.weight(1f).clickable { onPick(m.ym) }, color = if (m.ym == sel) C.acc else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) } }
         Spacer(Modifier.height(4.dp))
         FlowRow {
-            listOf(C.pay to "обязательное", C.big to "покупки", C.pre to "досрочка, накопления", C.live to "на жизнь").forEach { (c, t) ->
+            listOf(C.pay to "обязательное", C.big to "траты по плану", C.pre to "досрочка, накопления", C.live to "на жизнь").forEach { (c, t) ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp, bottom = 2.dp)) { Dot(c, 8.dp); Spacer(Modifier.width(4.dp)); Text(t, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
             }
         }
@@ -276,7 +280,7 @@ fun Waterfall(start: Long, inc: Long, loans: Long, bills: Long, pre: Long, other
     var run = start
     if (inc >= 500) { flows.add(B("доход", run, run + inc, C.live, "+" + shortK(inc))); run += inc }
     val live = start + inc - loans - bills - pre - other - end
-    listOf(Triple("кредиты", loans, C.pay), Triple("постоян.", bills, C.bill), Triple("досрочка", pre, C.pre), Triple("покупки", other, C.tiles[4]), Triple("на жизнь", live, C.live.copy(alpha = .6f)))
+    listOf(Triple("кредиты", loans, C.pay), Triple("постоян.", bills, C.bill), Triple("досрочка", pre, C.pre), Triple("по плану", other, C.tiles[4]), Triple("на жизнь", live, C.live.copy(alpha = .6f)))
         .forEach { (l, v, c) -> if (kotlin.math.abs(v) >= 500) { flows.add(B(l, run - v, run, c, "−" + shortK(v))); run -= v } }
     val all = listOf(0L, start, end) + flows.flatMap { listOf(it.from, it.to) }
     val mx = all.max().coerceAtLeast(1); val mn = all.min()

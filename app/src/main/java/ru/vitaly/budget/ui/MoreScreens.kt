@@ -105,7 +105,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp).swipe({ ym = ym.minusMonths(1) }, { ym = ym.plusMonths(1) }), contentPadding = PaddingValues(bottom = 96.dp)) {
         item { MonthsChart(r, ym) { ym = it } }
         val upcoming = s.plans.filter { it.status == PlanStatus.PLANNED }.sortedBy { it.date }
-        item { Section("Запланированные покупки", "+ запланировать", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
+        item { Section("Запланированные траты", "+ запланировать", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
         item {
             Card {
                 if (upcoming.isEmpty()) Muted("Нет. Крупную покупку лучше запланировать заранее — приложение начнёт откладывать на неё из «на жизнь».")
@@ -132,7 +132,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
                 val tot = oblig + mo.plans + mo.prepay + mo.save + mo.fund + life
                 Row { Text("Расходы за месяц", Modifier.weight(1f), fontWeight = FontWeight.Bold); Text(rub(tot), fontWeight = FontWeight.Bold) }
                 KV("Обязательные: кредиты и постоянные", money(oblig))
-                KV("Покупки по плану", money(mo.plans))
+                KV("Траты по плану", money(mo.plans))
                 if (mo.prepay + mo.save + mo.fund != 0L) KV("Досрочка и накопления", money(mo.prepay + mo.save + mo.fund))
                 KV(if (past) "Траты на жизнь (факт)" else "На жизнь (план)", money(life))
                 KV("Доход", "+" + money(mo.income), vColor = C.live)
@@ -156,7 +156,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         group("Обязательные", setOf(ru.vitaly.budget.engine.ItemKind.LOAN, ru.vitaly.budget.engine.ItemKind.BILL), "+ постоянный платёж") { vm.go(Route.BillR(null)) }
-        group("Куплено по плану", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), null, null)
+        group("Сделано по плану", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), null, null)
         if (items.any { it.kind == ru.vitaly.budget.engine.ItemKind.PREPAY || it.kind == ru.vitaly.budget.engine.ItemKind.SAVE || it.kind == ru.vitaly.budget.engine.ItemKind.FUND })
             group("Досрочка и накопления", setOf(ru.vitaly.budget.engine.ItemKind.PREPAY, ru.vitaly.budget.engine.ItemKind.SAVE, ru.vitaly.budget.engine.ItemKind.FUND), null, null)
         val lim = s.catLimits.filterValues { it > 0 }

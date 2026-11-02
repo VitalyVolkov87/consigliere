@@ -43,8 +43,37 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre); Spacer(Modifier.width(6.dp)); KV("Гашу досрочно", money(dS), bold = true) }
                 Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay.copy(alpha = .55f)); Spacer(Modifier.width(6.dp)); KV("Плачу по графику", money(dA - dS)) }
-                r.strategyFinish.values.filterNotNull().maxOrNull()?.let { KV("Кредиты из досрочки закроются", monthName(it), bold = true, vColor = C.live) }
-                KV("Экономия на процентах от досрочки", rub(r.overpayNoPrepay - r.overpay), vColor = C.live)
+            }
+        }
+        if (s.strategies.any { it.monthly > 0 } && s.loans.any { it.strategyId != null }) item {
+            val r0 = remember(s) { Engine.compute(s.copy(strategies = s.strategies.map { it.copy(monthly = 0, snowball = false) }, prepayOverride = emptyMap())) }
+            val fA = r.strategyFinish.values.filterNotNull().maxOrNull(); val fB = r0.strategyFinish.values.filterNotNull().maxOrNull()
+            Card {
+                Text("С досрочкой и без", fontWeight = FontWeight.Bold)
+                Row(Modifier.padding(top = 6.dp)) {
+                    Spacer(Modifier.weight(1.2f))
+                    Muted("с досрочкой", Modifier.weight(1f)); Muted("без", Modifier.weight(1f))
+                }
+                @Composable fun row(t: String, a: String, b: String) = Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(t, Modifier.weight(1.2f), fontSize = 13.sp)
+                    Text(a, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = C.live, fontSize = 14.sp)
+                    Text(b, Modifier.weight(1f), fontSize = 14.sp)
+                }
+                row("Переплата процентами", thousands(r.overpay), thousands(r.overpayNoPrepay))
+                row("Кредиты из досрочки закроются", fA?.let { monthShort(it) } ?: "—", fB?.let { monthShort(it) } ?: "—")
+                row("Все долги закроются", r.allFinish?.let { monthShort(it) } ?: "—", r0.allFinish?.let { monthShort(it) } ?: "—")
+                Text("Экономия ${rub(r.overpayNoPrepay - r.overpay)}" + if (fA != null && fB != null) " · на ${(fB.year * 12 + fB.monthValue) - (fA.year * 12 + fA.monthValue)} мес. раньше" else "",
+                    color = C.live, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                val end = ((fB ?: fA ?: r.start.plusMonths(36)).let { (it.year - r.start.year) * 12 + it.monthValue - r.start.monthValue } + 3).coerceIn(m0 + 6, minOf(r.months.size, r0.months.size))
+                val xs = (m0 until end).map { r.start.plusMonths(it.toLong()) }
+                if (xs.size >= 2) {
+                    Spacer(Modifier.height(8.dp))
+                    ProChart(listOf(
+                        ChartSeries("С досрочкой", (m0 until end).map { r.months[it].debtStrategy.toDouble() }, C.pre, area = true),
+                        ChartSeries("Без досрочки", (m0 until end).map { r0.months[it].debtStrategy.toDouble() }, C.pay, dashed = true),
+                    ), xs, 170.dp)
+                    Muted("Долг по кредитам из досрочки")
+                }
             }
         }
         s.loans.filter { it.id in r.sim.underpaid }.takeIf { it.isNotEmpty() }?.let { bad ->

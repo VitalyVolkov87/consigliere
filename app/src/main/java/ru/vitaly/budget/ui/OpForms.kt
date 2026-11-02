@@ -155,6 +155,7 @@ private fun SpendForm(vm: AppVM, s: AppState, r: Result, mode: Int, w: WhenState
                     vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), title, "🛍", a, dt.toString(), accountId = acc, category = cat)) } }
                 else -> vm.update { st -> st.copy(bills = st.bills + Bill(newId(), title, "🧾", a, w.day, acc, months = w.months(r.today), from = w.from(), to = w.to())) }
             }
+            if (mode == 0) vm.opsTick.intValue++
             vm.sheet.value = null
         }
     }
@@ -168,31 +169,57 @@ private fun IncomeOpForm(vm: AppVM, s: AppState, r: Result, mode: Int, w: WhenSt
     var acc by remember { mutableStateOf(s.salaries.firstOrNull()?.accountId?.takeIf { it.isNotEmpty() } ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
     var floats by remember { mutableStateOf(false) }
     var minA by remember { mutableStateOf<Long?>(null) }
+    // премия по работе хранится в настройках зарплаты (одно место), а добавить её можно и отсюда
+    val prof = s.salaries.firstOrNull()
+    var bonus by remember { mutableStateOf(false) }
+    var withAllow by remember { mutableStateOf(true) }
+    var bonusMonthT by remember { mutableStateOf(fmtMy(YearMonth.from(r.today).toString())) }
+    val isBonus = bonus && prof != null && mode > 0
     Column {
-        AmountBlock(if (mode == 0) "Сколько пришло" else "Сколько придёт", amount) { amount = it }
+        if (prof != null && mode > 0) Segmented(listOf("Доход", "Премия на работе"), if (bonus) 1 else 0) { bonus = it == 1 }
+        AmountBlock(if (isBonus) "Премия до налога" else if (mode == 0) "Сколько пришло" else "Сколько придёт", amount) { amount = it }
         Spacer(Modifier.height(10.dp))
-        TextFieldY(name, { name = it }, Modifier.fillMaxWidth(), placeholder = "Откуда (премия, подработка, аренда…)")
-        val sugg = (s.otherIncomes.map { it.name } + listOf("Премия", "Подработка", "Аренда", "Возврат долга", "Кешбэк", "Продажа", "Подарок"))
-            .distinct().filter { it != name && (name.isEmpty() || it.contains(name, true)) }.take(6)
-        FlowRow(Modifier.padding(top = 6.dp)) { sugg.forEach { n -> ChipSel(n, false) { name = n } } }
-        Muted("На счёт", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
-        WhenBlock(mode, w, r.today)
-        if (mode == 2) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                Column(Modifier.weight(1f)) { Text("Сумма плавает"); Muted("в план — осторожная сумма, факт подтвердишь") }
-                androidx.compose.material3.Switch(floats, { floats = it; if (it && minA == null) minA = amount?.div(2) })
+        if (isBonus) {
+            val k = (prof!!.rkPct + prof.snPct) / 100
+            if (k > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Начислять районный и северные") }
+                androidx.compose.material3.Switch(withAllow, { withAllow = it })
             }
-            if (floats) FieldRow("Закладывать в план") { MoneyField(minA, { minA = it }, width = 130.dp) }
+            if (mode == 1) FieldRow("За какой месяц") { DateText(bonusMonthT, { bonusMonthT = it }, Modifier.width(144.dp), month = true) }
+            else FlowRow { listOf("каждый месяц", "раз в квартал", "раз в год").forEachIndexed { i, t -> ChipSel(t, w.freq == i) { w.freq = i } } }
+            amount?.let { a -> val gross = a * (1 + if (withAllow) k else 0.0); Muted("на руки ≈ ${money(Math.round(gross * 0.87))} ₽ — придёт вместе с зарплатой за этот месяц, налог посчитается по шкале", color = C.live) }
+            Muted("Премия сохранится в настройках зарплаты («Доходы → зарплата → Премии») — там её можно изменить или удалить.", Modifier.padding(top = 6.dp))
+        } else {
+            TextFieldY(name, { name = it }, Modifier.fillMaxWidth(), placeholder = "Откуда (подработка, аренда, возврат долга…)")
+            val sugg = (s.otherIncomes.map { it.name } + listOf("Подработка", "Аренда", "Возврат долга", "Кешбэк", "Продажа", "Подарок"))
+                .distinct().filter { it != name && (name.isEmpty() || it.contains(name, true)) }.take(6)
+            FlowRow(Modifier.padding(top = 6.dp)) { sugg.forEach { n -> ChipSel(n, false) { name = n } } }
+            Muted("На счёт", Modifier.padding(top = 4.dp, bottom = 4.dp))
+            FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
+            WhenBlock(mode, w, r.today)
+            if (mode == 2) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    Column(Modifier.weight(1f)) { Text("Сумма плавает"); Muted("в план — осторожная сумма, факт подтвердишь") }
+                    androidx.compose.material3.Switch(floats, { floats = it; if (it && minA == null) minA = amount?.div(2) })
+                }
+                if (floats) FieldRow("Закладывать в план") { MoneyField(minA, { minA = it }, width = 130.dp) }
+            }
+            Muted(when (mode) {
+                0 -> "Доход прибавится к деньгам периода и увеличит «на жизнь». Зарплату и премии вносить не нужно — они считаются сами; пришло другое — подтверди сумму в операциях."
+                1 -> "Ожидаемый доход: учтётся в плане на эту дату. Когда придёт — подтверди сумму."
+                else -> "Регулярный доход (аренда, подработка, пенсия): будет в плане каждый раз. Изменить — «Доходы → Другие доходы»."
+            }, Modifier.padding(top = 6.dp))
         }
-        Muted(when (mode) {
-            0 -> "Доход прибавится к деньгам периода и увеличит «на жизнь». Зарплату вносить не нужно — она считается сама."
-            1 -> "Ожидаемый доход: учтётся в плане на эту дату. Когда придёт — подтверди сумму."
-            else -> "Регулярный доход (аренда, подработка, пенсия): будет в плане каждый раз. Изменить — «Доходы → Другие доходы»."
-        }, Modifier.padding(top = 6.dp))
-        PrimaryButton(listOf("Записать доход", "Запланировать доход", "Добавить регулярный доход")[mode], C.live) {
+        PrimaryButton(if (isBonus) "Добавить премию" else listOf("Записать доход", "Запланировать доход", "Добавить регулярный доход")[mode], C.live) {
             val a = amount ?: return@PrimaryButton
             if (a <= 0) return@PrimaryButton
+            if (isBonus) {
+                val b = if (mode == 1) Bonus(newId(), "Премия", BonusPeriod.ONCE, amount = a, once = (parseMy(bonusMonthT) ?: YearMonth.from(r.today)).toString(), withAllowances = withAllow)
+                    else Bonus(newId(), "Премия", listOf(BonusPeriod.MONTHLY, BonusPeriod.QUARTERLY, BonusPeriod.YEARLY)[w.freq], amount = a, month = r.today.monthValue, withAllowances = withAllow)
+                vm.update { st -> st.copy(salaries = st.salaries.mapIndexed { i, p -> if (i == 0) p.copy(bonuses = p.bonuses + b) else p }) }
+                vm.sheet.value = null
+                return@PrimaryButton
+            }
             val nm = name.trim().ifEmpty { "Доход" }
             val inc = when (mode) {
                 0 -> OtherIncome(newId(), nm, "💵", a, date = w.factDate(r.today).toString(), accountId = acc)
@@ -200,6 +227,7 @@ private fun IncomeOpForm(vm: AppVM, s: AppState, r: Result, mode: Int, w: WhenSt
                 else -> OtherIncome(newId(), nm, "💵", a, day = w.day, from = w.from(), to = w.to(), accountId = acc, months = w.months(r.today), minAmount = if (floats) minA else null)
             }
             vm.update { st -> st.copy(otherIncomes = st.otherIncomes + inc) }
+            if (mode == 0) vm.opsTick.intValue++
             vm.sheet.value = null
         }
     }
@@ -249,6 +277,7 @@ private fun TransferOpForm(vm: AppVM, s: AppState, r: Result, mode: Int, w: When
                 }
                 else -> vm.update { st -> st.copy(bills = st.bills + Bill(newId(), title, "🔁", a, w.day, from, months = w.months(r.today), from = w.from(), to = w.to(), toId = to, full = isFull)) }
             }
+            if (mode == 0) vm.opsTick.intValue++
             vm.sheet.value = null
         }
     }

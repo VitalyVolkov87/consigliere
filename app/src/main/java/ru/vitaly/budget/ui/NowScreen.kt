@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package ru.vitaly.budget.ui
 
 import androidx.compose.foundation.layout.*
@@ -5,9 +7,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Payments
@@ -61,7 +65,10 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
     val bank by ru.vitaly.budget.data.BankQueue.items.collectAsState()
     var showAll by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // после записи новой операции — показать список операций
+    LaunchedEffect(vm.opsTick.value) { if (vm.opsTick.value > 0) { sel = cur.idx; listState.animateScrollToItem(1) } }
+    LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Card(Modifier.swipe({ if (sel > 0) sel-- }, { if (sel < r.periods.lastIndex) sel++ })) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -96,12 +103,10 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Big(rub(left), 28, if (left < 0) C.pay else C.live)
                             Spacer(Modifier.width(8.dp))
-                            Box(Modifier.size(34.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable { editLive = true },
-                                contentAlignment = Alignment.Center) {
-                                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Edit, "Изменить сумму на жизнь", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            if (p.liveIsManual) { RoundIcon(androidx.compose.material.icons.Icons.Filled.Lock, "Сумма задана вручную") { editLive = true }; Spacer(Modifier.width(6.dp)) }
+                            RoundIcon(androidx.compose.material.icons.Icons.Filled.Edit, "Изменить сумму на жизнь") { editLive = true }
                         }
-                        Muted("потрачено ${money(spent)} из ${money(p.live)}" + if (p.liveIsManual) " · своя сумма" else "")
+                        Muted("потрачено ${money(spent)} из ${money(p.live)}")
                         if (isCur) Muted(n.nextIncomeDate?.let { "$daysToIncome ${dayWord(daysToIncome)} $toWhat" } ?: "${n.daysLeft} ${dayWord(n.daysLeft)} до конца периода")
                         else Muted("${p.days} ${dayWord(p.days)}")
                     }
@@ -194,11 +199,11 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 }
             }
         }
-        // Запланированные покупки, дата которых подошла
+        // Запланированные траты, дата которых подошла
         val pending = if (!isCur) emptyList() else r.periods.subList((p.idx - 3).coerceAtLeast(0), p.idx + 1).flatMap { it.items }
             .filter { it.kind == ItemKind.PLAN && !it.done }.sortedBy { it.date }
         if (pending.isNotEmpty()) {
-            item { Section("Покупки по плану") }
+            item { Section("Траты по плану") }
             item {
                 Card {
                     pending.forEach { e ->
@@ -221,22 +226,31 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
 private fun LiveEditDialog(vm: AppVM, p: ru.vitaly.budget.engine.Period, close: () -> Unit) {
     var v by remember { mutableStateOf<Long?>(p.live) }
     val key = "${p.m}|${p.q}"
-    androidx.compose.material3.AlertDialog(onDismissRequest = close,
-        title = { Text("На жизнь ${d(p.start)} – ${d(p.end)}") },
-        text = {
-            Column {
-                Muted("Расчёт приложения: ${money(p.liveRecommended)} ₽. Своя сумма заменит его только в этом периоде; разница уйдёт в следующие периоды по правилу из «Настройки → На жизнь».")
-                Spacer(Modifier.height(10.dp))
-                MoneyField(v, { v = it }, width = 180.dp)
+    fun save() { val x = v; if (x != null && x >= 0) vm.update { st -> st.copy(liveOverride = st.liveOverride + (key to x)) }; close() }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text("На жизнь ${d(p.start)} – ${d(p.end)}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MoneyField(v, { v = it }, Modifier.weight(1f), width = 200.dp)
+                Spacer(Modifier.width(10.dp))
+                androidx.compose.material3.Button(onClick = { save() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Сохранить") }
             }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = { val x = v; if (x != null && x >= 0) vm.update { st -> st.copy(liveOverride = st.liveOverride + (key to x)) }; close() }) { Text("Сохранить") } },
-        dismissButton = {
-            Row {
-                if (p.liveIsManual) androidx.compose.material3.TextButton(onClick = { vm.update { st -> st.copy(liveOverride = st.liveOverride - key) }; close() }) { Text("Как в расчёте") }
-                androidx.compose.material3.TextButton(onClick = close) { Text("Отмена") }
+            Spacer(Modifier.height(12.dp))
+            // расчётная сумма: нажатие возвращает её вместо своей
+            Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable { vm.update { st -> st.copy(liveOverride = st.liveOverride - key) }; close() }
+                .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Muted("Расчёт приложения")
+                    Text(rub(p.liveRecommended), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = C.live)
+                }
+                Text(if (p.liveIsManual) "вернуть" else "сейчас", color = if (p.liveIsManual) C.acc else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
             }
-        })
+            Muted("Своя сумма действует только в этом периоде и помечается замочком. Разница уходит в следующие периоды по правилу из «Настройки → На жизнь».", Modifier.padding(top = 10.dp))
+        }
+    }
 }
 
 @Composable
@@ -264,7 +278,7 @@ private fun PinnedMoney(vm: AppVM, s: AppState, r: Result, showAll: Boolean, tog
     val dens = androidx.compose.ui.platform.LocalDensity.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp,
         modifier = Modifier.onGloballyPositioned { c -> vm.pinnedHeight.value = with(dens) { c.size.height.toDp() } }) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) { Muted("Остаток на картах и счетах"); Text(rub(onAccounts), fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                 if (cards.any { it.limit > 0 }) Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) { Muted("Доступно по кредиткам"); Text(rub(cardAvail), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = C.tiles[5]) }
@@ -276,7 +290,7 @@ private fun PinnedMoney(vm: AppVM, s: AppState, r: Result, showAll: Boolean, tog
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            if (tiles.size > 2) Text(if (showAll) "свернуть ▴" else "ещё ${tiles.size - 2} ▾", Modifier.fillMaxWidth().clickable { toggle() }.padding(vertical = 4.dp),
+            if (tiles.size > 2) Text(if (showAll) "свернуть ▴" else "ещё ${tiles.size - 2} ▾", Modifier.fillMaxWidth().clickable { toggle() }.padding(top = 0.dp, bottom = 6.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

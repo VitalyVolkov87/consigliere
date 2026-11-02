@@ -49,7 +49,7 @@ fun App(vm: AppVM) {
         is Route.BillR -> if (route.id == null) "Новый расход" else "Обязательный расход"
         Route.IncomeReserve -> "Доходы и резерв"
         Route.Bills -> "Обязательные расходы"
-        Route.Plans -> "Запланированные покупки"
+        Route.Plans -> "Запланированные траты"
         Route.Purchases -> "Расходы"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
