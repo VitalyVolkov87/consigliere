@@ -660,6 +660,18 @@ class ScenarioTest {
         assertTrue(ta.months[4].prepay > 9_000)
     }
 
+    @Test fun manualPrepayAmountIsExact() {
+        // кредит A закрыт, его платёж прибавился к досрочке; пользователь сам ставит 20 000 — с этого месяца ровно 20 000
+        val loans = listOf(Loan("a", "A", LoanKind.CREDIT, 10_000, 20.0, 5_000, 5, "c", "s", 1), Loan("b", "B", LoanKind.CREDIT, 500_000, 10.0, 10_000, 5, "c", "s", 2))
+        val st = Strategy("s", "Досрочка", "⚡", 30_000, null, true)
+        val r0 = Engine.compute(state { it.copy(loans = loans, strategies = listOf(st)) })
+        val m = 4
+        val freed = r0.sim.freed[m]["s"]!!
+        assertTrue(freed >= 5_000)
+        val r1 = Engine.compute(state { it.copy(loans = loans, strategies = listOf(st.copy(monthly = 20_000, snowBase = freed))) })
+        assertEquals(20_000L, r1.sim.caps[m]["s"])
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),

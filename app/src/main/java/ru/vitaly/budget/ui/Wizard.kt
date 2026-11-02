@@ -468,15 +468,17 @@ fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
         Text("Досрочка в месяц", fontWeight = FontWeight.Bold)
         // снежный ком: платежи уже закрытых кредитов прибавились к досрочке — ползунок показывает её сегодняшний размер
         val rNow = remember(d) { Engine.compute(d) }
-        val capNow = rNow.sim.caps.getOrNull(rNow.now.period.m)?.get(st.id) ?: 0L
-        val freedNow = if (st.snowball && capNow > st.monthly) capNow - st.monthly else 0L
+        val mNow = rNow.now.period.m
+        val freedAll = rNow.sim.freed.getOrNull(mNow)?.get(st.id) ?: 0L
+        val freedNow = if (st.snowball) (freedAll - st.snowBase).coerceAtLeast(0) else 0L
         val eff = st.monthly + freedNow
         val top = maxOf(maxV, eff)
         Big(rub(eff), 26)
-        if (freedNow > 0) Muted("из них ${money(freedNow)} — платежи закрытых и уменьшенных кредитов (снежный ком)")
+        if (freedNow > 0) Muted("сейчас: ${money(st.monthly)} + ${money(freedNow)} — платежи закрытых и уменьшенных кредитов (снежный ком). Каждый месяц сумма обновляется сама.")
         var sl by remember(eff) { mutableFloatStateOf(eff.toFloat().coerceIn(1000f, top.toFloat())) }
         TickSlider(sl, 1000f, top.toFloat(), { sl = ((it / 1000).roundToLong() * 1000).toFloat() }) {
-            set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = (sl.toLong() - freedNow).coerceAtLeast(0)) else it }))
+            // выбранная сумма — ровно столько с этого месяца; дальше прибавляется только то, что освободится потом
+            set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = sl.toLong(), snowBase = if (st.snowball) freedAll else 0L) else it }))
         }
         Row { Muted("1 000", Modifier.weight(1f)); Muted("засечки — 10, 20, 30… тыс", Modifier.weight(2f)); Muted(money(top)) }
         Muted("Максимум — ${money(maxV)} ₽: столько в обычный месяц остаётся от дохода после платежей по кредитам, постоянных расходов и покупок по плану (с месяца начала досрочки). Досрочка + деньги на жизнь ≈ этой сумме. Ниже видно, сколько останется на жизнь.")
@@ -497,7 +499,7 @@ fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
         opts.forEach { (m, res) ->
             val on = m == st.monthly
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
-                .then(if (m > 0) Modifier.clickable { set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = m) else it })) } else Modifier)
+                .then(if (m > 0) Modifier.clickable { set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = m, snowBase = if (st.snowball) (Engine.compute(d).let { rr -> rr.sim.freed.getOrNull(rr.now.period.m)?.get(st.id) } ?: 0L) else 0L) else it })) } else Modifier)
                 .background(if (on) C.acc.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent).padding(vertical = 4.dp)) {
                 Text(if (m == 0L) "без досрочки" else "${m / 1000} тыс/мес", modifier = Modifier.width(96.dp), fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
                 Box(Modifier.weight(1f)) { ProgressBar(res.first.toFloat() / mx, if (m == 0L) C.pay else C.pre, height = 12.dp) }

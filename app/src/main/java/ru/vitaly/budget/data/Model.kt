@@ -148,6 +148,8 @@ data class Strategy(
     val snowball: Boolean = true,
     /** день месяца для досрочки (0 — сразу после второй выплаты) */
     val prepayDay: Int = 0,
+    /** «снежный ком», уже учтённый в monthly, когда сумму меняли вручную: прибавляется только то, что освободится сверх него */
+    val snowBase: Long = 0,
 )
 
 @Serializable

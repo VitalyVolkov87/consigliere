@@ -104,6 +104,8 @@ data class SimOut(
     val totalInterest: Double,
     /** кредиты, где платёж не покрывает проценты (для расчёта платёж поднят до аннуитета на 10 лет) */
     val underpaid: Set<String> = emptySet(),
+    /** [m][strategyId] -> освободилось платежей (закрытые и уменьшенные кредиты) */
+    val freed: List<Map<String, Long>> = emptyList(),
 )
 
 data class Result(
@@ -219,6 +221,8 @@ object Engine {
         val rows = Array(ls.size) { ArrayList<LoanMonth>(nMonths) }
         val close = arrayOfNulls<Int>(ls.size)
         val caps = ArrayList<Map<String, Long>>(nMonths)
+        val freedL = ArrayList<Map<String, Long>>(nMonths)
+        val freedM = HashMap<String, Long>()
         var totalInt = 0.0
         val under = HashSet<String>()
         val lastOff = off.maxOrNull() ?: -1
@@ -274,7 +278,8 @@ object Engine {
                 val active = s.startMonth == null || !ym.isBefore(YearMonth.parse(s.startMonth))
                 val freed = idx.sumOf { if ((off[it] >= 0 && m <= off[it]) || ym.toString() in ls[it].skips || extra[it] > 0) 0.0 else (basePay[it] - pm[it]).coerceAtLeast(0.0) }
                 val debt = idx.sumOf { b1[it] - pre[it] }
-                val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
+                freedM[s.id] = freed.roundToLong()
+                val cap = if (active) min(debt, s.monthly + if (s.snowball) (freed - s.snowBase).coerceAtLeast(0.0) else 0.0).roundToLong() else 0L
                 capM[s.id] = cap
                 val order = idx.sortedBy { ls[it].priority }.let { o -> targetOverride["${s.id}|$m"]?.let { tid -> o.firstOrNull { ls[it].id == tid }?.let { f -> listOf(f) + (o - f) } } ?: o }
                 onTarget?.invoke(m, s, order.firstOrNull { b1[it] - pre[it] > 0.5 }?.let { ls[it] })
@@ -289,7 +294,7 @@ object Engine {
                 }
                 carry[s.id] = if (idx.sumOf { b1[it] - pre[it] } > 0.5) rem.coerceAtLeast(0.0) else 0.0
             }
-            caps.add(capM)
+            caps.add(capM); freedL.add(HashMap(freedM))
             for (k in ls.indices) {
                 // досрочка не в день платежа: проценты за дни между платежом и досрочкой (позже — больше, раньше — меньше)
                 var corr = 0.0
@@ -314,7 +319,7 @@ object Engine {
                 bal[k] = b2; pay[k] = np
             }
         }
-        return SimOut(ls.indices.map { LoanTrack(ls[it], rows[it], close[it]) }, caps, totalInt, under)
+        return SimOut(ls.indices.map { LoanTrack(ls[it], rows[it], close[it]) }, caps, totalInt, under, freedL)
     }
 
     /** Трата уменьшает остатки, введённые на дату d (не входит в них). */

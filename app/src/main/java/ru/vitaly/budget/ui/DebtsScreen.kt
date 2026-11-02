@@ -203,7 +203,7 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 40.dp)) {
         item {
             Card {
-                FieldRow("Досрочка в месяц") { MoneyField(st.monthly, { v -> if (v != null) vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(monthly = v) else it }) } }) }
+                FieldRow("Досрочка в месяц") { MoneyField(st.monthly, { v -> if (v != null) vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(monthly = v, snowBase = if (it.snowball) (r.sim.freed.getOrNull(r.now.period.m)?.get(sid) ?: 0L) else 0L) else it }) } }) }
                 var startText by remember(st.startMonth) { mutableStateOf(st.startMonth?.let { fmtMy(it) } ?: "") }
                 FieldRow("Начать с месяца") {
                     DateText(startText, { t -> startText = t
