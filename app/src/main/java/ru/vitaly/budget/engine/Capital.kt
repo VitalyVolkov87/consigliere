@@ -84,14 +84,19 @@ object Capital {
         val cushionAt = if (cushion > 0) first { it.capital >= cushion } else null
         // расходы растут с инфляцией: в номинале сравниваем с выросшими расходами
         fun expAt(p: CapPoint): Double = if (infl > 0 && !s.capital.realMoney && p.ym.isAfter(today)) expense * Math.pow(1 + infl, ((p.ym.year - today.year) * 12 + p.ym.monthValue - today.monthValue) / 12.0) else expense.toDouble()
-        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret * 0.87 >= expAt(it) } else null // 0.87 — после НДФЛ
+        // платежи по кредитам, которые ещё идут в этом месяце (ипотека и т.п.) — их тоже надо покрывать процентами
+        fun loanPayAt(p: CapPoint): Double {
+            val m = (p.ym.year - r.start.year) * 12 + p.ym.monthValue - r.start.monthValue
+            return if (m < H) r.months[m].loanPay.toDouble() else r.sim.tracks.sumOf { it.months.getOrNull(m)?.pmt ?: 0.0 }
+        }
+        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret * 0.87 >= expAt(it) + loanPayAt(it) } else null // 0.87 — после НДФЛ
         val ms2 = buildList {
             if (strat != null) add(Milestone("❄", "Погашены кредиты из плана досрочки", strat, "дальше эти деньги идут в накопления", !strat.isAfter(today)))
             r.allFinish?.let { add(Milestone("🏁", "Все долги погашены", it, "включая те, что платятся только по графику", !it.isAfter(today))) }
             add(Milestone("🛟", "Подушка безопасности", cushionAt, "${s.capital.cushionMonths} × ${expense / 1000} тыс ₽ расходов в месяц = ${cushion / 1000} тыс ₽", cushionAt?.let { !it.isAfter(today) } ?: false))
             for (goal in listOf(1_000_000L, 5_000_000L, 10_000_000L)) {
-                val at = first { it.capital >= goal }
-                if (at != null) add(Milestone("🌱", "Капитал ${goal / 1_000_000} млн ₽", at, "", !at.isAfter(today)))
+                val at = first { it.capital - it.debt >= goal }
+                if (at != null) add(Milestone("🌱", "Капитал ${goal / 1_000_000} млн ₽ за вычетом долгов", at, "", !at.isAfter(today)))
             }
             add(Milestone("🏝", "Можно жить на проценты", fiAt, "доход от накоплений ≥ ${expense / 1000} тыс ₽ в месяц (твои расходы)", fiAt?.let { !it.isAfter(today) } ?: false))
         }.sortedBy { it.ym ?: YearMonth.of(9999, 1) }

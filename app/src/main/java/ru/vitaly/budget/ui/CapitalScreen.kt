@@ -78,12 +78,12 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 Step(2, "Подушка безопасности ${money(c.cushionTarget)} ₽", c.cushionAt?.let { monthName(it) } ?: never,
                     if (c.phase > 1) 2 else if (c.phase == 1) 1 else 0,
                     "${s.capital.cushionMonths} мес. × ${money(c.monthlyExpense)} ₽ расходов. Запас на случай потери дохода.")
-                val m1 = c.points.firstOrNull { it.capital >= 1_000_000 }?.ym
+                val m1 = c.points.firstOrNull { it.capital - it.debt >= 1_000_000 }?.ym
                 Step(3, "Первый миллион", m1?.let { monthName(it) } ?: never,
-                    if (m1 != null && !m1.isAfter(today)) 2 else if (c.phase == 2) 1 else 0, "")
+                    if (m1 != null && !m1.isAfter(today)) 2 else if (c.phase == 2) 1 else 0, "накопления минус все оставшиеся долги, включая ипотеку")
                 Step(4, "Жить на проценты", c.fiAt?.let { monthName(it) } ?: never,
                     if (c.fiAt != null && !c.fiAt.isAfter(today)) 2 else 0,
-                    "капитал ${money(c.fiCapital)} ₽ при ${pct(c.returnPct)}% годовых даёт ${money(c.monthlyExpense)} ₽ в месяц — столько, сколько ты тратишь", last = true)
+                    "капитал ${money(c.fiCapital)} ₽ при ${pct(c.returnPct)}% годовых даёт ${money(c.monthlyExpense)} ₽ в месяц — столько, сколько ты тратишь; пока идёт ипотека, проценты должны покрывать и её платёж", last = true)
                 val perM = r.months.getOrNull(r.now.period.m)?.save ?: 0L
                 if (noSave || c.cushionAt == null || c.fiAt == null) Muted((if (noSave) "В накопления сейчас не идёт ничего" else "В накопления идёт ${money(perM)} ₽ в месяц") +
                     " — с такими взносами ${if (noSave) "цели не наступят" else "часть целей не наберётся за 25 лет прогноза"}. Задай, сколько откладывать: фиксированную сумму, % от дохода или % от свободных денег, и/или направляй в накопления деньги кредитов после их закрытия — «Настройки прогноза» ниже.", Modifier.padding(top = 6.dp), color = C.big)
