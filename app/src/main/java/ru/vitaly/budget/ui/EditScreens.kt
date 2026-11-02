@@ -208,9 +208,17 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 }
                 androidx.compose.material3.Switch(l.retroInterest, { l = l.copy(retroInterest = it) })
             }
-            Muted("Обязательный платёж = ${pct(l.minPct)}% долга + начисленные проценты. Погашение кредитки планируй в «Ещё → Запланированные покупки» (тип «погашение кредитки»): " +
+            Muted("Обязательный платёж = ${pct(l.minPct)}% долга + начисленные проценты. Погашение кредитки — кнопка «Запланировать погашение» ниже или «+ → Трата → Планирую → Это погашение кредитки»: " +
                 "оно засчитывается в обязательный платёж. Если долг останется после льготного срока, начнут идти проценты по ставке.", Modifier.padding(top = 6.dp))
             if (orig != null) {
+                SecondaryButton("Запланировать погашение") {
+                    val id = newId()
+                    val dt = (graceEnd(orig)?.takeIf { it.isAfter(r.today) } ?: r.today.plusDays(7))
+                    vm.update { st -> st.copy(plans = st.plans + PlannedItem(id, "Погашение: ${orig.name}", "💳", r.cardNow[orig.id] ?: orig.balance, dt.toString(),
+                        accountId = st.accounts.firstOrNull { it.inBudget }?.id ?: "", payoffLoanId = orig.id)) }
+                    vm.go(Route.PlanR(id))
+                }
+                Muted("Создаст покупку-погашение на весь текущий долг ${graceEnd(orig)?.takeIf { it.isAfter(r.today) }?.let { "к концу льготного периода" } ?: "через неделю"} — сумму и дату можно поменять. Можно добавить несколько погашений.")
                 val pays = r.cardPays.filter { it.third == orig.id && !it.first.isBefore(r.today) }.take(6)
                 Text("Платежи по плану", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
                 if (pays.isEmpty()) Muted("обязательных платежей нет — долг закрывается погашениями")

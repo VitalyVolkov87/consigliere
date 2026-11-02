@@ -179,6 +179,7 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
     var plan by remember { mutableIntStateOf(0) }
     var billDay by remember { mutableIntStateOf(r.today.dayOfMonth) }
     var planDate by remember { mutableStateOf(fmtDmy(r.today.plusDays(7).toString())) }
+    var payoff by remember { mutableStateOf<String?>(null) }
     Column {
         Segmented(listOf("Потратил", "Планирую", "Каждый месяц"), plan) { plan = it }
         Muted("Сумма", Modifier.align(Alignment.CenterHorizontally))
@@ -221,6 +222,20 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
                 listOf("через неделю" to 7L, "через месяц" to 30L).forEach { (t, dd) -> ChipSel(t, planDate == fmtDmy(r.today.plusDays(dd).toString())) { planDate = fmtDmy(r.today.plusDays(dd).toString()) } }
             }
             FieldRow("Дата (дд.мм.гггг)") { TextFieldY(planDate, { planDate = it }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
+            val cards = s.loans.filter { it.kind == LoanKind.CARD }
+            if (cards.isNotEmpty()) {
+                Muted("Это погашение кредитки?", Modifier.padding(top = 6.dp, bottom = 4.dp))
+                FlowRow {
+                    ChipSel("нет", payoff == null) { payoff = null }
+                    cards.forEach { c -> ChipSel("💳 ${c.name}", payoff == c.id) {
+                        payoff = c.id
+                        if (amount == null || amount == 0L) amount = r.cardNow[c.id]
+                        if (name.isBlank()) name = "Погашение: ${c.name}"
+                        if (acc == c.id) acc = s.accounts.firstOrNull { it.inBudget }?.id ?: ""
+                    } }
+                }
+                if (payoff != null) Muted("Сумма уменьшит долг по карте (сейчас ${money(r.cardNow[payoff] ?: 0)} ₽). Если к дате долг меньше — спишется только остаток. Со счёта — откуда переводишь деньги на карту.")
+            }
             Muted("Запланированная покупка заранее уменьшит «на жизнь» так, чтобы к дате на неё хватило денег.")
         }
         PrimaryButton(when (plan) { 0 -> "Записать трату"; 1 -> "Запланировать"; else -> "Добавить постоянный платёж" }) {
@@ -239,7 +254,7 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
             else if (plan == 2) vm.update { st -> st.copy(bills = st.bills + Bill(newId(), name.trim().ifEmpty { cat.ifEmpty { "Платёж" } }, "🧾", a, billDay, acc)) }
             else {
                 val dt = parseDmy(planDate) ?: return@PrimaryButton
-                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), name.trim().ifEmpty { cat.ifEmpty { "Покупка" } }, "🛍", a, dt.toString(), accountId = acc, category = cat)) }
+                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), name.trim().ifEmpty { cat.ifEmpty { "Покупка" } }, if (payoff != null) "💳" else "🛍", a, dt.toString(), accountId = acc, category = cat, payoffLoanId = payoff)) }
             }
             vm.sheet.value = null
         }
