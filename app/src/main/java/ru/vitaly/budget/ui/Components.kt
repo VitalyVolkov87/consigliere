@@ -62,6 +62,13 @@ fun Muted(text: String, modifier: Modifier = Modifier, color: Color? = null) {
     val c = color ?: MaterialTheme.colorScheme.onSurfaceVariant
     // длинные пояснения скрыты за кнопкой «Пояснение»
     if (text.length <= 180) { Text(text, style = MaterialTheme.typography.bodySmall, color = c, modifier = modifier); return }
+    Explain(text, modifier, color)
+}
+
+/** Пояснение, всегда скрытое за кнопкой «ⓘ Пояснение». */
+@Composable
+fun Explain(text: String, modifier: Modifier = Modifier, color: Color? = null) {
+    val c = color ?: MaterialTheme.colorScheme.onSurfaceVariant
     var open by androidx.compose.runtime.saveable.rememberSaveable(text.take(60)) { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.foundation.layout.Column(modifier) {
         Row(Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable { open = !open }.padding(horizontal = 10.dp, vertical = 4.dp),

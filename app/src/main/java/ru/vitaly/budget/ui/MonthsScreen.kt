@@ -215,13 +215,8 @@ private fun DetailPane(vm: AppVM, s: AppState, r: Result, m: MonthSum, p: ru.vit
             if (debtS != debt && debtS > 0) Column(Modifier.weight(1f).padding(start = 8.dp)) { Cell2("Гашу досрочно", thousands(debtS), C.pay) }
             else Spacer(Modifier.weight(1f))
         }
-        Muted(if (end >= start) "к концу остаток на счетах вырастет на ${money(end - start)}" else "расходы больше дохода на ${money(start - end)} — покрываются остатком с прошлых месяцев", Modifier.padding(top = 2.dp))
-        val bind = p?.liveBind ?: m.periods.firstOrNull()?.liveBind
-        if (bind != null) {
-            val edge = p?.liveEdge ?: m.periods.firstOrNull()?.liveEdge ?: false
-            Muted(if (edge) "«На жизнь» одинаковая до ${dy(bind)}: это край горизонта сглаживания (${if (s.live.horizonMonths > 0) "${s.live.horizonMonths} мес." else "весь план"}). Всё, что остаётся после кредитов, досрочки, постоянных платежей и покупок, разложено поровну до этой даты; дальше — следующая ступенька. Сумма меняется, только если факт отличается от плана или ты меняешь данные. Горизонт — в «Настройки → На жизнь»."
-                else "«На жизнь» одинаковая до ${dy(bind)} — к этой дате деньги почти закончатся (дальше больше платежи, меньше доход или крупная покупка). После неё сумма поднимется следующей ступенькой. Меняется, только если факт отличается от плана или ты меняешь данные.", Modifier.padding(top = 4.dp))
-        }
+        Explain(if (end >= start) "К концу ${if (p != null) "периода" else "месяца"} остаток на счетах вырастет на ${money(end - start)}: доход больше расходов, разница откладывается в резерв."
+            else "Расходы больше дохода на ${money(start - end)} — они покрываются остатком на счетах, оставшимся с прошлых месяцев (берём из резерва).", Modifier.padding(top = 4.dp))
     }
 }
 
