@@ -298,6 +298,7 @@ private fun PlanConfirm(vm: AppVM, p: PlannedItem, it: ru.vitaly.budget.engine.P
         Muted("${dy(it.date)}${if (it.account.isNotEmpty()) " · ${it.account}" else ""}")
         Spacer(Modifier.height(10.dp))
         KV(if (p.payoffFull) "Весь долг на эту дату" else "По плану", money(vm.result.value.planAmount[p.id]?.takeIf { p.status != PlanStatus.DONE } ?: p.amount))
+        payoffBreakdown(vm.state.value, vm.result.value, p)?.let { Muted(it, Modifier.padding(bottom = 4.dp)) }
         FieldRow(if (p.payoffLoanId != null) "Переведено на самом деле" else "Заплатил на самом деле") { MoneyField(v, { x -> v = x }, width = 150.dp) }
         var acc by remember { mutableStateOf(p.accountId) }
         if (p.accountId.isEmpty() || acc != p.accountId) {

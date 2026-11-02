@@ -224,3 +224,25 @@ fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: Strin
         Icon(icon, desc, Modifier.size(size * 0.55f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+/** Из чего сложилась сумма «весь долг на дату»: долг сейчас − обязательные платежи и другие переводы до даты + проценты. */
+fun payoffBreakdown(s: ru.vitaly.budget.data.AppState, r: ru.vitaly.budget.engine.Result, p: ru.vitaly.budget.data.PlannedItem): String? {
+    val cardId = p.payoffLoanId ?: return null
+    if (!p.payoffFull || p.status == ru.vitaly.budget.data.PlanStatus.DONE) return null
+    val total = r.planAmount[p.id] ?: return null
+    val d = runCatching { java.time.LocalDate.parse(p.date) }.getOrNull() ?: return null
+    if (!d.isAfter(r.today)) return null
+    val now = r.cardNow[cardId] ?: return null
+    val pays = r.cardPays.filter { it.third == cardId && it.first.isAfter(r.today) && !it.first.isAfter(d) }
+    val other = r.periods.flatMap { it.items }.filter { it.kind == ru.vitaly.budget.engine.ItemKind.PLAN && it.refId != p.id && it.date.isAfter(r.today) && !it.date.isAfter(d) &&
+        s.plans.any { pl -> pl.id == it.refId && pl.payoffLoanId == cardId } }
+    val interest = total - (now - pays.sumOf { it.second } - other.sumOf { it.amount })
+    fun dd(x: java.time.LocalDate) = "%02d.%02d".format(x.dayOfMonth, x.monthValue)
+    return buildString {
+        append("Долг сейчас ${money(now)}")
+        pays.forEach { append("\n− обязательный платёж ${dd(it.first)}: ${money(it.second)}") }
+        other.forEach { append("\n− перевод ${dd(it.date)}: ${money(it.amount)}") }
+        append("\n+ проценты до ${dd(d)}: ${money(interest.coerceAtLeast(0))}")
+        append("\n= ${money(total)} ₽ к ${dd(d)}")
+    }
+}
