@@ -139,7 +139,7 @@ fun AccountEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             }
             vm.back()
         }
-        if (orig != null) SecondaryButton("Удалить счёт") { vm.update { st -> st.copy(accounts = st.accounts.filter { it.id != orig.id }) }; vm.back() }
+        if (orig != null) SecondaryButton("Удалить счёт") { vm.remove("Счёт удалён") { st -> st.copy(accounts = st.accounts.filter { it.id != orig.id }) }; vm.back() }
         if (orig != null && orig.inBudget != a.inBudget) Muted("Перевод счёта ${if (a.inBudget) "в бюджет" else "из бюджета"} пересчитает «на жизнь»: его деньги ${if (a.inBudget) "добавятся к" else "уйдут из"} бюджета.", Modifier.padding(top = 8.dp))
     }
 }

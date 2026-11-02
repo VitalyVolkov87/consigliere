@@ -24,7 +24,7 @@ import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToLong
 
-private val evNames = listOf("🏖 Отпуск", "🕐 Отгул", "📅 За свой счёт")
+private val evNames = EventKind.entries.map { it.title }
 
 @Composable
 fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
@@ -75,8 +75,8 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                         Column(Modifier.weight(1f)) {
                             Text("${evNames[e.kind.ordinal]} · ${d(f)}–${d(t)}", fontWeight = FontWeight.SemiBold)
                             val days = ChronoUnit.DAYS.between(f, t).toInt() + 1
-                            Muted(if (e.kind == EventKind.VACATION && prof != null) Salary.vacation(prof, e, cal).let { v ->
-                                "$days ${dayWord(days)} · отпускные ${money(v.net)} ₽ ${if (e.factNet != null) "пришли" else "придут"} ${d(v.payDate)}" }
+                            Muted(if ((e.kind == EventKind.VACATION || e.kind == EventKind.SICK) && prof != null) Salary.vacation(prof, e, cal, events = s.events).let { v ->
+                                "$days ${dayWord(days)} · ${if (e.kind == EventKind.SICK) "больничный" else "отпускные"} ${money(v.net)} ₽ ${if (e.factNet != null) "пришли" else "придут"} ${d(v.payDate)}" }
                             else "$days ${dayWord(days)} · без оплаты")
                         }
                         Pill("›", C.acc) { vm.go(Route.EventR(e.id)) }
@@ -193,6 +193,12 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 }
             }
             Pill("+ повышение оклада с месяца", C.acc) { p = p.copy(oklad = p.oklad + OkladStep(YearMonth.from(today).plusMonths(1).toString(), p.oklad.lastOrNull()?.amount ?: 0)) }
+            FieldRow("Индексация в год, %") { NumField(p.indexPct, { p = p.copy(indexPct = it) }, 70.dp) }
+            if (p.indexPct != 0.0) {
+                Muted("Месяц индексации", Modifier.padding(top = 4.dp, bottom = 4.dp))
+                FlowRow { (1..12).forEach { mo -> ChipSel(java.time.Month.of(mo).getDisplayName(java.time.format.TextStyle.SHORT_STANDALONE, java.util.Locale("ru")), p.indexMonth == mo) { p = p.copy(indexMonth = mo) } } }
+                Muted("Каждый год в этом месяце оклад${if (p.hourly) " и ставка" else ""} растут на ${pct(p.indexPct)}% — начиная со следующего такого месяца после последнего повышения.")
+            }
             Spacer(Modifier.height(8.dp))
             var adv by remember { mutableStateOf(p.rkPct + p.snPct > 0) }
             Row(Modifier.fillMaxWidth().clickable { adv = !adv }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -246,8 +252,19 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         }
         Card {
             Text("Отпускные", fontWeight = FontWeight.Bold)
-            FieldRow("Средний дневной заработок, брутто") { NumField(p.avgDaily, { p = p.copy(avgDaily = it) }, 110.dp) }
-            Muted("Есть в расчётном листке за отпуск: отпускные до налога ÷ оплаченные дни. Если не знаешь — примерно (оклад + надбавки) × 12 ÷ 12 ÷ 29,3.")
+            FieldRow("Средний за, месяцев") { IntField(p.avgMonths, { p = p.copy(avgMonths = it.coerceIn(1, 36)) }) }
+            val calX = WorkCal(s.holidays, s.workSaturdays)
+            val auto = remember(p) { Salary.avgDailyVacation(p.copy(avgDaily = 0.0), s.events, calX, Engine0.today(s)) }
+            Muted("По ТК — 12 месяцев; бывает другой период, если так записано в коллективном договоре. Сейчас средний дневной ≈ ${money(Math.round(auto))} ₽ (заработок за ${p.avgMonths} мес. ÷ 29,3 дня в месяце).")
+            FieldRow("Средний дневной вручную") { NumField(p.avgDaily, { p = p.copy(avgDaily = it) }, 110.dp) }
+            Muted("Оставь 0 — посчитается по зарплате. Впиши, если знаешь точно: в расчётном листке за отпуск — отпускные до налога ÷ оплаченные дни.")
+        }
+        Card {
+            Text("Больничные", fontWeight = FontWeight.Bold)
+            FieldRow("Средний за, месяцев") { IntField(p.sickMonths, { p = p.copy(sickMonths = it.coerceIn(1, 36)) }) }
+            FieldRow("Оплата, % (по стажу)") { IntField(p.sickPct, { p = p.copy(sickPct = it.coerceIn(0, 100)) }) }
+            FieldRow("Максимум в день, ₽") { MoneyField(p.sickMaxDaily, { p = p.copy(sickMaxDaily = it ?: 0) }, width = 110.dp) }
+            Muted("По закону — средний за 2 года (24 мес.), стаж до 5 лет — 60%, 5–8 лет — 80%, от 8 лет — 100%. Максимум зависит от предельной базы взносов за эти годы — поменяй, если изменится. Больничный добавляется в календаре.")
         }
         Card(onClick = { vm.go(Route.Taxes) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -276,7 +293,7 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             Muted("Сколько и когда реально придёт на карту, ${Rates.sign(p.currency)}. В месяце приходит остаток за прошлый месяц и аванс за текущий, поэтому суммы по месяцам разные: меньше в январе и мае (праздники), в месяцы отпуска, после превышения порога налога.")
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(salaries = if (orig == null) st.salaries + p else st.salaries.map { if (it.id == p.id) p else it }) }; vm.back() }
-        if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(salaries = st.salaries.filter { it.id != orig.id }) }; vm.back() }
+        if (orig != null) SecondaryButton("Удалить") { vm.remove("Удалено") { st -> st.copy(salaries = st.salaries.filter { it.id != orig.id }) }; vm.back() }
     }
 }
 
@@ -303,14 +320,20 @@ fun EventEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 Muted("рабочих дней пропущено: $wd — зарплата за них не начисляется")
                 val prof = s.salaries.firstOrNull { it.id == e.profileId } ?: s.salaries.firstOrNull()
                 if (e.kind == EventKind.VACATION && prof != null) {
-                    val v = Salary.vacation(prof, e, cal)
+                    val v = Salary.vacation(prof, e, cal, events = s.events)
                     Muted("оплачиваемых дней ${v.paidDays} (праздники не оплачиваются) · отпускные ≈ ${money(v.net)} ₽ на руки, ${d(v.payDate)}", color = C.live)
+                    if (prof.avgDaily <= 0) Muted("средний дневной ≈ ${money(Math.round(Salary.avgDailyVacation(prof, s.events, cal, f)))} ₽ — по зарплате за ${prof.avgMonths} мес.")
+                }
+                if (e.kind == EventKind.SICK && prof != null) {
+                    val v = Salary.vacation(prof, e, cal, events = s.events)
+                    Muted("${v.paidDays} календарных дней · ≈ ${money(v.net)} ₽ на руки (${prof.sickPct}% среднего за ${prof.sickMonths} мес.), придёт ≈ ${d(v.payDate)}", color = C.live)
+                    Muted("Первые 3 дня платит работодатель, остальное — Социальный фонд. Дату и сумму можно поправить, когда деньги придут.")
                 }
             }
         }
-        if (e.kind == EventKind.VACATION) Muted("Когда отпускные придут — подтверди сумму на главном экране или в карточке периода.", Modifier.padding(4.dp))
+        if (e.kind == EventKind.VACATION || e.kind == EventKind.SICK) Muted("Когда деньги придут — подтверди сумму на главном экране или в карточке периода.", Modifier.padding(4.dp))
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(events = if (orig == null) st.events + e else st.events.map { if (it.id == e.id) e else it }) }; vm.back() }
-        if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(events = st.events.filter { it.id != orig.id }) }; vm.back() }
+        if (orig != null) SecondaryButton("Удалить") { vm.remove("Удалено") { st -> st.copy(events = st.events.filter { it.id != orig.id }) }; vm.back() }
     }
 }
 
@@ -333,6 +356,16 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 TextFieldY(o.name, { o = o.copy(name = it) }, Modifier.weight(1f), placeholder = "Что за доход")
             }
             FieldRow("Сумма на руки") { MoneyField(o.amount, { o = o.copy(amount = it ?: 0) }, width = 130.dp) }
+            if (!once) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    Column(Modifier.weight(1f)) { Text("Сумма плавает"); Muted("подработка, чаевые, сдельная оплата") }
+                    androidx.compose.material3.Switch(o.minAmount != null, { v -> o = o.copy(minAmount = if (v) o.amount / 2 else null) })
+                }
+                if (o.minAmount != null) {
+                    FieldRow("Закладывать в план") { MoneyField(o.minAmount, { o = o.copy(minAmount = it ?: 0) }, width = 130.dp) }
+                    Muted("В план идёт осторожная сумма, чтобы не потратить то, чего не будет. Когда деньги придут — подтверди фактическую сумму, лишнее добавится к «на жизнь».")
+                }
+            }
             Muted("Валюта", Modifier.padding(top = 4.dp, bottom = 4.dp))
             CurrencyChips(vm, s, o.currency) { o = o.copy(currency = it) }
             if (o.currency != "RUB") Muted("≈ ${money((o.amount * s.rate(o.currency)).roundToLong())} ₽ по курсу ${pct(s.rate(o.currency))}")
@@ -350,6 +383,6 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             if (x.currency != "RUB") vm.refreshRates(false)
             vm.back()
         }
-        if (orig != null) SecondaryButton("Удалить") { vm.update { st -> st.copy(otherIncomes = st.otherIncomes.filter { it.id != orig.id }) }; vm.back() }
+        if (orig != null) SecondaryButton("Удалить") { vm.remove("Удалено") { st -> st.copy(otherIncomes = st.otherIncomes.filter { it.id != orig.id }) }; vm.back() }
     }
 }

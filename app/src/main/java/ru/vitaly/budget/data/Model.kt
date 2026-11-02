@@ -40,6 +40,9 @@ enum class LoanKind { CREDIT, MORTGAGE, CARD, FRIEND }
 enum class ReduceMode { PAYMENT, TERM }
 
 @Serializable
+enum class PayType { ANNUITY, DIFF }
+
+@Serializable
 data class Loan(
     val id: String,
     val name: String,
@@ -70,6 +73,12 @@ data class Loan(
     val startDate: String? = null,
     /** будущий кредит: деньги поступят на счёт accountId */
     val receiveToAccount: Boolean = true,
+    /** тип платежа: аннуитет или дифференцированный (тогда payment — погашение основного долга в месяц) */
+    val payType: PayType = PayType.ANNUITY,
+    /** проценты по дням (остаток × ставка × дней / дней в году), как считают банки; иначе ставка/12 */
+    val dailyInterest: Boolean = true,
+    /** минимальная сумма частичной досрочки; меньшие суммы копятся до этой */
+    val minPrepay: Long = 0,
 ) {
     val isFuture: Boolean get() = startDate != null
     /** название со ставкой: «ВТБ 29%» */
@@ -159,12 +168,14 @@ data class Purchase(
     val category: String,
     val amount: Long,
     val accountId: String,
+    /** true — трата ещё не отражена во введённых остатках (вычитать), false — уже учтена в них. null — по дате относительно ввода остатков. */
+    val fromBalance: Boolean? = null,
 )
 
 /* ---------------- доходы ---------------- */
 
 @Serializable
-enum class EventKind { VACATION, DAYOFF, UNPAID }
+enum class EventKind(val title: String) { VACATION("🏖 Отпуск"), DAYOFF("🕐 Отгул"), UNPAID("📅 За свой счёт"), SICK("🤒 Больничный") }
 
 /** Отпуск / отгул / за свой счёт. factNet/factDate — если отпускные уже пришли. */
 @Serializable
@@ -219,6 +230,15 @@ data class SalaryProfile(
     val bonuses: List<Bonus> = emptyList(),
     /** дней ежегодного оплачиваемого отпуска */
     val vacationDays: Int = 28,
+    /** за сколько месяцев считается средний заработок для отпускных (по ТК — 12) */
+    val avgMonths: Int = 12,
+    /** больничный: за сколько месяцев средний (по закону — 2 года = 24), процент оплаты по стажу, максимум в день */
+    val sickMonths: Int = 24,
+    val sickPct: Int = 100,
+    val sickMaxDaily: Long = 6827,
+    /** ежегодная индексация оклада/ставки, % (с месяца indexMonth, после последнего изменения оклада) */
+    val indexPct: Double = 0.0,
+    val indexMonth: Int = 1,
 )
 
 @Serializable
@@ -288,6 +308,8 @@ data class OtherIncome(
     val from: String? = null,
     val to: String? = null,
     val accountId: String = "",
+    /** нерегулярный доход: amount — в среднем, minAmount — сколько закладывать в план (осторожно) */
+    val minAmount: Long? = null,
 )
 
 /* ---------------- накопления ---------------- */
@@ -305,6 +327,24 @@ data class CapitalPlan(
     val cushionMonths: Int = 6,
     /** расходы в месяц для подушки и «жить на проценты»; 0 — считать автоматически */
     val expense: Long = 0,
+    /** инфляция, % в год: растут постоянные платежи и расходы в прогнозе капитала */
+    val inflationPct: Double = 0.0,
+    /** показывать прогноз капитала в сегодняшних деньгах */
+    val realMoney: Boolean = false,
+    /** проценты по вкладам без налога за год (1 млн × макс. ключевая ставка года); сверх — 13% */
+    val taxFreeInterest: Long = 210_000,
+)
+
+/** Напоминания. */
+@Serializable
+data class NotifySettings(
+    val payments: Boolean = true,
+    val income: Boolean = true,
+    /** в конце каждого периода — внести остатки */
+    val balances: Boolean = true,
+    /** час утренних напоминаний и вечернего про остатки */
+    val morningHour: Int = 9,
+    val eveningHour: Int = 20,
 )
 
 /** Перевод между своими счетами. */
@@ -361,6 +401,11 @@ data class AppState(
     /** границы периодов месяца (два дня); пусто — по дням выплат зарплаты */
     val periodDays: List<Int> = emptyList(),
     val transfers: List<Transfer> = emptyList(),
+    val notify: NotifySettings = NotifySettings(),
+    /** уведомления банков: приложение -> счёт, куда записывать траты */
+    val bankAccounts: Map<String, String> = emptyMap(),
+    /** лимиты трат по категориям в месяц */
+    val catLimits: Map<String, Long> = emptyMap(),
     /** мастер первоначальной настройки пройден */
     val onboarded: Boolean = false,
 ) {

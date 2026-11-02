@@ -57,6 +57,7 @@ class Repo(private val context: Context) {
         } catch (_: Exception) {
         }
         autoBackup(s)
+        Thread { runCatching { ru.vitaly.budget.sys.BudgetWidget.refresh(context) } }.start()
     }
 
     /* ---------- автокопии: раз в день, последние 14 дней на профиль + файл в «Загрузки» ---------- */
@@ -98,6 +99,9 @@ class Repo(private val context: Context) {
     }
 
     fun restore(b: Backup): Boolean = importJson(b.file.readText())
+
+    /** данные другого профиля без переключения (для сравнения) */
+    fun peek(id: String): AppState = load(id)
 
     fun exportJson(): String = json.encodeToString(_state.value)
 

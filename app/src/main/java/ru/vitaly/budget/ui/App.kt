@@ -66,6 +66,7 @@ fun App(vm: AppVM) {
         is Route.LoanHistR -> s.loans.firstOrNull { it.id == route.id }?.let { "График: ${it.title}" } ?: "График"
         is Route.FundR -> if (route.id == null) "Отложить на цель" else s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
+        is Route.CompareR -> "Сравнение профилей"
     }
     Scaffold(
         topBar = {
@@ -127,6 +128,17 @@ fun App(vm: AppVM) {
                 is Route.LoanHistR -> key(route.id) { LoanHistoryScreen(vm, s, r, route.id) }
                 is Route.FundR -> key(route.id) { FundEditScreen(vm, s, r, route.id) }
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
+                is Route.CompareR -> key(route.id) { CompareScreen(vm, s, r, route.id) }
+            }
+            val u = vm.undo.value
+            if (u != null) {
+                LaunchedEffect(u) { kotlinx.coroutines.delay(6000); if (vm.undo.value === u) vm.undo.value = null }
+                Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)) {
+                        Text(u.first, Modifier.weight(1f), color = MaterialTheme.colorScheme.inverseOnSurface)
+                        androidx.compose.material3.TextButton(onClick = { vm.undoNow() }) { Text("Вернуть", color = MaterialTheme.colorScheme.inversePrimary, fontWeight = FontWeight.Bold) }
+                    }
+                }
             }
         }
     }
@@ -155,11 +167,15 @@ fun QuickAdd(vm: AppVM, s: AppState, r: Result, start: Sheet) {
 
 @Composable
 fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
-    var amount by remember { mutableStateOf<Long?>(null) }
-    var name by remember { mutableStateOf("") }
-    var cat by remember { mutableStateOf("") }
-    var acc by remember { mutableStateOf(s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
-    var back by remember { mutableIntStateOf(0) }
+    val bt = vm.bankTx.value
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var amount by remember { mutableStateOf<Long?>(bt?.amount) }
+    var name by remember { mutableStateOf(bt?.merchant ?: "") }
+    var cat by remember { mutableStateOf(bt?.let { b -> s.purchases.lastOrNull { it.name == b.merchant && b.merchant.isNotBlank() }?.category } ?: "") }
+    var acc by remember { mutableStateOf(bt?.let { s.bankAccounts[it.pkg] } ?: s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
+    var back by remember { mutableIntStateOf(bt?.let { runCatching { java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(it.date), r.today).toInt().coerceIn(0, 60) }.getOrNull() } ?: 0) }
+    DisposableEffect(Unit) { onDispose { vm.bankTx.value = null } }
+    var deduct by remember { mutableStateOf<Boolean?>(null) }
     var plan by remember { mutableIntStateOf(0) }
     var billDay by remember { mutableIntStateOf(r.today.dayOfMonth) }
     var planDate by remember { mutableStateOf(fmtDmy(r.today.plusDays(7).toString())) }
@@ -184,6 +200,18 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
         Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
         if (plan == 0) {
             DatePick(r.today, back) { back = it }
+            val pDate = r.today.minusDays(back.toLong())
+            val snapD = s.snapshots.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.maxOrNull()
+            val inSnap = snapD != null && !snapD.isBefore(pDate)
+            if (inSnap) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    androidx.compose.material3.Checkbox(deduct ?: false, { deduct = it })
+                    Column(Modifier.weight(1f)) {
+                        Text("Уменьшить остаток на счёте")
+                        Muted("Остатки введены ${d(snapD!!)}. Если трата уже видна в них — не ставь галочку, иначе сумма спишется дважды.")
+                    }
+                }
+            }
             Muted("Без категории трата уменьшает «на жизнь» и попадает в «Другое».")
         } else if (plan == 2) {
             FieldRow("Число месяца") { IntField(billDay, { billDay = it.coerceIn(1, 31) }) }
@@ -198,7 +226,16 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
         PrimaryButton(when (plan) { 0 -> "Записать трату"; 1 -> "Запланировать"; else -> "Добавить постоянный платёж" }) {
             val a = amount ?: return@PrimaryButton
             if (a <= 0) return@PrimaryButton
-            if (plan == 0) vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.minusDays(back.toLong()).toString(), name.trim(), cat, a, acc)) }
+            if (plan == 0 && bt != null) {
+                ru.vitaly.budget.data.BankQueue.remove(ctx, bt.id)
+                vm.update { st -> st.copy(bankAccounts = st.bankAccounts + (bt.pkg to acc)) }
+            }
+            if (plan == 0) vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.minusDays(back.toLong()).toString(), name.trim(), cat, a, acc,
+                fromBalance = run {
+                    val pd = r.today.minusDays(back.toLong())
+                    val sd = st.snapshots.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.maxOrNull()
+                    if (sd != null && !sd.isBefore(pd)) (deduct ?: false) else null
+                })) }
             else if (plan == 2) vm.update { st -> st.copy(bills = st.bills + Bill(newId(), name.trim().ifEmpty { cat.ifEmpty { "Платёж" } }, "🧾", a, billDay, acc)) }
             else {
                 val dt = parseDmy(planDate) ?: return@PrimaryButton
@@ -372,9 +409,18 @@ fun PurchaseEditScreen(vm: AppVM, s: AppState, id: String) {
             Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { s.categories.forEach { c -> ChipSel(c, c == p.category) { p = p.copy(category = if (p.category == c) "" else c) } } }
             Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp))
-            FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == p.accountId) { p = p.copy(accountId = a.id) } } }
+            FlowRow {
+                s.accounts.forEach { a -> ChipSel(a.name, a.id == p.accountId) { p = p.copy(accountId = a.id) } }
+                s.loans.filter { it.kind == LoanKind.CARD }.forEach { c -> ChipSel("💳 ${c.name}", c.id == p.accountId) { p = p.copy(accountId = c.id) } }
+            }
+            val pd = runCatching { LocalDate.parse(p.date) }.getOrNull()
+            val sd = s.snapshots.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.maxOrNull()
+            if (pd != null && sd != null && !sd.isBefore(pd)) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                androidx.compose.material3.Checkbox(p.fromBalance ?: false, { p = p.copy(fromBalance = it) })
+                Column(Modifier.weight(1f)) { Text("Уменьшить остаток на счёте"); Muted("Остатки введены ${d(sd)} — если трата уже видна в них, галочка не нужна.") }
+            }
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(purchases = st.purchases.map { if (it.id == p.id) p else it }) }; vm.back() }
-        SecondaryButton("Удалить") { vm.update { st -> st.copy(purchases = st.purchases.filter { it.id != p.id }) }; vm.back() }
+        SecondaryButton("Удалить") { vm.remove("Трата удалена") { st -> st.copy(purchases = st.purchases.filter { it.id != p.id }) }; vm.back() }
     }
 }

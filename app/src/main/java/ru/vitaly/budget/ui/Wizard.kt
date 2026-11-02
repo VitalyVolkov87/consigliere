@@ -242,13 +242,13 @@ object Salary0 {
 private fun WVacations(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     val prof = d.salaries.firstOrNull()
     val cal = ru.vitaly.budget.engine.WorkCal(d.holidays, d.workSaturdays)
-    val names = listOf("🏖 Отпуск", "🕐 Отгул", "📅 За свой счёт")
+    val names = EventKind.entries.map { it.title }
     if (prof != null) Card {
         Text("Ежегодный оплачиваемый отпуск", fontWeight = FontWeight.Bold)
         FieldRow("дней в год") { IntField(prof.vacationDays, { v -> set(d.copy(salaries = d.salaries.map { if (it.id == prof.id) it.copy(vacationDays = v.coerceIn(0, 120)) else it })) }) }
         val y = today.year
         val used = d.events.filter { it.kind == EventKind.VACATION && (it.profileId == prof.id || it.profileId.isEmpty()) }.sumOf { e ->
-            runCatching { ru.vitaly.budget.engine.Salary.vacation(prof, e, cal).let { v -> if (LocalDate.parse(e.from).year == y) v.paidDays else 0 } }.getOrDefault(0)
+            runCatching { ru.vitaly.budget.engine.Salary.vacation(prof, e, cal, events = d.events).let { v -> if (LocalDate.parse(e.from).year == y) v.paidDays else 0 } }.getOrDefault(0)
         }
         Muted("Обычно 28 дней, на Севере больше (в ХМАО — 28 + 24 = 52). В $y году запланировано $used, осталось ${(prof.vacationDays - used).coerceAtLeast(0)}.")
     }
@@ -258,7 +258,7 @@ private fun WVacations(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
                 Text("${names[e.kind.ordinal]} · ${fmtDmy(e.from)} – ${fmtDmy(e.to)}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Pill("✕", C.res) { set(d.copy(events = d.events.filter { it.id != e.id })) }
             }
-            if (e.kind == EventKind.VACATION && prof != null) runCatching { ru.vitaly.budget.engine.Salary.vacation(prof, e, cal) }.getOrNull()?.let { v ->
+            if ((e.kind == EventKind.VACATION || e.kind == EventKind.SICK) && prof != null) runCatching { ru.vitaly.budget.engine.Salary.vacation(prof, e, cal, events = d.events) }.getOrNull()?.let { v ->
                 Muted("${v.paidDays} оплачиваемых дней · отпускные ≈ ${money(v.net)} ₽, придут ${d(v.payDate)}")
             }
         }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import ru.vitaly.budget.data.AppState
 import ru.vitaly.budget.data.Repo
@@ -47,6 +48,7 @@ sealed class Route {
     data object Taxes : Route()
     data object WorkCalendar : Route()
     data object Currencies : Route()
+    data class CompareR(val id: String) : Route()
 }
 
 enum class Sheet { PURCHASE, INCOME, BALANCES }
@@ -54,10 +56,13 @@ enum class Sheet { PURCHASE, INCOME, BALANCES }
 class AppVM(app: Application) : AndroidViewModel(app) {
     val repo = Repo(app)
     val state: StateFlow<AppState> = repo.state
-    val result: StateFlow<Result> = repo.state.map { Engine.compute(it) }.flowOn(Dispatchers.Default)
+    // расчёт в фоне; при быстрой серии изменений считается только последнее
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val result: StateFlow<Result> = repo.state.mapLatest { Engine.compute(it) }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Engine.compute(repo.state.value))
 
-    val capital: StateFlow<CapitalOut> = result.map { Capital.project(repo.state.value, it) }.flowOn(Dispatchers.Default)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val capital: StateFlow<CapitalOut> = result.mapLatest { Capital.project(repo.state.value, it) }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Capital.project(repo.state.value, result.value))
 
     init { refreshRates(false) }
@@ -77,6 +82,18 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val confirm = mutableStateOf<ru.vitaly.budget.engine.PeriodItem?>(null)
 
     fun update(f: (AppState) -> AppState) = repo.update(f)
+
+    /** удаление с возможностью отменить в течение нескольких секунд */
+    val undo = mutableStateOf<Pair<String, AppState>?>(null)
+    fun remove(label: String, f: (AppState) -> AppState) {
+        val prev = repo.state.value
+        repo.update(f)
+        undo.value = label to prev
+    }
+    fun undoNow() { undo.value?.let { (_, prev) -> repo.update { prev } }; undo.value = null }
+
+    /** операция из уведомления банка, которую записывают через форму траты */
+    val bankTx = mutableStateOf<ru.vitaly.budget.data.BankTx?>(null)
     fun go(r: Route) { stack.add(r) }
     fun tab(i: Int) { stack.clear(); stack.add(Route.Tab(i)) }
     /** нажатие на операцию: покупка по плану — карточка, остальное — подтверждение суммы */

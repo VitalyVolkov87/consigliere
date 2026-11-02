@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Деньги</string>
+    <string name="widget_desc">Сколько осталось на жизнь до конца периода</string>
 </resources>

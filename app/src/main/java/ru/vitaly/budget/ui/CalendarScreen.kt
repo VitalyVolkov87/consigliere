@@ -28,7 +28,8 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 
-private val modes = listOf("🏖 Отпуск", "🕐 Отгул", "📅 За свой счёт", "🎉 Праздник", "💼 Рабочий день")
+private val modes = EventKind.entries.map { it.title } + listOf("🎉 Праздник", "💼 Рабочий день")
+private val cSick = Color(0xFF7E57C2)
 private val cVac = Color(0xFF2FA36B)
 private val cOff = Color(0xFFF2A516)
 private val cUnp = Color(0xFF8D6E63)
@@ -49,7 +50,7 @@ fun WorkCalendarScreen(vm: AppVM, s: AppState, r: Result) {
     fun tap(d: LocalDate) {
         val ex = eventAt(d)
         when (mode) {
-            0, 1, 2 -> {
+            in EventKind.entries.indices -> {
                 if (first == null && ex != null) { vm.go(Route.EventR(ex.id)); return }
                 val f = first
                 if (f == null) { first = d; return }
@@ -58,7 +59,7 @@ fun WorkCalendarScreen(vm: AppVM, s: AppState, r: Result) {
                 vm.update { st -> st.copy(events = st.events + WorkEvent(newId(), kind, a.toString(), b.toString(), profileId = prof?.id ?: "")) }
                 first = null
             }
-            3 -> vm.update { st -> val k = d.toString(); st.copy(holidays = if (k in st.holidays) st.holidays - k else (st.holidays + k).sorted(), workSaturdays = st.workSaturdays - k) }
+            EventKind.entries.size -> vm.update { st -> val k = d.toString(); st.copy(holidays = if (k in st.holidays) st.holidays - k else (st.holidays + k).sorted(), workSaturdays = st.workSaturdays - k) }
             else -> vm.update { st ->
                 val k = d.toString()
                 if (k in st.holidays) st.copy(holidays = st.holidays - k)
@@ -97,7 +98,7 @@ fun WorkCalendarScreen(vm: AppVM, s: AppState, r: Result) {
                                 val ev = eventAt(day)
                                 val hol = cal.isHoliday(day)
                                 val work = prof?.let { Salary.scheduled(it, cal, day) } ?: cal.isWork(day)
-                                val bg = when (ev?.kind) { EventKind.VACATION -> cVac; EventKind.DAYOFF -> cOff; EventKind.UNPAID -> cUnp; null -> if (hol) cHol.copy(alpha = .15f) else Color.Transparent }
+                                val bg = when (ev?.kind) { EventKind.VACATION -> cVac; EventKind.DAYOFF -> cOff; EventKind.UNPAID -> cUnp; EventKind.SICK -> cSick; null -> if (hol) cHol.copy(alpha = .15f) else Color.Transparent }
                                 val sel = first == day
                                 Column(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(if (ev != null) bg.copy(alpha = .8f) else bg)
                                     .then(if (day == r.today || sel) Modifier.border(2.dp, if (sel) C.acc else MaterialTheme.colorScheme.onSurface, RoundedCornerShape(8.dp)) else Modifier)
@@ -114,7 +115,7 @@ fun WorkCalendarScreen(vm: AppVM, s: AppState, r: Result) {
             }
             Spacer(Modifier.height(6.dp))
             FlowRow {
-                listOf(cVac to "отпуск", cOff to "отгул", cUnp to "за свой счёт", cHol to "праздник").forEach { (c, t) ->
+                listOf(cVac to "отпуск", cOff to "отгул", cUnp to "за свой счёт", cSick to "больничный", cHol to "праздник").forEach { (c, t) ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 10.dp, bottom = 4.dp)) { Dot(c, 8.dp); Spacer(Modifier.width(4.dp)); Muted(t) }
                 }
                 Muted("• рабочий день  💰 выплата")
@@ -129,7 +130,7 @@ fun WorkCalendarScreen(vm: AppVM, s: AppState, r: Result) {
                 monthEvents.forEach { (e, f, t) ->
                     Row(Modifier.fillMaxWidth().clickable { vm.go(Route.EventR(e.id)) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${modes[e.kind.ordinal]} · ${d(f)}–${d(t)}", modifier = Modifier.weight(1f))
-                        if (e.kind == EventKind.VACATION && prof != null) Text(money(Salary.vacation(prof, e, cal).net), fontWeight = FontWeight.SemiBold, color = C.live)
+                        if ((e.kind == EventKind.VACATION || e.kind == EventKind.SICK) && prof != null) Text(money(Salary.vacation(prof, e, cal, events = s.events).net), fontWeight = FontWeight.SemiBold, color = C.live)
                         Text("  ›", color = C.acc)
                     }
                 }

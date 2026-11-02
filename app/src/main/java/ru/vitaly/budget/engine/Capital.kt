@@ -42,7 +42,13 @@ object Capital {
         val snap = s.snapshots.maxByOrNull { it.date }
         val startCap = (snap?.let { s.rub(it.balances) { a -> !a.inBudget } } ?: 0L) +
             s.funds.filter { f -> s.acc(f.accountId)?.inBudget ?: true }.sumOf { r.fundNow[it.id] ?: 0L }
-        val ret = s.capital.returnPct / 1200.0
+        // доходность: ставка накопительных счетов (средневзвешенная по остаткам), если указана; иначе — из настроек
+        val savAcc = s.accounts.filter { !it.inBudget && it.ratePct > 0 }
+        val w = savAcc.sumOf { (snap?.balances?.get(it.id) ?: 0L).toDouble() }
+        val accRate = if (savAcc.isEmpty()) null else if (w > 0) savAcc.sumOf { it.ratePct * (snap?.balances?.get(it.id) ?: 0L) } / w else savAcc.map { it.ratePct }.average()
+        val retPct = accRate ?: s.capital.returnPct
+        val ret = retPct / 1200.0
+        val infl = s.capital.inflationPct / 100
         val H = r.months.size
         val n = years * 12
         // расходы на жизнь без кредитов: средний месяц следующего года
@@ -54,19 +60,31 @@ object Capital {
         val lastSave = r.months.lastOrNull()?.save ?: 0L
         val pts = ArrayList<CapPoint>(n + 1)
         var cap = startCap.toDouble(); var contrib = startCap.toDouble()
+        val cur = YearMonth.from(r.today)
+        var yearInt = 0.0
         for (m in 0..n) {
             val ym = r.start.plusMonths(m.toLong())
+            if (ym.monthValue == 1) yearInt = 0.0
             val debt = if (m < H) r.months[m].debtAll.toDouble() else r.sim.tracks.sumOf { it.balanceAfter(m) }
             val budget = if (m < H) r.months[m].endMoney.toDouble() else (r.months.lastOrNull()?.endMoney ?: 0L).toDouble()
-            pts.add(CapPoint(ym, cap, contrib, debt, budget))
+            // в сегодняшних деньгах — делим на накопленную инфляцию
+            val k = if (s.capital.realMoney && infl > 0 && ym.isAfter(cur)) Math.pow(1 + infl, ((ym.year - cur.year) * 12 + ym.monthValue - cur.monthValue) / 12.0) else 1.0
+            pts.add(CapPoint(ym, cap / k, contrib / k, debt / k, budget / k))
             val add = if (m < H) (r.months[m].save + r.months[m].fund).toDouble() else lastSave.toDouble()
-            cap = cap * (1 + ret) + add; contrib += add
+            var inc = cap * ret
+            // НДФЛ с процентов сверх необлагаемой суммы за год
+            val free = (s.capital.taxFreeInterest - yearInt).coerceAtLeast(0.0)
+            yearInt += inc
+            if (inc > free) inc -= (inc - free) * 0.13
+            cap += inc + add; contrib += add
         }
         val strat = r.strategyFinish.values.filterNotNull().maxOrNull()
         val today = YearMonth.from(r.today)
         fun first(pred: (CapPoint) -> Boolean) = pts.firstOrNull(pred)?.ym
         val cushionAt = if (cushion > 0) first { it.capital >= cushion } else null
-        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret >= expense } else null
+        // расходы растут с инфляцией: в номинале сравниваем с выросшими расходами
+        fun expAt(p: CapPoint): Double = if (infl > 0 && !s.capital.realMoney && p.ym.isAfter(today)) expense * Math.pow(1 + infl, ((p.ym.year - today.year) * 12 + p.ym.monthValue - today.monthValue) / 12.0) else expense.toDouble()
+        val fiAt = if (expense > 0 && ret > 0) first { it.capital * ret * 0.87 >= expAt(it) } else null
         val ms2 = buildList {
             if (strat != null) add(Milestone("❄", "Погашены кредиты из плана досрочки", strat, "дальше эти деньги идут в накопления", !strat.isAfter(today)))
             r.allFinish?.let { add(Milestone("🏁", "Все долги погашены", it, "включая те, что платятся только по графику", !it.isAfter(today))) }
@@ -83,7 +101,7 @@ object Capital {
             else -> 2
         }
         val afterDebts = s.strategies.sumOf { st -> st.monthly + s.loans.filter { it.strategyId == st.id && it.priority > 0 }.sumOf { it.payment } }
-        return CapitalOut(pts, ms2, startCap, expense, cushion, phase, s.capital.returnPct, afterDebts, eLive, eBills, s.capital.expense > 0,
+        return CapitalOut(pts, ms2, startCap, expense, cushion, phase, retPct, afterDebts, eLive, eBills, s.capital.expense > 0,
             strat, r.allFinish, cushionAt, fiAt, if (ret > 0) (expense / ret).toLong() else 0L,
             r.months.getOrNull(r.now.period.m)?.let { it.save + it.fund } ?: 0L)
     }

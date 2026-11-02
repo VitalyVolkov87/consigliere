@@ -174,8 +174,23 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("Доходность", fontWeight = FontWeight.Bold)
-                FieldRow("% годовых для прогноза") { NumField(s.capital.returnPct, { v -> vm.update { it.copy(capital = it.capital.copy(returnPct = v)) } }) }
-                Muted("Ориентир: вклады и накопительные счета — ставка банка; фонды акций — исторически выше, но с просадками. Прогноз без учёта инфляции и налога на проценты.")
+                val accR = s.accounts.filter { !it.inBudget && it.ratePct > 0 }
+                if (accR.isNotEmpty()) {
+                    Muted("Берётся из ставок накопительных счетов (${accR.joinToString { "${it.name} ${pct(it.ratePct)}%" }}) — средняя по остаткам: ${pct(c.returnPct)}%. Поменять — в карточке счёта.")
+                } else {
+                    FieldRow("% годовых для прогноза") { NumField(s.capital.returnPct, { v -> vm.update { it.copy(capital = it.capital.copy(returnPct = v)) } }) }
+                    Muted("Ориентир: вклады и накопительные счета — ставка банка; фонды акций — исторически выше, но с просадками. Можно указать ставку у накопительного счёта — тогда возьмётся она.")
+                }
+                FieldRow("Проценты без налога за год, ₽") { MoneyField(s.capital.taxFreeInterest, { v -> vm.update { it.copy(capital = it.capital.copy(taxFreeInterest = v ?: 0)) } }, width = 120.dp) }
+                Muted("1 млн × максимальная ключевая ставка за год. С процентов сверх — НДФЛ 13%, он учтён в прогнозе.")
+                Spacer(Modifier.height(8.dp))
+                Text("Инфляция", fontWeight = FontWeight.Bold)
+                FieldRow("% в год") { NumField(s.capital.inflationPct, { v -> vm.update { it.copy(capital = it.capital.copy(inflationPct = v)) } }) }
+                Muted("Постоянные платежи дорожают раз в год на этот процент, расходы для «жить на проценты» тоже растут. 0 — без инфляции.")
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    Column(Modifier.weight(1f)) { Text("Показывать в сегодняшних деньгах"); Muted("сколько будущий капитал стоит по нынешним ценам") }
+                    Switch(s.capital.realMoney, { v -> vm.update { it.copy(capital = it.capital.copy(realMoney = v)) } })
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("Расходы в месяц", fontWeight = FontWeight.Bold)
                 if (!c.expenseManual) {
@@ -314,7 +329,7 @@ fun FundEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             if (orig == null && (initial ?: 0) > 0) x = x.copy(ops = listOf(ru.vitaly.budget.data.FundOp(r.today.toString(), initial!!)))
             save(x); vm.back()
         }
-        if (orig != null) SecondaryButton("Удалить цель") { vm.update { st -> st.copy(funds = st.funds.filter { it.id != orig.id }) }; vm.back() }
+        if (orig != null) SecondaryButton("Удалить цель") { vm.remove("Цель удалена") { st -> st.copy(funds = st.funds.filter { it.id != orig.id }) }; vm.back() }
     }
 }
 

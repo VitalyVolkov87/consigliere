@@ -41,7 +41,7 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                 val on = p.id == pr.active
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
                     Text((if (on) "● " else "○ ") + p.name, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f), maxLines = 1)
-                    if (!on) { Pill("открыть", C.acc) { vm.repo.switchTo(p.id); vm.tab(0) }; Spacer(Modifier.width(6.dp)) }
+                    if (!on) { Pill("открыть", C.acc) { vm.repo.switchTo(p.id); vm.tab(0) }; Spacer(Modifier.width(6.dp)); Pill("сравнить", C.acc) { vm.go(Route.CompareR(p.id)) }; Spacer(Modifier.width(6.dp)) }
                     Pill("копия", C.acc) { vm.repo.copyOf(p.id, p.name + " (копия)") }
                     if (pr.list.size > 1) {
                         Spacer(Modifier.width(6.dp))
@@ -52,7 +52,7 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             }
             var ren by remember(pr.active) { mutableStateOf(pr.list.firstOrNull { it.id == pr.active }?.name ?: "") }
             FieldRow("Название текущего") { TextFieldY(ren, { ren = it; if (it.isNotBlank()) vm.repo.rename(pr.active, it) }, Modifier.width(170.dp)) }
-            Muted("«копия» — проверить сценарий, не трогая исходные данные. Копия становится текущим профилем.")
+            Muted("«копия» — проверить сценарий, не трогая исходные данные. Копия становится текущим профилем. «сравнить» — открытый профиль рядом с другим: долги, переплата, на жизнь.")
             Text("Новый профиль", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
             TextFieldY(newName, { newName = it }, Modifier.fillMaxWidth().padding(vertical = 4.dp), "название, например «Семья»")
             PrimaryButton("+ Новый профиль") { vm.repo.create(newName.ifBlank { "Новый профиль" }, Defaults.empty(LocalDate.now())); newName = ""; vm.tab(0) }
@@ -117,6 +117,37 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text("Валюты и курсы", fontWeight = FontWeight.Bold); Muted(if (s.currencies.isEmpty()) "только рубли" else s.currencies.joinToString { "$it ${pct(s.rate(it))} ₽" }) }
                 Text("›")
+            }
+        }
+
+        Section("Напоминания")
+        Card {
+            val nt = s.notify
+            fun setN(f: (NotifySettings) -> NotifySettings) = vm.update { it.copy(notify = f(it.notify)) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Платежи завтра"); Muted("кредиты и постоянные платежи") }; androidx.compose.material3.Switch(nt.payments, { v -> setN { it.copy(payments = v) } }) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Поступления сегодня"); Muted("подтвердить, что зарплата пришла") }; androidx.compose.material3.Switch(nt.income, { v -> setN { it.copy(income = v) } }) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Внести остатки в конце периода"); Muted("вечером последнего дня каждого периода") }; androidx.compose.material3.Switch(nt.balances, { v -> setN { it.copy(balances = v) } }) }
+            FieldRow("Утром с, час") { IntField(nt.morningHour, { v -> setN { it.copy(morningHour = v.coerceIn(5, 14)) } }) }
+            FieldRow("Вечером с, час") { IntField(nt.eveningHour, { v -> setN { it.copy(eveningHour = v.coerceIn(15, 23)) } }) }
+            Muted("Если уведомления не приходят — разреши их приложению в настройках Android.")
+        }
+        Card {
+            val ctx2 = androidx.compose.ui.platform.LocalContext.current
+            var on by remember { mutableStateOf(ru.vitaly.budget.sys.BankListener.enabled(ctx2)) }
+            val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            DisposableEffect(life) {
+                val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) on = ru.vitaly.budget.sys.BankListener.enabled(ctx2) }
+                life.lifecycle.addObserver(o); onDispose { life.lifecycle.removeObserver(o) }
+            }
+            Text("Траты из уведомлений банка", fontWeight = FontWeight.Bold)
+            Muted("Приложение читает уведомления банков (Сбер, ВТБ, Т-Банк, Альфа и др.) и СМС, находит покупки и показывает их на «Сегодня» — остаётся нажать «записать». Текст уведомлений никуда не отправляется, всё остаётся на телефоне.")
+            Text(if (on) "✓ включено" else "выключено", color = if (on) C.live else C.res, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+            SecondaryButton(if (on) "Настройки доступа к уведомлениям" else "Включить доступ к уведомлениям") {
+                ctx2.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            if (s.bankAccounts.isNotEmpty()) {
+                Muted("Куда записываются траты (запоминается при первой записи из формы):", Modifier.padding(top = 6.dp))
+                s.bankAccounts.forEach { (pkg, acc) -> KV(ru.vitaly.budget.data.BankParser.banks[pkg] ?: "СМС", s.acc(acc)?.name ?: s.loans.firstOrNull { it.id == acc }?.name ?: "—") }
             }
         }
 
@@ -274,7 +305,7 @@ fun CurrencyScreen(vm: AppVM, s: AppState) {
 fun CategoriesScreen(vm: AppVM, s: AppState) {
     var newCat by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Muted("Категории помогают понять, куда уходят деньги. Можно переименовать, поменять порядок или удалить. Переименование меняет категорию и у уже записанных трат.", Modifier.padding(4.dp))
+        Muted("Категории помогают понять, куда уходят деньги. Можно переименовать, поменять порядок или удалить. Переименование меняет категорию и у уже записанных трат. Лимит — сколько готов тратить на категорию в месяц: в «Расходах» будет видно, сколько осталось.", Modifier.padding(4.dp))
         Card {
             s.categories.forEachIndexed { i, c ->
                 var ask by remember(c) { mutableStateOf(false) }
@@ -285,6 +316,7 @@ fun CategoriesScreen(vm: AppVM, s: AppState) {
                         val nn = t.trim()
                         vm.update { st -> st.copy(categories = st.categories.map { if (it == c) nn else it }.distinct(),
                             purchases = st.purchases.map { if (it.category == c) it.copy(category = nn) else it },
+                            catLimits = st.catLimits[c]?.let { v -> st.catLimits - c + (nn to v) } ?: st.catLimits,
                             plans = st.plans.map { if (it.category == c) it.copy(category = nn) else it }) }
                     } }
                     Spacer(Modifier.width(4.dp))
@@ -292,6 +324,10 @@ fun CategoriesScreen(vm: AppVM, s: AppState) {
                     Spacer(Modifier.width(4.dp))
                     if (ask) Pill("удалить", C.pay, filled = true) { vm.update { st -> st.copy(categories = st.categories - c) } }
                     else Pill("✕", C.res) { ask = true }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)) {
+                    Muted("лимит в месяц", Modifier.weight(1f))
+                    MoneyField(s.catLimits[c], { v -> vm.update { st -> st.copy(catLimits = if (v == null || v <= 0) st.catLimits - c else st.catLimits + (c to v)) } }, width = 110.dp, placeholder = "нет")
                 }
             }
             if (s.categories.isEmpty()) Muted("Категорий нет — траты попадут в «Без категории».")

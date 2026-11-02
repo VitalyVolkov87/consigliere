@@ -159,6 +159,22 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
         group("Куплено по плану", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), null, null)
         if (items.any { it.kind == ru.vitaly.budget.engine.ItemKind.PREPAY || it.kind == ru.vitaly.budget.engine.ItemKind.SAVE || it.kind == ru.vitaly.budget.engine.ItemKind.FUND })
             group("Досрочка и накопления", setOf(ru.vitaly.budget.engine.ItemKind.PREPAY, ru.vitaly.budget.engine.ItemKind.SAVE, ru.vitaly.budget.engine.ItemKind.FUND), null, null)
+        val lim = s.catLimits.filterValues { it > 0 }
+        if (lim.isNotEmpty()) {
+            item { Section("Лимиты по категориям") }
+            item {
+                Card {
+                    lim.forEach { (c, l) ->
+                        val sp = list.filter { it.category == c }.sumOf { it.amount }
+                        val over = sp > l
+                        Row { Text(c, Modifier.weight(1f)); Text("${money(sp)} из ${money(l)}", fontWeight = FontWeight.SemiBold, color = if (over) C.pay else androidx.compose.ui.graphics.Color.Unspecified) }
+                        ProgressBar((sp.toFloat() / l).coerceIn(0f, 1f), if (over) C.pay else if (sp > l * 0.8) C.big else C.live, height = 8.dp)
+                        Muted(if (over) "перерасход ${money(sp - l)} ₽" else "осталось ${money(l - sp)} ₽", Modifier.padding(bottom = 6.dp))
+                    }
+                    Muted("Лимиты задаются в «Настройки → Категории трат». Учитываются только записанные траты.")
+                }
+            }
+        }
         item { Section("Траты на жизнь", "+ трата", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
         item {
             Card {

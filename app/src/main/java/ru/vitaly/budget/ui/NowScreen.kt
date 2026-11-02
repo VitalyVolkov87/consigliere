@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -34,6 +36,8 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
         else -> "до зарплаты"
     }
     val daysToIncome = n.nextIncomeDate?.let { ChronoUnit.DAYS.between(n.today, it).toInt() } ?: n.daysLeft
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val bank by ru.vitaly.budget.data.BankQueue.items.collectAsState()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Card {
@@ -48,6 +52,30 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                     Muted("${n.daysLeft} ${dayWord(n.daysLeft)} до ${n.nextIncomeDate?.let { "поступления" } ?: "конца периода"}")
                 }
                 if (n.left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-n.left)} ₽ — разница уменьшит «на жизнь» в следующих периодах.", Modifier.padding(top = 4.dp), color = C.pay)
+            }
+        }
+        // траты из уведомлений банка — ждут подтверждения
+        if (bank.isNotEmpty()) {
+            item { Section("Из уведомлений банка") }
+            item {
+                Card {
+                    Muted("Нажми «записать» — трата добавится. Нажми на строку — поправить сумму, категорию, счёт.")
+                    bank.sortedByDescending { it.date }.take(8).forEach { t ->
+                        val accId = s.bankAccounts[t.pkg] ?: s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: ""
+                        Row(Modifier.fillMaxWidth().clickable { vm.bankTx.value = t; vm.sheet.value = Sheet.PURCHASE }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${money(t.amount)} ₽" + if (t.merchant.isNotBlank()) " · ${t.merchant}" else "", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Muted("${t.app} · ${runCatching { d(LocalDate.parse(t.date)) }.getOrDefault(t.date)} → ${s.acc(accId)?.name ?: s.loans.firstOrNull { it.id == accId }?.name ?: "счёт"}")
+                            }
+                            Pill("записать", C.live) {
+                                vm.update { st -> st.copy(purchases = st.purchases + ru.vitaly.budget.data.Purchase(ru.vitaly.budget.data.newId(), t.date, t.merchant, "", t.amount, accId)) }
+                                ru.vitaly.budget.data.BankQueue.remove(ctx, t.id)
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Pill("✕", C.res) { ru.vitaly.budget.data.BankQueue.remove(ctx, t.id) }
+                        }
+                    }
+                }
             }
         }
         // Ближайшие события

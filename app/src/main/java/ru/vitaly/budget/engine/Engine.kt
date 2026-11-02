@@ -153,6 +153,8 @@ object Engine {
         return ceil(-ln(1 - i * bal / pay) / ln(1 + i)).toInt().coerceAtMost(600)
     }
 
+    fun nperDiff(bal: Double, principal: Double): Int = if (bal <= 0.5) 0 else if (principal <= 0) 600 else ceil(bal / principal - 1e-9).toInt().coerceAtMost(600)
+
     fun annuity(bal: Double, ratePct: Double, n: Int): Double {
         val i = ratePct / 1200.0
         if (n <= 1) return bal * (1 + i)
@@ -163,6 +165,7 @@ object Engine {
     /** Симуляция кредитов (без кредиток). prepay(m, strategy, cap) -> сумма досрочки стратегии в месяце. */
     fun simulate(
         loans: List<Loan>, strategies: List<Strategy>, start: YearMonth, nMonths: Int,
+        minMonths: Int = 0,
         prepay: (Int, Strategy, Long) -> Long,
     ): SimOut {
         val ls = loans.filter { it.kind != LoanKind.CARD }
@@ -177,13 +180,18 @@ object Engine {
         val pay = DoubleArray(ls.size) { ls[it].payment.toDouble() }
         val basePay = DoubleArray(ls.size) { ls[it].payment.toDouble() }
         val rate = DoubleArray(ls.size) { ls[it].ratePct }
-        val n0 = IntArray(ls.size) { nper(ls[it].balance.toDouble(), ls[it].ratePct, ls[it].payment.toDouble()) }
+        val diff = BooleanArray(ls.size) { ls[it].payType == PayType.DIFF }
+        val n0 = IntArray(ls.size) { if (diff[it]) nperDiff(ls[it].balance.toDouble(), ls[it].payment.toDouble()) else nper(ls[it].balance.toDouble(), ls[it].ratePct, ls[it].payment.toDouble()) }
+        val carry = HashMap<String, Double>()
         val rows = Array(ls.size) { ArrayList<LoanMonth>(nMonths) }
         val close = arrayOfNulls<Int>(ls.size)
         val caps = ArrayList<Map<String, Long>>(nMonths)
         var totalInt = 0.0
         val under = HashSet<String>()
+        val lastOff = off.maxOrNull() ?: -1
         for (m in 0 until nMonths) {
+            // всё закрыто и будущих кредитов нет — дальше считать нечего (минимум — горизонт плана)
+            if (m >= minMonths && m > lastOff && bal.all { it <= 0.5 }) break
             val ym = start.plusMonths(m.toLong())
             val bo = DoubleArray(ls.size); val it_ = DoubleArray(ls.size); val pm = DoubleArray(ls.size); val b1 = DoubleArray(ls.size)
             for (k in ls.indices) {
@@ -195,17 +203,24 @@ object Engine {
                     val remaining = (n0[k] - e + skipped[k]).coerceAtLeast(1)
                     rate[k] = c.ratePct
                     if (c.payment > 0) { pay[k] = c.payment.toDouble(); basePay[k] = pay[k] }
-                    else if (bal[k] > 0.5) { pay[k] = annuity(bal[k], rate[k], remaining); basePay[k] = pay[k] }
-                    if (bal[k] > 0.5) n0[k] = e - skipped[k] + nper(bal[k], rate[k], pay[k])
+                    else if (bal[k] > 0.5 && !diff[k]) { pay[k] = annuity(bal[k], rate[k], remaining); basePay[k] = pay[k] }
+                    if (bal[k] > 0.5) n0[k] = e - skipped[k] + (if (diff[k]) nperDiff(bal[k], pay[k]) else nper(bal[k], rate[k], pay[k]))
                 }
                 if (bal[k] > 0.5) {
-                    it_[k] = bal[k] * rate[k] / 1200.0
-                    if (pay[k] < it_[k] + 1 && ym.toString() !in ls[k].skips) {
+                    it_[k] = if (ls[k].dailyInterest) {
+                        val pd = ym.atDay(ls[k].day.coerceIn(1, ym.lengthOfMonth()))
+                        val prev = ym.minusMonths(1).let { it.atDay(ls[k].day.coerceIn(1, it.lengthOfMonth())) }
+                        bal[k] * rate[k] / 100.0 * ChronoUnit.DAYS.between(prev, pd) / pd.lengthOfYear()
+                    } else bal[k] * rate[k] / 1200.0
+                    if (diff[k]) {
+                        // дифференцированный: основной долг фиксирован, проценты сверху
+                        basePay[k] = pay[k] + it_[k]
+                    } else if (pay[k] < it_[k] + 1 && ym.toString() !in ls[k].skips) {
                         // платёж не гасит даже проценты — долг рос бы бесконечно
                         under += ls[k].id
                         pay[k] = annuity(bal[k], rate[k], 120); basePay[k] = max(basePay[k], pay[k])
                     }
-                    pm[k] = if (ym.toString() in ls[k].skips) { skipped[k]++; 0.0 } else min(pay[k], bal[k] + it_[k])
+                    pm[k] = if (ym.toString() in ls[k].skips) { skipped[k]++; 0.0 } else min(if (diff[k]) pay[k] + it_[k] else pay[k], bal[k] + it_[k])
                     b1[k] = max(0.0, bal[k] + it_[k] - pm[k])
                 }
                 totalInt += it_[k]
@@ -219,11 +234,15 @@ object Engine {
                 val debt = idx.sumOf { b1[it] }
                 val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
                 capM[s.id] = cap
-                var rem = min(prepay(m, s, cap).toDouble(), debt)
+                var rem = min(prepay(m, s, cap).toDouble() + (carry[s.id] ?: 0.0), debt)
                 for (k in idx.sortedBy { ls[it].priority }) {
                     if (rem <= 0) break
-                    val take = min(b1[k], rem); pre[k] += take; rem -= take
+                    val take = min(b1[k], rem)
+                    // банк не примет досрочку меньше минимума (кроме полного закрытия) — сумма копится
+                    if (take < ls[k].minPrepay && take < b1[k] - 0.5) continue
+                    pre[k] += take; rem -= take
                 }
+                carry[s.id] = if (idx.sumOf { b1[it] - pre[it] } > 0.5) rem.coerceAtLeast(0.0) else 0.0
             }
             caps.add(capM)
             for (k in ls.indices) {
@@ -233,7 +252,9 @@ object Engine {
                 if (b2 <= 0.5) np = 0.0
                 else if (pre[k] > 0 && ls[k].reduce == ReduceMode.PAYMENT) {
                     val n = n0[k] - (m - off[k]) + skipped[k]
-                    np = annuity(b2, rate[k], n)
+                    np = if (diff[k]) b2 / n.coerceAtLeast(1) else annuity(b2, rate[k], n)
+                } else if (diff[k] && pre[k] > 0) {
+                    // срок сокращается — основной долг прежний
                 }
                 if (bo[k] > 0.5 && b2 <= 0.5 && close[k] == null) close[k] = m
                 rows[k].add(LoanMonth(bo[k], it_[k], pm[k], b1[k], pre[k], b2, np))
@@ -242,6 +263,10 @@ object Engine {
         }
         return SimOut(ls.indices.map { LoanTrack(ls[it], rows[it], close[it]) }, caps, totalInt, under)
     }
+
+    /** Трата уменьшает остатки, введённые на дату d (не входит в них). */
+    fun posted(pu: Purchase, d: LocalDate): Boolean =
+        pu.fromBalance ?: (runCatching { LocalDate.parse(pu.date) }.getOrNull()?.isAfter(d) ?: false)
 
     fun ckey(p: Payment) = "inc|${p.sourceId}|${p.date}|${p.title}"
 
@@ -254,12 +279,14 @@ object Engine {
         val (bd1, bd2) = bounds(state)
         val NP = H * 3
         val today = today(state)
+        val curYm = YearMonth.from(today)
+        val infl = state.capital.inflationPct / 100
         val strategies = state.strategies
 
         // досрочка по периодам: overrides + остаток лимита в последнем периоде
         val prepayP = HashMap<String, Long>() // "sid|m|q"
         val canP = HashMap<String, Long>()
-        val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS) { m, s, cap ->
+        val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H) { m, s, cap ->
             if (m >= H) cap else {
                 var used = 0L
                 for (q in 0..2) {
@@ -271,7 +298,7 @@ object Engine {
                 used
             }
         }
-        val noPre = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS) { _, _, _ -> 0L }
+        val noPre = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H) { _, _, _ -> 0L }
         val closeIdx: Map<String, Int?> = strategies.associate { s ->
             val ts = sim.tracks.filter { it.loan.strategyId == s.id && it.loan.priority > 0 }
             s.id to (if (ts.isEmpty() || ts.any { it.closeMonth == null }) null else ts.maxOf { it.closeMonth!! })
@@ -436,8 +463,9 @@ object Engine {
                     val day = b.day.coerceIn(1, ym.lengthOfMonth())
                     if (qOfDay(day, bd1, bd2) != q) continue
                     val key = "${b.id}|$ym"
-                    val a = state.billPaid[key] ?: b.amount; bl += a
-                    items.add(PeriodItem(ItemKind.BILL, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), b.emoji, accName[b.accountId] ?: "", b.accountId, key, b.amount))
+                    val planned = if (infl == 0.0 || !ym.isAfter(curYm)) b.amount else Math.round(b.amount * Math.pow(1 + infl, (((ym.year - curYm.year) * 12 + ym.monthValue - curYm.monthValue) / 12).toDouble()))
+                    val a = state.billPaid[key] ?: planned; bl += a
+                    items.add(PeriodItem(ItemKind.BILL, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), b.emoji, accName[b.accountId] ?: "", b.accountId, key, planned))
                 }
                 var pl = 0L
                 for (p in state.plans) {
@@ -537,9 +565,9 @@ object Engine {
                     cardCorr[c.id] = (cardCorr[c.id] ?: 0L) + factC - expected
                 }
                 val cardIds = cardLoans.map { it.id }.toSet()
-                val cardBuys = purchases.filter { it.accountId in cardIds && !LocalDate.parse(it.date).isAfter(d) }.sumOf { it.amount }
+                val cardBuys = purchases.filter { it.accountId in cardIds && !LocalDate.parse(it.date).isAfter(d) && !posted(it, d) }.sumOf { it.amount }
                 val spentFact = startMoney + inTo - outTo - moneyS + cardDelta + cardBuys
-                val after = purchases.filter { LocalDate.parse(it.date).isAfter(d) }.sumOf { it.amount }
+                val after = purchases.filter { posted(it, d) }.sumOf { it.amount }
                 spentKnown = spentFact + after
             } else {
                 spentKnown = purchases.sumOf { it.amount }
@@ -616,7 +644,7 @@ object Engine {
             }
             for (pu in state.purchases) {
                 val d = runCatching { LocalDate.parse(pu.date) }.getOrNull() ?: continue
-                if (d.isAfter(from) && !d.isAfter(today)) add(pu.accountId, -pu.amount)
+                if (posted(pu, from) && !d.isAfter(today)) add(pu.accountId, -pu.amount)
             }
             for (t in state.transfers) {
                 val d = runCatching { LocalDate.parse(t.date) }.getOrNull() ?: continue
