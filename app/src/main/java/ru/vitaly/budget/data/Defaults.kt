@@ -95,7 +95,8 @@ object Defaults {
             tax = TaxSettings(ytdMonth = "2026-01", ytdBase = 0),
             loans = st.loans.map { l ->
                 when (l.id) {
-                    "v29" -> l.copy(balance = 300_000, startDate = "2026-07-19", receiveToAccount = false)
+                    "v29" -> l.copy(balance = 300_000, ratePct = 24.0, payment = 8631, startDate = "2026-07-19", receiveToAccount = false,
+                        changes = listOf(RateChange("2026-11", 29.0, 9526)))
                     "s30" -> l.copy(balance = 100_000, startDate = "2026-08-17", receiveToAccount = false)
                     else -> jan[l.id]?.let { l.copy(balance = it) } ?: l
                 }

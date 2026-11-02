@@ -164,6 +164,8 @@ object Engine {
         val bal = DoubleArray(ls.size) { if (off[it] >= 0) 0.0 else ls[it].balance.toDouble() }
         val skipped = IntArray(ls.size)
         val pay = DoubleArray(ls.size) { ls[it].payment.toDouble() }
+        val basePay = DoubleArray(ls.size) { ls[it].payment.toDouble() }
+        val rate = DoubleArray(ls.size) { ls[it].ratePct }
         val n0 = IntArray(ls.size) { nper(ls[it].balance.toDouble(), ls[it].ratePct, ls[it].payment.toDouble()) }
         val rows = Array(ls.size) { ArrayList<LoanMonth>(nMonths) }
         val close = arrayOfNulls<Int>(ls.size)
@@ -175,8 +177,17 @@ object Engine {
             for (k in ls.indices) {
                 if (off[k] >= 0 && m == off[k]) { bal[k] = ls[k].balance.toDouble(); bo[k] = 0.0; b1[k] = bal[k]; continue }
                 bo[k] = bal[k]
+                // изменение ставки / платежа с этого месяца
+                ls[k].changes.firstOrNull { it.from == ym.toString() }?.let { c ->
+                    val e = m - off[k] - 1
+                    val remaining = (n0[k] - e + skipped[k]).coerceAtLeast(1)
+                    rate[k] = c.ratePct
+                    if (c.payment > 0) { pay[k] = c.payment.toDouble(); basePay[k] = pay[k] }
+                    else if (bal[k] > 0.5) { pay[k] = annuity(bal[k], rate[k], remaining); basePay[k] = pay[k] }
+                    if (bal[k] > 0.5) n0[k] = e - skipped[k] + nper(bal[k], rate[k], pay[k])
+                }
                 if (bal[k] > 0.5) {
-                    it_[k] = bal[k] * ls[k].ratePct / 1200.0
+                    it_[k] = bal[k] * rate[k] / 1200.0
                     pm[k] = if (ym.toString() in ls[k].skips) { skipped[k]++; 0.0 } else min(pay[k], bal[k] + it_[k])
                     b1[k] = max(0.0, bal[k] + it_[k] - pm[k])
                 }
@@ -187,7 +198,7 @@ object Engine {
             for (s in strategies) {
                 val idx = ls.indices.filter { ls[it].strategyId == s.id && ls[it].priority > 0 }
                 val active = s.startMonth == null || !ym.isBefore(YearMonth.parse(s.startMonth))
-                val freed = idx.sumOf { if ((off[it] >= 0 && m <= off[it]) || ym.toString() in ls[it].skips) 0.0 else (ls[it].payment - pm[it]).coerceAtLeast(0.0) }
+                val freed = idx.sumOf { if ((off[it] >= 0 && m <= off[it]) || ym.toString() in ls[it].skips) 0.0 else (basePay[it] - pm[it]).coerceAtLeast(0.0) }
                 val debt = idx.sumOf { b1[it] }
                 val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
                 capM[s.id] = cap
@@ -204,7 +215,7 @@ object Engine {
                 if (b2 <= 0.5) np = 0.0
                 else if (pre[k] > 0 && ls[k].reduce == ReduceMode.PAYMENT) {
                     val n = n0[k] - (m - off[k]) + skipped[k]
-                    np = annuity(b2, ls[k].ratePct, n)
+                    np = annuity(b2, rate[k], n)
                 }
                 if (bo[k] > 0.5 && b2 <= 0.5 && close[k] == null) close[k] = m
                 rows[k].add(LoanMonth(bo[k], it_[k], pm[k], b1[k], pre[k], b2, np))

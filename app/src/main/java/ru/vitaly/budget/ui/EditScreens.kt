@@ -162,6 +162,25 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             Muted("Платится со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, l.accountId) { l = l.copy(accountId = it) }
             FieldRow("Заметка") { TextFieldY(l.note, { l = l.copy(note = it) }, Modifier.width(190.dp)) }
         }
+        if (l.kind == LoanKind.CREDIT || l.kind == LoanKind.MORTGAGE) Card {
+            Text("Изменения ставки и платежа", fontWeight = FontWeight.Bold)
+            Muted("Банк поднял или снизил ставку, рефинансирование, сняли страховку — укажи, с какого месяца. Платёж можно не вписывать: он пересчитается на оставшийся срок.")
+            l.changes.forEachIndexed { i, c ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
+                    var fT by remember(i, l.changes.size) { mutableStateOf(fmtMy(c.from)) }
+                    TextFieldY(fT, { t -> fT = t; parseMy(t)?.let { ym -> l = l.copy(changes = l.changes.mapIndexed { j, x -> if (j == i) x.copy(from = ym.toString()) else x }) } }, Modifier.width(84.dp), "мм.гггг", TextAlign.Center)
+                    Spacer(Modifier.width(6.dp))
+                    key(i, l.changes.size) { NumField(c.ratePct, { v -> l = l.copy(changes = l.changes.mapIndexed { j, x -> if (j == i) x.copy(ratePct = v) else x }) }, 64.dp) }
+                    Text(" %", fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    key(i, l.changes.size) { MoneyField(c.payment.takeIf { it > 0 }, { v -> l = l.copy(changes = l.changes.mapIndexed { j, x -> if (j == i) x.copy(payment = v ?: 0) else x }) }, Modifier.weight(1f), width = 100.dp, placeholder = "платёж") }
+                    Spacer(Modifier.width(6.dp))
+                    Pill("✕", C.res) { l = l.copy(changes = l.changes.filterIndexed { j, _ -> j != i }) }
+                }
+            }
+            Pill("+ изменение", C.acc) { l = l.copy(changes = l.changes + RateChange(Engine0.today(s).withDayOfMonth(1).plusMonths(1).let { java.time.YearMonth.from(it).toString() }, l.ratePct)) }
+            Muted("Ставка и платёж в полях выше — начальные (на начало учёта или на дату получения).")
+        }
         if (l.kind == LoanKind.CARD) Card {
             FieldRow("Кредитный лимит") { MoneyField(l.limit, { l = l.copy(limit = it ?: 0) }, width = 130.dp) }
             if (l.limit > 0) Muted("доступно сейчас ≈ ${money((l.limit - (r.cardNow[l.id] ?: l.balance)).coerceAtLeast(0))} ₽")

@@ -29,6 +29,10 @@ data class Snapshot(
     val cardDebts: Map<String, Long> = emptyMap(),
 )
 
+/** С месяца from ставка становится ratePct; payment > 0 — новый платёж (иначе пересчитывается на оставшийся срок). */
+@Serializable
+data class RateChange(val from: String, val ratePct: Double, val payment: Long = 0)
+
 @Serializable
 enum class LoanKind { CREDIT, MORTGAGE, CARD, FRIEND }
 
@@ -58,6 +62,8 @@ data class Loan(
     val retroInterest: Boolean = true,
     /** кредитка: лимит */
     val limit: Long = 0,
+    /** изменения ставки и/или платежа с месяца */
+    val changes: List<RateChange> = emptyList(),
     /** пропущенные платежи (кредитные каникулы, отсрочка): месяцы yyyy-MM */
     val skips: List<String> = emptyList(),
     /** будущий кредит: дата получения (yyyy-MM-dd); balance — сумма кредита */
@@ -67,7 +73,12 @@ data class Loan(
 ) {
     val isFuture: Boolean get() = startDate != null
     /** название со ставкой: «ВТБ 29%» */
-    val title: String get() = if (kind == LoanKind.FRIEND || ratePct == 0.0) name else "$name ${fmtRate(ratePct)}%"
+    /** ставка сейчас — с учётом изменений */
+    val rateNow: Double get() {
+        val now = java.time.YearMonth.now().toString()
+        return changes.filter { it.from <= now }.maxByOrNull { it.from }?.ratePct ?: ratePct
+    }
+    val title: String get() = if (kind == LoanKind.FRIEND || rateNow == 0.0) name else "$name ${fmtRate(rateNow)}%"
 }
 
 fun fmtRate(v: Double): String {

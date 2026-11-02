@@ -87,4 +87,16 @@ class EngineTest {
         println("NOW spent=${r.now.spent} left=${r.now.left} live=${p.live} start=${p.startMoney} snap=${p.snapshotDate} items=${p.items.filter { !it.date.isAfter(java.time.LocalDate.parse("2026-11-02")) }}")
         assertEquals(5000L, r.now.spent)
     }
+
+    @Test fun rateChangeVitaly() {
+        val st = Defaults.vitaly().copy(fakeToday = "2026-11-02", onboarded = true)
+        val r = Engine.compute(st)
+        val v29 = r.sim.tracks.first { it.loan.id == "v29" }
+        val octIdx = 9 // октябрь 2026 от января
+        println("V29 oct end=${v29.months[octIdx].b2} nov pmt=${v29.months[10].pmt} jun=${v29.months[5].b2}")
+        val s30 = r.sim.tracks.first { it.loan.id == "s30" }
+        println("S30 oct end=${s30.months[octIdx].b2}")
+        r.sim.tracks.forEach { t -> println("NOVSTART ${t.loan.id} ${t.months[octIdx].b2}") }
+        assertTrue(v29.months[octIdx].b2 > 290_000)
+    }
 }
