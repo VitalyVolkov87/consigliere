@@ -57,17 +57,15 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                     } else {
                         Text(p.name, Modifier.weight(1f).clickable { if (!on) { vm.repo.switchTo(p.id); vm.tab(0) } }, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
                         if (del == p.id) {
-                            Pill("удалить навсегда", C.pay, filled = true) { vm.repo.delete(p.id); del = null }
+                            Pill(if (pr.list.size == 1) "удалить — будет чистое приложение" else "удалить навсегда", C.pay, filled = true) { vm.repo.delete(p.id); del = null; vm.tab(0) }
                             Spacer(Modifier.width(6.dp))
                             RoundIcon(androidx.compose.material.icons.Icons.Filled.Close, "Отмена", 34.dp) { del = null }
                         } else {
                             RoundIcon(androidx.compose.material.icons.Icons.Filled.Edit, "Переименовать", 34.dp) { edit = p.id }
                             Spacer(Modifier.width(6.dp))
                             RoundIcon(androidx.compose.material.icons.Icons.Filled.ContentCopy, "Копия", 34.dp) { vm.repo.copyOf(p.id, p.name + " (копия)") }
-                            if (pr.list.size > 1) {
-                                Spacer(Modifier.width(6.dp))
-                                RoundIcon(androidx.compose.material.icons.Icons.Filled.Delete, "Удалить", 34.dp) { del = p.id }
-                            }
+                            Spacer(Modifier.width(6.dp))
+                            RoundIcon(androidx.compose.material.icons.Icons.Filled.Delete, "Удалить", 34.dp) { del = p.id }
                         }
                     }
                 }
@@ -200,7 +198,7 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
         }
         Card {
             Text("Автокопии", fontWeight = FontWeight.Bold)
-            Muted("Каждый день приложение само сохраняет копию: внутри (последние 14 дней) и файлом в «Загрузки/Деньги» — он останется, даже если удалить приложение.")
+            Muted("Каждый день приложение само сохраняет копию профиля (последние 14 дней). Копии хранятся в профиле и удаляются вместе с ним. Чтобы сохранить копию вне телефона — «Поделиться копией…».")
             val pid = vm.repo.profiles.collectAsState().value.active
             val list = remember(s) { vm.repo.backups().filter { it.profile == pid }.take(7) }
             if (list.isEmpty()) Muted("Копий пока нет — появится после первого изменения.")
@@ -215,21 +213,13 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             }
         }
         Card {
-            Text("Очистка данных", fontWeight = FontWeight.Bold)
-            Muted("Удалить с телефона всё, кроме текущего профиля: другие профили, все автокопии внутри приложения и копии в «Загрузки/Деньги».")
-            var ask by remember { mutableIntStateOf(0) }
-            val cur = vm.repo.profiles.collectAsState().value.let { pp -> pp.list.firstOrNull { it.id == pp.active }?.name ?: "" }
-            if (ask == 1) {
-                Muted("Останется только «$cur». Остальное удалится без возможности вернуть.", color = C.pay)
-                PrimaryButton("Удалить всё, кроме «$cur»", C.pay) { val n = vm.repo.keepOnlyActive(); msg = "Удалено: профилей ${n.first}, копий ${n.second}"; ask = 0 }
-                SecondaryButton("Отмена") { ask = 0 }
-            } else SecondaryButton("Оставить только «$cur»") { ask = 1 }
-            if (ask == 2) {
-                Muted("Удалятся все профили и копии. Приложение начнётся с чистого листа и мастера настройки.", color = C.pay)
-                PrimaryButton("Удалить все данные", C.pay) { vm.repo.wipeAll(); ask = 0; vm.tab(0) }
-                SecondaryButton("Отмена") { ask = 0 }
-            } else if (ask == 0) SecondaryButton("Удалить все данные…") { ask = 2 }
-            if (msg.isNotEmpty()) Muted(msg, color = C.live)
+            Text("Удалить все данные", fontWeight = FontWeight.Bold)
+            Muted("Все данные хранятся только в профилях, вместе с их автокопиями. Удаление профиля удаляет и их; удаление последнего — чистое приложение с мастером настройки.")
+            var ask by remember { mutableStateOf(false) }
+            if (ask) {
+                PrimaryButton("Удалить все профили и копии", C.pay) { vm.repo.wipeAll(); ask = false; vm.tab(0) }
+                SecondaryButton("Отмена") { ask = false }
+            } else SecondaryButton("Удалить все данные…") { ask = true }
         }
         Card {
             Text("Проверка: подменить «сегодня»", fontWeight = FontWeight.Bold)

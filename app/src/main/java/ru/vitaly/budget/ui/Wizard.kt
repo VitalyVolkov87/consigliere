@@ -275,7 +275,7 @@ private fun WVacations(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
         val used = d.events.filter { it.kind == EventKind.VACATION && (it.profileId == prof.id || it.profileId.isEmpty()) }.sumOf { e ->
             runCatching { ru.vitaly.budget.engine.Salary.vacation(prof, e, cal, events = d.events).let { v -> if (LocalDate.parse(e.from).year == y) v.paidDays else 0 } }.getOrDefault(0)
         }
-        Muted("Обычно 28 дней, на Севере больше (в ХМАО — 28 + 24 = 52). В $y году запланировано $used, осталось ${(prof.vacationDays - used).coerceAtLeast(0)}.")
+        Muted("Обычно 28 дней, на Крайнем Севере и в приравненных местностях больше. В $y году запланировано $used, осталось ${(prof.vacationDays - used).coerceAtLeast(0)}.")
     }
     d.events.filter { runCatching { !LocalDate.parse(it.to).isBefore(today.minusMonths(1)) }.getOrDefault(true) }.sortedBy { it.from }.forEach { e ->
         Card {

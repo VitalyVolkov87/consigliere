@@ -8,7 +8,7 @@ import ru.vitaly.budget.engine.Engine
 import java.time.YearMonth
 
 class EngineTest {
-    private val st = Defaults.state().copy(fakeToday = "2026-11-01")
+    private val st = VitalyData.state().copy(fakeToday = "2026-11-01")
 
     @Test fun computesWithoutErrors() {
         val r = Engine.compute(st)
@@ -41,11 +41,11 @@ class EngineTest {
         val sb = StringBuilder()
         var bad = 0
         for (m in 0 until 24) for (q in 0..2) {
-            val a = calc.periods[m * 3 + q].income; val b = Defaults.INCOME[m][q]
+            val a = calc.periods[m * 3 + q].income; val b = VitalyData.INCOME[m][q]
             if (kotlin.math.abs(a - b) > 2) { bad++; sb.append("m=$m q=$q calc=$a table=$b\n") }
         }
         println("SALARY DIFFS ($bad):\n$sb")
-        for (q in 0..2) for (m in 0..1) assertTrue("m=$m q=$q", kotlin.math.abs(calc.periods[m * 3 + q].income - Defaults.INCOME[m][q]) <= 2)
+        for (q in 0..2) for (m in 0..1) assertTrue("m=$m q=$q", kotlin.math.abs(calc.periods[m * 3 + q].income - VitalyData.INCOME[m][q]) <= 2)
     }
 
     @Test fun capitalProjection() {
@@ -77,7 +77,7 @@ class EngineTest {
     }
 
     @Test fun wizardBalanceFix() {
-        val base = Defaults.state()
+        val base = VitalyData.state()
         val broken = base.copy(version = 7, onboarded = true, fakeToday = "2026-11-02",
             snapshots = base.snapshots.map { it.copy(balances = it.balances + ("sc" to 2152L)) })
         val fixed = Defaults.migrate(broken)
@@ -89,7 +89,7 @@ class EngineTest {
     }
 
     @Test fun rateChangeVitaly() {
-        val st = Defaults.vitaly().copy(fakeToday = "2026-11-02", onboarded = true)
+        val st = VitalyData.vitaly().copy(fakeToday = "2026-11-02", onboarded = true)
         val r = Engine.compute(st)
         val v29 = r.sim.tracks.first { it.loan.id == "v29" }
         val octIdx = 9 // октябрь 2026 от января
@@ -102,7 +102,7 @@ class EngineTest {
     }
 
     @Test fun vitalyNoPrepayDiag() {
-        val st = Defaults.vitaly().copy(fakeToday = "2026-11-02", onboarded = true)
+        val st = VitalyData.vitaly().copy(fakeToday = "2026-11-02", onboarded = true)
         val r0 = Engine.compute(st.copy(strategies = st.strategies.map { it.copy(monthly = 0, snowball = false) }))
         println("R0 overpay=${r0.overpay} card=${r0.cardInterest} simInt=${r0.sim.totalInterest}")
         r0.sim.tracks.forEach { t -> println("R0 ${t.loan.id} close=${t.closeMonth} b60=${t.balanceAfter(60)} b120=${t.balanceAfter(120)} int=${t.months.sumOf { it.interest }} pay0=${t.months.getOrNull(12)?.pmt}") }

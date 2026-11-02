@@ -228,8 +228,8 @@ data class SalaryProfile(
     val id: String,
     val name: String,
     val oklad: List<OkladStep>,
-    val rkPct: Double = 50.0,
-    val snPct: Double = 50.0,
+    val rkPct: Double = 0.0,
+    val snPct: Double = 0.0,
     /** средний дневной заработок для отпускных, брутто */
     val avgDaily: Double = 0.0,
     /** налоговая база (оклад + отпускные) с начала года на начало месяца ytdMonth */

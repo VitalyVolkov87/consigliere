@@ -135,6 +135,8 @@ data class Result(
     val cardNow: Map<String, Long>,
     /** сумма плановой траты/перевода по расчёту (для «весь долг на дату» — с процентами и после обязательных платежей) */
     val planAmount: Map<String, Long> = emptyMap(),
+    /** не хватит денег: первый период впереди, где остаток уходит в минус (конец периода, сколько не хватает) */
+    val deficit: Pair<LocalDate, Long>? = null,
 )
 
 /* ---------------- расчёт ---------------- */
@@ -876,7 +878,8 @@ object Engine {
         return Result(start, periods, months, sim, sim.totalInterest.roundToLong() + cardInterest.values.sum(), noPre.totalInterest.roundToLong(),
             stratFinish, allFinish, today, now, periods.firstOrNull()?.startMoney ?: 0, base?.first, payments, closeIdx,
             accNow, lastSnap?.first, fundNow, fundDone, state.funds.associate { f -> f.id to (fundPlanned.firstOrNull { it.third.id == f.id && !it.first.isBefore(today) }?.second ?: 0L) }, cardAuto.map { Triple(it.first, it.second, it.third.id) }, cardInterest, cardNow,
-            payoffEff.toMap())
+            payoffEff.toMap(),
+            periods.drop(curIdx).take(36).firstOrNull { it.endMoney < -100 }?.let { it.end to -it.endMoney })
     }
 
     /** Сценарий: другой порядок погашения в стратегии. Возвращает переплату по её кредитам и месяц закрытия. */

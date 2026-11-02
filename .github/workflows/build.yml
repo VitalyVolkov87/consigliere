@@ -25,6 +25,11 @@ jobs:
         with:
           name: Dengi-${{ github.run_number }}
           path: Dengi-${{ github.run_number }}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile-${{ github.run_number }}
+          path: app/build/vitaly-profile.json
+          if-no-files-found: ignore
       - name: Publish to release "latest"
         uses: softprops/action-gh-release@v2
         with:

@@ -245,7 +245,7 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         Card {
             Text("Отпуск и отпускные", fontWeight = FontWeight.Bold)
             FieldRow("Оплачиваемых дней отпуска в год") { IntField(p.vacationDays, { p = p.copy(vacationDays = it.coerceIn(0, 120)) }) }
-            Muted("Обычно 28; на Крайнем Севере +24, в местностях, приравненных к нему, +16 (ХМАО — 28 + 16 = 44), плюс дополнительные дни по договору.")
+            Muted("Обычно 28; на Крайнем Севере +24, в местностях, приравненных к нему, +16, плюс дополнительные дни по договору.")
             FieldRow("Средний за, месяцев") { IntField(p.avgMonths, { p = p.copy(avgMonths = it.coerceIn(1, 36)) }) }
             val calX = WorkCal(s.holidays, s.workSaturdays)
             val auto = remember(p) { Salary.avgDailyVacation(p.copy(avgDaily = 0.0), s.events, calX, Engine0.today(s)) }

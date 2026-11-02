@@ -110,9 +110,16 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                         else Muted("${p.days} ${dayWord(p.days)}")
                     }
                 }
-                if (left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-left)} ₽.", Modifier.padding(top = 6.dp), color = C.pay)
+                if (left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-left)} ₽ — следующие периоды пересчитаны с учётом этого.", Modifier.padding(top = 6.dp), color = C.pay)
             }
         }
+        // денег не хватит на платежи и траты впереди
+        r.deficit?.let { (dd, a) -> if (isCur) item {
+            Card(bg = C.pay.copy(alpha = .14f), onClick = { vm.tab(1) }) {
+                Text("Не хватит денег к ${d(dd)}", fontWeight = FontWeight.Bold, color = C.pay)
+                Muted("Платежи и траты, которые уже стоят на эти даты, больше денег, что будут на счетах: не хватает ${money(a)} ₽. На жизнь до этой даты уже ноль. Перенеси или уменьши трату на дату, сократи досрочку или добавь доход.")
+            }
+        } }
         // траты и платежи с начала периода по сегодня
         item {
             val ops = ArrayList<Triple<LocalDate, String, Long>>() // дата, название, сумма со знаком

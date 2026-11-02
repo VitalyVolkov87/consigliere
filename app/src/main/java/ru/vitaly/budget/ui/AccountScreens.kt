@@ -2,6 +2,7 @@
 
 package ru.vitaly.budget.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -77,15 +78,34 @@ fun AccountsScreen(vm: AppVM, s: AppState, r: Result) {
         }
         item { SecondaryButton("+ Добавить счёт") { vm.go(Route.AccountR(null)) } }
         item { Section("История остатков") }
-        items(s.snapshots.sortedByDescending { it.date }) { sn ->
-            Card {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(dy(LocalDate.parse(sn.date)), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text(rub(s.rub(sn.balances) { true }), fontWeight = FontWeight.Bold)
+        // годы → месяцы → вводы; раскрыты только последний год и месяц
+        val byYear = s.snapshots.mapNotNull { sn -> runCatching { LocalDate.parse(sn.date) to sn }.getOrNull() }.sortedByDescending { it.first }.groupBy { it.first.year }
+        val lastYm = byYear.values.firstOrNull()?.firstOrNull()?.first?.let { java.time.YearMonth.from(it) }
+        byYear.forEach { (y, list) ->
+            item(key = "y$y") {
+                var openY by remember { mutableStateOf(lastYm?.year == y) }
+                Card {
+                    Row(Modifier.fillMaxWidth().clickable { openY = !openY }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("$y", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Muted("${list.size} ${if (list.size == 1) "ввод" else if (list.size in 2..4) "ввода" else "вводов"}  ${if (openY) "▴" else "▾"}")
+                    }
+                    if (openY) list.groupBy { java.time.YearMonth.from(it.first) }.forEach { (ym, ms) ->
+                        var openM by remember(ym) { mutableStateOf(ym == lastYm) }
+                        Row(Modifier.fillMaxWidth().clickable { openM = !openM }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(monthName(ym).substringBefore(" "), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); Muted("${ms.size}  ${if (openM) "▴" else "▾"}")
+                        }
+                        if (openM) ms.forEach { (dt, sn) ->
+                            var openS by remember(sn.date) { mutableStateOf(false) }
+                            Row(Modifier.fillMaxWidth().clickable { openS = !openS }.padding(start = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(dy(dt), Modifier.weight(1f)); Text(rub(s.rub(sn.balances) { true }), fontWeight = FontWeight.SemiBold)
+                            }
+                            if (openS) Column(Modifier.padding(start = 10.dp)) {
+                                sn.balances.forEach { (id, v) -> val a = s.acc(id); KV(a?.name ?: "удалённый счёт", money(v) + " " + Rates.sign(a?.currency ?: "RUB")) }
+                                sn.cardDebts.forEach { (id, v) -> KV((s.loans.firstOrNull { it.id == id }?.name ?: id) + ", долг", "−" + money(v), vColor = C.pay) }
+                                if (s.snapshots.size > 1) Pill("удалить этот ввод", C.pay) { vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != sn.date }) } }
+                            }
+                        }
+                    }
                 }
-                sn.balances.forEach { (id, v) -> val a = s.acc(id); KV(a?.name ?: "удалённый счёт", money(v) + " " + Rates.sign(a?.currency ?: "RUB")) }
-                sn.cardDebts.forEach { (id, v) -> KV((s.loans.firstOrNull { it.id == id }?.name ?: id) + ", долг", "−" + money(v), vColor = C.pay) }
-                if (s.snapshots.size > 1) Pill("удалить", C.pay) { vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != sn.date }) } }
             }
         }
     }

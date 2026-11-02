@@ -60,7 +60,7 @@ class Repo(private val context: Context) {
         Thread { runCatching { ru.vitaly.budget.sys.BudgetWidget.refresh(context) } }.start()
     }
 
-    /* ---------- автокопии: раз в день, последние 14 дней на профиль + файл в «Загрузки» ---------- */
+    /* ---------- автокопии: раз в день, последние 14 дней — внутри профиля, удаляются вместе с ним ---------- */
     private val backupDir: File get() = File(context.filesDir, "backups").apply { mkdirs() }
 
     data class Backup(val file: File, val date: String, val profile: String)
@@ -75,26 +75,8 @@ class Repo(private val context: Context) {
             val pid = _profiles.value.active
             val day = java.time.LocalDate.now().toString()
             val f = File(backupDir, "${pid}__$day.json")
-            val first = !f.exists()
             f.writeText(json.encodeToString(s))
             backups().filter { it.profile == pid }.drop(14).forEach { it.file.delete() }
-            if (first) toDownloads(s, day)
-        } catch (_: Exception) {}
-    }
-
-    /** Копия в общую папку «Загрузки/Деньги» — переживёт удаление приложения. */
-    private fun toDownloads(s: AppState, day: String) {
-        if (android.os.Build.VERSION.SDK_INT < 29) return
-        try {
-            val name = (_profiles.value.list.firstOrNull { it.id == _profiles.value.active }?.name ?: "профиль").replace(Regex("[^\\p{L}\\p{N}]+"), "_")
-            val cr = context.contentResolver
-            val v = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "dengi_${name}_$day.json")
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json")
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/Деньги")
-            }
-            val uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return
-            cr.openOutputStream(uri)?.use { it.write(json.encodeToString(s).toByteArray()) }
         } catch (_: Exception) {}
     }
 
@@ -138,22 +120,6 @@ class Repo(private val context: Context) {
         create(name, src.copy(onboarded = true))
     }
 
-    /** Удалить всё, кроме активного профиля: другие профили, автокопии, копии в «Загрузках». Возвращает (профилей, копий). */
-    fun keepOnlyActive(): Pair<Int, Int> {
-        val p = _profiles.value
-        val others = p.list.filter { it.id != p.active }
-        others.forEach { runCatching { fileOf(it.id).delete() } }
-        // файлы удалённых когда-то профилей, оставшиеся на диске
-        val keep = fileOf(p.active).name
-        (context.filesDir.listFiles() ?: emptyArray()).filter { it.name.startsWith("state") && it.name.endsWith(".json") && it.name != keep }.forEach { runCatching { it.delete() } }
-        var n = 0
-        (backupDir.listFiles() ?: emptyArray()).forEach { if (runCatching { it.delete() }.getOrDefault(false)) n++ }
-        n += clearDownloads()
-        saveProfiles(p.copy(list = p.list.filter { it.id == p.active }))
-        save(_state.value)
-        return others.size to n
-    }
-
     /** Полностью чистое приложение. */
     fun wipeAll() {
         (context.filesDir.listFiles() ?: emptyArray()).filter { it.name.startsWith("state") || it.name.startsWith("profiles") }.forEach { runCatching { it.delete() } }
@@ -178,11 +144,13 @@ class Repo(private val context: Context) {
 
     fun rename(id: String, name: String) = saveProfiles(_profiles.value.copy(list = _profiles.value.list.map { if (it.id == id) it.copy(name = name) else it }))
 
+    /** Удалить профиль вместе с его автокопиями. Последний профиль — приложение становится чистым. */
     fun delete(id: String) {
         val p = _profiles.value
-        if (p.list.size <= 1) return
+        if (p.list.size <= 1) { wipeAll(); return }
         val rest = p.list.filter { it.id != id }
         runCatching { fileOf(id).delete() }
+        backups().filter { it.profile == id }.forEach { runCatching { it.file.delete() } }
         if (p.active == id) { saveProfiles(p.copy(list = rest, active = rest.first().id)); _state.value = load(rest.first().id) }
         else saveProfiles(p.copy(list = rest))
     }

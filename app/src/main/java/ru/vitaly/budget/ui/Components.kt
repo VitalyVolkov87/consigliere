@@ -11,6 +11,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,6 +126,7 @@ fun yellowBg(): Color = if (LocalDark.current) C.yellowDark else C.yellow
 @Composable
 fun MoneyField(value: Long?, onChange: (Long?) -> Unit, modifier: Modifier = Modifier, width: Dp = 110.dp, bold: Boolean = true, placeholder: String = "0") {
     var text by remember(value) { mutableStateOf(value?.takeIf { it != 0L }?.let { money(it) } ?: "") }
+    var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = text,
         onValueChange = { t -> text = t; onChange(parseMoney(t)) },
@@ -131,20 +134,33 @@ fun MoneyField(value: Long?, onChange: (Long?) -> Unit, modifier: Modifier = Mod
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         textStyle = TextStyle(fontSize = 15.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = modifier.width(width).clip(RoundedCornerShape(9.dp)).background(yellowBg()).padding(horizontal = 9.dp, vertical = 6.dp),
-        decorationBox = { inner -> Box(contentAlignment = Alignment.CenterEnd) { if (text.isEmpty()) Muted(placeholder); inner() } },
+        modifier = modifier.width(width).clip(RoundedCornerShape(9.dp)).background(yellowBg()).onFocusChanged { focused = it.isFocused }.padding(horizontal = 9.dp, vertical = 6.dp),
+        decorationBox = { inner -> ClearBox(focused && text.isNotEmpty(), { text = ""; onChange(null) }) { Box(contentAlignment = Alignment.CenterEnd) { if (text.isEmpty()) Muted(placeholder); inner() } } },
     )
 }
 
 @Composable
 fun TextFieldY(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "", align: TextAlign = TextAlign.Start) {
+    var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true,
         textStyle = TextStyle(fontSize = 15.sp, textAlign = align, color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = modifier.clip(RoundedCornerShape(9.dp)).background(yellowBg()).padding(horizontal = 9.dp, vertical = 7.dp),
-        decorationBox = { inner -> Box { if (value.isEmpty()) Muted(placeholder); inner() } },
+        modifier = modifier.clip(RoundedCornerShape(9.dp)).background(yellowBg()).onFocusChanged { focused = it.isFocused }.padding(horizontal = 9.dp, vertical = 7.dp),
+        decorationBox = { inner -> ClearBox(focused && value.isNotEmpty(), { onChange("") }) { Box { if (value.isEmpty()) Muted(placeholder); inner() } } },
     )
+}
+
+/** Поле ввода с крестиком справа: очищает поле одним нажатием (виден, пока в поле курсор и оно не пустое). */
+@Composable
+private fun ClearBox(show: Boolean, onClear: () -> Unit, content: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { content() }
+        if (show) Box(Modifier.padding(start = 4.dp).size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .25f)).clickable { onClear() },
+            contentAlignment = Alignment.Center) {
+            Icon(androidx.compose.material.icons.Icons.Filled.Close, "Очистить", Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurface)
+        }
+    }
 }
 
 @Composable
