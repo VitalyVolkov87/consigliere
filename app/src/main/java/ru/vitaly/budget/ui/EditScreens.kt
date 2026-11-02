@@ -22,8 +22,12 @@ fun parseDmy(t: String): LocalDate? = runCatching { LocalDate.parse(t.trim(), dm
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AccountChips(s: AppState, selected: String, onSelect: (String) -> Unit) {
-    FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == selected) { onSelect(a.id) } } }
+fun AccountChips(s: AppState, selected: String, unknown: Boolean = false, onSelect: (String) -> Unit) {
+    FlowRow {
+        if (unknown) ChipSel("Пока не знаю", selected.isEmpty()) { onSelect("") }
+        s.accounts.forEach { a -> ChipSel(a.name, a.id == selected) { onSelect(a.id) } }
+    }
+    if (unknown && selected.isEmpty()) Muted("Деньги учтутся из общего бюджета, счёт можно выбрать потом — например, когда отметишь оплату.")
 }
 
 /* ---------------- карточка запланированной покупки ---------------- */
@@ -35,7 +39,7 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
     var emoji by remember { mutableStateOf(orig?.emoji ?: "🛍") }
     var amount by remember { mutableStateOf(orig?.let { it.fact ?: it.amount }) }
     var date by remember { mutableStateOf(orig?.date?.let { LocalDate.parse(it).format(dmyF) } ?: Engine0.today(s).format(dmyF)) }
-    var acc by remember { mutableStateOf(orig?.accountId ?: s.accounts.firstOrNull()?.id ?: "") }
+    var acc by remember { mutableStateOf(orig?.accountId ?: "") }
     var cat by remember { mutableStateOf(orig?.category ?: "") }
     var note by remember { mutableStateOf(orig?.note ?: "") }
     val payoff = orig?.payoffLoanId
@@ -64,7 +68,7 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
             if (orig != null && orig.status == PlanStatus.PLANNED && amount != null && amount != orig.amount)
                 Muted("было в плане ${money(orig.amount)} · ${if (amount!! < orig.amount) "дешевле на ${money(orig.amount - amount!!)} — вернётся в «на жизнь»" else "дороже на ${money(amount!! - orig.amount)}"}")
             FieldRow("Дата (дд.мм.гггг)") { DateText(date, { date = it }, Modifier.width(144.dp), align = TextAlign.End) }
-            Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, acc) { acc = it }
+            Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, acc, unknown = true) { acc = it }
             if (payoff == null) {
                 Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
                 FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
@@ -279,7 +283,7 @@ fun BillEditScreen(vm: AppVM, s: AppState, id: String?) {
             }
             FieldRow("Сумма (примерно)") { MoneyField(b.amount, { b = b.copy(amount = it ?: 0) }) }
             FieldRow("День месяца") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> b = b.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
-            Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, b.accountId) { b = b.copy(accountId = it) }
+            Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, b.accountId, unknown = true) { b = b.copy(accountId = it) }
             Muted("Как часто", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow {
                 val cm = Engine0.today(s).monthValue

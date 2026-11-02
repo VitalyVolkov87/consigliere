@@ -101,6 +101,8 @@ private fun SpendForm(vm: AppVM, s: AppState, r: Result, mode: Int, w: WhenState
     var cat by remember { mutableStateOf(bt?.let { b -> s.purchases.lastOrNull { it.name == b.merchant && b.merchant.isNotBlank() }?.category } ?: "") }
     var acc by remember { mutableStateOf(bt?.let { s.bankAccounts[it.pkg] } ?: s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
     var deduct by remember { mutableStateOf<Boolean?>(null) }
+    // запланировать можно, не решив, с какого счёта; для факта счёт нужен
+    LaunchedEffect(mode) { if (mode == 1 && bt == null) acc = "" else if (mode == 0 && acc.isEmpty()) acc = s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "" }
     LaunchedEffect(bt) { if (bt != null) w.back = runCatching { java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(bt.date), r.today).toInt().coerceIn(0, 60) }.getOrDefault(0) }
     DisposableEffect(Unit) { onDispose { vm.bankTx.value = null } }
     Column {
@@ -116,10 +118,12 @@ private fun SpendForm(vm: AppVM, s: AppState, r: Result, mode: Int, w: WhenState
         FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
         Muted("Со счёта", Modifier.padding(top = 4.dp, bottom = 4.dp))
         FlowRow {
+            if (mode > 0) ChipSel("Пока не знаю", acc.isEmpty()) { acc = "" }
             s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } }
             if (mode == 0) s.loans.filter { it.kind == LoanKind.CARD }.forEach { c -> ChipSel("💳 ${c.name}", c.id == acc) { acc = c.id } }
         }
         if (mode == 0 && s.loans.any { it.id == acc && it.kind == LoanKind.CARD }) Muted("С кредитки: долг по карте вырастет, обязательный платёж пересчитается.")
+        if (mode > 0 && acc.isEmpty()) Muted("Деньги отложатся из общего бюджета, счёт выберешь, когда отметишь оплату.")
         WhenBlock(mode, w, r.today)
         if (mode == 0) {
             val pDate = w.factDate(r.today)
@@ -247,7 +251,12 @@ private fun TransferOpForm(vm: AppVM, s: AppState, r: Result, mode: Int, w: When
         if (canFull) Segmented(listOf("Весь долг на дату", "Своя сумма"), if (full) 0 else 1) { full = it == 0 }
         if (!canFull || !full) AmountBlock("Сколько", amount) { amount = it }
         Muted("Откуда", Modifier.padding(top = 8.dp, bottom = 4.dp))
-        FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == from) { from = a.id } } }
+        FlowRow {
+            if (mode > 0) ChipSel("Пока не знаю", from.isEmpty()) { from = "" }
+            s.accounts.forEach { a -> ChipSel(a.name, a.id == from) { from = a.id } }
+        }
+        LaunchedEffect(mode) { if (mode == 0 && from.isEmpty()) from = s.accounts.firstOrNull { it.inBudget }?.id ?: "" }
+        if (mode > 0 && from.isEmpty()) Muted("Откуда — решишь потом: деньги отложатся из общего бюджета.")
         Muted("Куда", Modifier.padding(top = 4.dp, bottom = 4.dp))
         FlowRow {
             s.accounts.filter { it.id != from }.forEach { a -> ChipSel(a.name, a.id == to) { to = a.id } }
@@ -294,7 +303,10 @@ fun TransferEditScreen(vm: AppVM, s: AppState, id: String) {
             FieldRow("Сумма") { MoneyField(t.amount, { t = t.copy(amount = it ?: 0) }, width = 140.dp) }
             FieldRow("Дата (дд.мм.гггг)") { DateText(dT, { x -> dT = x; parseDmy(x)?.let { t = t.copy(date = it.toString()) } }, Modifier.width(144.dp), align = TextAlign.Center) }
             Muted("Откуда", Modifier.padding(top = 6.dp, bottom = 4.dp))
-            FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == t.from) { t = t.copy(from = a.id) } } }
+            FlowRow {
+                if (t.from.isEmpty() || runCatching { LocalDate.parse(t.date).isAfter(Engine0.today(s)) }.getOrDefault(false)) ChipSel("Пока не знаю", t.from.isEmpty()) { t = t.copy(from = "") }
+                s.accounts.forEach { a -> ChipSel(a.name, a.id == t.from) { t = t.copy(from = a.id) } }
+            }
             Muted("Куда", Modifier.padding(top = 4.dp, bottom = 4.dp))
             FlowRow { s.accounts.filter { it.id != t.from }.forEach { a -> ChipSel(a.name, a.id == t.to) { t = t.copy(to = a.id) } } }
             FieldRow("Заметка") { TextFieldY(t.note, { t = t.copy(note = it) }, Modifier.width(200.dp)) }

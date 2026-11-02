@@ -299,18 +299,23 @@ private fun PlanConfirm(vm: AppVM, p: PlannedItem, it: ru.vitaly.budget.engine.P
         Spacer(Modifier.height(10.dp))
         KV("По плану", money(p.amount))
         FieldRow(if (p.payoffLoanId != null) "Переведено на самом деле" else "Заплатил на самом деле") { MoneyField(v, { x -> v = x }, width = 150.dp) }
+        var acc by remember { mutableStateOf(p.accountId) }
+        if (p.accountId.isEmpty() || acc != p.accountId) {
+            Muted(if (p.payoffLoanId != null) "С какого счёта" else "Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp))
+            FlowRow { vm.state.value.accounts.filter { a -> a.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
+        }
         if (p.status != PlanStatus.DONE) {
             val today = vm.result.value.today
             val early = LocalDate.parse(p.date).isAfter(today)
             PrimaryButton((if (p.payoffLoanId != null) "✓ Переведено" else "✓ Куплено") + if (early) " сегодня" else "", C.live) {
-                upd { x -> x.copy(status = PlanStatus.DONE, fact = v ?: x.amount, payoffFull = false, date = if (early) today.toString() else x.date) }
+                upd { x -> x.copy(status = PlanStatus.DONE, fact = v ?: x.amount, payoffFull = false, accountId = acc, date = if (early) today.toString() else x.date) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Перенести на месяц", Modifier.weight(1f)) { upd { x -> x.copy(date = LocalDate.parse(x.date).plusMonths(1).toString()) } }
                 SecondaryButton("Не будет", Modifier.weight(1f)) { upd { x -> x.copy(status = PlanStatus.CANCELLED) } }
             }
         } else {
-            PrimaryButton("Сохранить сумму") { upd { x -> x.copy(fact = v ?: x.amount) } }
+            PrimaryButton("Сохранить сумму") { upd { x -> x.copy(fact = v ?: x.amount, accountId = acc) } }
             SecondaryButton("Вернуть в план") { upd { x -> x.copy(status = PlanStatus.PLANNED, fact = null) } }
         }
         SecondaryButton("Открыть полностью ›") { vm.confirm.value = null; vm.go(Route.PlanR(p.id)) }

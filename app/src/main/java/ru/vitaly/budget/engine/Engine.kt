@@ -812,7 +812,7 @@ object Engine {
                 val d = runCatching { LocalDate.parse(t.date) }.getOrNull() ?: continue
                 if (d.isAfter(from) && !d.isAfter(today)) {
                     val fb = state.acc(t.from)?.inBudget ?: true; val tb = state.acc(t.to)?.inBudget ?: true
-                    if (fb && tb) { add(t.from, -t.amount); add(t.to, t.amount) } // переводы бюджет↔накопления уже учтены строками выше
+                    if (fb && tb) { if (t.from.isNotEmpty()) add(t.from, -t.amount); if (t.to.isNotEmpty()) add(t.to, t.amount) } // переводы бюджет↔накопления уже учтены строками выше
                 }
             }
         }
