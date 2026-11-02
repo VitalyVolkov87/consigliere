@@ -490,4 +490,24 @@ class ScenarioTest {
         assertTrue("долг с процентами: перевод $paid + обязательный $mins", paid + mins > 10_000)
         assertTrue("после перевода долга нет — обязательных платежей тоже", late.cardPays.none { it.third == "cc" && it.first.isAfter(LocalDate.of(2027, 4, 10)) })
     }
+
+    @Test fun regularTransfers() {
+        // регулярно в накопления — как взнос, не как расход
+        val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),
+            bills = listOf(Bill("t", "Перевод на Копилка", "🔁", 10_000, 26, "c", toId = "s", from = "2027-04"))) })
+        val apr = sav.months.first { it.ym == YearMonth.of(2027, 4) }; val mar = sav.months.first { it.ym == YearMonth.of(2027, 3) }
+        assertEquals(10_000L, apr.save); assertEquals(0L, apr.bills); assertEquals(0L, mar.save)
+        // регулярно между бюджетными картами — на бюджет не влияет
+        val b2 = Engine.compute(state { it.copy(bills = listOf(Bill("t", "Перевод", "🔁", 10_000, 26, "c", toId = "c2"))) })
+        assertEquals(Engine.compute(state()).months[5].live, b2.months[5].live)
+        // регулярно весь долг на кредитку — долг гасится каждый месяц, обязательных платежей нет
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 0, 30.0, 0, 25, "c", limit = 100_000)
+        val r = Engine.compute(state { it.copy(loans = listOf(card), purchases = listOf(Purchase("p", "2027-03-16", "", "", 5_000, "cc")),
+            bills = listOf(Bill("t", "Перевод на Кредитка", "🔁", 0, 20, "c", toId = "cc", full = true))) })
+        assertTrue(r.cardPays.none { it.third == "cc" && it.first.isAfter(LocalDate.of(2027, 4, 1)) })
+        assertTrue(r.periods.flatMap { it.items }.any { it.refId == "bill|t|2027-04" && it.amount == 5_000L })
+        // регулярный доход раз в квартал
+        val q = Engine.compute(state { it.copy(otherIncomes = listOf(OtherIncome("i", "Аренда", amount = 30_000, day = 5, months = listOf(3, 6, 9, 12), accountId = "c"))) })
+        assertEquals(listOf(0L, 0L, 30_000L, 0L, 0L, 30_000L), q.months.take(6).map { it.income })
+    }
 }

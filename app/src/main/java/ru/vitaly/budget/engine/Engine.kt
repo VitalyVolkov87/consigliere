@@ -285,6 +285,21 @@ object Engine {
         val NP = H * 3
         val today = today(state)
         val curYm = YearMonth.from(today)
+        fun billActive(b: Bill, ym: YearMonth): Boolean =
+            (b.months.isEmpty() || ym.monthValue in b.months) &&
+                (b.from == null || !ym.isBefore(runCatching { YearMonth.parse(b.from) }.getOrDefault(ym))) &&
+                (b.to == null || !ym.isAfter(runCatching { YearMonth.parse(b.to) }.getOrDefault(ym)))
+        val cardIdsAll = state.loans.filter { it.kind == LoanKind.CARD }.map { it.id }.toSet()
+        // регулярные переводы на кредитку — как плановые переводы каждый месяц
+        val allPlans = state.plans + state.bills.filter { it.toId in cardIdsAll }.flatMap { b ->
+            (0 until H).mapNotNull { m ->
+                val ym = start.plusMonths(m.toLong())
+                if (!billActive(b, ym)) null
+                else PlannedItem("bill|${b.id}|$ym", b.name, "🔁", b.amount, ym.atDay(b.day.coerceIn(1, ym.lengthOfMonth())).toString(),
+                    status = if (state.billPaid.containsKey("${b.id}|$ym")) PlanStatus.DONE else PlanStatus.PLANNED, fact = state.billPaid["${b.id}|$ym"],
+                    accountId = b.accountId, payoffLoanId = b.toId, payoffFull = b.full)
+            }
+        }
         val infl = state.capital.inflationPct / 100
         val strategies = state.strategies
 
@@ -348,7 +363,7 @@ object Engine {
             val gs = c.graceStart?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             val ge = if (gs != null && c.graceDays > 0) gs.plusDays(c.graceDays.toLong()) else null
             val pays = (0 until H).map { m -> val ym = start.plusMonths(m.toLong()); ym.atDay(c.day.coerceIn(1, ym.lengthOfMonth())) }
-            val offs = state.plans.filter { it.payoffLoanId == c.id && it.status != PlanStatus.CANCELLED }
+            val offs = allPlans.filter { it.payoffLoanId == c.id && it.status != PlanStatus.CANCELLED }
                 .mapNotNull { p -> runCatching { LocalDate.parse(p.date) }.getOrNull()?.let { it to p } }
                 .filter { !it.first.isBefore(firstStart) }.sortedBy { it.first }
             var last = firstStart.minusDays(1); var paidSince = 0.0; var total = 0.0
@@ -492,17 +507,22 @@ object Engine {
                         items.add(PeriodItem(ItemKind.BILL, "НДФЛ с процентов по вкладам за $y", a, ym.atDay(1), "deptax", state.billPaid.containsKey(key), "🧾", "", "", key, tax))
                     }
                 }
+                var billSave = 0L
                 for (b in state.bills) {
-                    if (b.months.isNotEmpty() && ym.monthValue !in b.months) continue
+                    if (!billActive(b, ym)) continue
+                    if (b.toId in cardIdsAll) continue // идёт через перевод на кредитку
+                    val toAcc = b.toId?.let { state.acc(it) }
+                    if (toAcc != null && toAcc.inBudget) continue // между своими бюджетными счетами — на бюджет не влияет
                     val day = b.day.coerceIn(1, ym.lengthOfMonth())
                     if (qOfDay(day, bd1, bd2) != q) continue
                     val key = "${b.id}|$ym"
                     val planned = if (infl == 0.0 || !ym.isAfter(curYm)) b.amount else Math.round(b.amount * Math.pow(1 + infl, (((ym.year - curYm.year) * 12 + ym.monthValue - curYm.monthValue) / 12).toDouble()))
-                    val a = state.billPaid[key] ?: planned; bl += a
-                    items.add(PeriodItem(ItemKind.BILL, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), b.emoji, accName[b.accountId] ?: "", b.accountId, key, planned))
+                    val a = state.billPaid[key] ?: planned
+                    if (toAcc != null) { billSave += a; items.add(PeriodItem(ItemKind.SAVE, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), "🔁", accName[b.accountId] ?: "", b.accountId, key, planned)) }
+                    else { bl += a; items.add(PeriodItem(ItemKind.BILL, b.name, a, ym.atDay(day), b.id, state.billPaid.containsKey(key), b.emoji, accName[b.accountId] ?: "", b.accountId, key, planned)) }
                 }
                 var pl = 0L
-                for (p in state.plans) {
+                for (p in allPlans) {
                     if (p.status == PlanStatus.CANCELLED) continue
                     val d = runCatching { LocalDate.parse(p.date) }.getOrNull() ?: continue
                     if (d.isBefore(ps) || d.isAfter(pe)) continue
@@ -510,7 +530,8 @@ object Engine {
                         else if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else p.amount
                     if (a <= 0L) continue
                     pl += a
-                    items.add(PeriodItem(ItemKind.PLAN, p.name, a, d, p.id, p.status == PlanStatus.DONE, p.emoji, accName[p.accountId] ?: "", p.accountId))
+                    items.add(PeriodItem(ItemKind.PLAN, p.name, a, d, p.id, p.status == PlanStatus.DONE, p.emoji, accName[p.accountId] ?: "", p.accountId,
+                        if (p.id.startsWith("bill|")) p.id.removePrefix("bill|") else "", if (p.id.startsWith("bill|")) p.amount else null))
                 }
                 var pr = 0L
                 val preBy = HashMap<String, Long>(); val canBy = HashMap<String, Long>()
@@ -523,8 +544,8 @@ object Engine {
                     val preDay = if (q == 2) ym.atDay((if (s.prepayDay in 1..31) s.prepayDay else bd2 + 1).coerceIn(pe.withDayOfMonth(ps.dayOfMonth).dayOfMonth, ym.lengthOfMonth())) else ps
                     if (v > 0) items.add(PeriodItem(ItemKind.PREPAY, "${s.emoji} ${s.name}: досрочно", v, preDay, s.id, state.confirmed.containsKey(pk), "⚡", accName[preAcc] ?: "", preAcc, pk, canP["${s.id}|$m|$q"]))
                 }
-                var sv = if (q == 2) saveFor(m) else 0L
-                if (sv > 0) items.add(PeriodItem(ItemKind.SAVE, "В накопления", sv, ym.atDay((bd2 + 1).coerceAtMost(ym.lengthOfMonth())), null, false, "🌱"))
+                var sv = (if (q == 2) saveFor(m) else 0L) + billSave
+                if (sv - billSave > 0) items.add(PeriodItem(ItemKind.SAVE, "В накопления", sv - billSave, ym.atDay((bd2 + 1).coerceAtMost(ym.lengthOfMonth())), null, false, "🌱"))
                 // переводы между бюджетом и накоплениями меняют деньги бюджета
                 var trIn = 0L
                 for (t in state.transfers) {
@@ -547,7 +568,7 @@ object Engine {
                 items.sortBy { it.date }
                 if (rateAcc.isNotEmpty()) {
                     // пополнения вкладов: план накоплений и переводы на счета со ставкой; снятия — переводы с них
-                    depBal += items.filter { it.kind == ItemKind.SAVE && (it.refId == null || state.transfers.any { t -> t.id == it.refId && t.to in rateIds }) }.sumOf { it.amount }
+                    depBal += items.filter { it.kind == ItemKind.SAVE && (it.refId == null || state.transfers.any { t -> t.id == it.refId && t.to in rateIds } || state.bills.any { b -> b.id == it.refId && b.toId in rateIds }) }.sumOf { it.amount }
                     depBal -= state.transfers.filter { t -> t.from in rateIds && runCatching { LocalDate.parse(t.date) }.getOrNull()?.let { !it.isBefore(ps) && !it.isAfter(pe) } == true }.sumOf { it.amount }
                     if (q == 2) {
                         val i = depBal.coerceAtLeast(0.0) * depRate / 1200
@@ -633,7 +654,7 @@ object Engine {
 
             val purchases = state.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(f.start) && !it.isAfter(f.end) && (cut == null || it.isAfter(cut)) } == true }
             val snap = snaps.lastOrNull { !it.first.isBefore(f.start) && !it.first.isAfter(f.end) && (cut == null || it.first.isAfter(cut)) }
-            val payoffs = state.plans.filter { it.payoffLoanId != null && it.status != PlanStatus.CANCELLED }
+            val payoffs = allPlans.filter { it.payoffLoanId != null && it.status != PlanStatus.CANCELLED }
             fun payoffIn(from: LocalDate, to: LocalDate, id: String) = payoffs.filter { it.payoffLoanId == id }.sumOf { pl ->
                 val d = LocalDate.parse(pl.date); if (!d.isBefore(from) && !d.isAfter(to)) (if (pl.status == PlanStatus.DONE) (pl.fact ?: pl.amount) else pl.amount) else 0L
             }

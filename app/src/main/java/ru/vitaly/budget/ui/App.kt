@@ -67,6 +67,7 @@ fun App(vm: AppVM) {
         is Route.FundR -> if (route.id == null) "Отложить на цель" else s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
         is Route.CompareR -> "Сравнение профилей"
+        is Route.TransferR -> "Перевод"
     }
     Scaffold(
         topBar = {
@@ -129,6 +130,7 @@ fun App(vm: AppVM) {
                 is Route.FundR -> key(route.id) { FundEditScreen(vm, s, r, route.id) }
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
                 is Route.CompareR -> key(route.id) { CompareScreen(vm, s, r, route.id) }
+                is Route.TransferR -> key(route.id) { TransferEditScreen(vm, s, route.id) }
             }
             val u = vm.undo.value
             if (u != null) {
@@ -152,96 +154,6 @@ fun App(vm: AppVM) {
     if (sheet != null) {
         ModalBottomSheet(onDismissRequest = { vm.sheet.value = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             QuickAdd(vm, s, r, sheet)
-        }
-    }
-}
-
-@Composable
-fun QuickAdd(vm: AppVM, s: AppState, r: Result, start: Sheet) {
-    var tab by remember { mutableIntStateOf(when (start) { Sheet.PURCHASE -> 0; Sheet.INCOME -> 1; Sheet.BALANCES -> 3 }) }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        Segmented(listOf("🛒 Трата", "💰 Доход", "🔁 Перевод", "💳 Остатки"), tab) { tab = it }
-        when (tab) { 0 -> PurchaseForm(vm, s, r); 1 -> IncomeForm(vm, s, r); 2 -> TransferForm(vm, s, r); else -> BalancesForm(vm, s, r) }
-    }
-}
-
-@Composable
-fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
-    val bt = vm.bankTx.value
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    var amount by remember { mutableStateOf<Long?>(bt?.amount) }
-    var name by remember { mutableStateOf(bt?.merchant ?: "") }
-    var cat by remember { mutableStateOf(bt?.let { b -> s.purchases.lastOrNull { it.name == b.merchant && b.merchant.isNotBlank() }?.category } ?: "") }
-    var acc by remember { mutableStateOf(bt?.let { s.bankAccounts[it.pkg] } ?: s.purchases.lastOrNull()?.accountId ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
-    var back by remember { mutableIntStateOf(bt?.let { runCatching { java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(it.date), r.today).toInt().coerceIn(0, 60) }.getOrNull() } ?: 0) }
-    DisposableEffect(Unit) { onDispose { vm.bankTx.value = null } }
-    var deduct by remember { mutableStateOf<Boolean?>(null) }
-    var plan by remember { mutableIntStateOf(0) }
-    var billDay by remember { mutableIntStateOf(r.today.dayOfMonth) }
-    var planDate by remember { mutableStateOf(fmtDmy(r.today.plusDays(7).toString())) }
-    Column {
-        Segmented(listOf("Потратил", "Планирую", "Каждый месяц"), plan) { plan = it }
-        Muted("Сумма", Modifier.align(Alignment.CenterHorizontally))
-        MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp, placeholder = "0")
-        Spacer(Modifier.height(10.dp))
-        TextFieldY(name, { name = it }, Modifier.fillMaxWidth(), placeholder = "Что купил (не обязательно)")
-        val sugg = s.purchases.map { it.name }.filter { it.isNotEmpty() && (name.isEmpty() || it.contains(name, true)) && it != name }
-            .groupingBy { it }.eachCount().toList().sortedByDescending { it.second }.take(5).map { it.first }
-        if (sugg.isNotEmpty()) FlowRow(Modifier.padding(top = 6.dp)) { sugg.forEach { n -> ChipSel(n, false) {
-            name = n; s.purchases.lastOrNull { it.name == n }?.let { p -> cat = p.category; acc = p.accountId } } } }
-        Muted("Категория (не обязательно)", Modifier.padding(top = 8.dp, bottom = 4.dp))
-        FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
-        Muted("Со счёта", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow {
-            s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } }
-            s.loans.filter { it.kind == LoanKind.CARD }.forEach { c -> ChipSel("💳 ${c.name}", c.id == acc) { acc = c.id } }
-        }
-        if (s.loans.any { it.id == acc && it.kind == LoanKind.CARD }) Muted("С кредитки: долг по карте вырастет, обязательный платёж пересчитается.")
-        Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        if (plan == 0) {
-            DatePick(r.today, back) { back = it }
-            val pDate = r.today.minusDays(back.toLong())
-            val snapD = s.snapshots.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.maxOrNull()
-            val inSnap = snapD != null && !snapD.isBefore(pDate)
-            if (inSnap) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                    androidx.compose.material3.Checkbox(deduct ?: false, { deduct = it })
-                    Column(Modifier.weight(1f)) {
-                        Text("Уменьшить остаток на счёте")
-                        Muted("Остатки введены ${d(snapD!!)}. Если трата уже видна в них — не ставь галочку, иначе сумма спишется дважды.")
-                    }
-                }
-            }
-            Muted("Без категории трата уменьшает «на жизнь» и попадает в «Другое».")
-        } else if (plan == 2) {
-            FieldRow("Число месяца") { IntField(billDay, { billDay = it.coerceIn(1, 31) }) }
-            Muted("Постоянный платёж (квартплата, интернет, подписка) — будет заранее учитываться в каждом месяце. Изменить или удалить — «Расходы → Обязательные».")
-        } else {
-            FlowRow {
-                listOf("через неделю" to 7L, "через месяц" to 30L).forEach { (t, dd) -> ChipSel(t, planDate == fmtDmy(r.today.plusDays(dd).toString())) { planDate = fmtDmy(r.today.plusDays(dd).toString()) } }
-            }
-            FieldRow("Дата (дд.мм.гггг)") { TextFieldY(planDate, { planDate = it }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
-            Muted("Запланированная покупка заранее уменьшит «на жизнь» так, чтобы к дате на неё хватило денег.")
-        }
-        PrimaryButton(when (plan) { 0 -> "Записать трату"; 1 -> "Запланировать"; else -> "Добавить постоянный платёж" }) {
-            val a = amount ?: return@PrimaryButton
-            if (a <= 0) return@PrimaryButton
-            if (plan == 0 && bt != null) {
-                ru.vitaly.budget.data.BankQueue.remove(ctx, bt.id)
-                vm.update { st -> st.copy(bankAccounts = st.bankAccounts + (bt.pkg to acc)) }
-            }
-            if (plan == 0) vm.update { st -> st.copy(purchases = st.purchases + Purchase(newId(), r.today.minusDays(back.toLong()).toString(), name.trim(), cat, a, acc,
-                fromBalance = run {
-                    val pd = r.today.minusDays(back.toLong())
-                    val sd = st.snapshots.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }.maxOrNull()
-                    if (sd != null && !sd.isBefore(pd)) (deduct ?: false) else null
-                })) }
-            else if (plan == 2) vm.update { st -> st.copy(bills = st.bills + Bill(newId(), name.trim().ifEmpty { cat.ifEmpty { "Платёж" } }, "🧾", a, billDay, acc)) }
-            else {
-                val dt = parseDmy(planDate) ?: return@PrimaryButton
-                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), name.trim().ifEmpty { cat.ifEmpty { "Покупка" } }, "🛍", a, dt.toString(), accountId = acc, category = cat)) }
-            }
-            vm.sheet.value = null
         }
     }
 }
@@ -280,35 +192,6 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
 }
 
 @Composable
-fun IncomeForm(vm: AppVM, s: AppState, r: Result) {
-    var amount by remember { mutableStateOf<Long?>(null) }
-    var name by remember { mutableStateOf("") }
-    var acc by remember { mutableStateOf(s.salaries.firstOrNull()?.accountId?.takeIf { it.isNotEmpty() } ?: s.accounts.firstOrNull { it.inBudget }?.id ?: "") }
-    var back by remember { mutableIntStateOf(0) }
-    Column {
-        Muted("Сколько пришло", Modifier.align(Alignment.CenterHorizontally))
-        MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp, placeholder = "0")
-        Spacer(Modifier.height(10.dp))
-        TextFieldY(name, { name = it }, Modifier.fillMaxWidth(), placeholder = "Откуда (премия, подработка, возврат…)")
-        val sugg = (s.otherIncomes.filter { it.date != null }.map { it.name } + listOf("Премия", "Подработка", "Возврат долга", "Кешбэк", "Продажа", "Подарок"))
-            .distinct().filter { it != name && (name.isEmpty() || it.contains(name, true)) }.take(6)
-        FlowRow(Modifier.padding(top = 6.dp)) { sugg.forEach { n -> ChipSel(n, false) { name = n } } }
-        Muted("На счёт", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
-        Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        DatePick(r.today, back) { back = it }
-        Muted("Разовый доход прибавится к деньгам периода и увеличит «на жизнь». Зарплата считается сама — её сюда вносить не нужно.")
-        PrimaryButton("Записать доход", C.live) {
-            val a = amount ?: return@PrimaryButton
-            if (a <= 0) return@PrimaryButton
-            val inc = OtherIncome(newId(), name.trim().ifEmpty { "Доход" }, "💵", a, date = r.today.minusDays(back.toLong()).toString(), accountId = acc)
-            vm.update { st -> st.copy(otherIncomes = st.otherIncomes + inc) }
-            vm.sheet.value = null
-        }
-    }
-}
-
-@Composable
 fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
     var v by remember { mutableStateOf<Long?>(it.amount) }
     val inc = it.kind == K.INCOME
@@ -318,7 +201,7 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
     val skipped = loan != null && ym in loan.skips
     fun setAmount(a: Long?) = vm.update { st ->
         when (it.kind) {
-            K.BILL -> if (a == null) st.copy(billPaid = st.billPaid - it.key) else st.copy(billPaid = st.billPaid + (it.key to a))
+            K.BILL, K.SAVE, K.PLAN -> if (a == null) st.copy(billPaid = st.billPaid - it.key) else st.copy(billPaid = st.billPaid + (it.key to a))
             K.PREPAY -> { val p = it.key.split("|"); val pk = "${p[1]}|${p[2]}|${p[3]}"
                 if (a == null) st.copy(prepayOverride = st.prepayOverride - pk, confirmed = st.confirmed - it.key) else st.copy(prepayOverride = st.prepayOverride + (pk to a), confirmed = st.confirmed + (it.key to a)) }
             else -> if (a == null) st.copy(confirmed = st.confirmed - it.key) else st.copy(confirmed = st.confirmed + (it.key to a))
@@ -336,7 +219,7 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
             if (it.done) SecondaryButton("Вернуть расчётную сумму") { setAmount(null); vm.confirm.value = null }
             when (it.kind) {
                 K.INCOME -> SecondaryButton("Не пришло") { setAmount(0); vm.confirm.value = null }
-                K.BILL -> SecondaryButton("В этом месяце не плачу") { setAmount(0); vm.confirm.value = null }
+                K.BILL, K.SAVE, K.PLAN -> SecondaryButton("В этом месяце не плачу") { setAmount(0); vm.confirm.value = null }
                 K.PREPAY -> SecondaryButton("В этом периоде не вношу") { setAmount(0); vm.confirm.value = null }
                 else -> {}
             }
@@ -363,68 +246,6 @@ fun DatePick(today: java.time.LocalDate, back: Int, onBack: (Int) -> Unit) {
     }
     if (other) FieldRow("Дата (дд.мм.гггг)") {
         TextFieldY(t, { x -> t = x; parseDmy(x)?.let { d0 -> onBack(java.time.temporal.ChronoUnit.DAYS.between(d0, today).toInt()) } }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
-    }
-}
-
-@Composable
-fun TransferForm(vm: AppVM, s: AppState, r: Result) {
-    var amount by remember { mutableStateOf<Long?>(null) }
-    var from by remember { mutableStateOf(s.accounts.firstOrNull { it.inBudget }?.id ?: s.accounts.firstOrNull()?.id ?: "") }
-    var to by remember { mutableStateOf(s.accounts.getOrNull(1)?.id ?: "") }
-    var dateT by remember { mutableStateOf(fmtDmy(r.today.toString())) }
-    var full by remember { mutableStateOf(true) }
-    val cards = s.loans.filter { it.kind == LoanKind.CARD }
-    val card = cards.firstOrNull { it.id == to }
-    val date = parseDmy(dateT)
-    val future = date != null && date.isAfter(r.today)
-    Column {
-        Muted("Откуда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == from) { from = a.id } } }
-        Muted("Куда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow {
-            s.accounts.filter { it.id != from }.forEach { a -> ChipSel(a.name, a.id == to) { to = a.id } }
-            cards.forEach { c -> ChipSel("💳 ${c.name}", c.id == to) { to = c.id } }
-        }
-        Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow {
-            listOf("сегодня" to 0L, "вчера" to -1L, "через неделю" to 7L, "через месяц" to 30L).forEach { (t, dd) ->
-                val v = fmtDmy(r.today.plusDays(dd).toString()); ChipSel(t, dateT == v) { dateT = v }
-            }
-        }
-        FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dateT, { dateT = it }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
-        if (card != null && future) {
-            Segmented(listOf("Весь долг на дату", "Своя сумма"), if (full) 0 else 1) { full = it == 0 }
-        }
-        if (card == null || !future || !full) {
-            Muted("Сколько", Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
-            MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp)
-        }
-        val fb = s.acc(from)?.inBudget ?: true; val tb = s.acc(to)?.inBudget ?: true
-        Muted(when {
-            card != null && future && full -> "Сумма посчитается сама: долг по карте на эту дату плюс проценты, если льготный период к тому времени закончится. Сейчас долг ${money(r.cardNow[card.id] ?: 0)} ₽. Перевод заранее уменьшит «на жизнь», чтобы к дате хватило денег."
-            card != null && future -> "Плановый перевод на кредитку: уменьшит долг и засчитается в обязательный платёж. Если долг к дате меньше — переведётся только остаток."
-            card != null -> "Перевод на кредитку: долг по карте уменьшится на эту сумму."
-            future && fb && !tb -> "Плановый перевод в накопления: к этой дате «на жизнь» оставит на него деньги."
-            fb && !tb -> "Перевод в накопления: деньги уйдут из бюджета, «на жизнь» станет меньше."
-            !fb && tb -> "Из накоплений в бюджет: «на жизнь» станет больше."
-            else -> "Перевод между своими счетами: общая сумма не меняется, пересчитаются остатки карт."
-        })
-        PrimaryButton(if (future) "Запланировать перевод" else "Перевести") {
-            val d0 = date ?: return@PrimaryButton
-            if (from == to || to.isEmpty()) return@PrimaryButton
-            if (card != null) {
-                val isFull = future && full
-                val a = if (isFull) (r.cardNow[card.id] ?: card.balance) else (amount ?: return@PrimaryButton)
-                if (a <= 0 && !isFull) return@PrimaryButton
-                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), "Перевод на ${card.name}", "🔁", a, d0.toString(),
-                    status = if (future) PlanStatus.PLANNED else PlanStatus.DONE, fact = if (future) null else a, accountId = from, payoffLoanId = card.id, payoffFull = isFull)) }
-            } else {
-                val a = amount ?: return@PrimaryButton
-                if (a <= 0) return@PrimaryButton
-                vm.update { st -> st.copy(transfers = st.transfers + Transfer(newId(), d0.toString(), from, to, a)) }
-            }
-            vm.sheet.value = null
-        }
     }
 }
 

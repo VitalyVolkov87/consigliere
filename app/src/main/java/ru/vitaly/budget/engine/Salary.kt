@@ -288,7 +288,7 @@ object Salary {
                 val f = o.from?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
                 val t = o.to?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
                 while (!ym.isAfter(toMonth)) {
-                    if ((f == null || !ym.isBefore(f)) && (t == null || !ym.isAfter(t)))
+                    if ((f == null || !ym.isBefore(f)) && (t == null || !ym.isAfter(t)) && (o.months.isEmpty() || ym.monthValue in o.months))
                         out.add(Payment(ym.atDay(o.day.coerceIn(1, ym.lengthOfMonth())), rub, o.name, o.id, o.emoji, o.accountId))
                     ym = ym.plusMonths(1)
                 }

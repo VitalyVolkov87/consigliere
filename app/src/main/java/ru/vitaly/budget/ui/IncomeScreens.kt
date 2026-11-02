@@ -324,7 +324,7 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
     var toT by remember { mutableStateOf(o.to?.let { fmtMy(it) } ?: "") }
     val once = o.date != null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Segmented(listOf("Каждый месяц", "Один раз"), if (once) 1 else 0) { i ->
+        Segmented(listOf("Регулярно", "Один раз"), if (once) 1 else 0) { i ->
             o = if (i == 1) o.copy(date = parseDmy(dateT)?.toString() ?: r.today.toString(), day = null) else o.copy(date = null, day = o.day ?: 10)
         }
         Card {
@@ -350,6 +350,12 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             if (once) FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dateT, { t -> dateT = t; parseDmy(t)?.let { o = o.copy(date = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
             else {
                 FieldRow("Число месяца") { IntField(o.day ?: 10, { o = o.copy(day = it.coerceIn(1, 31)) }) }
+                FlowRow {
+                    val cm = r.today.monthValue
+                    ChipSel("каждый месяц", o.months.isEmpty()) { o = o.copy(months = emptyList()) }
+                    ChipSel("раз в квартал", o.months.size == 4) { o = o.copy(months = (0..3).map { ((cm - 1 + it * 3) % 12) + 1 }.sorted()) }
+                    ChipSel("раз в год", o.months.size == 1) { o = o.copy(months = listOf(cm)) }
+                }
                 FieldRow("С месяца (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; o = o.copy(from = parseMy(t)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
                 FieldRow("По месяц") { TextFieldY(toT, { t -> toT = t; o = o.copy(to = parseMy(t)?.toString()) }, Modifier.width(100.dp), "без конца", TextAlign.Center) }
             }

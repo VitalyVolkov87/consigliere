@@ -278,6 +278,21 @@ fun BillEditScreen(vm: AppVM, s: AppState, id: String?) {
             Muted("Месяцы платежа (для годовых: страховка, налог на имущество, ОСАГО)", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { (1..12).forEach { mo -> ChipSel(java.time.Month.of(mo).getDisplayName(java.time.format.TextStyle.SHORT_STANDALONE, java.util.Locale("ru")), mo in b.months) {
                 b = b.copy(months = if (mo in b.months) b.months - mo else (b.months + mo).sorted()) } } }
+            var fT by remember { mutableStateOf(b.from?.let { fmtMy(it) } ?: "") }
+            var tT by remember { mutableStateOf(b.to?.let { fmtMy(it) } ?: "") }
+            FieldRow("С месяца (мм.гггг)") { TextFieldY(fT, { x -> fT = x; b = b.copy(from = parseMy(x)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
+            FieldRow("По месяц") { TextFieldY(tT, { x -> tT = x; b = b.copy(to = parseMy(x)?.toString()) }, Modifier.width(100.dp), "без конца", TextAlign.Center) }
+            if (b.toId != null) {
+                Muted("Перевод куда", Modifier.padding(top = 6.dp, bottom = 4.dp))
+                FlowRow {
+                    s.accounts.filter { it.id != b.accountId }.forEach { a -> ChipSel(a.name, a.id == b.toId) { b = b.copy(toId = a.id, full = false) } }
+                    s.loans.filter { it.kind == LoanKind.CARD }.forEach { c -> ChipSel("💳 ${c.name}", c.id == b.toId) { b = b.copy(toId = c.id) } }
+                }
+                if (s.loans.any { it.id == b.toId && it.kind == LoanKind.CARD }) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Весь долг на дату"); Muted("сумма посчитается сама, с процентами") }
+                    androidx.compose.material3.Switch(b.full, { b = b.copy(full = it) })
+                }
+            }
         }
         PrimaryButton("Сохранить") { vm.update { st -> st.copy(bills = if (orig == null) st.bills + b else st.bills.map { if (it.id == b.id) b else it }) }; vm.back() }
         if (orig != null) SecondaryButton("Удалить") { vm.remove("Удалено") { st -> st.copy(bills = st.bills.filter { it.id != orig.id }) }; vm.back() }

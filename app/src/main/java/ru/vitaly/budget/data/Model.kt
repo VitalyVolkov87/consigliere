@@ -139,6 +139,13 @@ data class Bill(
     /** месяцы, в которые платится (1..12). Пусто — каждый месяц. */
     val months: List<Int> = emptyList(),
     val variable: Boolean = false,
+    /** действует с месяца / по месяц (yyyy-MM), null — без ограничения */
+    val from: String? = null,
+    val to: String? = null,
+    /** регулярный перевод: куда (счёт или кредитка). null — обычный платёж */
+    val toId: String? = null,
+    /** регулярный перевод на кредитку: весь долг на дату */
+    val full: Boolean = false,
 )
 
 @Serializable
@@ -312,6 +319,8 @@ data class OtherIncome(
     val accountId: String = "",
     /** нерегулярный доход: amount — в среднем, minAmount — сколько закладывать в план (осторожно) */
     val minAmount: Long? = null,
+    /** месяцы поступления (1..12), пусто — каждый месяц */
+    val months: List<Int> = emptyList(),
 )
 
 /* ---------------- накопления ---------------- */
