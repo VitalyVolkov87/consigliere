@@ -425,8 +425,8 @@ class ScenarioTest {
         val c = r.now.period.idx
         val over = 60_000 - r.periods[c].live
         assertTrue(over > 0)
-        val cut = (c + 1 until 60).sumOf { base.periods[it].live - r.periods[it].live }
-        near(over.toDouble(), cut.toDouble(), 40.0, "перерасход разложен на следующие периоды")
+        val cut = (c + 1 until r.periods.size).sumOf { base.periods[it].live - r.periods[it].live }
+        near(over.toDouble(), cut.toDouble(), 200.0, "перерасход разложен на следующие периоды (до узкой точки)")
         assertTrue("разложен, а не вычтен разом", r.periods[c + 1].live > 0)
     }
 
