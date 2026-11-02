@@ -137,6 +137,8 @@ data class Result(
     val planAmount: Map<String, Long> = emptyMap(),
     /** не хватит денег: первый период впереди, где остаток уходит в минус (конец периода, сколько не хватает) */
     val deficit: Pair<LocalDate, Long>? = null,
+    /** досрочка уменьшена, потому что денег не хватает: "strategyId|m|q" -> (была, стала) */
+    val prepayCut: Map<String, Pair<Long, Long>> = emptyMap(),
     /** на конкретной карте не хватит на платёж (без учёта трат на жизнь) */
     val accountShort: List<AccShort> = emptyList(),
 )
@@ -195,6 +197,8 @@ object Engine {
         paid: Map<String, Long> = emptyMap(),
         /** куда в этом месяце пойдёт досрочка стратегии (первый по очереди непогашенный кредит) */
         onTarget: ((Int, Strategy, Loan?) -> Unit)? = null,
+        /** "strategyId|m" -> id кредита: в этом месяце досрочка сначала на него */
+        targetOverride: Map<String, String> = emptyMap(),
         prepay: (Int, Strategy, Long) -> Long,
     ): SimOut {
         val ls = loans.filter { it.kind != LoanKind.CARD }.map { if (it.balanceDate != null) it.copy(balance = it.balanceAt(start)) else it }
@@ -272,9 +276,10 @@ object Engine {
                 val debt = idx.sumOf { b1[it] - pre[it] }
                 val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
                 capM[s.id] = cap
-                onTarget?.invoke(m, s, idx.sortedBy { ls[it].priority }.firstOrNull { b1[it] - pre[it] > 0.5 }?.let { ls[it] })
+                val order = idx.sortedBy { ls[it].priority }.let { o -> targetOverride["${s.id}|$m"]?.let { tid -> o.firstOrNull { ls[it].id == tid }?.let { f -> listOf(f) + (o - f) } } ?: o }
+                onTarget?.invoke(m, s, order.firstOrNull { b1[it] - pre[it] > 0.5 }?.let { ls[it] })
                 var rem = min(prepay(m, s, cap).toDouble() + (carry[s.id] ?: 0.0), debt)
-                for (k in idx.sortedBy { ls[it].priority }) {
+                for (k in order) {
                     if (rem <= 0) break
                     val take = min(b1[k] - pre[k], rem)
                     if (take <= 0) continue
@@ -331,7 +336,37 @@ object Engine {
     fun today(state: AppState): LocalDate =
         state.fakeToday?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
 
+    /**
+     * Расчёт. Если в ближайших трёх периодах денег не хватает даже при нуле на жизнь — досрочка этих периодов
+     * сама уменьшается на нехватку (начиная с ближайшей к ней), и расчёт повторяется.
+     */
     fun compute(state: AppState): Result {
+        var st = state
+        var r = computeOnce(st)
+        val cuts = HashMap<String, Pair<Long, Long>>()
+        for (iter in 0 until 4) {
+            val cur = r.now.period.idx
+            val bad = r.periods.drop(cur).take(3).firstOrNull { it.endMoney < -100 } ?: break
+            var need = -bad.endMoney
+            val add = HashMap<String, Long>()
+            for (pi in bad.idx downTo cur) {
+                val p = r.periods[pi]
+                for (it in p.items.filter { it.kind == ItemKind.PREPAY && !it.date.isBefore(r.today) && it.amount > 0 }) {
+                    if (need <= 0) break
+                    val key = it.key.removePrefix("pre|")
+                    val cut = min(it.amount, need)
+                    add[key] = it.amount - cut; need -= cut
+                    cuts[key] = (cuts[key]?.first ?: it.amount) to (it.amount - cut)
+                }
+            }
+            if (add.isEmpty()) break
+            st = st.copy(prepayOverride = st.prepayOverride + add)
+            r = computeOnce(st)
+        }
+        return if (cuts.isEmpty()) r else r.copy(prepayCut = cuts)
+    }
+
+    private fun computeOnce(state: AppState): Result {
         val start = YearMonth.parse(state.startMonth)
         val H = state.horizonMonths.coerceIn(12, 240)
         val (bd1, bd2) = bounds(state)
@@ -364,7 +399,7 @@ object Engine {
         // досрочка идёт в период, где день досрочки текущего по очереди кредита
         val preTarget = HashMap<String, Loan?>()
         val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H, state.confirmed,
-            onTarget = { m, s, l -> preTarget["${s.id}|$m"] = l }) { m, s, cap ->
+            onTarget = { m, s, l -> preTarget["${s.id}|$m"] = l }, targetOverride = state.prepayTarget) { m, s, cap ->
             if (m >= H) cap else {
                 val ym = start.plusMonths(m.toLong())
                 val qT = preTarget["${s.id}|$m"]?.let { qOfDay(prepayDate(it, ym).dayOfMonth, bd1, bd2) } ?: 2
@@ -656,11 +691,14 @@ object Engine {
                 for (s in strategies) {
                     val v = prepayP["${s.id}|$m|$q"] ?: 0L
                     preBy[s.id] = v; canBy[s.id] = canP["${s.id}|$m|$q"] ?: 0L; pr += v
-                    val preAcc = sim.tracks.filter { it.loan.strategyId == s.id && it.loan.priority > 0 && (it.months.getOrNull(m)?.b1 ?: 0.0) > 0.5 }
-                        .minByOrNull { it.loan.priority }?.loan?.accountId ?: ""
+                    val preAcc = preTarget["${s.id}|$m"]?.accountId ?: ""
+                    // на какие кредиты идёт досрочка этого месяца
+                    val preNames = sim.tracks.filter { it.loan.strategyId == s.id && (it.months.getOrNull(m)?.prepay ?: 0.0) > 0.5 }
+                        .sortedByDescending { it.months[m].prepay }.map { it.loan.title }
+                        .ifEmpty { listOfNotNull(preTarget["${s.id}|$m"]?.title) }
                     val pk = "pre|${s.id}|$m|$q"
                     val preDay = preTarget["${s.id}|$m"]?.let { prepayDate(it, ym) }?.takeIf { !it.isBefore(ps) && !it.isAfter(pe) } ?: ps
-                    if (v > 0) items.add(PeriodItem(ItemKind.PREPAY, "${s.emoji} ${s.name}: досрочно", v, preDay, s.id, state.confirmed.containsKey(pk), "⚡", accName[preAcc] ?: "", preAcc, pk, canP["${s.id}|$m|$q"]))
+                    if (v > 0) items.add(PeriodItem(ItemKind.PREPAY, "Досрочно → " + preNames.joinToString(", ").ifEmpty { s.name }, v, preDay, s.id, state.confirmed.containsKey(pk), "⚡", accName[preAcc] ?: "", preAcc, pk, canP["${s.id}|$m|$q"]))
                 }
                 var sv = (if (q == 2) saveFor(m) else 0L) + billSave
                 if (sv - billSave > 0) items.add(PeriodItem(ItemKind.SAVE, "В накопления", sv - billSave, ym.atDay((bd2 + 1).coerceAtMost(ym.lengthOfMonth())), null, false, "🌱"))

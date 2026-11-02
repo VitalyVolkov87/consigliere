@@ -115,6 +115,22 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         // на конкретной карте не хватит на платёж — предложить перевод
+        // напоминание: сколько и на какой кредит внести досрочно в этом периоде
+        val pres = p.items.filter { it.kind == ItemKind.PREPAY && it.amount > 0 && !it.date.isBefore(n.today) }
+        if (pres.isNotEmpty()) item {
+            Card(bg = C.live.copy(alpha = .14f)) {
+                pres.forEach { e ->
+                    Row(Modifier.fillMaxWidth().clickable { vm.openItem(e) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Внести досрочно ${money(e.amount)} ₽", fontWeight = FontWeight.Bold, color = C.live)
+                            Muted(e.title.removePrefix("Досрочно → ") + " · до ${d(e.date)}" + if (e.account.isNotEmpty()) " · со «${e.account}»" else "")
+                            r.prepayCut[e.key.removePrefix("pre|")]?.let { (was, now) -> Muted("Снижено с ${money(was)} до ${money(now)}: в этом периоде денег не хватает на всё, остальное перенесено в следующие.", color = C.bill) }
+                        }
+                        Text("›", color = C.acc)
+                    }
+                }
+            }
+        }
         // только нехватки этого периода (текущий и два следующих — листай периоды)
         val shorts = r.accountShort.filter { it.period == p.idx }
         if (shorts.isNotEmpty()) item {

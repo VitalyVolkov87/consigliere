@@ -238,6 +238,18 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
         if (!skipped) {
             if (regular && it.done) KV("По расчёту", money(it.planned!!))
             FieldRow(if (regular) "Сумма в этот раз" else "Сумма") { MoneyField(v, { x -> v = x }, width = 150.dp) }
+            if (it.kind == K.PREPAY) {
+                // на какой кредит в этом месяце
+                val pp = it.key.split("|"); val sid = pp.getOrNull(1) ?: ""; val m = pp.getOrNull(2)?.toIntOrNull() ?: 0
+                val rr = vm.result.value
+                val open = rr.sim.tracks.filter { t -> t.loan.strategyId == sid && t.loan.priority > 0 && (t.months.getOrNull(m)?.b1 ?: 0.0) > 0.5 }.sortedBy { t -> t.loan.priority }
+                val cur = st0.prepayTarget["$sid|$m"] ?: open.firstOrNull()?.loan?.id
+                Muted("На какой кредит", Modifier.padding(top = 4.dp, bottom = 4.dp))
+                FlowRow { open.forEach { t -> ChipSel(t.loan.title, t.loan.id == cur) {
+                    vm.update { st -> st.copy(prepayTarget = if (t.loan.id == open.first().loan.id) st.prepayTarget - "$sid|$m" else st.prepayTarget + ("$sid|$m" to t.loan.id)) }
+                } } }
+                Muted("По умолчанию — по очереди стратегии. Если сумма больше долга, остаток уйдёт на следующий по очереди.")
+            }
             PrimaryButton("Сохранить") { setAmount(v ?: it.amount); vm.confirm.value = null }
             if (it.done) SecondaryButton("Как по расчёту (${money(it.planned ?: it.amount)})") { setAmount(null); vm.confirm.value = null }
             when (it.kind) {

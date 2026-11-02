@@ -431,6 +431,8 @@ data class AppState(
     val categories: List<String> = emptyList(),
     /** "strategyId|m|q" -> досрочка в периоде */
     val prepayOverride: Map<String, Long> = emptyMap(),
+    /** "strategyId|m" -> id кредита, куда в этом месяце идёт досрочка первой (иначе — по очереди стратегии) */
+    val prepayTarget: Map<String, String> = emptyMap(),
     /** "m|q" -> сумма на жизнь в периоде (ручная) */
     val liveOverride: Map<String, Long> = emptyMap(),
     /** для проверки: подменить «сегодня» */
