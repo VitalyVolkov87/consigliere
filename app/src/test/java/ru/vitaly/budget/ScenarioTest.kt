@@ -550,6 +550,16 @@ class ScenarioTest {
         assertEquals(5_000L, feb.fund)
     }
 
+    @Test fun confirmedLoanPaymentChangesBalance() {
+        val l = Loan("l", "Кредит", LoanKind.CREDIT, 100_000, 12.0, 8885, 15, "c", dailyInterest = false)
+        fun feb(paid: Long?) = Engine.compute(state { it.copy(loans = listOf(l),
+            confirmed = if (paid == null) emptyMap() else mapOf("loan|l|2027-02-15" to paid)) }).sim.tracks[0].months[1]
+        val base = feb(null); val more = feb(20_000); val less = feb(5_000)
+        near(base.b2 - 11_115, more.b2, 1.0, "излишек ушёл в досрочку")
+        assertTrue("при досрочке с уменьшением платежа следующий платёж меньше", more.nextPay < base.nextPay)
+        near(base.b2 + 3_885, less.b2, 1.0, "недоплата осталась в долге")
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),

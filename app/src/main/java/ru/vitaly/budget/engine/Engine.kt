@@ -173,6 +173,8 @@ object Engine {
     fun simulate(
         loans: List<Loan>, strategies: List<Strategy>, start: YearMonth, nMonths: Int,
         minMonths: Int = 0,
+        /** фактически внесённые платежи: "loan|id|дата" -> сумма. Больше графика — излишек идёт в досрочку, меньше — долг растёт */
+        paid: Map<String, Long> = emptyMap(),
         prepay: (Int, Strategy, Long) -> Long,
     ): SimOut {
         val ls = loans.filter { it.kind != LoanKind.CARD }.map { if (it.balanceDate != null) it.copy(balance = it.balanceAt(start)) else it }
@@ -201,6 +203,7 @@ object Engine {
             if (m >= minMonths && m > lastOff && bal.all { it <= 0.5 }) break
             val ym = start.plusMonths(m.toLong())
             val bo = DoubleArray(ls.size); val it_ = DoubleArray(ls.size); val pm = DoubleArray(ls.size); val b1 = DoubleArray(ls.size)
+            val extra = DoubleArray(ls.size)
             for (k in ls.indices) {
                 if (off[k] >= 0 && m == off[k]) { bal[k] = ls[k].balance.toDouble(); bo[k] = 0.0; b1[k] = bal[k]; continue }
                 bo[k] = bal[k]
@@ -231,24 +234,31 @@ object Engine {
                     }
                     pm[k] = if (ym.toString() in ls[k].skips) { skipped[k]++; 0.0 } else min(if (diff[k]) pay[k] + it_[k] else pay[k], bal[k] + it_[k])
                     b1[k] = max(0.0, bal[k] + it_[k] - pm[k])
+                    // факт платежа отличается от графика
+                    paid["loan|${ls[k].id}|${ym.atDay(ls[k].day.coerceAtMost(ym.lengthOfMonth()))}"]?.let { fact ->
+                        val d = fact - pm[k]
+                        if (d > 0.5) extra[k] = min(d, b1[k])
+                        else if (d < -0.5) { pm[k] = fact.toDouble().coerceAtLeast(0.0); b1[k] = max(0.0, bal[k] + it_[k] - pm[k]) }
+                    }
                 }
                 totalInt += it_[k]
             }
-            val pre = DoubleArray(ls.size)
+            val pre = extra.copyOf()
             val capM = HashMap<String, Long>()
             for (s in strategies) {
                 val idx = ls.indices.filter { ls[it].strategyId == s.id && ls[it].priority > 0 }
                 val active = s.startMonth == null || !ym.isBefore(YearMonth.parse(s.startMonth))
-                val freed = idx.sumOf { if ((off[it] >= 0 && m <= off[it]) || ym.toString() in ls[it].skips) 0.0 else (basePay[it] - pm[it]).coerceAtLeast(0.0) }
-                val debt = idx.sumOf { b1[it] }
+                val freed = idx.sumOf { if ((off[it] >= 0 && m <= off[it]) || ym.toString() in ls[it].skips || extra[it] > 0) 0.0 else (basePay[it] - pm[it]).coerceAtLeast(0.0) }
+                val debt = idx.sumOf { b1[it] - pre[it] }
                 val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
                 capM[s.id] = cap
                 var rem = min(prepay(m, s, cap).toDouble() + (carry[s.id] ?: 0.0), debt)
                 for (k in idx.sortedBy { ls[it].priority }) {
                     if (rem <= 0) break
-                    val take = min(b1[k], rem)
+                    val take = min(b1[k] - pre[k], rem)
+                    if (take <= 0) continue
                     // банк не примет досрочку меньше минимума (кроме полного закрытия) — сумма копится
-                    if (take < ls[k].minPrepay && take < b1[k] - 0.5) continue
+                    if (take < ls[k].minPrepay && take < b1[k] - pre[k] - 0.5) continue
                     pre[k] += take; rem -= take
                 }
                 carry[s.id] = if (idx.sumOf { b1[it] - pre[it] } > 0.5) rem.coerceAtLeast(0.0) else 0.0
@@ -310,7 +320,7 @@ object Engine {
         // досрочка по периодам: overrides + остаток лимита в последнем периоде
         val prepayP = HashMap<String, Long>() // "sid|m|q"
         val canP = HashMap<String, Long>()
-        val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H) { m, s, cap ->
+        val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H, state.confirmed) { m, s, cap ->
             if (m >= H) cap else {
                 var used = 0L
                 for (q in 0..2) {
@@ -322,7 +332,7 @@ object Engine {
                 used
             }
         }
-        val noPre = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H) { _, _, _ -> 0L }
+        val noPre = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H, state.confirmed) { _, _, _ -> 0L }
         val closeIdx: Map<String, Int?> = strategies.associate { s ->
             val ts = sim.tracks.filter { it.loan.strategyId == s.id && it.loan.priority > 0 }
             s.id to (if (ts.isEmpty() || ts.any { it.closeMonth == null }) null else ts.maxOf { it.closeMonth!! })
