@@ -5,6 +5,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.CreditScore
 import ru.vitaly.budget.data.Bill
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.setValue
