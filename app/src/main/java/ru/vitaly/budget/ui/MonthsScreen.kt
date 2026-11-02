@@ -137,7 +137,7 @@ private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold:
 }
 
 /** Колонки таблицы месяцев — как в исходной таблице. */
-private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Резерв ±", "Остаток на счетах", "Долг всего", "Долг досрочных")
+private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Резерв ±", "Остаток на счетах", "Долг всего", "Гашу досрочно")
 
 private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean)
 
@@ -203,10 +203,17 @@ private fun DetailPane(vm: AppVM, s: AppState, r: Result, m: MonthSum, p: ru.vit
             if (p != null) Pill("операции ›", C.acc) { vm.go(Route.PeriodR(p.idx)) }
         }
         Spacer(Modifier.height(4.dp))
-        Waterfall(start, inc, loans, bills, pre, other, end)
-        Row(Modifier.padding(top = 6.dp)) {
+        var wf by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+        if (wf) Waterfall(start, inc, loans, bills, pre, other, end)
+        else Row(Modifier.padding(top = 4.dp)) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) { Cell2("На начало", money(start)); Cell2("+ Доход", money(inc), C.live) }
+            Column(Modifier.weight(1f).padding(start = 8.dp)) { Cell2("− На жизнь", money(live), C.live); Cell2("= На конец", money(end), if (end < start) C.bill else MaterialTheme.colorScheme.onSurface, true) }
+        }
+        Text(if (wf) "свернуть график ▴" else "показать график ▾", Modifier.fillMaxWidth().clickable { wf = !wf }.padding(vertical = 4.dp), fontSize = 12.sp, color = C.acc, textAlign = TextAlign.Center)
+        Row(Modifier.padding(top = 2.dp)) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) { Cell2("Долг всего", thousands(debt), C.pay) }
-            Column(Modifier.weight(1f).padding(start = 8.dp)) { Cell2("Долг досрочных", thousands(debtS), C.pay) }
+            if (debtS != debt && debtS > 0) Column(Modifier.weight(1f).padding(start = 8.dp)) { Cell2("Гашу досрочно", thousands(debtS), C.pay) }
+            else Spacer(Modifier.weight(1f))
         }
         Muted(if (end >= start) "к концу остаток на счетах вырастет на ${money(end - start)}" else "расходы больше дохода на ${money(start - end)} — покрываются остатком с прошлых месяцев", Modifier.padding(top = 2.dp))
         val bind = p?.liveBind ?: m.periods.firstOrNull()?.liveBind
@@ -258,40 +265,46 @@ fun MonthsChart(r: Result, sel: YearMonth?, onPick: (YearMonth) -> Unit) {
 }
 
 
-/** Водопад месяца: начало → (резерв: взять) → доход → расходы → (резерв: отложить) → конец. */
+/** Водопад месяца: непрерывный — начало → доход → расходы → конец. Резерв виден на крайних столбиках:
+ *  «взять» — верхняя часть начального остатка, которая уйдёт в этот месяц; «отложить» — прибавка в конце. */
 @Composable
 fun Waterfall(start: Long, inc: Long, loans: Long, bills: Long, pre: Long, other: Long, end: Long) {
-    data class B(val label: String, val from: Long, val to: Long, val color: Color, val sign: String)
-    val bars = ArrayList<B>()
-    bars.add(B("начало", 0, start, C.res, ""))
+    data class B(val label: String, val from: Long, val to: Long, val color: Color, val text: String)
     val reserve = end - start
-    var run = 0L
-    if (reserve < 0) { bars.add(B("взять", 0, -reserve, C.big, "+")); run = -reserve }
-    if (inc > 0) { bars.add(B("доход", run, run + inc, C.live, "+")); run += inc }
+    val bars = ArrayList<B>()
+    bars.add(B("начало", 0, start, C.res, shortK(start)))
+    // берём из резерва: верхняя часть начального остатка уходит в этот месяц
+    if (reserve <= -500) bars.add(B("взять", start + reserve, start, C.big, shortK(-reserve)))
+    var run = start
+    if (inc >= 500) { bars.add(B("доход", run, run + inc, C.live, "+" + shortK(inc))); run += inc }
     val live = start + inc - loans - bills - pre - other - end
     listOf(Triple("кредиты", loans, C.pay), Triple("постоян.", bills, C.bill), Triple("досрочка", pre, C.pre), Triple("покупки", other, C.tiles[4]), Triple("на жизнь", live, C.live.copy(alpha = .6f)))
-        .forEach { (l, v, c) -> if (v != 0L) { bars.add(B(l, run - v, run, c, "−")); run -= v } }
-    if (reserve > 0) bars.add(B("отложить", 0, reserve, C.acc, "−"))
-    bars.add(B("конец", 0, end, C.res, ""))
-    val mx = bars.maxOf { maxOf(it.from, it.to) }.coerceAtLeast(1)
-    val mn = minOf(0L, bars.minOf { minOf(it.from, it.to) })
+        .forEach { (l, v, c) -> if (kotlin.math.abs(v) >= 500) { bars.add(B(l, run - v, run, c, "−" + shortK(v))); run -= v } }
+    if (reserve >= 500) bars.add(B("отложить", start, end, C.acc, "+" + shortK(reserve)))
+    bars.add(B("конец", 0, end, C.res, shortK(end)))
+    val all = listOf(0L) + bars.flatMap { listOf(it.from, it.to) }
+    val mx = all.max().coerceAtLeast(1); val mn = all.min()
     val ink = MaterialTheme.colorScheme.onSurface.toArgb()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(170.dp).padding(top = 6.dp)) {
+    val n = bars.size
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(180.dp).padding(top = 6.dp)) {
         val top = 14.dp.toPx(); val bottom = 16.dp.toPx()
         val h = size.height - top - bottom
         fun y(v: Long) = top + h * (mx - v).toFloat() / (mx - mn)
-        val slot = size.width / bars.size; val bw = slot * .7f
+        val slot = size.width / n; val bw = slot * .68f
         val pv = android.graphics.Paint().apply { isAntiAlias = true; textSize = 9.sp.toPx(); color = ink; textAlign = android.graphics.Paint.Align.CENTER }
         val pl = android.graphics.Paint(pv).apply { color = muted }
-        var prevTop: Float? = null
+        fun cx(i: Int) = i * slot + slot / 2
         bars.forEachIndexed { i, b ->
             val x = i * slot + (slot - bw) / 2
             val y1 = y(maxOf(b.from, b.to)); val y2 = y(minOf(b.from, b.to))
             drawRoundRect(b.color, androidx.compose.ui.geometry.Offset(x, y1), androidx.compose.ui.geometry.Size(bw, (y2 - y1).coerceAtLeast(2f)), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
-            val v = kotlin.math.abs(b.to - b.from)
-            drawContext.canvas.nativeCanvas.drawText(b.sign + shortK(v), x + bw / 2, y1 - 3.dp.toPx(), pv)
-            drawContext.canvas.nativeCanvas.drawText(b.label, x + bw / 2, size.height - 3.dp.toPx(), pl)
+            drawContext.canvas.nativeCanvas.drawText(b.text, cx(i), y1 - 3.dp.toPx(), pv)
+            drawContext.canvas.nativeCanvas.drawText(b.label, cx(i), size.height - 3.dp.toPx(), pl)
         }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 2.dp)) {
+        if (reserve < 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.big, 8.dp); Spacer(Modifier.width(4.dp)); Muted("взять из резерва ${money(-reserve)}") }
+        if (reserve > 0) Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.acc, 8.dp); Spacer(Modifier.width(4.dp)); Muted("отложить в резерв ${money(reserve)}") }
     }
 }

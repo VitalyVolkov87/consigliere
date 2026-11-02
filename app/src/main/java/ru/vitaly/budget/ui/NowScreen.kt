@@ -189,22 +189,30 @@ private fun PinnedMoney(vm: AppVM, s: AppState, r: Result, showAll: Boolean, tog
     fun accVal(id: String) = r.accountNow[id] ?: snap?.balances?.get(id) ?: 0L
     val onAccounts = accs.sumOf { a -> Math.round(accVal(a.id) * s.rate(a.currency)) }
     val cardAvail = cards.filter { it.limit > 0 }.sumOf { c -> (c.limit - (r.cardNow[c.id] ?: c.balance)).coerceAtLeast(0) }
-    data class T(val name: String, val value: String, val color: androidx.compose.ui.graphics.Color, val sub: String?)
+    data class T(val name: String, val value: String, val color: androidx.compose.ui.graphics.Color, val sub: String?, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+    fun iconOf(a: ru.vitaly.budget.data.Account) = when (a.kind) {
+        ru.vitaly.budget.data.AccountKind.CARD -> androidx.compose.material.icons.Icons.Filled.CreditCard
+        ru.vitaly.budget.data.AccountKind.SAVINGS -> androidx.compose.material.icons.Icons.Filled.Savings
+        ru.vitaly.budget.data.AccountKind.DEPOSIT -> androidx.compose.material.icons.Icons.Filled.AccountBalance
+        ru.vitaly.budget.data.AccountKind.CASH -> androidx.compose.material.icons.Icons.Filled.Payments
+        ru.vitaly.budget.data.AccountKind.INVEST -> androidx.compose.material.icons.Icons.AutoMirrored.Filled.TrendingUp
+    }
     val tiles = accs.map { a -> T(a.name, money(accVal(a.id)) + if (a.currency != "RUB") " " + ru.vitaly.budget.data.Rates.sign(a.currency) else " ₽", C.tiles[a.color % C.tiles.size],
-        s.funds.filter { f -> f.accountId == a.id }.sumOf { f -> r.fundNow[f.id] ?: 0L }.takeIf { it > 0 }?.let { "на цели ${money(it)}" }) } +
+        s.funds.filter { f -> f.accountId == a.id }.sumOf { f -> r.fundNow[f.id] ?: 0L }.takeIf { it > 0 }?.let { "из них на цели ${money(it)} ₽" }, iconOf(a)) } +
         cards.map { c -> val debtC = r.cardNow[c.id] ?: c.balance
-            T("💳 ${c.name}", if (c.limit > 0) money((c.limit - debtC).coerceAtLeast(0)) + " ₽" else "−" + money(debtC) + " ₽", C.tiles[5], if (c.limit > 0) "доступно · долг ${money(debtC)}" else "долг") } +
-        s.accounts.filter { !it.inBudget }.map { a -> T("🌱 ${a.name}", money(snap?.balances?.get(a.id) ?: 0L) + " ₽", C.tiles[6], "накопления") }
+            T(c.name, if (c.limit > 0) money((c.limit - debtC).coerceAtLeast(0)) + " ₽" else "−" + money(debtC) + " ₽", C.tiles[5],
+                if (c.limit > 0) "доступно · долг ${money(debtC)}" else "долг по карте", androidx.compose.material.icons.Icons.Filled.CreditScore) } +
+        s.accounts.filter { !it.inBudget }.map { a -> T(a.name, money(snap?.balances?.get(a.id) ?: 0L) + " ₽", C.tiles[6], "накопления, не в бюджете", iconOf(a)) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) { Muted("На счетах"); Text(rub(onAccounts), fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                Column(Modifier.weight(1f)) { Muted("Остаток на картах и счетах"); Text(rub(onAccounts), fontWeight = FontWeight.Bold, fontSize = 17.sp) }
                 if (cards.any { it.limit > 0 }) Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) { Muted("Доступно по кредиткам"); Text(rub(cardAvail), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = C.tiles[5]) }
             }
             val shown = if (showAll) tiles else tiles.take(2)
             shown.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { t -> Tile(t.name, t.value, t.color, Modifier.weight(1f).heightIn(min = 76.dp), sub = t.sub) { vm.sheet.value = Sheet.BALANCES } }
+                    row.forEach { t -> Tile(t.name, t.value, t.color, Modifier.weight(1f).height(92.dp), sub = t.sub ?: " ", icon = t.icon) { vm.sheet.value = Sheet.BALANCES } }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }

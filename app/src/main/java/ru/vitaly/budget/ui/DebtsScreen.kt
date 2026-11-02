@@ -43,7 +43,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pre); Spacer(Modifier.width(6.dp)); KV("Гашу досрочно", money(dS), bold = true) }
                 Row(verticalAlignment = Alignment.CenterVertically) { Dot(C.pay.copy(alpha = .55f)); Spacer(Modifier.width(6.dp)); KV("Плачу по графику", money(dA - dS)) }
-                r.strategyFinish.values.filterNotNull().maxOrNull()?.let { KV("Свободен от досрочных", monthName(it), bold = true, vColor = C.live) }
+                r.strategyFinish.values.filterNotNull().maxOrNull()?.let { KV("Кредиты из досрочки закроются", monthName(it), bold = true, vColor = C.live) }
                 KV("Экономия на процентах от досрочки", rub(r.overpayNoPrepay - r.overpay), vColor = C.live)
             }
         }

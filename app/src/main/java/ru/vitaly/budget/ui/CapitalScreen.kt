@@ -73,15 +73,19 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                     if (!hasDebts || c.debtsAt != null && !c.debtsAt.isAfter(today)) 2 else if (c.phase == 0) 1 else 0,
                     if (hasDebts) "кредиты из плана досрочки. Потом ${money(c.savePerMonthAfterDebts)} ₽ в месяц " +
                         (if (s.capital.afterDebts) "идут в накопления" else "освобождаются (включи «направлять в накопления» в настройках ниже)") else "")
-                Step(2, "Подушка безопасности ${money(c.cushionTarget)} ₽", c.cushionAt?.let { monthName(it) } ?: "не в горизонте прогноза",
+                val noSave = c.points.last().contributed <= c.points.first().contributed + 1
+                val never = if (noSave) "не наступит" else "позже 25 лет"
+                Step(2, "Подушка безопасности ${money(c.cushionTarget)} ₽", c.cushionAt?.let { monthName(it) } ?: never,
                     if (c.phase > 1) 2 else if (c.phase == 1) 1 else 0,
                     "${s.capital.cushionMonths} мес. × ${money(c.monthlyExpense)} ₽ расходов. Запас на случай потери дохода.")
                 val m1 = c.points.firstOrNull { it.capital >= 1_000_000 }?.ym
-                Step(3, "Первый миллион", m1?.let { monthName(it) } ?: "не в горизонте прогноза",
+                Step(3, "Первый миллион", m1?.let { monthName(it) } ?: never,
                     if (m1 != null && !m1.isAfter(today)) 2 else if (c.phase == 2) 1 else 0, "")
-                Step(4, "Жить на проценты", c.fiAt?.let { monthName(it) } ?: "не в горизонте прогноза",
+                Step(4, "Жить на проценты", c.fiAt?.let { monthName(it) } ?: never,
                     if (c.fiAt != null && !c.fiAt.isAfter(today)) 2 else 0,
                     "капитал ${money(c.fiCapital)} ₽ при ${pct(c.returnPct)}% годовых даёт ${money(c.monthlyExpense)} ₽ в месяц — столько, сколько ты тратишь", last = true)
+                if (noSave) Muted("«Не наступит» — в плане в накопления не идёт ни рубля: досрочка и платежи после закрытия кредитов не направляются в накопления, и нет ежемесячного взноса. Включи «направлять в накопления» или задай взнос в настройках прогноза ниже.", Modifier.padding(top = 6.dp), color = C.big)
+                else if (c.cushionAt == null || c.fiAt == null) Muted("«Позже 25 лет» — прогноз считается на 25 лет вперёд, при нынешних взносах цель дальше.", Modifier.padding(top = 6.dp))
                 Muted("Даты — прогноз по текущему плану. Расходы и доходность меняются в «Настройках прогноза».", Modifier.padding(top = 6.dp))
             }
         }

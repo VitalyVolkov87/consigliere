@@ -102,7 +102,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun openItem(it: ru.vitaly.budget.engine.PeriodItem) {
         when (it.kind) {
             ru.vitaly.budget.engine.ItemKind.PLAN -> confirm.value = it
-            ru.vitaly.budget.engine.ItemKind.FUND -> {}
+            ru.vitaly.budget.engine.ItemKind.FUND -> it.refId?.let { id -> if (state.value.funds.any { f -> f.id == id }) go(Route.GoalR(id)) }
             ru.vitaly.budget.engine.ItemKind.SAVE -> when {
                 it.key.isNotEmpty() -> confirm.value = it
                 it.refId != null && state.value.transfers.any { t -> t.id == it.refId } -> go(Route.TransferR(it.refId))

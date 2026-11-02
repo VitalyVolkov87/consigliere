@@ -158,12 +158,15 @@ fun ChipSel(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun Tile(name: String, value: String, color: Color, modifier: Modifier = Modifier, sub: String? = null, onClick: (() -> Unit)? = null) {
+fun Tile(name: String, value: String, color: Color, modifier: Modifier = Modifier, sub: String? = null, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: (() -> Unit)? = null) {
     Column(modifier.clip(RoundedCornerShape(16.dp))
         .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.78f))))
         .let { if (onClick != null) it.clickable { onClick() } else it }
         .padding(10.dp).heightIn(min = 60.dp), verticalArrangement = Arrangement.SpaceBetween) {
-        Text(name, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.92f)); Spacer(Modifier.width(6.dp)) }
+            Text(name, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, maxLines = 1)
+        }
         Text(value, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         if (sub != null) Text(sub, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
     }
