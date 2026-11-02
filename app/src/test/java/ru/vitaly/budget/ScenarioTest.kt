@@ -600,7 +600,9 @@ class ScenarioTest {
         val base = Engine.compute(liveState("2027-02-12", f))
         val rich = Engine.compute(liveState("2027-02-12") { it.copy(snapshots = it.snapshots + Snapshot("2027-02-12", mapOf("c" to 400_000))) })
         val c = rich.now.period.idx
-        assertTrue("излишек ушёл в следующие периоды: ${base.periods[c + 1].live} → ${rich.periods[c + 1].live}", rich.periods[c + 1].live > base.periods[c + 1].live + 1_000)
+        val extra = -rich.now.period.recon!!.unrecorded
+        val spread = (c + 1 until rich.periods.size).sumOf { rich.periods[it].live - base.periods[it].live }
+        assertTrue("излишек $extra разложен на следующие периоды: $spread", extra > 0 && spread > extra * 0.95)
         assertTrue("в текущем периоде не тратим его разом", rich.now.left <= base.now.left + 1)
     }
 
