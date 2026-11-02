@@ -109,7 +109,7 @@ fun MonthCard(vm: AppVM, r: Result, m: MonthSum, current: Boolean, past: Boolean
         Ledger("+ доход", money(m.income), C.live)
         Ledger("− платежи, покупки, досрочка", money(out))
         Ledger("− на жизнь", money(m.live))
-        Ledger("= останется к концу месяца", money(m.endMoney), if (m.endMoney < m.startMoney, m.periods.any { it.liveIsManual }) C.bill else MaterialTheme.colorScheme.onSurface, bold = true)
+        Ledger("= останется к концу месяца", money(m.endMoney), if (m.endMoney < m.startMoney) C.bill else MaterialTheme.colorScheme.onSurface, bold = true)
         Muted(if (m.endMoney >= m.startMoney) "остаток вырастет на ${money(m.endMoney - m.startMoney)} и перейдёт в следующий месяц"
             else "расходы больше дохода на ${money(m.startMoney - m.endMoney)} — они покрываются деньгами, оставшимися с прошлых месяцев")
         if (past || current) Muted(if (spent > 0) "потрачено на жизнь: ${money(spent)} из ${money(m.live)}" else "трат не записано", Modifier.padding(top = 4.dp))
@@ -149,7 +149,7 @@ private val cols = listOf("Доход", "Кредиты", "Постоянные"
 
 private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean, val manualLive: Boolean = false)
 
-private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney - m.startMoney, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney)
+private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney - m.startMoney, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney, m.periods.any { it.liveIsManual })
 
 private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans, p.save + p.fund, p.live, p.endMoney - p.startMoney, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney, p.liveIsManual)
 
