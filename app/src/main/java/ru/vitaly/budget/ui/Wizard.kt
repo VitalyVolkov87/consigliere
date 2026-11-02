@@ -141,7 +141,7 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     var balD by remember { mutableStateOf(fmtDmy(snap?.date ?: today.toString())) }
     val balDate = parseDmy(balD)?.takeIf { !it.isAfter(today) } ?: today
     fun setBal(id: String, v: Long) {
-        val sn = (snap ?: Snapshot(balDate.toString(), emptyMap())).copy(date = balDate.toString(), created = System.currentTimeMillis())
+        val sn = (snap ?: Snapshot(balDate.toString(), emptyMap())).copy(date = balDate.toString(), created = System.currentTimeMillis(), id = snap?.id?.ifEmpty { null } ?: newId())
         set(d.copy(snapshots = d.snapshots.filter { it.date != snap?.date && it.date != sn.date } + sn.copy(balances = sn.balances + (id to v))))
     }
     fun up(a: Account) = set(d.copy(accounts = d.accounts.map { if (it.id == a.id) a else it }))
@@ -358,7 +358,7 @@ private fun WLoans(d: AppState, set: (AppState) -> Unit) {
             }
             FlowRow(Modifier.padding(top = 4.dp)) { listOf("Кредит", "Ипотека", "Кредитка", "Долг человеку").forEachIndexed { i, t -> if (i != 2) ChipSel(t, l.kind.ordinal == i) { up(l.copy(kind = LoanKind.entries[i])) } } }
             FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else "Остаток долга") { key(l.id) { MoneyField(l.balance, { up(l.copy(balance = it ?: 0)) }, width = 130.dp) } }
-            if (l.kind != LoanKind.CARD) FieldRow("Остаток на дату") { DateText(l.balanceDate ?: "${d.startMonth}-01", { up(l.copy(balanceDate = it.ifBlank { null })) }, Modifier.width(130.dp)) }
+            if (l.kind != LoanKind.CARD) FieldRow("Остаток на дату") { DateText(fmtDmy(l.balanceDate ?: "${d.startMonth}-01"), { t -> up(l.copy(balanceDate = parseDmy(t)?.toString())) }, Modifier.width(130.dp)) }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, %") { key(l.id) { NumField(l.ratePct, { up(l.copy(ratePct = it)) }, 80.dp) } }
             if (l.kind == LoanKind.CARD) {
                 FieldRow("Кредитный лимит") { key(l.id) { MoneyField(l.limit, { up(l.copy(limit = it ?: 0)) }, width = 130.dp) } }

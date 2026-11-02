@@ -52,6 +52,7 @@ fun App(vm: AppVM) {
         Route.Plans -> "Траты на дату"
         Route.BackupText -> "Текстовая версия копии"
         Route.PrepaySetup -> "Досрочка"
+        is Route.SnapshotR -> "Ввод остатков"
         Route.Purchases -> "Расходы"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
@@ -121,6 +122,7 @@ fun App(vm: AppVM) {
                 Route.Bills -> BillsScreen(vm, s, r)
                 Route.Plans -> PlansScreen(vm, s)
                 Route.BackupText -> BackupTextScreen(vm)
+                is Route.SnapshotR -> key(route.id) { SnapshotEditScreen(vm, s, route.id) }
                 Route.PrepaySetup -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                     WPrepay(s) { x -> vm.update { x } }
                     if (s.strategies.isNotEmpty()) WLive(s) { x -> vm.update { x } }
@@ -200,8 +202,9 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
         if (sav.isNotEmpty()) KV("Накопления всего", rub(s.rub(cur) { !it.inBudget }))
         PrimaryButton("Сохранить") {
             val dd = date ?: return@PrimaryButton
-            val snap = Snapshot(dd.toString(), vals.mapValues { it.value ?: 0L }, debts.mapValues { it.value ?: 0L }, System.currentTimeMillis())
-            vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != snap.date } + snap) }
+            // каждый ввод сохраняется отдельно; за один день действует последний
+            val snap = Snapshot(dd.toString(), vals.mapValues { it.value ?: 0L }, debts.mapValues { it.value ?: 0L }, System.currentTimeMillis(), newId())
+            vm.update { st -> st.copy(snapshots = st.snapshots + snap) }
             vm.sheet.value = null
         }
         val p = r.now.period

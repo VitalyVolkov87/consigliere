@@ -38,8 +38,8 @@ fun IntField(value: Int, onChange: (Int) -> Unit, width: Dp = 60.dp) {
 /** Остаток счёта вне бюджета: правится в последнем снимке (на бюджет не влияет). */
 fun withSavingBalance(s: AppState, today: LocalDate, accId: String, v: Long): AppState {
     val last = s.snapshots.maxByOrNull { it.date }
-    val upd = (last ?: Snapshot(today.toString(), emptyMap())).let { it.copy(balances = it.balances + (accId to v)) }
-    return s.copy(snapshots = s.snapshots.filter { it.date != upd.date } + upd)
+    if (last == null) return s.copy(snapshots = listOf(Snapshot(today.toString(), mapOf(accId to v), created = System.currentTimeMillis(), id = ru.vitaly.budget.data.newId())))
+    return s.copy(snapshots = s.snapshots.map { if (it === last) it.copy(balances = it.balances + (accId to v)) else it })
 }
 
 /** Выбор валюты из списка пользователя + переход к настройке валют. */

@@ -615,6 +615,32 @@ class ScenarioTest {
         assertTrue(r.cardPays.none { it.first.isBefore(LocalDate.of(2027, 3, 4)) })
     }
 
+    /** Реальные данные пользователя 03.11.2026: нехватка на «Сбер Копилке» — из-за ипотеки, которая платится с неё. */
+    @Test fun realDataShortfallExplained() {
+        val text = javaClass.classLoader!!.getResource("vitaly-2026-11-03.json")!!.readText()
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val st0 = Defaults.migrate(json.decodeFromString<ru.vitaly.budget.data.FullBackup>(text).profiles.first().state).copy(fakeToday = "2026-11-03")
+        // дата остатка кредита в старом формате переведена
+        assertEquals("2026-11-03", st0.loans.first { it.id == "68805d21" }.balanceDate)
+        val r = Engine.compute(st0)
+        val sh = r.accountShort.first { it.accountId == "4823debb" }
+        assertEquals(13_271L, sh.missing)
+        assertTrue("в предупреждении все платежи: ${sh.titles}", sh.titles.any { it.startsWith("Ипотека") } || sh.steps.any { it.second.startsWith("Ипотека") })
+        assertTrue("предупреждения — только в текущем и двух следующих периодах", r.accountShort.all { it.period in r.now.period.idx..r.now.period.idx + 2 })
+        // ипотеку платить с ВТБ Карты — на копилке хватает
+        val fixed = Engine.compute(st0.copy(loans = st0.loans.map { if (it.id == "aafae4c7") it.copy(accountId = "30393f17") else it }))
+        assertTrue(fixed.accountShort.none { it.accountId == "4823debb" && it.period == fixed.now.period.idx + 1 })
+        // долг по кредитке — как введён 03.11, платёж 1-го уже в нём
+        assertEquals(97_837L, r.cardNow["72e01d0a"])
+    }
+
+    @Test fun sameDaySnapshotsLatestWins() {
+        val a = Snapshot("2027-03-10", mapOf("c" to 10_000, "c2" to 0), created = 1000, id = "a")
+        val b = Snapshot("2027-03-10", mapOf("c" to 50_000, "c2" to 0), created = 2000, id = "b")
+        val r = Engine.compute(state("2027-03-10") { it.copy(snapshots = it.snapshots + a + b) })
+        assertEquals(50_000L, r.accountNow["c"])
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),

@@ -35,6 +35,7 @@ sealed class Route {
     data object Plans : Route()
     data object BackupText : Route()
     data object PrepaySetup : Route()
+    data class SnapshotR(val id: String) : Route()
     data object Purchases : Route()
     data object Accounts : Route()
     data object Settings : Route()

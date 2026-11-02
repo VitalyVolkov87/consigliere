@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,14 +95,24 @@ fun AccountsScreen(vm: AppVM, s: AppState, r: Result) {
                             Text(monthName(ym).substringBefore(" "), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f)); Muted("${ms.size}  ${if (openM) "▴" else "▾"}")
                         }
                         if (openM) ms.forEach { (dt, sn) ->
-                            var openS by remember(sn.date) { mutableStateOf(false) }
+                            var openS by remember(sn.id, sn.created) { mutableStateOf(false) }
+                            // за один день действует последний ввод — более ранние заменены
+                            val replaced = s.snapshots.any { it.date == sn.date && it.created > sn.created }
+                            val time = sn.created.takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { t -> " %02d:%02d".format(t.hour, t.minute) } } ?: ""
                             Row(Modifier.fillMaxWidth().clickable { openS = !openS }.padding(start = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(dy(dt), Modifier.weight(1f)); Text(rub(s.rub(sn.balances) { true }), fontWeight = FontWeight.SemiBold)
+                                Column(Modifier.weight(1f)) {
+                                    Text(dy(dt) + time)
+                                    if (replaced) Muted("заменён более поздним вводом этого дня")
+                                }
+                                Text(rub(s.rub(sn.balances) { true }), fontWeight = FontWeight.SemiBold, color = if (replaced) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                             }
                             if (openS) Column(Modifier.padding(start = 10.dp)) {
                                 sn.balances.forEach { (id, v) -> val a = s.acc(id); KV(a?.name ?: "удалённый счёт", money(v) + " " + Rates.sign(a?.currency ?: "RUB")) }
                                 sn.cardDebts.forEach { (id, v) -> KV((s.loans.firstOrNull { it.id == id }?.name ?: id) + ", долг", "−" + money(v), vColor = C.pay) }
-                                if (s.snapshots.size > 1) Pill("удалить этот ввод", C.pay) { vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != sn.date }) } }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                    Pill("изменить", C.acc) { vm.go(Route.SnapshotR(sn.id)) }
+                                    if (s.snapshots.size > 1) Pill("удалить", C.pay) { vm.remove("Ввод остатков удалён") { st -> st.copy(snapshots = st.snapshots.filter { it.id != sn.id }) } }
+                                }
                             }
                         }
                     }
@@ -161,5 +172,30 @@ fun AccountEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         }
         if (orig != null) SecondaryButton("Удалить счёт") { vm.remove("Счёт удалён") { st -> st.copy(accounts = st.accounts.filter { it.id != orig.id }) }; vm.back() }
         if (orig != null && orig.inBudget != a.inBudget) Muted("Перевод счёта ${if (a.inBudget) "в бюджет" else "из бюджета"} пересчитает «на жизнь»: его деньги ${if (a.inBudget) "добавятся к" else "уйдут из"} бюджета.", Modifier.padding(top = 8.dp))
+    }
+}
+
+
+/** Правка одного ввода остатков: дата, остатки счетов, долги по кредиткам. */
+@Composable
+fun SnapshotEditScreen(vm: AppVM, s: AppState, id: String) {
+    val orig = s.snapshots.firstOrNull { it.id == id } ?: run { Muted("Ввод удалён", Modifier.padding(16.dp)); return }
+    var dT by remember { mutableStateOf(fmtDmy(orig.date)) }
+    val vals = remember { mutableStateMapOf<String, Long?>().apply { s.accounts.forEach { put(it.id, orig.balances[it.id]) } } }
+    val cards = s.loans.filter { it.kind == LoanKind.CARD }
+    val debts = remember { mutableStateMapOf<String, Long?>().apply { cards.forEach { put(it.id, orig.cardDebts[it.id]) } } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Card {
+            FieldRow("Остатки на дату") { DateText(dT, { dT = it }, Modifier.width(144.dp)) }
+            s.accounts.forEach { a -> FieldRow(a.name + if (a.currency != "RUB") ", ${Rates.sign(a.currency)}" else "") { MoneyField(vals[a.id], { vals[a.id] = it }, width = 140.dp) } }
+            cards.forEach { c -> FieldRow("${c.title} — долг") { MoneyField(debts[c.id], { debts[c.id] = it }, width = 140.dp) } }
+        }
+        PrimaryButton("Сохранить") {
+            val dd = parseDmy(dT) ?: return@PrimaryButton
+            val upd = orig.copy(date = dd.toString(), balances = vals.filterValues { it != null }.mapValues { it.value!! }, cardDebts = debts.filterValues { it != null }.mapValues { it.value!! })
+            vm.update { st -> st.copy(snapshots = st.snapshots.map { if (it.id == id) upd else it }) }; vm.back()
+        }
+        if (s.snapshots.size > 1) SecondaryButton("Удалить этот ввод") { vm.remove("Ввод остатков удалён") { st -> st.copy(snapshots = st.snapshots.filter { it.id != id }) }; vm.back() }
+        else Muted("Это единственный ввод остатков — его можно изменить, но не удалить.", Modifier.padding(top = 6.dp))
     }
 }

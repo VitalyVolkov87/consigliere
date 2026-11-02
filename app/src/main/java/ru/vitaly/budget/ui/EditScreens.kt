@@ -113,7 +113,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             }
             FieldRow(if (l.kind == LoanKind.CARD) "Долг по карте" else if (l.isFuture) "Сумма кредита" else "Остаток долга") { MoneyField(l.balance, { l = l.copy(balance = it ?: 0) }, width = 140.dp) }
             if (l.kind != LoanKind.CARD && !l.isFuture) {
-                FieldRow("Остаток на дату") { DateText(l.balanceDate ?: "${s.startMonth}-01", { l = l.copy(balanceDate = it.ifBlank { null }) }, Modifier.width(140.dp)) }
+                FieldRow("Остаток на дату") { DateText(fmtDmy(l.balanceDate ?: "${s.startMonth}-01"), { t -> l = l.copy(balanceDate = parseDmy(t)?.toString()) }, Modifier.width(140.dp)) }
                 if (l.balanceDate != null) l.balanceAt(java.time.YearMonth.parse(s.startMonth)).let { b0 -> if (b0 != l.balance) Muted("на начало учёта (${monthName(java.time.YearMonth.parse(s.startMonth)).lowercase()}, до платежа) ≈ ${money(b0)} ₽") }
             }
             if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, % годовых") { TextFieldY(rateText, { rateText = it; it.replace(",", ".").toDoubleOrNull()?.let { r -> l = l.copy(ratePct = r) } }, Modifier.width(90.dp), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal) }

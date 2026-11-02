@@ -49,6 +49,13 @@ object Defaults {
                 otherIncomes = x.otherIncomes.map { o -> if (o.minAmount != null && o.maxAmount == null) o.copy(maxAmount = maxOf(o.minAmount, 2 * o.amount - o.minAmount), use = 0) else o },
             )
         }
+        if (x.version < 10) {
+            // дата остатка кредита сохранялась как дд.мм.гггг; у вводов остатков появился id (их можно править и удалять по одному)
+            val dmy = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")
+            x = x.copy(version = 10,
+                loans = x.loans.map { l -> l.balanceDate?.let { bd -> if (bd.contains('.')) l.copy(balanceDate = runCatching { java.time.LocalDate.parse(bd, dmy).toString() }.getOrNull()) else l } ?: l },
+                snapshots = x.snapshots.map { if (it.id.isEmpty()) it.copy(id = newId()) else it })
+        }
         return x
     }
 }

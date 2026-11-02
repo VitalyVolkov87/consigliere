@@ -29,6 +29,7 @@ data class Snapshot(
     val cardDebts: Map<String, Long> = emptyMap(),
     /** когда введены (мс): траты того же дня, записанные позже, в остатки ещё не вошли */
     val created: Long = 0,
+    val id: String = "",
 )
 
 /** С месяца from ставка становится ratePct; payment > 0 — новый платёж (иначе пересчитывается на оставшийся срок). */
@@ -416,7 +417,7 @@ data class Transfer(val id: String, val date: String, val from: String, val to: 
 
 @Serializable
 data class AppState(
-    val version: Int = 9,
+    val version: Int = 10,
     val startMonth: String = "2026-11",
     val accounts: List<Account> = emptyList(),
     val snapshots: List<Snapshot> = emptyList(),

@@ -115,16 +115,18 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         // на конкретной карте не хватит на платёж — предложить перевод
-        if (isCur && r.accountShort.isNotEmpty()) item {
+        // только нехватки этого периода (текущий и два следующих — листай периоды)
+        val shorts = r.accountShort.filter { it.period == p.idx }
+        if (shorts.isNotEmpty()) item {
             Card(bg = C.bill.copy(alpha = .14f)) {
-                r.accountShort.forEach { sh ->
+                shorts.forEach { sh ->
                     val accName = s.acc(sh.accountId)?.name ?: "счёт"
                     val amt = ((sh.missing + 99) / 100) * 100
                     // откуда перевести: где свободно больше всего и не понадобится на свои платежи
                     val from = sh.spare.filter { (k, v) -> k != sh.accountId && v >= amt }.maxByOrNull { it.value }?.key?.let { s.acc(it) }
-                    var open by remember(sh.accountId) { mutableStateOf(false) }
+                    var open by remember(sh.accountId, sh.period) { mutableStateOf(false) }
                     Text("На «$accName» не хватит ${money(sh.missing)} ₽ к ${d(sh.date)}", fontWeight = FontWeight.Bold)
-                    Muted("на «${sh.title}». Траты на жизнь не учтены — с какой карты они будут, приложение не знает.")
+                    Muted("на " + sh.titles.joinToString(", ") { "«$it»" } + ". Траты на жизнь не учтены — с какой карты они будут, приложение не знает. Проверь и счёт, с которого платится каждый кредит.")
                     Text(if (open) "скрыть расчёт ▴" else "как посчитано ▾", color = C.acc, fontSize = 13.sp, modifier = Modifier.clickable { open = !open }.padding(vertical = 4.dp))
                     if (open) Column(Modifier.padding(bottom = 4.dp)) {
                         KV("на счёте сейчас", money(sh.start))

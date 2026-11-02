@@ -143,7 +143,9 @@ data class Result(
 
 /** Нехватка на счёте: start — остаток сейчас, steps — операции до даты нехватки (дата, что, ±сумма), spare — сколько на других счетах свободно без ущерба их платежам. */
 data class AccShort(val date: LocalDate, val accountId: String, val missing: Long, val title: String,
-    val start: Long = 0, val steps: List<Triple<LocalDate, String, Long>> = emptyList(), val spare: Map<String, Long> = emptyMap())
+    val start: Long = 0, val steps: List<Triple<LocalDate, String, Long>> = emptyList(), val spare: Map<String, Long> = emptyMap(),
+    /** период, к которому относится нехватка; все платежи периода, на которые не хватает */
+    val period: Int = 0, val titles: List<String> = emptyList())
 
 /* ---------------- расчёт ---------------- */
 
@@ -426,7 +428,9 @@ object Engine {
 
         // стартовые деньги
         val firstStart = start.atDay(1)
-        val snaps = state.snapshots.mapNotNull { s -> runCatching { LocalDate.parse(s.date) to s }.getOrNull() }.sortedBy { it.first }
+        // несколько вводов за один день — действует последний (исправление), остальные остаются в истории
+        val snaps = state.snapshots.groupBy { it.date }.values.map { g -> g.maxBy { it.created } }
+            .mapNotNull { s -> runCatching { LocalDate.parse(s.date) to s }.getOrNull() }.sortedBy { it.first }
         // база — последний ввод остатков до начала плана; если его нет — первый ввод внутри плана (новый пользователь)
         val base = snaps.lastOrNull { it.first.isBefore(firstStart) } ?: snaps.firstOrNull()
         val cut: LocalDate? = base?.first?.takeIf { !it.isBefore(firstStart) }
@@ -473,7 +477,7 @@ object Engine {
                 val corr = fact - debt.roundToLong()
                 debt = fact.toDouble()
                 if (debt <= 0.5) { pending = 0.0; paidSince = 0.0 }
-                if (corr != 0L) { tl.add(CardEv(d, corr)); snapCorr["${c.id}|$d"] = corr }
+                if (corr != 0L) { tl.add(CardEv(d, corr)); snapCorr["${c.id}|$d"] = (snapCorr["${c.id}|$d"] ?: 0L) + corr }
                 prevSnap = d
             }
             for (pd in pays) {
@@ -889,39 +893,44 @@ object Engine {
         run {
             val budgetAcc = state.accounts.filter { it.inBudget && it.currency == "RUB" }.map { it.id }.toSet()
             if (budgetAcc.isEmpty()) return@run
+            // только текущий период и два следующих
+            val lastP = (curIdx + 2).coerceAtMost(periods.lastIndex)
+            if (curIdx > lastP) return@run
+            val horizon = periods[lastP].end
+            fun pIdx(d: LocalDate) = (curIdx..lastP).firstOrNull { !d.isBefore(periods[it].start) && !d.isAfter(periods[it].end) } ?: lastP
             val bal = HashMap<String, Long>().apply { budgetAcc.forEach { put(it, accNow[it] ?: 0L) } }
             data class Ev(val date: LocalDate, val acc: String, val delta: Long, val title: String)
             val evs = ArrayList<Ev>()
-            val horizon = today.plusDays(45)
-            for (p in periods) {
-                if (p.end.isBefore(today.plusDays(1)) || p.start.isAfter(horizon)) continue
-                for (it in p.items) {
-                    if (!it.date.isAfter(today) || it.date.isAfter(horizon) || it.accountId !in budgetAcc || it.kind == ItemKind.FUND) continue
-                    evs.add(Ev(it.date, it.accountId, if (it.kind == ItemKind.INCOME) it.amount else -it.amount, it.title))
-                }
+            for (p in periods.subList(curIdx, lastP + 1)) for (it in p.items) {
+                if (!it.date.isAfter(today) || it.date.isAfter(horizon) || it.accountId !in budgetAcc || it.kind == ItemKind.FUND) continue
+                evs.add(Ev(it.date, it.accountId, if (it.kind == ItemKind.INCOME) it.amount else -it.amount, it.title))
             }
             for (t in state.transfers) {
                 val d = runCatching { LocalDate.parse(t.date) }.getOrNull() ?: continue
                 if (!d.isAfter(today) || d.isAfter(horizon)) continue
                 if (t.from in budgetAcc && t.to in budgetAcc) { evs.add(Ev(d, t.from, -t.amount, "перевод")); evs.add(Ev(d, t.to, t.amount, "перевод")) }
             }
-            val seen = HashSet<String>()
             val start0 = HashMap(bal)
             val minBal = HashMap(bal)
             val sorted = evs.sortedWith(compareBy<Ev>({ it.date }, { -it.delta }))
+            // по счёту и периоду: первая дата нехватки, самая большая нехватка, все платежи, на которые не хватило
+            data class Acc(var first: LocalDate, var worst: Long, var last: Ev, val titles: LinkedHashSet<String>)
+            val found = LinkedHashMap<Pair<String, Int>, Acc>()
             for (e in sorted) {
                 val b = (bal[e.acc] ?: 0L) + e.delta; bal[e.acc] = b
                 if (b < (minBal[e.acc] ?: 0L)) minBal[e.acc] = b
-                if (e.delta < 0 && b < 0 && e.acc !in seen) {
-                    seen += e.acc
-                    val steps = sorted.filter { it.acc == e.acc && !it.date.isAfter(e.date) }.takeWhile { it !== e }.map { Triple(it.date, it.title, it.delta) } + Triple(e.date, e.title, e.delta)
-                    accShort.add(AccShort(e.date, e.acc, -b, e.title, start0[e.acc] ?: 0L, steps))
+                if (e.delta < 0 && b < 0) {
+                    val k = e.acc to pIdx(e.date)
+                    val a = found.getOrPut(k) { Acc(e.date, 0, e, LinkedHashSet()) }
+                    a.worst = maxOf(a.worst, -b); a.last = e; a.titles += e.title
                 }
             }
-            // свободно на других счетах: самый низкий остаток впереди (ниже его не опустится, даже если перевести)
             val spare = minBal.mapValues { (k, v) -> minOf(v, start0[k] ?: 0L).coerceAtLeast(0) } +
                 state.accounts.filter { !it.inBudget && it.currency == "RUB" }.associate { it.id to (accNow[it.id] ?: 0L).coerceAtLeast(0) }
-            for (i in accShort.indices) accShort[i] = accShort[i].copy(spare = spare)
+            for ((k, a) in found) {
+                val steps = sorted.filter { it.acc == k.first && !it.date.isAfter(a.last.date) }.let { l -> l.take(l.indexOf(a.last) + 1) }.map { Triple(it.date, it.title, it.delta) }
+                accShort.add(AccShort(a.first, k.first, a.worst, a.titles.first(), start0[k.first] ?: 0L, steps, spare, k.second, a.titles.toList()))
+            }
         }
         val fundNow = state.funds.associate { it.id to fundAt(it, today) }
         val cardNow = cardLoans.associate { it.id to cardDebtAt(it.id, today) }
