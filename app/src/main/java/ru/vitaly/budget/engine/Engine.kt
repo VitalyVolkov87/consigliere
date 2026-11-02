@@ -356,14 +356,12 @@ object Engine {
             val ts = sim.tracks.filter { it.loan.strategyId == s.id && it.loan.priority > 0 }
             s.id to (if (ts.isEmpty() || ts.any { it.closeMonth == null }) null else ts.maxOf { it.closeMonth!! })
         }
-        val useCalc = state.salaries.isNotEmpty() || state.otherIncomes.isNotEmpty()
-        val payments = if (useCalc) Salary.payments(state, start, start.plusMonths((H - 1).toLong())) else emptyList()
+        val payments = Salary.payments(state, start, start.plusMonths((H - 1).toLong()))
         val capFrom = state.capital.from?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
         // доход месяца — для «% от дохода» и «% от свободных денег»
         val incomeM = LongArray(H) { m ->
             val ym = start.plusMonths(m.toLong())
-            if (useCalc) payments.filter { YearMonth.from(it.date) == ym }.sumOf { state.confirmed[ckey(it)] ?: it.amount }
-            else (state.incomeBase.getOrNull(m)?.sum() ?: 0L)
+            payments.filter { YearMonth.from(it.date) == ym }.sumOf { state.confirmed[ckey(it)] ?: it.amount }
         }
         // заполняются ниже (кредитки); freeFor вызывается уже после этого
         val cardAuto = ArrayList<Triple<LocalDate, Long, Loan>>()
@@ -558,17 +556,9 @@ object Engine {
             for (q in 0..2) {
                 val (ps, pe) = periodRange(ym, q, bd1, bd2)
                 val items = ArrayList<PeriodItem>()
-                val ov = state.incomeOverride["$m|$q"]
-                val inc: Long
-                if (useCalc) {
-                    val ps_ = payments.filter { !it.date.isBefore(ps) && !it.date.isAfter(pe) }
-                    inc = ov ?: ps_.sumOf { state.confirmed[ckey(it)] ?: it.amount }
-                    if (ov != null) items.add(PeriodItem(ItemKind.INCOME, "Доход (факт)", ov, ps, "$m|$q", true, "💰", "", state.salaries.firstOrNull()?.accountId ?: ""))
-                    else ps_.forEach { items.add(PeriodItem(ItemKind.INCOME, it.title, state.confirmed[ckey(it)] ?: it.amount, it.date, it.sourceId, state.confirmed.containsKey(ckey(it)), it.emoji, accName[it.accountId] ?: "", it.accountId, ckey(it), it.amount)) }
-                } else {
-                    inc = ov ?: state.incomeBase.getOrNull(m)?.getOrNull(q) ?: 0L
-                    if (inc != 0L) items.add(PeriodItem(ItemKind.INCOME, if (q == 2) "Аванс / выплата" else "Зарплата", inc, ps, "$m|$q", ov != null, "💰"))
-                }
+                val ps_ = payments.filter { !it.date.isBefore(ps) && !it.date.isAfter(pe) }
+                val inc = ps_.sumOf { state.confirmed[ckey(it)] ?: it.amount }
+                ps_.forEach { items.add(PeriodItem(ItemKind.INCOME, it.title, state.confirmed[ckey(it)] ?: it.amount, it.date, it.sourceId, state.confirmed.containsKey(ckey(it)), it.emoji, accName[it.accountId] ?: "", it.accountId, ckey(it), it.amount)) }
                 var lp = 0L; var loanIn = 0L
                 for (t in sim.tracks) {
                     val r = t.months.getOrNull(m) ?: continue
@@ -730,8 +720,6 @@ object Engine {
         val cIdx = flows.indexOfFirst { !today.isBefore(it.start) && !today.isAfter(it.end) }.let { if (it < 0) (if (today.isBefore(firstStart)) 0 else NP) else it }
         var cur: Stair = plan
         var expectedNext = money
-        val cardConsP = LongArray(NP)
-        val money0Plan = money + (S[anchor] - S[0]).roundToLong()
 
         val periods = ArrayList<Period>(NP)
         for (p in 0 until NP) {
@@ -739,19 +727,14 @@ object Engine {
             val startMoney = money
             // факт расходится с планом (перерасход, другой доход) — по выбранному правилу
             val dev = startMoney - expectedNext
-            var adj = 0L
-            if (p >= cIdx && p > anchor) when (0) {
-                0 -> if (p == cIdx) cur = stair(p, startMoney.toDouble(), plan.win[p])
-                     else if (abs(dev) > 1) cur = stair(p, startMoney.toDouble(), cur.win[p])
-                2 -> adj = if (p == cIdx) {
-                        var mp = money0Plan
-                        for (i in anchor until p) mp += surplus[i] - (if (manualL[i] >= 0) manualL[i] else (plan.rate[i] * wgt[i]).roundToLong()) + cardConsP[i]
-                        startMoney - mp
-                    } else dev
+            // перерасход или экономия — факт: ступенька пересчитывается от фактических денег
+            if (p >= cIdx && p > anchor) {
+                if (p == cIdx) cur = stair(p, startMoney.toDouble(), plan.win[p])
+                else if (abs(dev) > 1) cur = stair(p, startMoney.toDouble(), cur.win[p])
             }
             val stp = if (p >= cIdx) cur else plan
             val bindK = stp.bind[p]
-            val rec = if (wgt[p] == 0.0) 0L else max(0L, floor(stp.rate[p] * wgt[p]).toLong() + adj) // вниз: округление не уводит остаток в минус
+            val rec = if (wgt[p] == 0.0) 0L else max(0L, floor(stp.rate[p] * wgt[p]).toLong()) // вниз: округление не уводит остаток в минус
             val manual = state.liveOverride["$m|$q"]
             val fixed = if (lset.fixedMonthly > 0 && weight[p] > 0) (lset.fixedMonthly * weight[p] * gf(p)).roundToLong() else null
             val live = manual ?: fixed ?: rec
@@ -789,7 +772,6 @@ object Engine {
             val endMoney = if (past && snap != null) startMoney + surplus[p] - spentKnown + cardCons
             else startMoney + surplus[p] - max(live, spentKnown) + cardCons
             money = endMoney
-            cardConsP[p] = cardCons
             expectedNext = startMoney + surplus[p] - live + cardCons
 
             // долг на конец периода
@@ -826,10 +808,9 @@ object Engine {
         val dayOf = (ChronoUnit.DAYS.between(cp.start, today) + 1).toInt().coerceIn(1, cp.days)
         val daysLeft = (cp.days - dayOf + 1).coerceAtLeast(1)
         val left = cp.live - spentNow
-        val nextP = periods.drop(curIdx + 1).firstOrNull { it.income > 0 }
         val nextPay = payments.firstOrNull { it.date.isAfter(today) }
-        val nextDate = if (useCalc) nextPay?.date else nextP?.start
-        val nextSum = if (useCalc) payments.filter { it.date == nextPay?.date }.sumOf { it.amount } else nextP?.income ?: 0
+        val nextDate = nextPay?.date
+        val nextSum = payments.filter { it.date == nextPay?.date }.sumOf { it.amount }
         val now = NowInfo(cp, today, dayOf, daysLeft, spentNow, left, left / daysLeft, if (cp.days > 0) cp.live / cp.days else 0,
             nextDate, nextSum)
 

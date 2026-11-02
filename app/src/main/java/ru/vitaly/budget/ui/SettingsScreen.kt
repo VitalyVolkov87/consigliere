@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -32,8 +33,6 @@ import java.time.YearMonth
 fun SettingsScreen(vm: AppVM, s: AppState) {
     val clip = LocalClipboardManager.current
     val ctx = LocalContext.current
-    var fake by remember { mutableStateOf(fmtDmy(s.fakeToday)) }
-    var importText by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     var confirm by remember { mutableIntStateOf(0) }
     var newCat by remember { mutableStateOf("") }
@@ -80,6 +79,25 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                 }
             }
             Muted("Кружок слева — активный профиль. Копия — проверить сценарий, не трогая исходные данные. Новый профиль начинается с мастера настройки.")
+        }
+
+        Section("Резервная копия")
+        Card {
+            Muted("В файл сохраняются все профили сразу. При загрузке профили из файла добавляются к твоим; профиль, который уже есть, заменяется версией из файла.")
+            val today = LocalDate.now()
+            val save = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                if (uri != null) msg = runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(vm.repo.exportAll().toByteArray()) }; "Сохранено" }.getOrDefault("Не удалось сохранить")
+            }
+            val load = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) msg = runCatching { ctx.contentResolver.openInputStream(uri)!!.bufferedReader().readText() }.getOrNull()
+                    ?.let { t -> vm.repo.importAll(t)?.let { "Загружено профилей: $it" } ?: "Это не резервная копия «Денег»" } ?: "Не удалось открыть файл"
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                PrimaryButton("Сохранить в файл", modifier = Modifier.weight(1f)) { save.launch("dengi_$today.json") }
+                SecondaryButton("Загрузить из файла", Modifier.weight(1f)) { load.launch(arrayOf("application/json", "text/plain", "*/*")) }
+            }
+            SecondaryButton("Текстовая версия ›") { vm.go(Route.BackupText) }
+            if (msg.isNotEmpty()) Muted(msg, color = C.live)
         }
 
         Section("Оформление")
@@ -185,26 +203,8 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
 
         Section("Данные")
         Card {
-            Text("Резервная копия", fontWeight = FontWeight.Bold)
-            Muted("Все данные — одним текстом. Отправь себе в Telegram или заметки; восстановить — вставить текст ниже.")
-            SecondaryButton("Поделиться копией…") {
-                val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "Деньги — резервная копия ${LocalDate.now()}"); putExtra(Intent.EXTRA_TEXT, vm.repo.exportJson()) }
-                ctx.startActivity(Intent.createChooser(i, "Сохранить копию"))
-            }
-            SecondaryButton("Скопировать в буфер") { clip.setText(AnnotatedString(vm.repo.exportJson())); msg = "Скопировано" }
-            TextFieldY(importText, { importText = it }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = "вставь сюда резервную копию")
-            SecondaryButton("Загрузить из текста") { msg = if (vm.repo.importJson(importText)) "Загружено" else "Не удалось прочитать" }
-            val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-                if (uri != null) msg = runCatching { ctx.contentResolver.openInputStream(uri)!!.bufferedReader().readText() }.getOrNull()
-                    ?.let { if (vm.repo.importJson(it)) "Загружено в текущий профиль" else "Не удалось прочитать файл" } ?: "Не удалось открыть файл"
-            }
-            SecondaryButton("Загрузить из файла…") { pick.launch(arrayOf("application/json", "text/plain", "*/*")) }
-            Muted("Загрузка заменяет данные текущего профиля. Чтобы не потерять их — сначала создай новый профиль.")
-            if (msg.isNotEmpty()) Muted(msg, color = C.live)
-        }
-        Card {
             Text("Автокопии", fontWeight = FontWeight.Bold)
-            Muted("Каждый день приложение само сохраняет копию профиля (последние 14 дней). Копии хранятся в профиле и удаляются вместе с ним. Чтобы сохранить копию вне телефона — «Поделиться копией…».")
+            Muted("Каждый день приложение само сохраняет копию профиля (последние 14 дней). Копии хранятся в профиле и удаляются вместе с ним. Чтобы сохранить копию вне телефона — «Сохранить в файл» выше.")
             val pid = vm.repo.profiles.collectAsState().value.active
             val list = remember(s) { vm.repo.backups().filter { it.profile == pid }.take(7) }
             if (list.isEmpty()) Muted("Копий пока нет — появится после первого изменения.")
@@ -226,15 +226,6 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                 PrimaryButton("Удалить все профили и копии", C.pay) { vm.repo.wipeAll(); ask = false; vm.tab(0) }
                 SecondaryButton("Отмена") { ask = false }
             } else SecondaryButton("Удалить все данные…") { ask = true }
-        }
-        Card {
-            Text("Проверка: подменить «сегодня»", fontWeight = FontWeight.Bold)
-            Muted("Посмотреть, как всё будет выглядеть в другой день. Пусто — настоящая дата.")
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                DateText(fake, { fake = it }, Modifier.weight(1f), placeholder = "настоящая дата")
-                Spacer(Modifier.width(8.dp))
-                Pill("применить", C.acc) { vm.update { st -> st.copy(fakeToday = parseDmy(fake)?.toString()) } }
-            }
         }
         Muted("Версия ${ru.vitaly.budget.BuildConfig.VERSION_NAME}", Modifier.padding(top = 8.dp))
     }
@@ -392,5 +383,28 @@ fun CategoriesScreen(vm: AppVM, s: AppState) {
             }
             Muted("Удалённая категория остаётся у старых трат, но в выборе её больше не будет.")
         }
+    }
+}
+
+
+/** Текстовая версия резервной копии: все профили одним текстом. */
+@Composable
+fun BackupTextScreen(vm: AppVM) {
+    val clip = LocalClipboardManager.current
+    var text by remember { mutableStateOf(vm.repo.exportAll()) }
+    var msg by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Muted("Все профили одним текстом. «Обновить» загружает текст из поля: профили добавятся, существующие заменятся.")
+        androidx.compose.foundation.text.BasicTextField(text, { text = it },
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp), color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(androidx.compose.material3.MaterialTheme.colorScheme.primary),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest).padding(8.dp).verticalScroll(rememberScrollState()))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("Скопировать", Modifier.weight(1f)) { clip.setText(AnnotatedString(text)); msg = "Скопировано в буфер" }
+            SecondaryButton("Вставить", Modifier.weight(1f)) { clip.getText()?.text?.let { text = it; msg = "Вставлено — нажми «Обновить»" } }
+        }
+        PrimaryButton("Обновить") { msg = vm.repo.importAll(text)?.let { n -> text = vm.repo.exportAll(); "Загружено профилей: $n" } ?: "Текст не читается как резервная копия" }
+        if (msg.isNotEmpty()) Muted(msg, color = C.live)
     }
 }

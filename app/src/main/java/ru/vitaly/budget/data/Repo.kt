@@ -11,6 +11,13 @@ import java.io.File
 @Serializable
 data class Profile(val id: String, val name: String)
 
+/** Файл резервной копии: все профили сразу. */
+@Serializable
+data class FullBackup(val app: String = "dengi", val format: Int = 1, val active: String = "", val profiles: List<ProfileData> = emptyList())
+
+@Serializable
+data class ProfileData(val id: String, val name: String, val state: AppState)
+
 @Serializable
 data class Profiles(val list: List<Profile> = listOf(Profile("main", "Основной")), val active: String = "main")
 
@@ -80,26 +87,41 @@ class Repo(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun restore(b: Backup): Boolean = importJson(b.file.readText())
+    fun restore(b: Backup): Boolean = try {
+        val st = Defaults.migrate(json.decodeFromString<AppState>(b.file.readText()))
+        _state.value = st; save(st); true
+    } catch (e: Exception) { false }
 
-    /** данные другого профиля без переключения (для сравнения) */
-    fun peek(id: String): AppState = load(id)
-
-    fun exportJson(): String = json.encodeToString(_state.value)
-
-    fun importJson(text: String): Boolean = try {
-        val s = Defaults.migrate(json.decodeFromString<AppState>(text))
-        _state.value = s; save(s); true
-    } catch (e: Exception) {
-        false
+    /** Все профили одним текстом (для файла и текстовой версии). */
+    fun exportAll(): String {
+        val p = _profiles.value
+        val pretty = Json { encodeDefaults = true; prettyPrint = true }
+        return pretty.encodeToString(FullBackup(active = p.active, profiles = p.list.map { pr ->
+            ProfileData(pr.id, pr.name, if (pr.id == p.active) _state.value else load(pr.id)) }))
     }
 
-    fun reset() {
-        val s = Defaults.state()
-        _state.value = s; save(s)
+    /**
+     * Загрузить копию: профили из неё добавляются, профиль с тем же id заменяется.
+     * Понимает и копию одного профиля (старый формат) — она добавляется новым профилем.
+     * Возвращает число загруженных профилей или null, если текст не прочитался.
+     */
+    fun importAll(text: String, fallbackName: String = "Загруженный профиль"): Int? {
+        val list: List<ProfileData> = runCatching { json.decodeFromString<FullBackup>(text).profiles.takeIf { it.isNotEmpty() } }.getOrNull()
+            ?: runCatching { listOf(ProfileData(newId(), fallbackName, json.decodeFromString<AppState>(text))) }.getOrNull()
+            ?: return null
+        var p = _profiles.value
+        for (pd in list) {
+            val st = Defaults.migrate(pd.state)
+            try { fileOf(pd.id).writeText(json.encodeToString(st)) } catch (_: Exception) {}
+            p = if (p.list.any { it.id == pd.id }) p.copy(list = p.list.map { if (it.id == pd.id) it.copy(name = pd.name) else it })
+                else p.copy(list = p.list + Profile(pd.id, pd.name))
+        }
+        saveProfiles(p)
+        _state.value = load(p.active)
+        return list.size
     }
 
-    /** Переключиться на профиль. */
+    /** Переключиться на профиль. */    /** Переключиться на профиль. */
     fun switchTo(id: String) {
         if (_profiles.value.list.none { it.id == id }) return
         saveProfiles(_profiles.value.copy(active = id))
@@ -124,22 +146,11 @@ class Repo(private val context: Context) {
     fun wipeAll() {
         (context.filesDir.listFiles() ?: emptyArray()).filter { it.name.startsWith("state") || it.name.startsWith("profiles") }.forEach { runCatching { it.delete() } }
         (backupDir.listFiles() ?: emptyArray()).forEach { runCatching { it.delete() } }
-        clearDownloads()
         val p = Profiles(listOf(Profile("main", "Основной")), "main")
         saveProfiles(p)
         val s = Defaults.empty(java.time.LocalDate.now())
         _state.value = s
         try { fileOf("main").writeText(json.encodeToString(s)) } catch (_: Exception) {}
-    }
-
-    /** Копии в «Загрузки/Деньги», созданные приложением. */
-    private fun clearDownloads(): Int {
-        if (android.os.Build.VERSION.SDK_INT < 29) return 0
-        return try {
-            context.contentResolver.delete(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
-                arrayOf("Download/Деньги%", "dengi_%"))
-        } catch (_: Exception) { 0 }
     }
 
     fun rename(id: String, name: String) = saveProfiles(_profiles.value.copy(list = _profiles.value.list.map { if (it.id == id) it.copy(name = name) else it }))

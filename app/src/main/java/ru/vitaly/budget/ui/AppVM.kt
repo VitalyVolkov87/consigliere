@@ -33,6 +33,7 @@ sealed class Route {
     data object IncomeReserve : Route()
     data object Bills : Route()
     data object Plans : Route()
+    data object BackupText : Route()
     data object Purchases : Route()
     data object Accounts : Route()
     data object Settings : Route()

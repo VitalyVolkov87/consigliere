@@ -49,7 +49,8 @@ fun App(vm: AppVM) {
         is Route.BillR -> if (route.id == null) "Новый расход" else "Обязательный расход"
         Route.IncomeReserve -> "Доходы и резерв"
         Route.Bills -> "Обязательные расходы"
-        Route.Plans -> "Запланированные траты"
+        Route.Plans -> "Траты на дату"
+        Route.BackupText -> "Текстовая версия копии"
         Route.Purchases -> "Расходы"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
@@ -118,6 +119,7 @@ fun App(vm: AppVM) {
                 Route.IncomeReserve -> IncomeReserveScreen(vm, s, r)
                 Route.Bills -> BillsScreen(vm, s, r)
                 Route.Plans -> PlansScreen(vm, s)
+                Route.BackupText -> BackupTextScreen(vm)
                 Route.Purchases -> PurchasesScreen(vm, s, r)
                 Route.Accounts -> AccountsScreen(vm, s, r)
                 Route.Settings -> SettingsScreen(vm, s)
@@ -245,20 +247,6 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
             if (skipped) PrimaryButton("Вернуть платёж") { vm.update { st -> st.copy(loans = st.loans.map { l -> if (l.id == loan.id) l.copy(skips = l.skips - ym) else l }) }; vm.confirm.value = null }
             else SecondaryButton("⏸ Перенести платёж на месяц") { vm.update { st -> st.copy(loans = st.loans.map { l -> if (l.id == loan.id) l.copy(skips = (l.skips + ym).distinct()) else l }) }; vm.confirm.value = null }
         }
-    }
-}
-
-/** Выбор даты: сегодня / вчера / позавчера / другая (дд.мм.гггг). back — сколько дней назад. */
-@Composable
-fun DatePick(today: java.time.LocalDate, back: Int, onBack: (Int) -> Unit) {
-    var other by remember { mutableStateOf(back > 2) }
-    var t by remember { mutableStateOf(fmtDmy(today.minusDays(back.toLong()).toString())) }
-    FlowRow {
-        listOf("Сегодня", "Вчера", "Позавчера").forEachIndexed { i, x -> ChipSel(x, !other && back == i) { other = false; onBack(i) } }
-        ChipSel("Другая дата", other) { other = true }
-    }
-    if (other) FieldRow("Дата (дд.мм.гггг)") {
-        DateText(t, { x -> t = x; parseDmy(x)?.let { d0 -> onBack(java.time.temporal.ChronoUnit.DAYS.between(d0, today).toInt()) } }, Modifier.width(144.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

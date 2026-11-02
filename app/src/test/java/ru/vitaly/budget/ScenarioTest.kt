@@ -454,7 +454,7 @@ class ScenarioTest {
         for (i in 4 until 60) assertTrue("период $i: ${a.periods[i].live} vs ${b.periods[i].live}", abs(a.periods[i].live - b.periods[i].live) <= 2)
     }
 
-    private fun overspend(mode: Int, buy: Long) = Engine.compute(liveState("2027-01-12") { it.copy(live = it.live.copy(overspend = mode),
+    private fun overspend(mode: Int, buy: Long) = Engine.compute(liveState("2027-01-12") { it.copy(
         purchases = if (buy > 0) listOf(Purchase("p", "2027-01-11", "", "", buy, "c")) else emptyList()) })
 
     @Test fun overspendSpreadOverStep() {

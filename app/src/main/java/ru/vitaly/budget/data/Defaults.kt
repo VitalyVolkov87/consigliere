@@ -22,11 +22,9 @@ object Defaults {
         fun <V> remap(mp: Map<String, V>, f: (String) -> String?) = mp.mapNotNull { (k, v) -> f(k)?.let { it to v } }.toMap()
         return s.copy(
             startMonth = newYm.toString(),
-            incomeOverride = remap(s.incomeOverride, ::mq),
             liveOverride = remap(s.liveOverride, ::mq),
             prepayOverride = remap(s.prepayOverride, ::smq),
             confirmed = s.confirmed.mapNotNull { (k, v) -> if (k.startsWith("pre|")) smq(k.removePrefix("pre|"))?.let { "pre|$it" to v } else k to v }.toMap(),
-            incomeBase = if (delta >= 0) s.incomeBase.drop(delta) else List(-delta) { listOf(0L, 0L, 0L) } + s.incomeBase,
         )
     }
 
@@ -38,40 +36,9 @@ object Defaults {
         holidays = HOLIDAYS, workSaturdays = WORK_SATURDAYS,
     )
 
-    /** Перенос старых данных (версия 1) на новую схему. */
+    /** Перенос данных старых версий на текущую схему. */
     fun migrate(s: AppState): AppState {
         var x = s
-        if (x.version < 2) {
-            x = x.copy(
-                version = 2,
-                holidays = if (x.holidays.isEmpty()) HOLIDAYS else x.holidays,
-                workSaturdays = if (x.workSaturdays.isEmpty()) WORK_SATURDAYS else x.workSaturdays,
-            )
-        }
-        if (x.version < 3) {
-            val rx = Regex("""\s*\d+([.,]\d+)?\s*%\s*$""")
-            x = x.copy(version = 3, loans = x.loans.map { l ->
-                val n = l.copy(name = l.name.replace(rx, "").ifBlank { l.name })
-                if (n.kind == LoanKind.CARD && n.graceDays == 0 && n.id == "card") n.copy(graceStart = "2026-09-02", graceDays = 120, day = 25, note = "") else n
-            })
-        }
-        if (x.version < 4) {
-            val sp = x.salaries.firstOrNull()
-            x = x.copy(version = 4,
-                tax = TaxSettings(ytdMonth = sp?.ytdMonth ?: "", ytdBase = sp?.ytdBase ?: 0),
-                currencies = (x.accounts.map { it.currency } + x.otherIncomes.map { it.currency }).filter { it != "RUB" }.distinct())
-        }
-        if (x.version < 5) x = x.copy(version = 5, onboarded = false)
-        if (x.version < 6) x = x.copy(version = 6, categories = x.categories.map { if (it == "Сын") "Дети" else it }.distinct())
-        if (x.version < 7) x = x.copy(version = 7, loans = x.loans.map { if (it.id == "card" && it.limit == 0L) it.copy(limit = 100_000) else it },
-            salaries = x.salaries.map { if (it.id == "main" && it.vacationDays == 28) it.copy(vacationDays = 52) else it })
-        if (x.version < 8) {
-            // исправление: остатки, введённые в мастере 02.11, попали в ввод от 31.10 — возвращаем 31.10 и переносим новые на 02.11
-            val base = x.snapshots.firstOrNull { it.date == "2026-10-31" }
-            x = if (base != null && base.balances["sc"] == 2152L && x.snapshots.none { it.date == "2026-11-02" })
-                x.copy(version = 8, snapshots = x.snapshots.map { if (it.date == "2026-10-31") it.copy(balances = it.balances + ("sc" to 7152L)) else it } + base.copy(date = "2026-11-02"))
-            else x.copy(version = 8)
-        }
         if (x.version < 9) {
             // без деления на «план» и «факт»: у операции одна сумма; отменённые — удалены
             x = x.copy(version = 9,

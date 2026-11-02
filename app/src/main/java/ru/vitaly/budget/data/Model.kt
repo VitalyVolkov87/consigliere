@@ -390,8 +390,6 @@ data class CapitalPlan(
 data class LiveSettings(
     /** на сколько месяцев вперёд смотреть, выравнивая сумму; 0 — до конца плана */
     val horizonMonths: Int = 0,
-    /** перерасход/экономия: 0 — разложить на оставшиеся месяцы ступеньки, 1 — в резерв, 2 — на следующий период */
-    val overspend: Int = 0,
     /** рост суммы на жизнь, % в год (с января каждого года) */
     val growthPct: Double = 0.0,
     /** своя сумма на жизнь в месяц; 0 — считать автоматически */
@@ -428,10 +426,6 @@ data class AppState(
     val plans: List<PlannedItem> = emptyList(),
     val purchases: List<Purchase> = emptyList(),
     val categories: List<String> = emptyList(),
-    /** доход по периодам: [месяц][0..2], от startMonth */
-    val incomeBase: List<List<Long>> = emptyList(),
-    /** "m|q" -> фактический доход периода */
-    val incomeOverride: Map<String, Long> = emptyMap(),
     /** "strategyId|m|q" -> досрочка в периоде */
     val prepayOverride: Map<String, Long> = emptyMap(),
     /** "m|q" -> сумма на жизнь в периоде (ручная) */

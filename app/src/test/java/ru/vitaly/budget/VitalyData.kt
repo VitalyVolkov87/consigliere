@@ -41,7 +41,6 @@ object VitalyData {
         ),
         purchases = emptyList(),
         categories = listOf("Продукты", "Авто", "Дом", "Дети", "Кафе", "Аптека", "Подарки", "Одежда", "Другое"),
-        incomeBase = INCOME,
         salaries = listOf(SALARY),
         events = EVENTS,
         tax = TaxSettings(ytdMonth = "2026-10", ytdBase = 1924492),

@@ -46,19 +46,6 @@ fun PeriodScreen(vm: AppVM, s: AppState, r: Result, idx: Int) {
                     sub = "не трогать: это деньги на следующие периоды")
             }
         }
-        item { Section("Доход периода") }
-        item {
-            SideCard(C.live) {
-                FieldRow("Пришло (план → факт)") {
-                    MoneyField(p.income, { v -> vm.update { st -> st.copy(incomeOverride = if (v == null) st.incomeOverride - key else st.incomeOverride + (key to v)) } })
-                }
-                val base = s.incomeBase.getOrNull(p.m)?.getOrNull(p.q) ?: 0
-                if (s.incomeOverride.containsKey(key)) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Muted("по расчёту было ${money(base)}", Modifier.weight(1f))
-                    Pill("вернуть", C.acc) { vm.update { st -> st.copy(incomeOverride = st.incomeOverride - key) } }
-                }
-            }
-        }
         if (s.strategies.isNotEmpty()) {
             item { Section("Досрочка") }
             s.strategies.forEach { st ->
