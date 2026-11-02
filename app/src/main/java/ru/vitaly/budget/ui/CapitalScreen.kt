@@ -31,6 +31,7 @@ import ru.vitaly.budget.engine.CapitalOut
 import ru.vitaly.budget.engine.Result
 import kotlin.math.roundToLong
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
     var years by remember { mutableIntStateOf(1) }
@@ -72,7 +73,7 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 Step(1, "Погасить кредиты", if (!hasDebts) "долгов нет" else c.debtsAt?.let { monthName(it) } ?: "нет плана досрочки",
                     if (!hasDebts || c.debtsAt != null && !c.debtsAt.isAfter(today)) 2 else if (c.phase == 0) 1 else 0,
                     if (hasDebts) "кредиты из плана досрочки. Потом ${money(c.savePerMonthAfterDebts)} ₽ в месяц " +
-                        (if (s.capital.afterDebts) "идут в накопления" else "освобождаются — их можно направить в накопления в настройках прогноза") else "")
+                        (if (s.saveModeNow == 4) "идут в накопления" else "освобождаются — их можно направить в накопления в настройках прогноза") else "")
                 val noSave = c.points.last().contributed <= c.points.first().contributed + 1
                 val never = if (noSave) "не наступит" else "позже 25 лет"
                 Step(2, "Подушка безопасности ${money(c.cushionTarget)} ₽", c.cushionAt?.let { monthName(it) } ?: never,
@@ -149,27 +150,25 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
             Card {
                 Text("Сколько откладывать в накопления", fontWeight = FontWeight.Bold)
                 val cp = s.capital
-                val mode = if (cp.saveMode >= 0) cp.saveMode else if (cp.monthly > 0) 1 else if (cp.pctIncome > 0) 2 else if (cp.pctFree > 0) 3 else 0
+                val mode = s.saveModeNow
                 fun setC(f: (ru.vitaly.budget.data.CapitalPlan) -> ru.vitaly.budget.data.CapitalPlan) = vm.update { it.copy(capital = f(it.capital)) }
-                Segmented(listOf("Нет", "Сумма", "% дохода", "% свободных"), mode) { i -> setC { it.copy(saveMode = i) } }
+                FlowRow(Modifier.padding(bottom = 6.dp)) {
+                    listOf("Не откладывать", "Фиксированная сумма", "% от дохода", "% от свободных денег", "Деньги кредитов после их закрытия").forEachIndexed { i, t ->
+                        if (i < 4 || hasDebts) ChipSel(t, mode == i) { setC { it.copy(saveMode = i, afterDebts = i == 4) } }
+                    }
+                }
                 when (mode) {
                     1 -> FieldRow("₽ в месяц") { MoneyField(cp.monthly.takeIf { it > 0 }, { v -> setC { it.copy(monthly = v ?: 0) } }) }
                     2 -> { FieldRow("% от дохода") { NumField(cp.pctIncome, { v -> setC { it.copy(pctIncome = v.coerceIn(0.0, 100.0)) } }, 70.dp) }
                         Muted("от всего, что пришло за месяц: зарплата, отпускные, премии, другие доходы") }
                     3 -> { FieldRow("% от свободных денег") { NumField(cp.pctFree, { v -> setC { it.copy(pctFree = v.coerceIn(0.0, 100.0)) } }, 70.dp) }
                         Muted("свободные = доход минус кредиты, постоянные платежи, досрочка и покупки по плану — то, что иначе ушло бы на жизнь") }
+                    4 -> Muted("Пока кредиты гасятся — ничего. Когда кредиты из досрочки закроются, вся досрочка и их бывшие платежи — ${money(c.savePerMonthAfterDebts)} ₽ в месяц — пойдут в накопления.")
                     else -> Muted("Ежемесячно в накопления ничего не откладывается.")
                 }
                 var fromT by remember { mutableStateOf(s.capital.from?.let { fmtMy(it) } ?: "") }
                 FieldRow("начиная с (мм.гггг)") { DateText(fromT, { t -> fromT = t; vm.update { it.copy(capital = it.capital.copy(from = parseMy(t)?.toString())) } }, Modifier.width(118.dp), "сразу", TextAlign.End, month = true) }
                 r.months.getOrNull(r.now.period.m)?.let { Muted("В этом месяце получится ${money(it.save)} ₽. Откладывается 26-го и уменьшает «на жизнь». На конкретную покупку к дате удобнее «Цели».", color = C.live) }
-                if (hasDebts) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Плюс после погашения кредитов — их деньги")
-                        Muted("${money(c.savePerMonthAfterDebts)} ₽ в месяц: досрочка + бывшие платежи")
-                    }
-                    Switch(s.capital.afterDebts, { v -> vm.update { it.copy(capital = it.capital.copy(afterDebts = v)) } })
-                }
                 Spacer(Modifier.height(8.dp))
                 Text("Доходность", fontWeight = FontWeight.Bold)
                 val accR = s.accounts.filter { !it.inBudget && it.ratePct > 0 }

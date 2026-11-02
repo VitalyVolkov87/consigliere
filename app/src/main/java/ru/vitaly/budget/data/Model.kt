@@ -332,7 +332,8 @@ data class CapitalPlan(
     val from: String? = null,
     /** после закрытия долгов стратегии направлять её деньги в накопления */
     val afterDebts: Boolean = true,
-    /** способ откладывать: 0 — не откладывать, 1 — фиксированная сумма, 2 — % от дохода, 3 — % от свободных денег; −1 — по заполненным полям (старые данные) */
+    /** способ откладывать: 0 — не откладывать, 1 — фиксированная сумма, 2 — % от дохода, 3 — % от свободных денег,
+     *  4 — деньги кредитов после их закрытия (досрочка + бывшие платежи); −1 — по заполненным полям (старые данные) */
     val saveMode: Int = -1,
     /** откладывать % от дохода месяца */
     val pctIncome: Double = 0.0,
@@ -440,6 +441,8 @@ data class AppState(
     /** мастер первоначальной настройки пройден */
     val onboarded: Boolean = false,
 ) {
+    /** действующий способ накоплений (с учётом старых данных без явного выбора) */
+    val saveModeNow: Int get() = capital.let { cp -> if (cp.saveMode >= 0) cp.saveMode else if (cp.monthly > 0) 1 else if (cp.pctIncome > 0) 2 else if (cp.pctFree > 0) 3 else if (cp.afterDebts) 4 else 0 }
     fun rate(cur: String): Double = if (cur == "RUB") 1.0 else rates[cur] ?: 0.0
     fun acc(id: String): Account? = accounts.firstOrNull { it.id == id }
     /** сумма остатков в рублях по счетам (filter) */
