@@ -51,6 +51,7 @@ fun App(vm: AppVM) {
         Route.Bills -> "Обязательные расходы"
         Route.Plans -> "Траты на дату"
         Route.BackupText -> "Текстовая версия копии"
+        Route.PrepaySetup -> "Досрочка"
         Route.Purchases -> "Расходы"
         Route.Accounts -> "Счета и остатки"
         Route.Settings -> "Настройки"
@@ -120,6 +121,11 @@ fun App(vm: AppVM) {
                 Route.Bills -> BillsScreen(vm, s, r)
                 Route.Plans -> PlansScreen(vm, s)
                 Route.BackupText -> BackupTextScreen(vm)
+                Route.PrepaySetup -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                    WPrepay(s) { x -> vm.update { x } }
+                    if (s.strategies.isNotEmpty()) WLive(s) { x -> vm.update { x } }
+                    Spacer(Modifier.height(24.dp))
+                }
                 Route.Purchases -> PurchasesScreen(vm, s, r)
                 Route.Accounts -> AccountsScreen(vm, s, r)
                 Route.Settings -> SettingsScreen(vm, s)

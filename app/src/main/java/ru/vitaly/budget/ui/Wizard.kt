@@ -31,11 +31,24 @@ import kotlin.math.roundToLong
 
 private val stepTitles = listOf("Добро пожаловать", "Счета и остатки", "Работа и зарплата", "Отпуска и отгулы", "Постоянные платежи", "Кредиты и долги", "Накопления", "Досрочка и деньги на жизнь", "Итог")
 
-/** Мастер первоначальной настройки. Работает с черновиком; сохраняет всё в конце. */
+/** Что из черновика мастера можно сохранить: только без ошибок (незаполненный кредит или зарплата подождут). */
+private fun wizardSave(d: AppState, step: Int): AppState {
+    val loans = d.loans.filter { l -> l.kind == LoanKind.CARD || (l.balance > 0 && (l.kind == LoanKind.FRIEND || l.payment > 0)) }
+    val sal = d.salaries.filter { p -> p.hourly && p.hourlyRate > 0 || p.oklad.any { it.amount > 0 } }
+    // долг по кредиткам — в тот же ввод остатков, что и счета (один источник)
+    val last = d.snapshots.maxByOrNull { it.date }
+    val cards = loans.filter { it.kind == LoanKind.CARD }.associate { it.id to it.balance }
+    val snaps = if (last == null || cards.isEmpty()) d.snapshots else d.snapshots.map { if (it === last) it.copy(cardDebts = it.cardDebts + cards) else it }
+    return d.copy(loans = loans, salaries = sal, accounts = d.accounts.filter { it.name.isNotBlank() }, bills = d.bills.filter { it.amount > 0 },
+        snapshots = snaps, onboarded = false, wizardStep = step)
+}
+
+/** Мастер первоначальной настройки. Всё введённое без ошибок сохраняется сразу — можно выйти и продолжить с того же шага. */
 @Composable
 fun Wizard(vm: AppVM, s0: AppState) {
     var d by remember { mutableStateOf(s0) }
-    var step by remember { mutableIntStateOf(0) }
+    var step by remember { mutableIntStateOf(s0.wizardStep.coerceIn(0, stepTitles.lastIndex)) }
+    LaunchedEffect(d, step) { kotlinx.coroutines.delay(400); vm.update { cur -> if (cur.onboarded) cur else wizardSave(d, step) } }
     var skipAsk by remember { mutableStateOf(false) }
     val today = Engine.today(d)
     BackHandler(enabled = step > 0) { step-- }
@@ -56,7 +69,7 @@ fun Wizard(vm: AppVM, s0: AppState) {
                         Muted("Тогда счета и остатки, зарплату, постоянные платежи, кредиты и накопления нужно будет ввести самому в соответствующих разделах. Пока их нет, план и сумма на жизнь будут пустыми.")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                             SecondaryButton("Пройти мастер", Modifier.weight(1f)) { skipAsk = false; step = 1 }
-                            PrimaryButton("Пропустить", C.pay, Modifier.weight(1f)) { vm.update { d.copy(onboarded = true) }; vm.tab(0) }
+                            PrimaryButton("Пропустить", C.pay, Modifier.weight(1f)) { vm.update { wizardSave(d, 0).copy(onboarded = true) }; vm.tab(0) }
                         }
                     }
                 }
@@ -76,11 +89,7 @@ fun Wizard(vm: AppVM, s0: AppState) {
             else SecondaryButton("Назад", Modifier.weight(1f)) { step-- }
             if (step < stepTitles.lastIndex) PrimaryButton(if (step == 0) "Начать" else "Далее", modifier = Modifier.weight(1f)) { step++ }
             else PrimaryButton("Готово", C.live, Modifier.weight(1f)) {
-                // долг по кредиткам — в тот же ввод остатков (один источник)
-                val last = d.snapshots.maxByOrNull { it.date }
-                val cards = d.loans.filter { it.kind == LoanKind.CARD }.associate { it.id to it.balance }
-                val snaps = if (last == null || cards.isEmpty()) d.snapshots else d.snapshots.map { if (it === last) it.copy(cardDebts = it.cardDebts + cards) else it }
-                val x = d.copy(onboarded = true, snapshots = snaps); vm.update { x }; vm.tab(0)
+                val x = wizardSave(d, 0).copy(onboarded = true); vm.update { x }; vm.tab(0)
             }
         }
     }
@@ -404,9 +413,10 @@ private val strategyText = listOf(
 )
 
 @Composable
-private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
+fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
     val credits = d0.loans.filter { it.kind == LoanKind.CREDIT || it.kind == LoanKind.FRIEND }
-    if (credits.isEmpty()) { Card { Text("Кредитов нет — досрочка не нужна 🎉", fontWeight = FontWeight.Bold) }; return }
+    val all = d0.loans.filter { it.kind != LoanKind.CARD }
+    if (all.isEmpty()) { Card { Text("Кредитов нет — досрочка не нужна 🎉", fontWeight = FontWeight.Bold); Muted("Кредиты добавляются в «Долги → + Добавить долг».") }; return }
     val fresh = d0.strategies.isEmpty()
     val d = if (fresh) {
         val ordered = credits.sortedByDescending { it.ratePct }
@@ -415,6 +425,24 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
     } else d0
     LaunchedEffect(Unit) { if (fresh) set(d) }
     val st = d.strategies.first()
+    // какие кредиты гасить досрочно
+    Card {
+        Text("Какие кредиты гасить досрочно", fontWeight = FontWeight.Bold)
+        all.forEach { l0 ->
+            val l = d.loans.first { it.id == l0.id }
+            val on = l.strategyId == st.id && l.priority > 0
+            Row(Modifier.fillMaxWidth().clickable {
+                set(d.copy(loans = d.loans.map { x ->
+                    if (x.id != l.id) x else if (on) x.copy(strategyId = null, priority = 0)
+                    else x.copy(strategyId = st.id, priority = (d.loans.filter { it.strategyId == st.id }.maxOfOrNull { it.priority } ?: 0) + 1)
+                }))
+            }, verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.Checkbox(on, null)
+                Column(Modifier.weight(1f)) { Text(l.title); Muted("${money(l.balance)} ₽ · платёж ${money(l.payment)}") }
+            }
+        }
+    }
+    if (d.loans.none { it.strategyId == st.id && it.priority > 0 }) { Muted("Отметь хотя бы один кредит.", Modifier.padding(4.dp)); return }
     val free = remember(d.loans, d.bills, d.salaries, d.otherIncomes) {
         val z = d.copy(strategies = d.strategies.map { it.copy(monthly = 0) })
         val rr = Engine.compute(z)
@@ -509,7 +537,7 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
 
 /* ---------- на жизнь (тот же шаг) ---------- */
 @Composable
-private fun WLive(d: AppState, set: (AppState) -> Unit) {
+fun WLive(d: AppState, set: (AppState) -> Unit) {
     val r = remember(d) { Engine.compute(d) }
     val ms = r.months.drop(r.now.period.m).take(12)
     // здесь — только то, что остаётся от дохода месяца (без запаса на счетах): так видно, как досрочка меняет сумму

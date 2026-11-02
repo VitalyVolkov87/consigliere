@@ -147,6 +147,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
         }
         item {
             PrimaryButton("+ Добавить долг") { vm.go(Route.LoanR(null)) }
+            if (s.loans.any { it.kind != LoanKind.CARD }) SecondaryButton(if (s.strategies.isEmpty()) "⚡ Настроить досрочку" else "⚡ Досрочка: кредиты, порядок, сумма") { vm.go(Route.PrepaySetup) }
             Spacer(Modifier.height(4.dp))
             KV("Переплата с досрочками", rub(r.overpay)); KV("Переплата без досрочек", rub(r.overpayNoPrepay))
         }

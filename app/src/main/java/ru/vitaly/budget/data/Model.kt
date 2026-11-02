@@ -468,6 +468,8 @@ data class AppState(
     val catLimits: Map<String, Long> = emptyMap(),
     /** мастер первоначальной настройки пройден */
     val onboarded: Boolean = false,
+    /** на каком шаге мастера остановились (продолжить с него) */
+    val wizardStep: Int = 0,
 ) {
     /** действующий способ накоплений (с учётом старых данных без явного выбора) */
     val saveModeNow: Int get() = capital.let { cp -> if (cp.saveMode >= 0) cp.saveMode else if (cp.monthly > 0) 1 else if (cp.pctIncome > 0) 2 else if (cp.pctFree > 0) 3 else if (cp.afterDebts) 4 else 0 }

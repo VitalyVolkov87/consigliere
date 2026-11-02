@@ -216,7 +216,8 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         }
         if (l.kind != LoanKind.CARD) Card {
             Text("Досрочное погашение", fontWeight = FontWeight.Bold)
-            Muted("Гашу досрочно в стратегии:", Modifier.padding(top = 6.dp, bottom = 4.dp))
+            if (s.strategies.isEmpty()) Muted("Досрочка ещё не настроена: «Долги → ⚡ Настроить досрочку» — там выбираются кредиты, порядок и сумма.", Modifier.padding(top = 6.dp))
+            else Muted("Гашу досрочно в стратегии:", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow {
                 ChipSel("нет, только по графику", l.strategyId == null) { l = l.copy(strategyId = null) }
                 s.strategies.forEach { st -> ChipSel("${st.emoji} ${st.name}", l.strategyId == st.id) { l = l.copy(strategyId = st.id, priority = if (l.priority > 0) l.priority else (s.loans.filter { it.strategyId == st.id }.maxOfOrNull { it.priority } ?: 0) + 1); prioText = l.priority.toString() } }
