@@ -194,6 +194,12 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             SecondaryButton("Скопировать в буфер") { clip.setText(AnnotatedString(vm.repo.exportJson())); msg = "Скопировано" }
             TextFieldY(importText, { importText = it }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = "вставь сюда резервную копию")
             SecondaryButton("Загрузить из текста") { msg = if (vm.repo.importJson(importText)) "Загружено" else "Не удалось прочитать" }
+            val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) msg = runCatching { ctx.contentResolver.openInputStream(uri)!!.bufferedReader().readText() }.getOrNull()
+                    ?.let { if (vm.repo.importJson(it)) "Загружено в текущий профиль" else "Не удалось прочитать файл" } ?: "Не удалось открыть файл"
+            }
+            SecondaryButton("Загрузить из файла…") { pick.launch(arrayOf("application/json", "text/plain", "*/*")) }
+            Muted("Загрузка заменяет данные текущего профиля. Чтобы не потерять их — сначала создай новый профиль.")
             if (msg.isNotEmpty()) Muted(msg, color = C.live)
         }
         Card {
