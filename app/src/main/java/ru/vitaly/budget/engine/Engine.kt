@@ -212,6 +212,7 @@ object Engine {
             for (k in ls.indices) {
                 val b2 = (b1[k] - pre[k]).let { if (it <= 0.5) 0.0 else it }
                 var np = pay[k]
+                if (off[k] >= 0 && m < off[k]) { rows[k].add(LoanMonth(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, np)); continue } // кредит ещё не выдан
                 if (b2 <= 0.5) np = 0.0
                 else if (pre[k] > 0 && ls[k].reduce == ReduceMode.PAYMENT) {
                     val n = n0[k] - (m - off[k]) + skipped[k]

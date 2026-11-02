@@ -97,6 +97,7 @@ class EngineTest {
         val s30 = r.sim.tracks.first { it.loan.id == "s30" }
         println("S30 oct end=${s30.months[octIdx].b2}")
         r.sim.tracks.forEach { t -> println("NOVSTART ${t.loan.id} ${t.months[octIdx].b2}") }
-        assertTrue(v29.months[octIdx].b2 > 290_000)
+        assertTrue(v29.months[octIdx].b2 in 280_000.0..300_000.0)
+        assertTrue(s30.months[octIdx].b2 in 95_000.0..100_000.0)
     }
 }
