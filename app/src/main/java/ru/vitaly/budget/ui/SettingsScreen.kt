@@ -33,32 +33,49 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
     var newCat by remember { mutableStateOf("") }
     var newHol by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Section("Профиль")
+        Section("Профили")
         Card {
             val pr by vm.repo.profiles.collectAsState()
             var newName by remember { mutableStateOf("") }
             var del by remember { mutableStateOf<String?>(null) }
+            var edit by remember { mutableStateOf<String?>(null) }
             pr.list.forEach { p ->
                 val on = p.id == pr.active
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                    Text((if (on) "● " else "○ ") + p.name, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f), maxLines = 1)
-                    if (!on) { Pill("открыть", C.acc) { vm.repo.switchTo(p.id); vm.tab(0) }; Spacer(Modifier.width(6.dp)); Pill("сравнить", C.acc) { vm.go(Route.CompareR(p.id)) }; Spacer(Modifier.width(6.dp)) }
-                    Pill("копия", C.acc) { vm.repo.copyOf(p.id, p.name + " (копия)") }
-                    if (pr.list.size > 1) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    androidx.compose.material3.RadioButton(on, { if (!on) { vm.repo.switchTo(p.id); vm.tab(0) } })
+                    if (edit == p.id) {
+                        var nm by remember(p.id) { mutableStateOf(p.name) }
+                        TextFieldY(nm, { nm = it }, Modifier.weight(1f))
                         Spacer(Modifier.width(6.dp))
-                        if (del == p.id) Pill("удалить навсегда", C.pay, filled = true) { vm.repo.delete(p.id); del = null; vm.tab(0) }
-                        else Pill("✕", C.res) { del = p.id }
+                        RoundIcon(androidx.compose.material.icons.Icons.Filled.Check, "Сохранить", 34.dp) { if (nm.isNotBlank()) vm.repo.rename(p.id, nm.trim()); edit = null }
+                    } else {
+                        Text(p.name, Modifier.weight(1f).clickable { if (!on) { vm.repo.switchTo(p.id); vm.tab(0) } }, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                        if (del == p.id) {
+                            Pill("удалить навсегда", C.pay, filled = true) { vm.repo.delete(p.id); del = null }
+                            Spacer(Modifier.width(6.dp))
+                            RoundIcon(androidx.compose.material.icons.Icons.Filled.Close, "Отмена", 34.dp) { del = null }
+                        } else {
+                            RoundIcon(androidx.compose.material.icons.Icons.Filled.Edit, "Переименовать", 34.dp) { edit = p.id }
+                            Spacer(Modifier.width(6.dp))
+                            RoundIcon(androidx.compose.material.icons.Icons.Filled.ContentCopy, "Копия", 34.dp) { vm.repo.copyOf(p.id, p.name + " (копия)") }
+                            if (pr.list.size > 1) {
+                                Spacer(Modifier.width(6.dp))
+                                RoundIcon(androidx.compose.material.icons.Icons.Filled.Delete, "Удалить", 34.dp) { del = p.id }
+                            }
+                        }
                     }
                 }
             }
-            var ren by remember(pr.active) { mutableStateOf(pr.list.firstOrNull { it.id == pr.active }?.name ?: "") }
-            FieldRow("Название текущего") { TextFieldY(ren, { ren = it; if (it.isNotBlank()) vm.repo.rename(pr.active, it) }, Modifier.width(170.dp)) }
-            Muted("«копия» — проверить сценарий, не трогая исходные данные. Копия становится текущим профилем. «сравнить» — открытый профиль рядом с другим: долги, переплата, на жизнь.")
-            Text("Новый профиль", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
-            TextFieldY(newName, { newName = it }, Modifier.fillMaxWidth().padding(vertical = 4.dp), "название, например «Семья»")
-            PrimaryButton("+ Новый профиль") { vm.repo.create(newName.ifBlank { "Новый профиль" }, Defaults.empty(LocalDate.now())); newName = ""; vm.tab(0) }
-            SecondaryButton("+ Виталий (временно)") { vm.repo.create(newName.ifBlank { "Виталий" }, Defaults.vitaly()); newName = ""; vm.tab(0) }
-            Muted("Новый профиль начинается с пустых данных и мастера настройки.")
+            // новый профиль — последняя строка
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Spacer(Modifier.width(48.dp))
+                TextFieldY(newName, { newName = it }, Modifier.weight(1f), "новый профиль: название")
+                Spacer(Modifier.width(6.dp))
+                RoundIcon(androidx.compose.material.icons.Icons.Filled.Add, "Создать", 34.dp) {
+                    vm.repo.create(newName.trim().ifBlank { "Новый профиль" }, Defaults.empty(LocalDate.now())); newName = ""; vm.tab(0)
+                }
+            }
+            Muted("Кружок слева — активный профиль. Копия — проверить сценарий, не трогая исходные данные. Новый профиль начинается с мастера настройки.")
         }
 
         Section("Оформление")
@@ -101,12 +118,6 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                 }
             }
             Muted("Это месяц, на начало которого введены остатки счетов и долгов. Раньше него данных нет, поэтому в прошлое план не листается; каждый прожитый месяц остаётся в истории. Сумма на жизнь выравнивается на ближайшие 13 месяцев: так большие траты и месяцы с низким доходом не проваливают отдельный период.")
-        }
-        Card {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("Первоначальная настройка", fontWeight = FontWeight.Bold); Muted("Пройти мастер заново: зарплата, счета, кредиты, досрочка") }
-                Pill("запустить", C.acc) { vm.update { it.copy(onboarded = false) } }
-            }
         }
         Card(onClick = { vm.go(Route.Taxes) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -206,6 +217,23 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                     } else Pill("вернуть", C.acc) { ask = b }
                 }
             }
+        }
+        Card {
+            Text("Очистка данных", fontWeight = FontWeight.Bold)
+            Muted("Удалить с телефона всё, кроме текущего профиля: другие профили, все автокопии внутри приложения и копии в «Загрузки/Деньги».")
+            var ask by remember { mutableIntStateOf(0) }
+            val cur = vm.repo.profiles.collectAsState().value.let { pp -> pp.list.firstOrNull { it.id == pp.active }?.name ?: "" }
+            if (ask == 1) {
+                Muted("Останется только «$cur». Остальное удалится без возможности вернуть.", color = C.pay)
+                PrimaryButton("Удалить всё, кроме «$cur»", C.pay) { val n = vm.repo.keepOnlyActive(); msg = "Удалено: профилей ${n.first}, копий ${n.second}"; ask = 0 }
+                SecondaryButton("Отмена") { ask = 0 }
+            } else SecondaryButton("Оставить только «$cur»") { ask = 1 }
+            if (ask == 2) {
+                Muted("Удалятся все профили и копии. Приложение начнётся с чистого листа и мастера настройки.", color = C.pay)
+                PrimaryButton("Удалить все данные", C.pay) { vm.repo.wipeAll(); ask = 0; vm.tab(0) }
+                SecondaryButton("Отмена") { ask = 0 }
+            } else if (ask == 0) SecondaryButton("Удалить все данные…") { ask = 2 }
+            if (msg.isNotEmpty()) Muted(msg, color = C.live)
         }
         Card {
             Text("Проверка: подменить «сегодня»", fontWeight = FontWeight.Bold)

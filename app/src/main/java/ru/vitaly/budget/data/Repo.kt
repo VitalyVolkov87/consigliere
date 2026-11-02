@@ -138,6 +138,44 @@ class Repo(private val context: Context) {
         create(name, src.copy(onboarded = true))
     }
 
+    /** Удалить всё, кроме активного профиля: другие профили, автокопии, копии в «Загрузках». Возвращает (профилей, копий). */
+    fun keepOnlyActive(): Pair<Int, Int> {
+        val p = _profiles.value
+        val others = p.list.filter { it.id != p.active }
+        others.forEach { runCatching { fileOf(it.id).delete() } }
+        // файлы удалённых когда-то профилей, оставшиеся на диске
+        val keep = fileOf(p.active).name
+        (context.filesDir.listFiles() ?: emptyArray()).filter { it.name.startsWith("state") && it.name.endsWith(".json") && it.name != keep }.forEach { runCatching { it.delete() } }
+        var n = 0
+        (backupDir.listFiles() ?: emptyArray()).forEach { if (runCatching { it.delete() }.getOrDefault(false)) n++ }
+        n += clearDownloads()
+        saveProfiles(p.copy(list = p.list.filter { it.id == p.active }))
+        save(_state.value)
+        return others.size to n
+    }
+
+    /** Полностью чистое приложение. */
+    fun wipeAll() {
+        (context.filesDir.listFiles() ?: emptyArray()).filter { it.name.startsWith("state") || it.name.startsWith("profiles") }.forEach { runCatching { it.delete() } }
+        (backupDir.listFiles() ?: emptyArray()).forEach { runCatching { it.delete() } }
+        clearDownloads()
+        val p = Profiles(listOf(Profile("main", "Основной")), "main")
+        saveProfiles(p)
+        val s = Defaults.empty(java.time.LocalDate.now())
+        _state.value = s
+        try { fileOf("main").writeText(json.encodeToString(s)) } catch (_: Exception) {}
+    }
+
+    /** Копии в «Загрузки/Деньги», созданные приложением. */
+    private fun clearDownloads(): Int {
+        if (android.os.Build.VERSION.SDK_INT < 29) return 0
+        return try {
+            context.contentResolver.delete(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                arrayOf("Download/Деньги%", "dengi_%"))
+        } catch (_: Exception) { 0 }
+    }
+
     fun rename(id: String, name: String) = saveProfiles(_profiles.value.copy(list = _profiles.value.list.map { if (it.id == id) it.copy(name = name) else it }))
 
     fun delete(id: String) {

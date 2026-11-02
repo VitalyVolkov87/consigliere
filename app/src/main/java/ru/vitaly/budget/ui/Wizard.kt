@@ -36,6 +36,7 @@ private val stepTitles = listOf("Добро пожаловать", "Счета �
 fun Wizard(vm: AppVM, s0: AppState) {
     var d by remember { mutableStateOf(s0) }
     var step by remember { mutableIntStateOf(0) }
+    var skipAsk by remember { mutableStateOf(false) }
     val today = Engine.today(d)
     BackHandler(enabled = step > 0) { step-- }
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -48,7 +49,17 @@ fun Wizard(vm: AppVM, s0: AppState) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Intro(step)
             when (step) {
-                0 -> WStart()
+                0 -> {
+                    WStart()
+                    if (skipAsk) Card(bg = C.pay.copy(alpha = .12f)) {
+                        Text("Пропустить настройку?", fontWeight = FontWeight.Bold)
+                        Muted("Тогда счета и остатки, зарплату, постоянные платежи, кредиты и накопления нужно будет ввести самому в соответствующих разделах. Пока их нет, план и сумма на жизнь будут пустыми.")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            SecondaryButton("Пройти мастер", Modifier.weight(1f)) { skipAsk = false; step = 1 }
+                            PrimaryButton("Пропустить", C.pay, Modifier.weight(1f)) { vm.update { d.copy(onboarded = true) }; vm.tab(0) }
+                        }
+                    }
+                }
                 1 -> WAccounts(d, today) { d = it }
                 2 -> WWork(vm, d, today) { d = it }
                 3 -> WVacations(d, today) { d = it }
@@ -61,7 +72,7 @@ fun Wizard(vm: AppVM, s0: AppState) {
             Spacer(Modifier.height(16.dp))
         }
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (step == 0) SecondaryButton("Пропустить", Modifier.weight(1f)) { vm.update { it.copy(onboarded = true) } }
+            if (step == 0) SecondaryButton("Пропустить", Modifier.weight(1f)) { skipAsk = true }
             else SecondaryButton("Назад", Modifier.weight(1f)) { step-- }
             if (step < stepTitles.lastIndex) PrimaryButton(if (step == 0) "Начать" else "Далее", modifier = Modifier.weight(1f)) { step++ }
             else PrimaryButton("Готово", C.live, Modifier.weight(1f)) { val x = d.copy(onboarded = true); vm.update { x }; vm.tab(0) }
@@ -101,7 +112,7 @@ private fun WStart() {
     }
     Card {
         Text("Займёт 3–5 минут", fontWeight = FontWeight.Bold)
-        Muted("Поля уже заполнены твоими данными — проверь, поправь, если что-то изменилось, и жми «Далее». Всё можно поменять позже.")
+        Muted("Заполни, что знаешь, остальное можно пропустить кнопкой «Далее» и добавить позже. Всё можно поменять в любой момент.")
     }
 }
 
@@ -111,10 +122,12 @@ private val accKinds = listOf("💳 Карта", "🐷 Накопительны�
 @Composable
 private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     val snap = d.snapshots.maxByOrNull { it.date }
-    // остатки всегда пишутся на сегодня: разница с прошлым вводом — это траты, а не «исправление прошлого»
+    // остатки — на выбранную дату (по умолчанию сегодня)
+    var balD by remember { mutableStateOf(fmtDmy(snap?.date ?: today.toString())) }
+    val balDate = parseDmy(balD)?.takeIf { !it.isAfter(today) } ?: today
     fun setBal(id: String, v: Long) {
-        val sn = (snap ?: Snapshot(today.toString(), emptyMap())).copy(date = today.toString())
-        set(d.copy(snapshots = d.snapshots.filter { it.date != sn.date } + sn.copy(balances = sn.balances + (id to v))))
+        val sn = (snap ?: Snapshot(balDate.toString(), emptyMap())).copy(date = balDate.toString())
+        set(d.copy(snapshots = d.snapshots.filter { it.date != snap?.date && it.date != sn.date } + sn.copy(balances = sn.balances + (id to v))))
     }
     fun up(a: Account) = set(d.copy(accounts = d.accounts.map { if (it.id == a.id) a else it }))
     Card {
@@ -122,7 +135,10 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
         FieldRow("Вести учёт с месяца (мм.гггг)") { DateText(stT, { t -> stT = t; parseMy(t)?.let { ym -> if (ym.toString() != d.startMonth) set(Defaults.changeStart(d, ym)) } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true) }
         Muted("Обычно — текущий месяц. Можно начать раньше, например с января, чтобы видеть весь год: тогда остатки кредитов указывай на начало этого месяца. Прошлые месяцы в таблице «Месяцы» будут свёрнуты.")
     }
-    Muted("Остатки — на сегодня, ${dy(today)}. Если с прошлого ввода что-то потратил, впиши текущую сумму — разница засчитается как траты.", Modifier.padding(4.dp))
+    Card {
+        FieldRow("Остатки на дату") { DateText(balD, { t -> balD = t; parseDmy(t)?.takeIf { !it.isAfter(today) }?.let { nd -> snap?.let { sn -> set(d.copy(snapshots = d.snapshots.filter { it.date != sn.date && it.date != nd.toString() } + sn.copy(date = nd.toString()))) } } }, Modifier.width(144.dp), align = TextAlign.Center) }
+        Muted("Обычно сегодня. Можно указать другой день, например из выписки, — на конец этого дня.")
+    }
     d.accounts.forEach { a ->
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {

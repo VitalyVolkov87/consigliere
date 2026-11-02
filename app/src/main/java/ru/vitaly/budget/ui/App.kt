@@ -66,7 +66,6 @@ fun App(vm: AppVM) {
         is Route.LoanHistR -> s.loans.firstOrNull { it.id == route.id }?.let { "График: ${it.title}" } ?: "График"
         is Route.FundR -> if (route.id == null) "Отложить на цель" else s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
-        is Route.CompareR -> "Сравнение профилей"
         is Route.TransferR -> "Перевод"
         is Route.GoalR -> s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
     }
@@ -135,7 +134,6 @@ fun App(vm: AppVM) {
                 is Route.LoanHistR -> key(route.id) { LoanHistoryScreen(vm, s, r, route.id) }
                 is Route.FundR -> key(route.id) { FundEditScreen(vm, s, r, route.id) }
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
-                is Route.CompareR -> key(route.id) { CompareScreen(vm, s, r, route.id) }
                 is Route.TransferR -> key(route.id) { TransferEditScreen(vm, s, route.id) }
                 is Route.GoalR -> key(route.id) { GoalScreen(vm, s, r, route.id) }
             }
@@ -171,8 +169,12 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
     val vals = remember { mutableStateMapOf<String, Long?>().apply { s.accounts.forEach { put(it.id, if (it.inBudget) r.accountNow[it.id] ?: last?.balances?.get(it.id) else last?.balances?.get(it.id)) } } }
     val cards = s.loans.filter { it.kind == LoanKind.CARD }
     val debts = remember { mutableStateMapOf<String, Long?>().apply { cards.forEach { put(it.id, r.cardNow[it.id] ?: last?.cardDebts?.get(it.id)) } } }
+    var dT by remember { mutableStateOf(fmtDmy(r.today.toString())) }
+    val date = parseDmy(dT)?.takeIf { !it.isAfter(r.today) }
     Column {
-        Muted("Остатки на ${dy(r.today)} (конец дня). Подставлено, сколько должно быть по расчёту — исправь на то, что видишь в банке.")
+        FieldRow("Остатки на дату") { DateText(dT, { dT = it }, Modifier.width(144.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
+        if (date == null) Muted("Дата не может быть позже сегодняшней.", color = C.pay)
+        Muted("Конец выбранного дня. Подставлено, сколько должно быть по расчёту на сегодня, — исправь на то, что видишь в банке (в выписке на эту дату).")
         Spacer(Modifier.height(6.dp))
         Text("В бюджете", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
         s.accounts.filter { it.inBudget }.forEach { a -> FieldRow(a.name + if (a.currency != "RUB") ", ${Rates.sign(a.currency)}" else "") { MoneyField(vals[a.id], { vals[a.id] = it }, width = 140.dp) } }
@@ -189,7 +191,8 @@ fun BalancesForm(vm: AppVM, s: AppState, r: Result) {
         KV("В бюджете всего", rub(s.rub(cur) { it.inBudget }), bold = true)
         if (sav.isNotEmpty()) KV("Накопления всего", rub(s.rub(cur) { !it.inBudget }))
         PrimaryButton("Сохранить") {
-            val snap = Snapshot(r.today.toString(), vals.mapValues { it.value ?: 0L }, debts.mapValues { it.value ?: 0L })
+            val dd = date ?: return@PrimaryButton
+            val snap = Snapshot(dd.toString(), vals.mapValues { it.value ?: 0L }, debts.mapValues { it.value ?: 0L })
             vm.update { st -> st.copy(snapshots = st.snapshots.filter { it.date != snap.date } + snap) }
             vm.sheet.value = null
         }

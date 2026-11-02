@@ -49,7 +49,6 @@ sealed class Route {
     data object Taxes : Route()
     data object WorkCalendar : Route()
     data object Currencies : Route()
-    data class CompareR(val id: String) : Route()
     data class TransferR(val id: String) : Route()
     data class GoalR(val id: String) : Route()
 }
