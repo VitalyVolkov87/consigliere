@@ -575,6 +575,35 @@ class ScenarioTest {
         near(base.b2 + 3_885, less.b2, 1.0, "недоплата осталась в долге")
     }
 
+    @Test fun prepayDayChangesInterest() {
+        fun run(day: Int) = Engine.compute(state { it.copy(
+            loans = listOf(Loan("l", "Кредит", LoanKind.CREDIT, 300_000, 20.0, 10_000, 5, "c", "s", 1, prepayDay = day)),
+            strategies = listOf(Strategy("s", "Досрочка", "⚡", 20_000, null, false)),
+            otherIncomes = listOf(OtherIncome("i", "Доход", amount = 100_000, day = 1, accountId = "c"))) })
+        val same = run(0); val later = run(25)
+        assertTrue("досрочка позже платежа — проценты больше: ${same.overpay} vs ${later.overpay}", later.overpay > same.overpay)
+        // деньги на досрочку уходят в период её дня
+        val item = later.periods.flatMap { it.items }.first { it.kind == ru.vitaly.budget.engine.ItemKind.PREPAY }
+        assertEquals(25, item.date.dayOfMonth)
+    }
+
+    @Test fun accountShortfallWarns() {
+        val r = Engine.compute(state("2027-03-02") { it.copy(
+            snapshots = it.snapshots + Snapshot("2027-03-01", mapOf("c" to 1_000, "c2" to 100_000)),
+            loans = listOf(Loan("l", "Кредит", LoanKind.CREDIT, 100_000, 12.0, 8_885, 15, "c", dailyInterest = false))) })
+        val sh = r.accountShort.single()
+        assertEquals("c", sh.accountId); assertEquals(LocalDate.of(2027, 3, 15), sh.date); assertEquals(7_885L, sh.missing)
+    }
+
+    @Test fun moreMoneyThanExpectedSpreadsForward() {
+        val f: (AppState) -> AppState = { it }
+        val base = Engine.compute(liveState("2027-02-12", f))
+        val rich = Engine.compute(liveState("2027-02-12") { it.copy(snapshots = it.snapshots + Snapshot("2027-02-12", mapOf("c" to 400_000))) })
+        val c = rich.now.period.idx
+        assertTrue("излишек ушёл в следующие периоды: ${base.periods[c + 1].live} → ${rich.periods[c + 1].live}", rich.periods[c + 1].live > base.periods[c + 1].live + 1_000)
+        assertTrue("в текущем периоде не тратим его разом", rich.now.left <= base.now.left + 1)
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),

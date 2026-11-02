@@ -143,10 +143,11 @@ fun MoneyField(value: Long?, onChange: (Long?) -> Unit, modifier: Modifier = Mod
 }
 
 @Composable
-fun TextFieldY(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "", align: TextAlign = TextAlign.Start) {
+fun TextFieldY(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "", align: TextAlign = TextAlign.Start, keyboard: KeyboardType = KeyboardType.Text) {
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         textStyle = TextStyle(fontSize = 15.sp, textAlign = align, color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         modifier = modifier.clip(RoundedCornerShape(9.dp)).background(yellowBg()).onFocusChanged { focused = it.isFocused }.padding(horizontal = 9.dp, vertical = 7.dp),

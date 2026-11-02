@@ -25,14 +25,14 @@ fun numText(v: Double): String = if (v == 0.0) "" else pct(v)
 @Composable
 fun NumField(value: Double, onChange: (Double) -> Unit, width: Dp = 90.dp) {
     var t by remember { mutableStateOf(numText(value)) }
-    TextFieldY(t, { x -> t = x; (if (x.isBlank()) 0.0 else x.replace(" ", "").replace(",", ".").toDoubleOrNull())?.let(onChange) }, Modifier.width(width), align = TextAlign.End)
+    TextFieldY(t, { x -> t = x; (if (x.isBlank()) 0.0 else x.replace(" ", "").replace(",", ".").toDoubleOrNull())?.let(onChange) }, Modifier.width(width), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal)
 }
 
 /** Поле целого числа. */
 @Composable
 fun IntField(value: Int, onChange: (Int) -> Unit, width: Dp = 60.dp) {
     var t by remember { mutableStateOf(value.toString()) }
-    TextFieldY(t, { x -> t = x; x.trim().toIntOrNull()?.let(onChange) }, Modifier.width(width), align = TextAlign.End)
+    TextFieldY(t, { x -> t = x; x.trim().toIntOrNull()?.let(onChange) }, Modifier.width(width), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Number)
 }
 
 /** Остаток счёта вне бюджета: правится в последнем снимке (на бюджет не влияет). */

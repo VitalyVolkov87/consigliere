@@ -116,14 +116,14 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 FieldRow("Остаток на дату") { DateText(l.balanceDate ?: "${s.startMonth}-01", { l = l.copy(balanceDate = it.ifBlank { null }) }, Modifier.width(140.dp)) }
                 if (l.balanceDate != null) l.balanceAt(java.time.YearMonth.parse(s.startMonth)).let { b0 -> if (b0 != l.balance) Muted("на начало учёта (${monthName(java.time.YearMonth.parse(s.startMonth)).lowercase()}, до платежа) ≈ ${money(b0)} ₽") }
             }
-            if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, % годовых") { TextFieldY(rateText, { rateText = it; it.replace(",", ".").toDoubleOrNull()?.let { r -> l = l.copy(ratePct = r) } }, Modifier.width(90.dp), align = TextAlign.End) }
-            if (l.kind == LoanKind.CARD) FieldRow("Обязательный платёж списывается, число") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
+            if (l.kind != LoanKind.FRIEND) FieldRow("Ставка, % годовых") { TextFieldY(rateText, { rateText = it; it.replace(",", ".").toDoubleOrNull()?.let { r -> l = l.copy(ratePct = r) } }, Modifier.width(90.dp), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Decimal) }
+            if (l.kind == LoanKind.CARD) FieldRow("Обязательный платёж списывается, число") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Number) }
             if (l.kind != LoanKind.CARD) {
                 val dif = l.payType == PayType.DIFF
                 if (l.kind != LoanKind.FRIEND) Segmented(listOf("Аннуитет (платёж равный)", "Дифференцированный"), l.payType.ordinal) { l = l.copy(payType = PayType.entries[it]) }
                 FieldRow(if (l.kind == LoanKind.FRIEND) "Отдаю в месяц" else if (dif) "Основной долг в месяц" else "Платёж в месяц") { MoneyField(l.payment, { l = l.copy(payment = it ?: 0) }) }
                 if (dif && l.payment > 0) Muted("Первый платёж ≈ ${money(l.payment + Math.round(l.balance * l.ratePct / 1200))} ₽ (основной долг + проценты на остаток), дальше уменьшается.")
-                FieldRow("День платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
+                FieldRow("День платежа") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> l = l.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Number) }
                 val st0 = if (l.isFuture) java.time.YearMonth.from(LocalDate.parse(l.startDate)).plusMonths(1) else java.time.YearMonth.parse(s.startMonth)
                 fun nOf(x: Loan) = if (x.payType == PayType.DIFF) ru.vitaly.budget.engine.Engine.nperDiff(x.balance.toDouble(), x.payment.toDouble()) else ru.vitaly.budget.engine.Engine.nper(x.balance.toDouble(), x.ratePct, x.payment.toDouble())
                 fun payFor(k: Int) = if (l.payType == PayType.DIFF) kotlin.math.ceil(l.balance.toDouble() / k).toLong() else kotlin.math.ceil(ru.vitaly.budget.engine.Engine.annuity(l.balance.toDouble(), l.ratePct, k)).toLong()
@@ -222,9 +222,12 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 s.strategies.forEach { st -> ChipSel("${st.emoji} ${st.name}", l.strategyId == st.id) { l = l.copy(strategyId = st.id, priority = if (l.priority > 0) l.priority else (s.loans.filter { it.strategyId == st.id }.maxOfOrNull { it.priority } ?: 0) + 1); prioText = l.priority.toString() } }
             }
             if (l.strategyId != null) {
-                FieldRow("Очередь в стратегии (1 — первым)") { TextFieldY(prioText, { prioText = it; it.toIntOrNull()?.let { p -> l = l.copy(priority = p) } }, Modifier.width(60.dp), align = TextAlign.End) }
+                FieldRow("Очередь в стратегии (1 — первым)") { TextFieldY(prioText, { prioText = it; it.toIntOrNull()?.let { p -> l = l.copy(priority = p) } }, Modifier.width(60.dp), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Number) }
                 Muted("При досрочке:", Modifier.padding(top = 6.dp, bottom = 4.dp))
                 Segmented(listOf("уменьшать платёж", "уменьшать срок"), l.reduce.ordinal) { l = l.copy(reduce = ReduceMode.entries[it]) }
+                FieldRow("День досрочки") { IntField(l.prepayDay.takeIf { it > 0 } ?: l.day, { l = l.copy(prepayDay = if (it == l.day) 0 else it.coerceIn(1, 31)) }) }
+                Muted(if (l.prepayDay in 1..31 && l.prepayDay != l.day) "Досрочка ${l.prepayDay}-го, платёж ${l.day}-го: проценты между этими датами учтутся. Многие банки принимают частичную досрочку только в день платежа."
+                    else "По умолчанию — в день платежа (${l.day}-го): так проценты считаются меньше всего.")
                 FieldRow("Минимальная досрочка у банка") { MoneyField(l.minPrepay.takeIf { it > 0 }, { l = l.copy(minPrepay = it ?: 0) }, width = 120.dp, placeholder = "нет") }
                 if (l.minPrepay > 0) Muted("Меньшие суммы будут копиться и вноситься, когда наберётся ${money(l.minPrepay)} ₽ (или хватит на полное закрытие).")
             }
@@ -254,7 +257,7 @@ fun BillEditScreen(vm: AppVM, s: AppState, id: String?) {
                 TextFieldY(b.name, { b = b.copy(name = it) }, Modifier.weight(1f), placeholder = "Квартплата, связь, садик…")
             }
             FieldRow("Сумма (примерно)") { MoneyField(b.amount, { b = b.copy(amount = it ?: 0) }) }
-            FieldRow("День месяца") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> b = b.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
+            FieldRow("День месяца") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> b = b.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End, keyboard = androidx.compose.ui.text.input.KeyboardType.Number) }
             Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, b.accountId, unknown = true) { b = b.copy(accountId = it) }
             Muted("Как часто", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow {

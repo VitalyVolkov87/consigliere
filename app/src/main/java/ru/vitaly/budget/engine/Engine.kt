@@ -137,7 +137,11 @@ data class Result(
     val planAmount: Map<String, Long> = emptyMap(),
     /** не хватит денег: первый период впереди, где остаток уходит в минус (конец периода, сколько не хватает) */
     val deficit: Pair<LocalDate, Long>? = null,
+    /** на конкретной карте не хватит на платёж (без учёта трат на жизнь) */
+    val accountShort: List<AccShort> = emptyList(),
 )
+
+data class AccShort(val date: LocalDate, val accountId: String, val missing: Long, val title: String)
 
 /* ---------------- расчёт ---------------- */
 
@@ -185,6 +189,8 @@ object Engine {
         minMonths: Int = 0,
         /** фактически внесённые платежи: "loan|id|дата" -> сумма. Больше графика — излишек идёт в досрочку, меньше — долг растёт */
         paid: Map<String, Long> = emptyMap(),
+        /** куда в этом месяце пойдёт досрочка стратегии (первый по очереди непогашенный кредит) */
+        onTarget: ((Int, Strategy, Loan?) -> Unit)? = null,
         prepay: (Int, Strategy, Long) -> Long,
     ): SimOut {
         val ls = loans.filter { it.kind != LoanKind.CARD }.map { if (it.balanceDate != null) it.copy(balance = it.balanceAt(start)) else it }
@@ -262,6 +268,7 @@ object Engine {
                 val debt = idx.sumOf { b1[it] - pre[it] }
                 val cap = if (active) min(debt, s.monthly + if (s.snowball) freed else 0.0).roundToLong() else 0L
                 capM[s.id] = cap
+                onTarget?.invoke(m, s, idx.sortedBy { ls[it].priority }.firstOrNull { b1[it] - pre[it] > 0.5 }?.let { ls[it] })
                 var rem = min(prepay(m, s, cap).toDouble() + (carry[s.id] ?: 0.0), debt)
                 for (k in idx.sortedBy { ls[it].priority }) {
                     if (rem <= 0) break
@@ -275,7 +282,15 @@ object Engine {
             }
             caps.add(capM)
             for (k in ls.indices) {
-                val b2 = (b1[k] - pre[k]).let { if (it <= 0.5) 0.0 else it }
+                // досрочка не в день платежа: проценты за дни между платежом и досрочкой (позже — больше, раньше — меньше)
+                var corr = 0.0
+                val own = pre[k] - extra[k]
+                if (own > 0.5 && b1[k] - pre[k] > 0.5) {
+                    val dd = prepayDate(ls[k], ym).dayOfMonth - ls[k].day.coerceIn(1, ym.lengthOfMonth())
+                    corr = own * rate[k] / 100 * dd / ym.atDay(1).lengthOfYear()
+                    it_[k] += corr; totalInt += corr
+                }
+                val b2 = (b1[k] - pre[k] + corr).let { if (it <= 0.5) 0.0 else it }
                 var np = pay[k]
                 if (off[k] >= 0 && m < off[k]) { rows[k].add(LoanMonth(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, np)); continue } // кредит ещё не выдан
                 if (b2 <= 0.5) np = 0.0
@@ -294,6 +309,9 @@ object Engine {
     }
 
     /** Трата уменьшает остатки, введённые на дату d (не входит в них). */
+    /** дата досрочки по кредиту в месяце: свой день или день платежа */
+    fun prepayDate(l: Loan, ym: YearMonth): LocalDate = ym.atDay((if (l.prepayDay in 1..31) l.prepayDay else l.day).coerceIn(1, ym.lengthOfMonth()))
+
     fun posted(pu: Purchase, sn: Snapshot): Boolean {
         pu.fromBalance?.let { return it }
         val pd = runCatching { LocalDate.parse(pu.date) }.getOrNull() ?: return false
@@ -339,13 +357,19 @@ object Engine {
         // досрочка по периодам: overrides + остаток лимита в последнем периоде
         val prepayP = HashMap<String, Long>() // "sid|m|q"
         val canP = HashMap<String, Long>()
-        val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H, state.confirmed) { m, s, cap ->
+        // досрочка идёт в период, где день досрочки текущего по очереди кредита
+        val preTarget = HashMap<String, Loan?>()
+        val sim = simulate(state.loans, strategies, start, Engine.LOAN_MONTHS, H, state.confirmed,
+            onTarget = { m, s, l -> preTarget["${s.id}|$m"] = l }) { m, s, cap ->
             if (m >= H) cap else {
+                val ym = start.plusMonths(m.toLong())
+                val qT = preTarget["${s.id}|$m"]?.let { qOfDay(prepayDate(it, ym).dayOfMonth, bd1, bd2) } ?: 2
+                val fixedOther = (0..2).filter { it != qT }.sumOf { state.prepayOverride["${s.id}|$m|$it"] ?: 0L }
                 var used = 0L
                 for (q in 0..2) {
                     val key = "${s.id}|$m|$q"
-                    canP[key] = (cap - used).coerceAtLeast(0)
-                    val v = state.prepayOverride[key] ?: if (q == 2) (cap - used).coerceAtLeast(0) else 0L
+                    canP[key] = if (q == qT) (cap - fixedOther).coerceAtLeast(0) else 0L
+                    val v = state.prepayOverride[key] ?: if (q == qT) (cap - fixedOther).coerceAtLeast(0) else 0L
                     prepayP[key] = v; used += v
                 }
                 used
@@ -627,7 +651,7 @@ object Engine {
                     val preAcc = sim.tracks.filter { it.loan.strategyId == s.id && it.loan.priority > 0 && (it.months.getOrNull(m)?.b1 ?: 0.0) > 0.5 }
                         .minByOrNull { it.loan.priority }?.loan?.accountId ?: ""
                     val pk = "pre|${s.id}|$m|$q"
-                    val preDay = if (q == 2) ym.atDay((if (s.prepayDay in 1..31) s.prepayDay else bd2 + 1).coerceIn(pe.withDayOfMonth(ps.dayOfMonth).dayOfMonth, ym.lengthOfMonth())) else ps
+                    val preDay = preTarget["${s.id}|$m"]?.let { prepayDate(it, ym) }?.takeIf { !it.isBefore(ps) && !it.isAfter(pe) } ?: ps
                     if (v > 0) items.add(PeriodItem(ItemKind.PREPAY, "${s.emoji} ${s.name}: досрочно", v, preDay, s.id, state.confirmed.containsKey(pk), "⚡", accName[preAcc] ?: "", preAcc, pk, canP["${s.id}|$m|$q"]))
                 }
                 var sv = (if (q == 2) saveFor(m) else 0L) + billSave
@@ -743,6 +767,8 @@ object Engine {
             val snap = snaps.lastOrNull { !it.first.isBefore(f.start) && !it.first.isAfter(f.end) && (cut == null || it.first.isAfter(cut)) }
             var spentKnown: Long
             var recon: Recon? = null
+            // денег больше расчёта (раньше потратили меньше, чем выделялось) — не «траты наоборот», а излишек: он уходит на следующие периоды
+            var extra = 0L
             if (snap != null) {
                 val d = snap.first
                 val live_ = f.items.filter { cut == null || it.date.isAfter(cut) }
@@ -760,7 +786,8 @@ object Engine {
                 val cAct = cardLoans.sumOf { c -> snap.second.cardDebts[c.id] ?: cardDebtAt(c.id, d) }
                 recon = Recon(d, startMoney + inTo - outTo - recCash + earm, moneyS + earm, cAct - cardDelta, cAct)
                 val after = purchases.filter { posted(it, snap.second) }.sumOf { it.amount }
-                spentKnown = spentFact + after
+                extra = (-recon.unrecorded).coerceAtLeast(0)
+                spentKnown = spentFact + after + extra
             } else {
                 spentKnown = purchases.sumOf { it.amount }
             }
@@ -769,8 +796,8 @@ object Engine {
             var cardCons = purchases.filter { it.accountId in cardIdsP }.sumOf { it.amount }
             if (snap != null) for (c in cardLoans) for ((sd, _) in snaps) if (!sd.isBefore(f.start) && !sd.isAfter(snap.first)) cardCons += snapCorr["${c.id}|$sd"] ?: 0L
             val past = f.end.isBefore(today)
-            val endMoney = if (past && snap != null) startMoney + surplus[p] - spentKnown + cardCons
-            else startMoney + surplus[p] - max(live, spentKnown) + cardCons
+            val endMoney = if (past && snap != null) startMoney + surplus[p] - spentKnown + cardCons + extra
+            else startMoney + surplus[p] - max(live, spentKnown) + cardCons + extra
             money = endMoney
             expectedNext = startMoney + surplus[p] - live + cardCons
 
@@ -853,6 +880,33 @@ object Engine {
                 }
             }
         }
+        // ---- хватит ли на каждой карте на её платежи в ближайшие 45 дней (траты на жизнь не известно с какой карты — не учитываем)
+        val accShort = ArrayList<AccShort>()
+        run {
+            val budgetAcc = state.accounts.filter { it.inBudget && it.currency == "RUB" }.map { it.id }.toSet()
+            if (budgetAcc.isEmpty()) return@run
+            val bal = HashMap<String, Long>().apply { budgetAcc.forEach { put(it, accNow[it] ?: 0L) } }
+            data class Ev(val date: LocalDate, val acc: String, val delta: Long, val title: String)
+            val evs = ArrayList<Ev>()
+            val horizon = today.plusDays(45)
+            for (p in periods) {
+                if (p.end.isBefore(today.plusDays(1)) || p.start.isAfter(horizon)) continue
+                for (it in p.items) {
+                    if (!it.date.isAfter(today) || it.date.isAfter(horizon) || it.accountId !in budgetAcc || it.kind == ItemKind.FUND) continue
+                    evs.add(Ev(it.date, it.accountId, if (it.kind == ItemKind.INCOME) it.amount else -it.amount, it.title))
+                }
+            }
+            for (t in state.transfers) {
+                val d = runCatching { LocalDate.parse(t.date) }.getOrNull() ?: continue
+                if (!d.isAfter(today) || d.isAfter(horizon)) continue
+                if (t.from in budgetAcc && t.to in budgetAcc) { evs.add(Ev(d, t.from, -t.amount, "перевод")); evs.add(Ev(d, t.to, t.amount, "перевод")) }
+            }
+            val seen = HashSet<String>()
+            for (e in evs.sortedWith(compareBy<Ev>({ it.date }, { -it.delta }))) {
+                val b = (bal[e.acc] ?: 0L) + e.delta; bal[e.acc] = b
+                if (e.delta < 0 && b < 0 && e.acc !in seen) { seen += e.acc; accShort.add(AccShort(e.date, e.acc, -b, e.title)) }
+            }
+        }
         val fundNow = state.funds.associate { it.id to fundAt(it, today) }
         val cardNow = cardLoans.associate { it.id to cardDebtAt(it.id, today) }
 
@@ -860,7 +914,7 @@ object Engine {
             stratFinish, allFinish, today, now, periods.firstOrNull()?.startMoney ?: 0, base?.first, payments, closeIdx,
             accNow, lastSnap?.first, fundNow, fundDone, state.funds.associate { f -> f.id to (fundPlanned.firstOrNull { it.third.id == f.id && !it.first.isBefore(today) }?.second ?: 0L) }, cardAuto.map { Triple(it.first, it.second, it.third.id) }, cardInterest, cardNow,
             payoffEff.toMap(),
-            periods.drop(curIdx).take(36).firstOrNull { it.endMoney < -100 }?.let { it.end to -it.endMoney })
+            periods.drop(curIdx).take(36).firstOrNull { it.endMoney < -100 }?.let { it.end to -it.endMoney }, accShort)
     }
 
     /** Сценарий: другой порядок погашения в стратегии. Возвращает переплату по её кредитам и месяц закрытия. */

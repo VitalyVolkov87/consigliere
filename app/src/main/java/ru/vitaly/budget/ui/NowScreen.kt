@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.vitaly.budget.data.AppState
+import ru.vitaly.budget.data.Transfer
 import ru.vitaly.budget.data.LoanKind
 import ru.vitaly.budget.engine.ItemKind
 import ru.vitaly.budget.engine.Result
@@ -113,6 +114,23 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 if (left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-left)} ₽ — следующие периоды пересчитаны с учётом этого.", Modifier.padding(top = 6.dp), color = C.pay)
             }
         }
+        // на конкретной карте не хватит на платёж — предложить перевод
+        if (isCur && r.accountShort.isNotEmpty()) item {
+            Card(bg = C.bill.copy(alpha = .14f)) {
+                r.accountShort.forEach { sh ->
+                    val accName = s.acc(sh.accountId)?.name ?: "счёт"
+                    val amt = ((sh.missing + 99) / 100) * 100
+                    val from = s.accounts.filter { it.id != sh.accountId && it.currency == "RUB" }.maxByOrNull { r.accountNow[it.id] ?: 0L }
+                    Text("На «$accName» не хватит ${money(sh.missing)} ₽ к ${d(sh.date)}", fontWeight = FontWeight.Bold)
+                    Muted("на «${sh.title}». Траты на жизнь не учтены — с какой карты они будут, приложение не знает.")
+                    if (from != null && (r.accountNow[from.id] ?: 0L) >= amt) Pill("перевести ${money(amt)} с «${from.name}»", C.acc) {
+                        val td = sh.date.minusDays(1).let { if (it.isBefore(n.today)) n.today else it }
+                        vm.update { st -> st.copy(transfers = st.transfers + Transfer(ru.vitaly.budget.data.newId(), td.toString(), from.id, sh.accountId, amt)) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
         // денег не хватит на платежи и траты впереди
         r.deficit?.let { (dd, a) -> if (isCur) item {
             Card(bg = C.pay.copy(alpha = .14f), onClick = { vm.tab(1) }) {
@@ -150,7 +168,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 if (rc != null && unrec != 0L) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(d(rc.date), Modifier.width(44.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Column(Modifier.weight(1f)) {
-                        Text(if (unrec > 0) "Не записано" else "Денег больше расчёта")
+                        Text(if (unrec > 0) "Не записано" else "Осталось больше — разложено на следующие периоды")
                         Muted("на счетах по расчёту ${money(rc.expected)}, введено ${money(rc.actual)}" +
                             if (rc.cardActual != rc.cardExpected) "\nдолг по кредиткам по расчёту ${money(rc.cardExpected)}, введено ${money(rc.cardActual)}" else "")
                     }

@@ -211,10 +211,7 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
                 FieldRow("+ освободившиеся платежи") {
                     Pill(if (st.snowball) "вкл" else "выкл", C.live, filled = st.snowball) { vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(snowball = !it.snowball) else it }) } }
                 }
-                FieldRow("День досрочки (0 — после 2-й выплаты)") {
-                    IntField(st.prepayDay, { v -> vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(prepayDay = v.coerceIn(0, 31)) else it }) } })
-                }
-                Muted("Некоторые банки принимают частичную досрочку только в дату платежа — тогда впиши этот день.")
+                Muted("День досрочки задаётся в карточке каждого кредита (по умолчанию — день его платежа).")
                 Text("При досрочке банк", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                 val modes = ls.map { it.reduce }.distinct()
                 Segmented(listOf("уменьшает платёж", "уменьшает срок"), if (modes.size == 1) modes[0].ordinal else -1) { i ->

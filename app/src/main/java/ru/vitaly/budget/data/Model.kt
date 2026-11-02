@@ -83,6 +83,8 @@ data class Loan(
     val minPrepay: Long = 0,
     /** дата, на которую введён остаток долга (yyyy-MM-dd, конец дня); null — на начало учёта */
     val balanceDate: String? = null,
+    /** день месяца для досрочки; 0 — в день платежа */
+    val prepayDay: Int = 0,
 ) {
     val isFuture: Boolean get() = startDate != null
     /** остаток, приведённый к началу месяца start (до платежа этого месяца) */
