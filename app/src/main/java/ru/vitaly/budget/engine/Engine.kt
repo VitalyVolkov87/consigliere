@@ -343,9 +343,14 @@ object Engine {
         fun saveFor(m: Int): Long {
             val ym = start.plusMonths(m.toLong())
             val on = capFrom == null || !ym.isBefore(capFrom)
-            var v = if (state.capital.monthly > 0 && on) state.capital.monthly else 0L
-            if (on && state.capital.pctIncome > 0) v += Math.round(incomeM.getOrElse(m) { 0L } * state.capital.pctIncome / 100)
-            if (on && state.capital.pctFree > 0) v += Math.round(freeFor(m) * state.capital.pctFree / 100)
+            val cp = state.capital
+            val mode = if (cp.saveMode >= 0) cp.saveMode else if (cp.monthly > 0) 1 else if (cp.pctIncome > 0) 2 else if (cp.pctFree > 0) 3 else 0
+            var v = if (!on) 0L else when (mode) {
+                1 -> cp.monthly
+                2 -> Math.round(incomeM.getOrElse(m) { 0L } * cp.pctIncome / 100)
+                3 -> Math.round(freeFor(m) * cp.pctFree / 100)
+                else -> 0L
+            }
             if (state.capital.afterDebts) for (s in strategies) {
                 val f = closeIdx[s.id] ?: continue
                 if (m > f) v += s.monthly + state.loans.filter { it.strategyId == s.id && it.priority > 0 }.sumOf { it.payment }

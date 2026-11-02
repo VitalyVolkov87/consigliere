@@ -148,12 +148,18 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
         if (showSettings) item {
             Card {
                 Text("Сколько откладывать в накопления", fontWeight = FontWeight.Bold)
-                Muted("Можно сочетать: всё, что задано, складывается.", Modifier.padding(bottom = 4.dp))
-                FieldRow("Фиксированно, ₽ в месяц") { MoneyField(s.capital.monthly.takeIf { it > 0 }, { v -> vm.update { it.copy(capital = it.capital.copy(monthly = v ?: 0)) } }, placeholder = "нет") }
-                FieldRow("% от дохода") { NumField(s.capital.pctIncome, { v -> vm.update { it.copy(capital = it.capital.copy(pctIncome = v.coerceIn(0.0, 100.0))) } }, 70.dp) }
-                Muted("от всего, что пришло за месяц: зарплата, отпускные, премии, другие доходы")
-                FieldRow("% от свободных денег") { NumField(s.capital.pctFree, { v -> vm.update { it.copy(capital = it.capital.copy(pctFree = v.coerceIn(0.0, 100.0))) } }, 70.dp) }
-                Muted("свободные = доход минус кредиты, постоянные платежи, досрочка и покупки по плану — то, что иначе ушло бы на жизнь")
+                val cp = s.capital
+                val mode = if (cp.saveMode >= 0) cp.saveMode else if (cp.monthly > 0) 1 else if (cp.pctIncome > 0) 2 else if (cp.pctFree > 0) 3 else 0
+                fun setC(f: (ru.vitaly.budget.data.CapitalPlan) -> ru.vitaly.budget.data.CapitalPlan) = vm.update { it.copy(capital = f(it.capital)) }
+                Segmented(listOf("Нет", "Сумма", "% дохода", "% свободных"), mode) { i -> setC { it.copy(saveMode = i) } }
+                when (mode) {
+                    1 -> FieldRow("₽ в месяц") { MoneyField(cp.monthly.takeIf { it > 0 }, { v -> setC { it.copy(monthly = v ?: 0) } }) }
+                    2 -> { FieldRow("% от дохода") { NumField(cp.pctIncome, { v -> setC { it.copy(pctIncome = v.coerceIn(0.0, 100.0)) } }, 70.dp) }
+                        Muted("от всего, что пришло за месяц: зарплата, отпускные, премии, другие доходы") }
+                    3 -> { FieldRow("% от свободных денег") { NumField(cp.pctFree, { v -> setC { it.copy(pctFree = v.coerceIn(0.0, 100.0)) } }, 70.dp) }
+                        Muted("свободные = доход минус кредиты, постоянные платежи, досрочка и покупки по плану — то, что иначе ушло бы на жизнь") }
+                    else -> Muted("Ежемесячно в накопления ничего не откладывается.")
+                }
                 var fromT by remember { mutableStateOf(s.capital.from?.let { fmtMy(it) } ?: "") }
                 FieldRow("начиная с (мм.гггг)") { DateText(fromT, { t -> fromT = t; vm.update { it.copy(capital = it.capital.copy(from = parseMy(t)?.toString())) } }, Modifier.width(118.dp), "сразу", TextAlign.End, month = true) }
                 r.months.getOrNull(r.now.period.m)?.let { Muted("В этом месяце получится ${money(it.save)} ₽. Откладывается 26-го и уменьшает «на жизнь». На конкретную покупку к дате удобнее «Цели».", color = C.live) }
