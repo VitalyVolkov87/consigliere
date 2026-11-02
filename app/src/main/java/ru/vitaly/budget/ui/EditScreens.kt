@@ -57,16 +57,18 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
                 Spacer(Modifier.width(8.dp))
                 TextFieldY(name, { name = it }, Modifier.weight(1f), placeholder = "Что купить")
             }
-            if (orig != null) Muted(when (orig.status) { PlanStatus.DONE -> "✓ куплено"; PlanStatus.CANCELLED -> "отменено"; else -> "запланировано" }, Modifier.padding(top = 6.dp))
+            if (orig != null) Muted(when (orig.status) { PlanStatus.DONE -> if (payoff != null) "✓ переведено" else "✓ куплено"; PlanStatus.CANCELLED -> "отменено"; else -> "запланировано" }, Modifier.padding(top = 6.dp))
         }
         Card {
-            FieldRow("Цена") { MoneyField(amount, { amount = it }, width = 140.dp) }
+            if (payoff == null || !full || orig?.status == PlanStatus.DONE) FieldRow(if (payoff != null) "Сумма" else "Цена") { MoneyField(amount, { amount = it }, width = 140.dp) }
             if (orig != null && orig.status == PlanStatus.PLANNED && amount != null && amount != orig.amount)
                 Muted("было в плане ${money(orig.amount)} · ${if (amount!! < orig.amount) "дешевле на ${money(orig.amount - amount!!)} — вернётся в «на жизнь»" else "дороже на ${money(amount!! - orig.amount)}"}")
             FieldRow("Дата (дд.мм.гггг)") { DateText(date, { date = it }, Modifier.width(144.dp), align = TextAlign.End) }
             Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, acc) { acc = it }
-            Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
-            FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
+            if (payoff == null) {
+                Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
+                FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
+            }
             FieldRow("Заметка") { TextFieldY(note, { note = it }, Modifier.width(200.dp)) }
             s.loans.firstOrNull { it.id == payoff }?.let { c ->
                 Muted("Перевод на кредитку «${c.name}»: уменьшит долг по карте и засчитается в обязательный платёж.", Modifier.padding(top = 6.dp))
@@ -79,7 +81,13 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
         if (orig == null) {
             PrimaryButton("Запланировать") { build(PlanStatus.PLANNED)?.let { save(it); vm.back() } }
         } else {
-            if (orig.status != PlanStatus.DONE) PrimaryButton("✓ Куплено", C.live) { build(PlanStatus.DONE)?.let { save(it); vm.back() } }
+            val today = Engine0.today(s)
+            val early = parseDmy(date)?.isAfter(today) == true
+            // отметить можно и заранее — тогда дата операции становится сегодняшней (деньги ушли сегодня)
+            if (orig.status != PlanStatus.DONE) PrimaryButton((if (payoff != null) "✓ Переведено" else "✓ Куплено") + if (early) " сегодня" else "", C.live) {
+                if (early) date = today.format(dmyF)
+                build(PlanStatus.DONE)?.let { save(it); vm.back() }
+            }
             else PrimaryButton("Сохранить") { build()?.let { save(it); vm.back() } }
             if (orig.status == PlanStatus.PLANNED) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Сохранить план", Modifier.weight(1f)) { build()?.let { save(it); vm.back() } }

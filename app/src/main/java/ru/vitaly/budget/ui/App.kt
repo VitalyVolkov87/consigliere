@@ -300,7 +300,11 @@ private fun PlanConfirm(vm: AppVM, p: PlannedItem, it: ru.vitaly.budget.engine.P
         KV("По плану", money(p.amount))
         FieldRow(if (p.payoffLoanId != null) "Переведено на самом деле" else "Заплатил на самом деле") { MoneyField(v, { x -> v = x }, width = 150.dp) }
         if (p.status != PlanStatus.DONE) {
-            PrimaryButton(if (p.payoffLoanId != null) "✓ Переведено" else "✓ Куплено", C.live) { upd { x -> x.copy(status = PlanStatus.DONE, fact = v ?: x.amount, payoffFull = false) } }
+            val today = vm.result.value.today
+            val early = LocalDate.parse(p.date).isAfter(today)
+            PrimaryButton((if (p.payoffLoanId != null) "✓ Переведено" else "✓ Куплено") + if (early) " сегодня" else "", C.live) {
+                upd { x -> x.copy(status = PlanStatus.DONE, fact = v ?: x.amount, payoffFull = false, date = if (early) today.toString() else x.date) }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Перенести на месяц", Modifier.weight(1f)) { upd { x -> x.copy(date = LocalDate.parse(x.date).plusMonths(1).toString()) } }
                 SecondaryButton("Не будет", Modifier.weight(1f)) { upd { x -> x.copy(status = PlanStatus.CANCELLED) } }
