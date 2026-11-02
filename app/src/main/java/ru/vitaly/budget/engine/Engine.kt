@@ -326,9 +326,26 @@ object Engine {
         val useCalc = state.salaries.isNotEmpty() || state.otherIncomes.isNotEmpty()
         val payments = if (useCalc) Salary.payments(state, start, start.plusMonths((H - 1).toLong())) else emptyList()
         val capFrom = state.capital.from?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+        // доход месяца — для «% от дохода» и «% от свободных денег»
+        val incomeM = LongArray(H) { m ->
+            val ym = start.plusMonths(m.toLong())
+            if (useCalc) payments.filter { YearMonth.from(it.date) == ym }.sumOf { state.confirmed[ckey(it)] ?: it.amount }
+            else (state.incomeBase.getOrNull(m)?.sum() ?: 0L)
+        }
+        fun freeFor(m: Int): Long {
+            val ym = start.plusMonths(m.toLong())
+            val loansM = sim.tracks.sumOf { it.months.getOrNull(m)?.pmt ?: 0.0 }.roundToLong()
+            val billsM = state.bills.filter { (it.months.isEmpty() || ym.monthValue in it.months) && it.toId == null }.sumOf { it.amount }
+            val preM = strategies.sumOf { st -> (0..2).sumOf { q -> prepayP["${st.id}|$m|$q"] ?: 0L } }
+            val plansM = state.plans.filter { it.status != PlanStatus.CANCELLED && runCatching { YearMonth.from(LocalDate.parse(it.date)) == ym }.getOrDefault(false) }.sumOf { it.amount }
+            return (incomeM.getOrElse(m) { 0L } - loansM - billsM - preM - plansM).coerceAtLeast(0)
+        }
         fun saveFor(m: Int): Long {
             val ym = start.plusMonths(m.toLong())
-            var v = if (state.capital.monthly > 0 && (capFrom == null || !ym.isBefore(capFrom))) state.capital.monthly else 0L
+            val on = capFrom == null || !ym.isBefore(capFrom)
+            var v = if (state.capital.monthly > 0 && on) state.capital.monthly else 0L
+            if (on && state.capital.pctIncome > 0) v += Math.round(incomeM.getOrElse(m) { 0L } * state.capital.pctIncome / 100)
+            if (on && state.capital.pctFree > 0) v += Math.round(freeFor(m) * state.capital.pctFree / 100)
             if (state.capital.afterDebts) for (s in strategies) {
                 val f = closeIdx[s.id] ?: continue
                 if (m > f) v += s.monthly + state.loans.filter { it.strategyId == s.id && it.priority > 0 }.sumOf { it.payment }

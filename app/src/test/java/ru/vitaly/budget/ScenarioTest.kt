@@ -513,4 +513,14 @@ class ScenarioTest {
         val q = Engine.compute(state { it.copy(otherIncomes = listOf(OtherIncome("i", "Аренда", amount = 30_000, day = 5, months = listOf(3, 6, 9, 12), accountId = "c"))) })
         assertEquals(listOf(0L, 0L, 30_000L, 0L, 0L, 30_000L), q.months.take(6).map { it.income })
     }
+
+    @Test fun savingRules() {
+        val base = liveState { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false)) }
+        val inc = Engine.compute(base.copy(capital = base.capital.copy(pctIncome = 10.0)))
+        assertEquals(10_000L, inc.months[2].save)
+        val fixed = Engine.compute(base.copy(capital = base.capital.copy(monthly = 5_000, pctIncome = 10.0)))
+        assertEquals(15_000L, fixed.months[2].save)
+        val free = Engine.compute(base.copy(bills = listOf(Bill("b", "Квартплата", amount = 20_000, day = 15)), capital = base.capital.copy(pctFree = 50.0)))
+        assertEquals(40_000L, free.months[2].save)
+    }
 }

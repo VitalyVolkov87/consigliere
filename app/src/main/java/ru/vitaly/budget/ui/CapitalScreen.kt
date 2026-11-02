@@ -72,7 +72,7 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 Step(1, "Погасить кредиты", if (!hasDebts) "долгов нет" else c.debtsAt?.let { monthName(it) } ?: "нет плана досрочки",
                     if (!hasDebts || c.debtsAt != null && !c.debtsAt.isAfter(today)) 2 else if (c.phase == 0) 1 else 0,
                     if (hasDebts) "кредиты из плана досрочки. Потом ${money(c.savePerMonthAfterDebts)} ₽ в месяц " +
-                        (if (s.capital.afterDebts) "идут в накопления" else "освобождаются (включи «направлять в накопления» в настройках ниже)") else "")
+                        (if (s.capital.afterDebts) "идут в накопления" else "освобождаются — их можно направить в накопления в настройках прогноза") else "")
                 val noSave = c.points.last().contributed <= c.points.first().contributed + 1
                 val never = if (noSave) "не наступит" else "позже 25 лет"
                 Step(2, "Подушка безопасности ${money(c.cushionTarget)} ₽", c.cushionAt?.let { monthName(it) } ?: never,
@@ -84,8 +84,9 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 Step(4, "Жить на проценты", c.fiAt?.let { monthName(it) } ?: never,
                     if (c.fiAt != null && !c.fiAt.isAfter(today)) 2 else 0,
                     "капитал ${money(c.fiCapital)} ₽ при ${pct(c.returnPct)}% годовых даёт ${money(c.monthlyExpense)} ₽ в месяц — столько, сколько ты тратишь", last = true)
-                if (noSave) Muted("«Не наступит» — в плане в накопления не идёт ни рубля: досрочка и платежи после закрытия кредитов не направляются в накопления, и нет ежемесячного взноса. Включи «направлять в накопления» или задай взнос в настройках прогноза ниже.", Modifier.padding(top = 6.dp), color = C.big)
-                else if (c.cushionAt == null || c.fiAt == null) Muted("«Позже 25 лет» — прогноз считается на 25 лет вперёд, при нынешних взносах цель дальше.", Modifier.padding(top = 6.dp))
+                val perM = r.months.getOrNull(r.now.period.m)?.save ?: 0L
+                if (noSave || c.cushionAt == null || c.fiAt == null) Muted((if (noSave) "В накопления сейчас не идёт ничего" else "В накопления идёт ${money(perM)} ₽ в месяц") +
+                    " — с такими взносами ${if (noSave) "цели не наступят" else "часть целей не наберётся за 25 лет прогноза"}. Задай, сколько откладывать: фиксированную сумму, % от дохода или % от свободных денег, и/или направляй в накопления деньги кредитов после их закрытия — «Настройки прогноза» ниже.", Modifier.padding(top = 6.dp), color = C.big)
                 Muted("Даты — прогноз по текущему плану. Расходы и доходность меняются в «Настройках прогноза».", Modifier.padding(top = 6.dp))
             }
         }
@@ -146,14 +147,19 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
         }
         if (showSettings) item {
             Card {
-                Text("Пополнение", fontWeight = FontWeight.Bold)
-                FieldRow("Откладывать каждый месяц, ₽") { MoneyField(s.capital.monthly, { v -> vm.update { it.copy(capital = it.capital.copy(monthly = v ?: 0)) } }) }
+                Text("Сколько откладывать в накопления", fontWeight = FontWeight.Bold)
+                Muted("Можно сочетать: всё, что задано, складывается.", Modifier.padding(bottom = 4.dp))
+                FieldRow("Фиксированно, ₽ в месяц") { MoneyField(s.capital.monthly.takeIf { it > 0 }, { v -> vm.update { it.copy(capital = it.capital.copy(monthly = v ?: 0)) } }, placeholder = "нет") }
+                FieldRow("% от дохода") { NumField(s.capital.pctIncome, { v -> vm.update { it.copy(capital = it.capital.copy(pctIncome = v.coerceIn(0.0, 100.0))) } }, 70.dp) }
+                Muted("от всего, что пришло за месяц: зарплата, отпускные, премии, другие доходы")
+                FieldRow("% от свободных денег") { NumField(s.capital.pctFree, { v -> vm.update { it.copy(capital = it.capital.copy(pctFree = v.coerceIn(0.0, 100.0))) } }, 70.dp) }
+                Muted("свободные = доход минус кредиты, постоянные платежи, досрочка и покупки по плану — то, что иначе ушло бы на жизнь")
                 var fromT by remember { mutableStateOf(s.capital.from?.let { fmtMy(it) } ?: "") }
                 FieldRow("начиная с (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; vm.update { it.copy(capital = it.capital.copy(from = parseMy(t)?.toString())) } }, Modifier.width(100.dp), "сразу", TextAlign.End) }
-                Muted("Переводится 26-го на счёт накоплений и уменьшает «на жизнь». Для накоплений к дате удобнее «Цели».")
+                r.months.getOrNull(r.now.period.m)?.let { Muted("В этом месяце получится ${money(it.save)} ₽. Откладывается 26-го и уменьшает «на жизнь». На конкретную покупку к дате удобнее «Цели».", color = C.live) }
                 if (hasDebts) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("После погашения кредитов направлять их деньги в накопления")
+                        Text("Плюс после погашения кредитов — их деньги")
                         Muted("${money(c.savePerMonthAfterDebts)} ₽ в месяц: досрочка + бывшие платежи")
                     }
                     Switch(s.capital.afterDebts, { v -> vm.update { it.copy(capital = it.capital.copy(afterDebts = v)) } })
