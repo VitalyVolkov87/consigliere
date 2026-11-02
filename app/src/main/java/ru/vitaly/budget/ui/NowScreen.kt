@@ -40,8 +40,15 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun NowScreen(vm: AppVM, s: AppState, r: Result) {
     val n = r.now
-    val p = n.period
-    val nextQ = r.periods.getOrNull(p.idx + 1)?.q
+    val cur = n.period
+    var sel by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(cur.idx) }
+    if (sel !in r.periods.indices) sel = cur.idx
+    val p = r.periods[sel]
+    val isCur = sel == cur.idx
+    val past = p.end.isBefore(n.today)
+    val spent = if (isCur) n.spent else if (past) (if (p.snapshotDate != null) p.spentKnown else p.purchases) else p.purchases
+    val left = p.live - spent
+    var editLive by remember { mutableStateOf(false) }
     val toWhat = when {
         n.nextIncomeDate == null -> "до конца"
         n.nextIncomeDate.dayOfMonth >= 25 -> "до аванса"
@@ -54,12 +61,22 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
     Column(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
-            Card {
+            Card(Modifier.swipe({ if (sel > 0) sel-- }, { if (sel < r.periods.lastIndex) sel++ })) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val frac = if (p.live > 0) (n.spent.toFloat() / p.live).coerceIn(0f, 1f) else 0f
+                    Text("‹", fontSize = 22.sp, modifier = Modifier.clickable { if (sel > 0) sel-- }.padding(horizontal = 8.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${d(p.start)} – ${d(p.end)}", fontWeight = FontWeight.SemiBold)
+                        Muted(if (isCur) "текущий период" else if (past) "прошлый период" else "будущий период", color = if (isCur) null else C.big)
+                    }
+                    Text("›", fontSize = 22.sp, modifier = Modifier.clickable { if (sel < r.periods.lastIndex) sel++ }.padding(horizontal = 8.dp))
+                }
+                if (!isCur) Text("вернуться к сегодня", Modifier.fillMaxWidth().clickable { sel = cur.idx }.padding(bottom = 4.dp), fontSize = 12.sp, color = C.acc, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val frac = if (p.live > 0) (spent.toFloat() / p.live).coerceIn(0f, 1f) else 0f
                     Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
                         val track = MaterialTheme.colorScheme.surfaceContainerHighest
-                        val col = if (n.left < 0) C.pay else C.live
+                        val col = if (left < 0) C.pay else C.live
                         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                             val st = 12.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - st, size.height - st)
                             val tl = androidx.compose.ui.geometry.Offset(st / 2, st / 2)
@@ -73,27 +90,33 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                     }
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Muted("Осталось на жизнь до ${d(p.end)}")
-                        Big(rub(n.left), 28, if (n.left < 0) C.pay else C.live)
-                        Muted("потрачено ${money(n.spent)} из ${money(p.live)}")
-                        Muted(n.nextIncomeDate?.let { "$daysToIncome ${dayWord(daysToIncome)} $toWhat" } ?: "${n.daysLeft} ${dayWord(n.daysLeft)} до конца периода")
+                        Muted(if (past) "Осталось на жизнь (итог периода)" else "Осталось на жизнь до ${d(p.end)}")
+                        Big(rub(left), 28, if (left < 0) C.pay else C.live)
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { editLive = true }) {
+                            Muted("потрачено ${money(spent)} из ")
+                            Text(money(p.live) + " ✎", fontSize = 12.sp, color = C.acc, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (p.liveIsManual) Muted("сумма задана вручную", color = C.big)
+                        if (isCur) Muted(n.nextIncomeDate?.let { "$daysToIncome ${dayWord(daysToIncome)} $toWhat" } ?: "${n.daysLeft} ${dayWord(n.daysLeft)} до конца периода")
+                        else Muted("${p.days} ${dayWord(p.days)}")
                     }
                 }
-                if (n.left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-n.left)} ₽.", Modifier.padding(top = 6.dp), color = C.pay)
+                if (left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-left)} ₽.", Modifier.padding(top = 6.dp), color = C.pay)
             }
         }
         // траты и платежи с начала периода по сегодня
         item {
             val ops = ArrayList<Triple<LocalDate, String, Long>>() // дата, название, сумма со знаком
             val opItems = ArrayList<ru.vitaly.budget.engine.PeriodItem?>()
-            val ps = s.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(p.start) && !it.isAfter(n.today) } == true }
-            p.items.filter { !it.date.isAfter(n.today) && it.kind != ItemKind.FUND && it.amount != 0L }.forEach { e ->
+            val until = if (isCur) n.today else p.end
+            val ps = s.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(p.start) && !it.isAfter(until) } == true }
+            p.items.filter { !it.date.isAfter(until) && it.kind != ItemKind.FUND && it.amount != 0L }.forEach { e ->
                 ops.add(Triple(e.date, "${e.emoji} ${e.title}", if (e.kind == ItemKind.INCOME) e.amount else -e.amount)); opItems.add(e)
             }
             val purchIdx = ops.size
             ps.forEach { pu -> ops.add(Triple(LocalDate.parse(pu.date), "🛒 " + pu.name.ifEmpty { pu.category.ifEmpty { "Трата" } } + (pu.category.takeIf { it.isNotEmpty() && pu.name.isNotEmpty() }?.let { " · $it" } ?: ""), -pu.amount)); opItems.add(null) }
-            val unrec = (n.spent - ps.sumOf { it.amount }).coerceAtLeast(0)
-            Section("С ${d(p.start)} по сегодня", "все ›", onRight = { vm.tab(2) })
+            val unrec = if (isCur || past) (spent - ps.sumOf { it.amount }).coerceAtLeast(0) else 0L
+            Section(if (isCur) "С ${d(p.start)} по сегодня" else "Операции ${d(p.start)} – ${d(p.end)}", "все ›", onRight = { vm.tab(2) })
             Card {
                 val order = ops.indices.sortedWith(compareByDescending<Int> { ops[it].first }.thenBy { it })
                 if (order.isEmpty() && unrec == 0L) Muted("Пока ничего. Нажми «+», чтобы записать трату, или внеси остатки — траты посчитаются сами.")
@@ -139,7 +162,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         // Ближайшие события
-        val upcoming = r.periods.drop(p.idx).take(4).flatMap { it.items }
+        val upcoming = if (!isCur) emptyList() else r.periods.drop(p.idx).take(4).flatMap { it.items }
             .filter { it.date.isAfter(n.today) && it.kind != ItemKind.FUND && it.kind != ItemKind.SAVE }.take(6)
         if (upcoming.isNotEmpty()) {
             item { Section("Ближайшие события") }
@@ -167,7 +190,7 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         // Запланированные покупки, дата которых подошла
-        val pending = r.periods.subList((p.idx - 3).coerceAtLeast(0), p.idx + 1).flatMap { it.items }
+        val pending = if (!isCur) emptyList() else r.periods.subList((p.idx - 3).coerceAtLeast(0), p.idx + 1).flatMap { it.items }
             .filter { it.kind == ItemKind.PLAN && !it.done }.sortedBy { it.date }
         if (pending.isNotEmpty()) {
             item { Section("Покупки по плану") }
@@ -185,7 +208,30 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
     }
     // закреплённый снизу блок: деньги на счетах и кредитках
     PinnedMoney(vm, s, r, showAll) { showAll = !showAll }
+    if (editLive) LiveEditDialog(vm, p) { editLive = false }
     }
+}
+
+@Composable
+private fun LiveEditDialog(vm: AppVM, p: ru.vitaly.budget.engine.Period, close: () -> Unit) {
+    var v by remember { mutableStateOf<Long?>(p.live) }
+    val key = "${p.m}|${p.q}"
+    androidx.compose.material3.AlertDialog(onDismissRequest = close,
+        title = { Text("На жизнь ${d(p.start)} – ${d(p.end)}") },
+        text = {
+            Column {
+                Muted("Расчёт приложения: ${money(p.liveRecommended)} ₽. Своя сумма заменит его только в этом периоде; разница уйдёт в следующие периоды по правилу из «Настройки → На жизнь».")
+                Spacer(Modifier.height(10.dp))
+                MoneyField(v, { v = it }, width = 180.dp)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { val x = v; if (x != null && x >= 0) vm.update { st -> st.copy(liveOverride = st.liveOverride + (key to x)) }; close() }) { Text("Сохранить") } },
+        dismissButton = {
+            Row {
+                if (p.liveIsManual) androidx.compose.material3.TextButton(onClick = { vm.update { st -> st.copy(liveOverride = st.liveOverride - key) }; close() }) { Text("Как в расчёте") }
+                androidx.compose.material3.TextButton(onClick = close) { Text("Отмена") }
+            }
+        })
 }
 
 @Composable
