@@ -119,7 +119,7 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
     fun up(a: Account) = set(d.copy(accounts = d.accounts.map { if (it.id == a.id) a else it }))
     Card {
         var stT by remember { mutableStateOf(fmtMy(d.startMonth)) }
-        FieldRow("Вести учёт с месяца (мм.гггг)") { TextFieldY(stT, { t -> stT = t; parseMy(t)?.let { ym -> if (ym.toString() != d.startMonth) set(Defaults.changeStart(d, ym)) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+        FieldRow("Вести учёт с месяца (мм.гггг)") { DateText(stT, { t -> stT = t; parseMy(t)?.let { ym -> if (ym.toString() != d.startMonth) set(Defaults.changeStart(d, ym)) } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true) }
         Muted("Обычно — текущий месяц. Можно начать раньше, например с января, чтобы видеть весь год: тогда остатки кредитов указывай на начало этого месяца. Прошлые месяцы в таблице «Месяцы» будут свёрнуты.")
     }
     Muted("Остатки — на сегодня, ${dy(today)}. Если с прошлого ввода что-то потратил, впиши текущую сумму — разница засчитается как траты.", Modifier.padding(4.dp))
@@ -168,7 +168,7 @@ private fun WAccounts(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
             FieldRow("Ставка после льготного периода, %") { key(l.id) { NumField(l.ratePct, { upL(l.copy(ratePct = it)) }, 80.dp) } }
             FieldRow("Льготный период, дней") { key(l.id) { IntField(l.graceDays, { upL(l.copy(graceDays = it.coerceIn(0, 400))) }) } }
             var gs by remember(l.id) { mutableStateOf(fmtDmy(l.graceStart)) }
-            FieldRow("начался (дд.мм.гггг)") { TextFieldY(gs, { t -> gs = t; parseDmy(t)?.let { upL(l.copy(graceStart = it.toString())) } }, Modifier.width(120.dp), "дд.мм.гггг", TextAlign.Center) }
+            FieldRow("начался (дд.мм.гггг)") { DateText(gs, { t -> gs = t; parseDmy(t)?.let { upL(l.copy(graceStart = it.toString())) } }, Modifier.width(144.dp), "дд.мм.гггг", TextAlign.Center) }
             graceEnd(l)?.let { Muted("без процентов до ${dy(it)}", color = C.live) }
         }
     }
@@ -270,8 +270,8 @@ private fun WVacations(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
         var f by remember { mutableStateOf("") }
         var t by remember { mutableStateOf("") }
         FlowRow(Modifier.padding(top = 4.dp)) { names.forEachIndexed { i, n -> ChipSel(n, kind == i) { kind = i } } }
-        FieldRow("с (дд.мм.гггг)") { TextFieldY(f, { f = it }, Modifier.width(130.dp), "дд.мм.гггг", TextAlign.Center) }
-        FieldRow("по (включительно)") { TextFieldY(t, { t = it }, Modifier.width(130.dp), "дд.мм.гггг", TextAlign.Center) }
+        FieldRow("с (дд.мм.гггг)") { DateText(f, { f = it }, Modifier.width(144.dp), "дд.мм.гггг", TextAlign.Center) }
+        FieldRow("по (включительно)") { DateText(t, { t = it }, Modifier.width(144.dp), "дд.мм.гггг", TextAlign.Center) }
         PrimaryButton("Добавить") {
             val a = parseDmy(f); val b = parseDmy(t)
             if (a != null && b != null && !b.isBefore(a)) {
@@ -363,7 +363,7 @@ private fun WSavings(d: AppState, today: LocalDate, set: (AppState) -> Unit) {
                 Pill("✕", C.res) { set(d.copy(funds = d.funds.filter { it.id != f.id })) }
             }
             var dl by remember(f.id) { mutableStateOf(f.deadline?.let { fmtMy(it) } ?: "") }
-            FieldRow("к месяцу (мм.гггг)") { TextFieldY(dl, { t -> dl = t; parseMy(t)?.let { ym -> set(d.copy(funds = d.funds.map { if (it.id == f.id) it.copy(deadline = ym.toString()) else it })) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+            FieldRow("к месяцу (мм.гггг)") { DateText(dl, { t -> dl = t; parseMy(t)?.let { ym -> set(d.copy(funds = d.funds.map { if (it.id == f.id) it.copy(deadline = ym.toString()) else it })) } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true) }
         }
         SecondaryButton("+ Цель") {
             set(d.copy(funds = d.funds + Fund(newId(), "", "🎯", 0, deadline = YearMonth.from(today).plusMonths(12).toString(), accountId = d.accounts.firstOrNull { it.inBudget }?.id ?: "")))
@@ -421,7 +421,7 @@ private fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
         Row { Muted("1 000", Modifier.weight(1f)); Muted("засечки — 10, 20, 30… тыс", Modifier.weight(2f)); Muted(money(maxV)) }
         Muted("Максимум — ${money(maxV)} ₽: столько в обычный месяц остаётся от дохода после платежей по кредитам, постоянных расходов и покупок по плану (с месяца начала досрочки). Досрочка + деньги на жизнь ≈ этой сумме. Ниже видно, сколько останется на жизнь.")
         var stT by remember { mutableStateOf(st.startMonth?.let { fmtMy(it) } ?: "") }
-        FieldRow("Начать с месяца (мм.гггг)") { TextFieldY(stT, { t -> stT = t; set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(startMonth = parseMy(t)?.toString()) else it })) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
+        FieldRow("Начать с месяца (мм.гггг)") { DateText(stT, { t -> stT = t; set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(startMonth = parseMy(t)?.toString()) else it })) }, Modifier.width(118.dp), "сразу", TextAlign.Center, month = true) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Снежный ком"); Muted("когда кредит закрыт, его платёж добавляется к досрочке — она растёт сама") }
             Switch(st.snowball, { v -> set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(snowball = v) else it })) })

@@ -254,7 +254,7 @@ fun DatePick(today: java.time.LocalDate, back: Int, onBack: (Int) -> Unit) {
         ChipSel("Другая дата", other) { other = true }
     }
     if (other) FieldRow("Дата (дд.мм.гггг)") {
-        TextFieldY(t, { x -> t = x; parseDmy(x)?.let { d0 -> onBack(java.time.temporal.ChronoUnit.DAYS.between(d0, today).toInt()) } }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
+        DateText(t, { x -> t = x; parseDmy(x)?.let { d0 -> onBack(java.time.temporal.ChronoUnit.DAYS.between(d0, today).toInt()) } }, Modifier.width(144.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -267,7 +267,7 @@ fun PurchaseEditScreen(vm: AppVM, s: AppState, id: String) {
         Card {
             FieldRow("Сумма") { MoneyField(p.amount, { p = p.copy(amount = it ?: 0) }, width = 140.dp) }
             FieldRow("Что") { TextFieldY(p.name, { p = p.copy(name = it) }, Modifier.width(200.dp)) }
-            FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dT, { t -> dT = t; parseDmy(t)?.let { p = p.copy(date = it.toString()) } }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
+            FieldRow("Дата (дд.мм.гггг)") { DateText(dT, { t -> dT = t; parseDmy(t)?.let { p = p.copy(date = it.toString()) } }, Modifier.width(144.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
             Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { s.categories.forEach { c -> ChipSel(c, c == p.category) { p = p.copy(category = if (p.category == c) "" else c) } } }
             Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp))

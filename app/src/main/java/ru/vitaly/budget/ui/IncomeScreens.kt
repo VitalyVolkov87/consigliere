@@ -171,7 +171,7 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 FieldRow("из них ночных (22:00–6:00)") { NumField(p.nightHours, { p = p.copy(nightHours = it) }, 70.dp) }
                 FieldRow("Доплата за ночные, %") { NumField(p.nightPct, { p = p.copy(nightPct = it) }, 70.dp) }
                 var cs by remember { mutableStateOf(fmtDmy(p.cycleStart)) }
-                FieldRow("Первый день цикла (дд.мм.гггг)") { TextFieldY(cs, { t -> cs = t; parseDmy(t)?.let { p = p.copy(cycleStart = it.toString()) } }, Modifier.width(120.dp), "дд.мм.гггг", TextAlign.Center) }
+                FieldRow("Первый день цикла (дд.мм.гггг)") { DateText(cs, { t -> cs = t; parseDmy(t)?.let { p = p.copy(cycleStart = it.toString()) } }, Modifier.width(144.dp), "дд.мм.гггг", TextAlign.Center) }
                 if (p.schedule == ScheduleKind.ROTATION) FieldRow("Надбавка за день вахты, ₽") { MoneyField(p.rotationDaily, { p = p.copy(rotationDaily = it ?: 0) }) }
                 Muted("Работа в праздник оплачивается вдвое. При окладе час стоит оклад ÷ норма часов месяца (пятидневка, 40 ч в неделю).")
             }
@@ -185,8 +185,8 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
                     Muted("с ", Modifier.padding(end = 4.dp))
                     var mt by remember(i, p.oklad.size) { mutableStateOf(fmtMy(st.from)) }
-                    TextFieldY(mt, { t -> mt = t; parseMy(t)?.let { ym -> p = p.copy(oklad = p.oklad.mapIndexed { j, x -> if (j == i) x.copy(from = ym.toString()) else x }) } },
-                        Modifier.width(90.dp), "мм.гггг", TextAlign.Center)
+                    DateText(mt, { t -> mt = t; parseMy(t)?.let { ym -> p = p.copy(oklad = p.oklad.mapIndexed { j, x -> if (j == i) x.copy(from = ym.toString()) else x }) } },
+                        Modifier.width(110.dp), "мм.гггг", TextAlign.Center, month = true)
                     Spacer(Modifier.weight(1f))
                     MoneyField(st.amount, { v -> p = p.copy(oklad = p.oklad.mapIndexed { j, x -> if (j == i) x.copy(amount = v ?: 0) else x }) }, width = 120.dp)
                     if (p.oklad.size > 1) { Spacer(Modifier.width(6.dp)); Pill("✕", C.res) { p = p.copy(oklad = p.oklad.filterIndexed { j, _ -> j != i }) } }
@@ -286,8 +286,8 @@ fun EventEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Segmented(evNames, e.kind.ordinal) { e = e.copy(kind = EventKind.entries[it]) }
         Card {
-            FieldRow("С (дд.мм.гггг)") { TextFieldY(fT, { t -> fT = t; parseDmy(t)?.let { e = e.copy(from = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
-            FieldRow("По (включительно)") { TextFieldY(tT, { t -> tT = t; parseDmy(t)?.let { e = e.copy(to = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("С (дд.мм.гггг)") { DateText(fT, { t -> fT = t; parseDmy(t)?.let { e = e.copy(from = it.toString()) } }, Modifier.width(144.dp), align = TextAlign.Center) }
+            FieldRow("По (включительно)") { TextFieldY(tT, { t -> tT = t; parseDmy(t)?.let { e = e.copy(to = it.toString()) } }, Modifier.width(144.dp), align = TextAlign.Center) }
             if (s.salaries.size > 1) {
                 Muted("Работа", Modifier.padding(top = 6.dp, bottom = 4.dp))
                 FlowRow { s.salaries.forEach { p -> ChipSel(p.name, e.profileId == p.id) { e = e.copy(profileId = p.id) } } }
@@ -347,7 +347,7 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             Muted("Валюта", Modifier.padding(top = 4.dp, bottom = 4.dp))
             CurrencyChips(vm, s, o.currency) { o = o.copy(currency = it) }
             if (o.currency != "RUB") Muted("≈ ${money((o.amount * s.rate(o.currency)).roundToLong())} ₽ по курсу ${pct(s.rate(o.currency))}")
-            if (once) FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dateT, { t -> dateT = t; parseDmy(t)?.let { o = o.copy(date = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+            if (once) FieldRow("Дата (дд.мм.гггг)") { DateText(dateT, { t -> dateT = t; parseDmy(t)?.let { o = o.copy(date = it.toString()) } }, Modifier.width(144.dp), align = TextAlign.Center) }
             else {
                 FieldRow("Число месяца") { IntField(o.day ?: 10, { o = o.copy(day = it.coerceIn(1, 31)) }) }
                 FlowRow {
@@ -356,8 +356,8 @@ fun OtherIncomeEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                     ChipSel("раз в квартал", o.months.size == 4) { o = o.copy(months = (0..3).map { ((cm - 1 + it * 3) % 12) + 1 }.sorted()) }
                     ChipSel("раз в год", o.months.size == 1) { o = o.copy(months = listOf(cm)) }
                 }
-                FieldRow("С месяца (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; o = o.copy(from = parseMy(t)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
-                FieldRow("По месяц") { TextFieldY(toT, { t -> toT = t; o = o.copy(to = parseMy(t)?.toString()) }, Modifier.width(100.dp), "без конца", TextAlign.Center) }
+                FieldRow("С месяца (мм.гггг)") { DateText(fromT, { t -> fromT = t; o = o.copy(from = parseMy(t)?.toString()) }, Modifier.width(118.dp), "сразу", TextAlign.Center, month = true) }
+                FieldRow("По месяц") { TextFieldY(toT, { t -> toT = t; o = o.copy(to = parseMy(t)?.toString()) }, Modifier.width(118.dp), "без конца", TextAlign.Center) }
             }
             Muted("На счёт", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, o.accountId) { o = o.copy(accountId = it) }
         }
@@ -392,7 +392,7 @@ fun BonusEditor(bonuses: List<Bonus>, allowances: Boolean, onChange: (List<Bonus
                     if (b.period == BonusPeriod.YEARLY) FieldRow("За какой месяц (1–12)") { key(b.id) { IntField(b.month, { up(b.copy(month = it.coerceIn(1, 12))) }) } }
                     if (b.period == BonusPeriod.ONCE) {
                         var oT by remember(b.id) { mutableStateOf(b.once?.let { fmtMy(it) } ?: "") }
-                        FieldRow("За месяц (мм.гггг)") { TextFieldY(oT, { t -> oT = t; parseMy(t)?.let { up(b.copy(once = it.toString())) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+                        FieldRow("За месяц (мм.гггг)") { DateText(oT, { t -> oT = t; parseMy(t)?.let { up(b.copy(once = it.toString())) } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true) }
                     }
                     if (b.period == BonusPeriod.QUARTERLY) Muted("за март, июнь, сентябрь и декабрь — приходит со следующей зарплатой")
                     if (allowances) Row(verticalAlignment = Alignment.CenterVertically) {

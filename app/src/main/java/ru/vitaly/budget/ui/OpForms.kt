@@ -56,13 +56,13 @@ fun WhenBlock(mode: Int, w: WhenState, today: LocalDate) {
                     val v = fmtDmy(today.plusDays(dd).toString()); ChipSel(t, w.planT == v) { w.planT = v }
                 }
             }
-            FieldRow("Дата (дд.мм.гггг)") { TextFieldY(w.planT, { w.planT = it }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("Дата (дд.мм.гггг)") { DateText(w.planT, { w.planT = it }, Modifier.width(144.dp), align = TextAlign.Center) }
         }
         else -> {
             FlowRow { listOf("каждый месяц", "раз в квартал", "раз в год").forEachIndexed { i, t -> ChipSel(t, w.freq == i) { w.freq = i } } }
             FieldRow("Число месяца") { IntField(w.day, { w.day = it.coerceIn(1, 31) }) }
-            FieldRow("С месяца (мм.гггг)") { TextFieldY(w.fromT, { w.fromT = it }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
-            FieldRow("По месяц") { TextFieldY(w.toT, { w.toT = it }, Modifier.width(100.dp), "без конца", TextAlign.Center) }
+            FieldRow("С месяца (мм.гггг)") { DateText(w.fromT, { w.fromT = it }, Modifier.width(118.dp), "сразу", TextAlign.Center, month = true) }
+            FieldRow("По месяц") { TextFieldY(w.toT, { w.toT = it }, Modifier.width(118.dp), "без конца", TextAlign.Center) }
             if (w.freq > 0) Muted(if (w.freq == 1) "в ${w.months(today).joinToString { monthAbbr(YearMonth.of(2000, it)) }}" else "каждый ${java.time.Month.of(today.monthValue).getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, java.util.Locale("ru"))}")
         }
     }
@@ -263,7 +263,7 @@ fun TransferEditScreen(vm: AppVM, s: AppState, id: String) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Card {
             FieldRow("Сумма") { MoneyField(t.amount, { t = t.copy(amount = it ?: 0) }, width = 140.dp) }
-            FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dT, { x -> dT = x; parseDmy(x)?.let { t = t.copy(date = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("Дата (дд.мм.гггг)") { DateText(dT, { x -> dT = x; parseDmy(x)?.let { t = t.copy(date = it.toString()) } }, Modifier.width(144.dp), align = TextAlign.Center) }
             Muted("Откуда", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == t.from) { t = t.copy(from = a.id) } } }
             Muted("Куда", Modifier.padding(top = 4.dp, bottom = 4.dp))

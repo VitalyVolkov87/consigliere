@@ -63,7 +63,7 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
             FieldRow("Цена") { MoneyField(amount, { amount = it }, width = 140.dp) }
             if (orig != null && orig.status == PlanStatus.PLANNED && amount != null && amount != orig.amount)
                 Muted("было в плане ${money(orig.amount)} · ${if (amount!! < orig.amount) "дешевле на ${money(orig.amount - amount!!)} — вернётся в «на жизнь»" else "дороже на ${money(amount!! - orig.amount)}"}")
-            FieldRow("Дата (дд.мм.гггг)") { TextFieldY(date, { date = it }, Modifier.width(130.dp), align = TextAlign.End) }
+            FieldRow("Дата (дд.мм.гггг)") { DateText(date, { date = it }, Modifier.width(144.dp), align = TextAlign.End) }
             Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, acc) { acc = it }
             Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
@@ -120,7 +120,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 }
                 if (l.isFuture) {
                     var sdT by remember { mutableStateOf(fmtDmy(l.startDate)) }
-                    FieldRow("Дата получения (дд.мм.гггг)") { TextFieldY(sdT, { t -> sdT = t; parseDmy(t)?.let { l = l.copy(startDate = it.toString()) } }, Modifier.width(130.dp), align = TextAlign.Center) }
+                    FieldRow("Дата получения (дд.мм.гггг)") { DateText(sdT, { t -> sdT = t; parseDmy(t)?.let { l = l.copy(startDate = it.toString()) } }, Modifier.width(144.dp), align = TextAlign.Center) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text("Деньги поступят на счёт"); Muted("тогда сумма кредита придёт доходом в этот день") }
                         androidx.compose.material3.Switch(l.receiveToAccount, { l = l.copy(receiveToAccount = it) })
@@ -142,11 +142,11 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 val n = nOf(l)
                 var endT by remember { mutableStateOf(if (n in 1..599) fmtMy(st0.plusMonths(n - 1L).toString()) else "") }
                 FieldRow("Последний платёж (мм.гггг)") {
-                    TextFieldY(endT, { t -> endT = t
+                    DateText(endT, { t -> endT = t
                         parseMy(t)?.let { ym ->
                             val k = (ym.year - st0.year) * 12 + ym.monthValue - st0.monthValue + 1
                             if (k > 0 && l.balance > 0) l = l.copy(payment = payFor(k))
-                        } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center)
+                        } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true)
                 }
                 FieldRow("или срок, месяцев") {
                     IntField(if (n in 1..599) n else 0, { k -> if (k > 0 && l.balance > 0) l = l.copy(payment = payFor(k)) })
@@ -178,7 +178,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             l.changes.forEachIndexed { i, c ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
                     var fT by remember(i, l.changes.size) { mutableStateOf(fmtMy(c.from)) }
-                    TextFieldY(fT, { t -> fT = t; parseMy(t)?.let { ym -> l = l.copy(changes = l.changes.mapIndexed { j, x -> if (j == i) x.copy(from = ym.toString()) else x }) } }, Modifier.width(84.dp), "мм.гггг", TextAlign.Center)
+                    DateText(fT, { t -> fT = t; parseMy(t)?.let { ym -> l = l.copy(changes = l.changes.mapIndexed { j, x -> if (j == i) x.copy(from = ym.toString()) else x }) } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true)
                     Spacer(Modifier.width(6.dp))
                     key(i, l.changes.size) { NumField(c.ratePct, { v -> l = l.copy(changes = l.changes.mapIndexed { j, x -> if (j == i) x.copy(ratePct = v) else x }) }, 64.dp) }
                     Text(" %", fontSize = 13.sp)
@@ -196,7 +196,7 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             if (l.limit > 0) Muted("доступно сейчас ≈ ${money((l.limit - (r.cardNow[l.id] ?: l.balance)).coerceAtLeast(0))} ₽")
             Text("Льготный период", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             var gsT by remember { mutableStateOf(fmtDmy(l.graceStart)) }
-            FieldRow("Начало (дд.мм.гггг)") { TextFieldY(gsT, { t -> gsT = t; l = l.copy(graceStart = parseDmy(t)?.toString()) }, Modifier.width(130.dp), align = TextAlign.Center) }
+            FieldRow("Начало (дд.мм.гггг)") { DateText(gsT, { t -> gsT = t; l = l.copy(graceStart = parseDmy(t)?.toString()) }, Modifier.width(144.dp), align = TextAlign.Center) }
             FieldRow("Продолжительность, дней (0 — нет)") { IntField(l.graceDays, { l = l.copy(graceDays = it.coerceIn(0, 400)) }) }
             graceEnd(l)?.let { Muted("без процентов до ${dy(it)} включительно", color = C.live) }
             FieldRow("Обязательный платёж, % от долга") { NumField(l.minPct, { l = l.copy(minPct = it) }, 70.dp) }
@@ -280,8 +280,8 @@ fun BillEditScreen(vm: AppVM, s: AppState, id: String?) {
                 b = b.copy(months = if (mo in b.months) b.months - mo else (b.months + mo).sorted()) } } }
             var fT by remember { mutableStateOf(b.from?.let { fmtMy(it) } ?: "") }
             var tT by remember { mutableStateOf(b.to?.let { fmtMy(it) } ?: "") }
-            FieldRow("С месяца (мм.гггг)") { TextFieldY(fT, { x -> fT = x; b = b.copy(from = parseMy(x)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
-            FieldRow("По месяц") { TextFieldY(tT, { x -> tT = x; b = b.copy(to = parseMy(x)?.toString()) }, Modifier.width(100.dp), "без конца", TextAlign.Center) }
+            FieldRow("С месяца (мм.гггг)") { DateText(fT, { x -> fT = x; b = b.copy(from = parseMy(x)?.toString()) }, Modifier.width(118.dp), "сразу", TextAlign.Center, month = true) }
+            FieldRow("По месяц") { TextFieldY(tT, { x -> tT = x; b = b.copy(to = parseMy(x)?.toString()) }, Modifier.width(118.dp), "без конца", TextAlign.Center) }
             if (b.toId != null) {
                 Muted("Перевод куда", Modifier.padding(top = 6.dp, bottom = 4.dp))
                 FlowRow {

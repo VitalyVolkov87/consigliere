@@ -155,7 +155,7 @@ fun CapitalScreen(vm: AppVM, s: AppState, r: Result, c: CapitalOut) {
                 FieldRow("% от свободных денег") { NumField(s.capital.pctFree, { v -> vm.update { it.copy(capital = it.capital.copy(pctFree = v.coerceIn(0.0, 100.0))) } }, 70.dp) }
                 Muted("свободные = доход минус кредиты, постоянные платежи, досрочка и покупки по плану — то, что иначе ушло бы на жизнь")
                 var fromT by remember { mutableStateOf(s.capital.from?.let { fmtMy(it) } ?: "") }
-                FieldRow("начиная с (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; vm.update { it.copy(capital = it.capital.copy(from = parseMy(t)?.toString())) } }, Modifier.width(100.dp), "сразу", TextAlign.End) }
+                FieldRow("начиная с (мм.гггг)") { DateText(fromT, { t -> fromT = t; vm.update { it.copy(capital = it.capital.copy(from = parseMy(t)?.toString())) } }, Modifier.width(118.dp), "сразу", TextAlign.End, month = true) }
                 r.months.getOrNull(r.now.period.m)?.let { Muted("В этом месяце получится ${money(it.save)} ₽. Откладывается 26-го и уменьшает «на жизнь». На конкретную покупку к дате удобнее «Цели».", color = C.live) }
                 if (hasDebts) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -278,7 +278,7 @@ fun FundEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 dlT = f.deadline?.let { fmtMy(it) } ?: ""
             }
             if (f.deadline != null) {
-                FieldRow("К какому месяцу (мм.гггг)") { TextFieldY(dlT, { t -> dlT = t; parseMy(t)?.let { f = f.copy(deadline = it.toString()) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+                FieldRow("К какому месяцу (мм.гггг)") { DateText(dlT, { t -> dlT = t; parseMy(t)?.let { f = f.copy(deadline = it.toString()) } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true) }
                 val dl = f.deadline?.let { java.time.YearMonth.parse(it) }
                 if (dl != null && f.target > 0) {
                     val cur = YearMonthNow(r)
@@ -290,7 +290,7 @@ fun FundEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 FieldRow("Откладывать в месяц (26-го)") { MoneyField(f.monthly, { f = f.copy(monthly = it ?: 0) }, width = 130.dp) }
                 r.fundDone[f.id]?.let { Muted("наберётся к ${monthName(it).lowercase()}", color = C.live) }
             }
-            FieldRow("начиная с (мм.гггг)") { TextFieldY(fromT, { t -> fromT = t; f = f.copy(from = parseMy(t)?.toString()) }, Modifier.width(100.dp), "сразу", TextAlign.Center) }
+            FieldRow("начиная с (мм.гггг)") { DateText(fromT, { t -> fromT = t; f = f.copy(from = parseMy(t)?.toString()) }, Modifier.width(118.dp), "сразу", TextAlign.Center, month = true) }
             if (orig == null) FieldRow("Уже отложено сейчас") { MoneyField(initial, { initial = it }, width = 130.dp) }
             Muted("Где лежат", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == f.accountId) { f = f.copy(accountId = a.id) } } }

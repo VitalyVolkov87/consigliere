@@ -91,7 +91,7 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             Segmented(listOf("3 года", "5 лет", "10 лет"), opts.indexOf(s.horizonMonths).coerceAtLeast(0)) { i -> vm.update { it.copy(horizonMonths = opts[i]) } }
             var stT by remember(s.startMonth) { mutableStateOf(fmtMy(s.startMonth)) }
             var ask by remember { mutableStateOf(false) }
-            FieldRow("Учёт ведётся с (мм.гггг)") { TextFieldY(stT, { stT = it; ask = false }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+            FieldRow("Учёт ведётся с (мм.гггг)") { DateText(stT, { stT = it; ask = false }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true) }
             val newYm = parseMy(stT)
             if (newYm != null && newYm.toString() != s.startMonth) {
                 if (!ask) Pill("изменить начало учёта", C.acc) { ask = true }
@@ -211,7 +211,7 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             Text("Проверка: подменить «сегодня»", fontWeight = FontWeight.Bold)
             Muted("Посмотреть, как всё будет выглядеть в другой день. Пусто — настоящая дата.")
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                TextFieldY(fake, { fake = it }, Modifier.weight(1f), placeholder = "дд.мм.гггг")
+                DateText(fake, { fake = it }, Modifier.weight(1f), placeholder = "настоящая дата")
                 Spacer(Modifier.width(8.dp))
                 Pill("применить", C.acc) { vm.update { st -> st.copy(fakeToday = parseDmy(fake)?.toString()) } }
             }
@@ -266,7 +266,7 @@ fun TaxScreen(vm: AppVM, s: AppState) {
         if (t.enabled) Card {
             Text("Доход с начала года", fontWeight = FontWeight.Bold)
             Muted("Нужен, чтобы понять, когда начнётся повышенная ставка. Возьми из расчётного листка «облагаемый доход с начала года» (без районного и северных).")
-            FieldRow("на начало месяца (мм.гггг)") { TextFieldY(ytdM, { x -> ytdM = x; parseMy(x)?.let { t = t.copy(ytdMonth = it.toString()) } }, Modifier.width(100.dp), "мм.гггг", TextAlign.Center) }
+            FieldRow("на начало месяца (мм.гггг)") { DateText(ytdM, { x -> ytdM = x; parseMy(x)?.let { t = t.copy(ytdMonth = it.toString()) } }, Modifier.width(118.dp), "мм.гггг", TextAlign.Center, month = true) }
             FieldRow("сумма") { MoneyField(t.ytdBase, { t = t.copy(ytdBase = it ?: 0) }, width = 130.dp) }
         }
         PrimaryButton("Сохранить") { vm.update { it.copy(tax = t) }; vm.back() }
