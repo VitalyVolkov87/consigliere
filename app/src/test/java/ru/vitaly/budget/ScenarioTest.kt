@@ -488,6 +488,6 @@ class ScenarioTest {
         val paid = late.periods.flatMap { it.items }.single { it.refId == "t" }.amount
         val mins = late.cardPays.filter { it.third == "cc" && it.first.isBefore(LocalDate.of(2027, 4, 10)) }.sumOf { it.second }
         assertTrue("долг с процентами: перевод $paid + обязательный $mins", paid + mins > 10_000)
-        assertEquals(0L, late.cardNow["cc"])
+        assertTrue("после перевода долга нет — обязательных платежей тоже", late.cardPays.none { it.third == "cc" && it.first.isAfter(LocalDate.of(2027, 4, 10)) })
     }
 }
