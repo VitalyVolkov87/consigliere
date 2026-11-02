@@ -6,6 +6,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -17,10 +22,13 @@ jobs:
           gradle-version: '8.11.1'
       - name: Unit tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Release key
+        if: env.KS_B64 != ''
+        run: echo "$KS_B64" | base64 -d > $RUNNER_TEMP/release.jks && echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
       - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk Dengi-${{ github.run_number }}.apk && cp app/build/outputs/apk/debug/app-debug.apk Dengi.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Dengi-${{ github.run_number }}.apk && cp app/build/outputs/apk/release/app-release.apk Dengi.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Dengi-${{ github.run_number }}

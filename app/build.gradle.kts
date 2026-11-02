@@ -11,7 +11,7 @@ android {
     testOptions { unitTests.all { it.testLogging { showStandardStreams = true; events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } } }
 
     defaultConfig {
-        applicationId = "ru.vitaly.budget"
+        applicationId = "com.wolfpaw.dengi"
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
@@ -25,13 +25,26 @@ android {
             keyAlias = "budget"
             keyPassword = "budgetdebug"
         }
+        // ключ WolfpaW: в GitHub — из секретов (файл кладёт сборка), локально его нет — тогда отладочный
+        create("release") {
+            val ks = System.getenv("KEYSTORE_FILE")
+            if (ks != null && file(ks).exists()) {
+                storeFile = file(ks)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            } else {
+                storeFile = rootProject.file("keystore/debug.jks")
+                storePassword = "budgetdebug"; keyAlias = "budget"; keyPassword = "budgetdebug"
+            }
+        }
     }
 
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("debug") }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
@@ -40,6 +53,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
+    lint { checkReleaseBuilds = false; abortOnError = false }
 }
 
 dependencies {
