@@ -74,7 +74,10 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                 val evs = s.events.filter { runCatching { LocalDate.parse(it.from).year == yr || LocalDate.parse(it.to).year == yr }.getOrDefault(false) }.sortedBy { it.from }
                 s.salaries.firstOrNull()?.let { prof ->
                     val used = evs.filter { it.kind == EventKind.VACATION && LocalDate.parse(it.from).year == yr }.sumOf { Salary.vacation(prof, it, cal, events = s.events).paidDays }
-                    Muted("отпуск: запланировано $used из ${prof.vacationDays} дней", Modifier.fillMaxWidth().padding(bottom = 4.dp), color = if (used > prof.vacationDays) C.pay else null)
+                    Row(Modifier.fillMaxWidth().clickable { vm.go(Route.SalaryR(prof.id)) }.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Muted("отпуск: запланировано $used из ${prof.vacationDays} дней", Modifier.weight(1f), color = if (used > prof.vacationDays) C.pay else null)
+                        Text("изменить ›", fontSize = 12.sp, color = C.acc)
+                    }
                 }
                 if (evs.isEmpty()) Muted("В $yr году нет отпусков и отгулов. Отпуск оплачивается отпускными (за 3 дня до начала), отгул и за свой счёт уменьшают зарплату.")
                 evs.forEach { e ->
@@ -207,7 +210,9 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
         }
         Card { BonusEditor(p.bonuses, p.rkPct + p.snPct > 0) { p = p.copy(bonuses = it) } }
         Card {
-            Text("Отпускные", fontWeight = FontWeight.Bold)
+            Text("Отпуск и отпускные", fontWeight = FontWeight.Bold)
+            FieldRow("Оплачиваемых дней отпуска в год") { IntField(p.vacationDays, { p = p.copy(vacationDays = it.coerceIn(0, 120)) }) }
+            Muted("Обычно 28; на Крайнем Севере +24, в местностях, приравненных к нему, +16 (ХМАО — 28 + 16 = 44), плюс дополнительные дни по договору.")
             FieldRow("Средний за, месяцев") { IntField(p.avgMonths, { p = p.copy(avgMonths = it.coerceIn(1, 36)) }) }
             val calX = WorkCal(s.holidays, s.workSaturdays)
             val auto = remember(p) { Salary.avgDailyVacation(p.copy(avgDaily = 0.0), s.events, calX, Engine0.today(s)) }
