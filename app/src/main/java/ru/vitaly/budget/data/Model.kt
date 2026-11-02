@@ -335,6 +335,19 @@ data class CapitalPlan(
     val taxFreeInterest: Long = 210_000,
 )
 
+/** Как считать «на жизнь». */
+@Serializable
+data class LiveSettings(
+    /** на сколько месяцев вперёд смотреть, выравнивая сумму; 0 — до конца плана */
+    val horizonMonths: Int = 12,
+    /** перерасход/экономия: 0 — разложить на оставшиеся месяцы ступеньки, 1 — в резерв, 2 — на следующий период */
+    val overspend: Int = 0,
+    /** рост суммы на жизнь, % в год (с января каждого года) */
+    val growthPct: Double = 0.0,
+    /** своя сумма на жизнь в месяц; 0 — считать автоматически */
+    val fixedMonthly: Long = 0,
+)
+
 /** Напоминания. */
 @Serializable
 data class NotifySettings(
@@ -402,6 +415,7 @@ data class AppState(
     val periodDays: List<Int> = emptyList(),
     val transfers: List<Transfer> = emptyList(),
     val notify: NotifySettings = NotifySettings(),
+    val live: LiveSettings = LiveSettings(),
     /** уведомления банков: приложение -> счёт, куда записывать траты */
     val bankAccounts: Map<String, String> = emptyMap(),
     /** лимиты трат по категориям в месяц */

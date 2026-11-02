@@ -4,6 +4,7 @@ import ru.vitaly.budget.data.*
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.ln
 import kotlin.math.max
@@ -58,6 +59,8 @@ data class Period(
     val items: List<PeriodItem>,
     /** конец периода, который ограничивает сумму на жизнь (там деньги почти на нуле) */
     val liveBind: LocalDate? = null,
+    /** ступенька упёрлась в край горизонта (а не в «узкое место») */
+    val liveEdge: Boolean = false,
 ) {
     val days: Int get() = (ChronoUnit.DAYS.between(start, end) + 1).toInt()
     val label: String get() = listOf("начало месяца", "середина месяца", "конец месяца")[q]
@@ -127,7 +130,6 @@ data class Result(
 
 object Engine {
     const val LOAN_MONTHS = 400
-    private const val HORIZON = 39
 
     /** Границы периодов месяца: [1, d1−1], [d1, d2−1], [d2, конец]. По умолчанию — по дням выплат зарплаты. */
     fun bounds(state: AppState): Pair<Int, Int> {
@@ -558,25 +560,67 @@ object Engine {
         val surplus = LongArray(NP) { flows[it].cash ?: (flows[it].income - flows[it].loanPay - flows[it].bills - flows[it].plans - flows[it].prepay - flows[it].save - flows[it].fund) }
         // периоды целиком до первого ввода остатков — история: на жизнь в них не распределяем
         val weight = DoubleArray(NP) { val f = flows[it]; if (cut != null && !f.end.isAfter(cut)) 0.0 else (ChronoUnit.DAYS.between(f.start, f.end) + 1).toDouble() / f.start.lengthOfMonth() }
+        // ---- «на жизнь»: ступеньки от фиксированной точки ----
+        // Ровная сумма держится до самой «узкой» точки впереди (там денег впритык), после неё — следующая ступенька.
+        // Ступеньки считаются от начала плана, поэтому не «плывут» с каждым новым периодом; меняются только от фактов.
+        val lset = state.live
+        val hz = if (lset.horizonMonths <= 0) NP else lset.horizonMonths * 3
+        val manualL = LongArray(NP) { p -> state.liveOverride["${p / 3}|${p % 3}"] ?: -1L }
+        val growth = lset.growthPct / 100
+        fun gf(p: Int): Double = if (growth == 0.0) 1.0 else Math.pow(1 + growth, (flows[p].start.year - today.year).coerceAtLeast(0).toDouble())
+        val wgt = DoubleArray(NP) { p -> if (manualL[p] >= 0) 0.0 else weight[p] * gf(p) }
         val S = DoubleArray(NP + 1); val W = DoubleArray(NP + 1)
-        for (p in 0 until NP) { S[p + 1] = S[p] + surplus[p]; W[p + 1] = W[p] + weight[p] }
+        for (p in 0 until NP) { S[p + 1] = S[p] + surplus[p] - manualL[p].coerceAtLeast(0); W[p + 1] = W[p] + wgt[p] }
+        class Stair(val rate: DoubleArray, val bind: IntArray, val win: IntArray)
+        fun stair(from: Int, m0: Double, firstEnd: Int?): Stair {
+            val rate = DoubleArray(NP); val bind = IntArray(NP) { -1 }; val win = IntArray(NP)
+            var st = from; var M = m0; var wEnd = firstEnd ?: (from + hz)
+            while (st < NP) {
+                val end = min(NP, max(wEnd, st + 1))
+                var best = Double.MAX_VALUE; var bk = -1
+                for (k in st until end) {
+                    val wd = W[k + 1] - W[st]
+                    if (wd <= 1e-9) continue
+                    val r = (M + S[k + 1] - S[st]) / wd
+                    if (r <= best) { best = r; bk = k }   // при равенстве — дальняя точка: ступенька длиннее
+                }
+                if (bk < 0) { for (i in st until end) win[i] = end; M += S[end] - S[st]; st = end; wEnd = st + hz; continue }
+                val rr = max(0.0, best)
+                for (i in st..bk) { rate[i] = rr; bind[i] = bk; win[i] = end }
+                M += S[bk + 1] - S[st] - rr * (W[bk + 1] - W[st])
+                st = bk + 1; wEnd = st + hz
+            }
+            return Stair(rate, bind, win)
+        }
+        val anchor = (0 until NP).firstOrNull { weight[it] > 0 } ?: 0
+        val plan = stair(anchor, money + S[anchor] - S[0], null)
+        val cIdx = flows.indexOfFirst { !today.isBefore(it.start) && !today.isAfter(it.end) }.let { if (it < 0) (if (today.isBefore(firstStart)) 0 else NP) else it }
+        var cur: Stair = plan
+        var expectedNext = money
+        val money0Plan = money + (S[anchor] - S[0]).roundToLong()
 
         val periods = ArrayList<Period>(NP)
         for (p in 0 until NP) {
             val f = flows[p]; val m = p / 3; val q = p % 3
             val startMoney = money
-            // рекомендуемая сумма на жизнь в месяц
-            var rate = Double.MAX_VALUE
-            var bindK = -1
-            for (k in p until min(NP, p + HORIZON)) {
-                val wd = W[k + 1] - W[p]
-                if (wd <= 1e-9) continue
-                val r = (startMoney + S[k + 1] - S[p]) / wd
-                if (r < rate) { rate = r; bindK = k }
+            // факт расходится с планом (перерасход, другой доход) — по выбранному правилу
+            val dev = startMoney - expectedNext
+            var adj = 0L
+            if (p >= cIdx && p > anchor) when (lset.overspend) {
+                0 -> if (p == cIdx) cur = stair(p, startMoney.toDouble(), plan.win[p])
+                     else if (abs(dev) > 1) cur = stair(p, startMoney.toDouble(), cur.win[p])
+                2 -> adj = if (p == cIdx) {
+                        var mp = money0Plan
+                        for (i in anchor until p) mp += surplus[i] - (if (manualL[i] >= 0) manualL[i] else (plan.rate[i] * wgt[i]).roundToLong())
+                        startMoney - mp
+                    } else dev
             }
-            val rec = if (weight[p] == 0.0 || rate == Double.MAX_VALUE) 0L else max(0L, (rate * weight[p]).roundToLong())
+            val stp = if (p >= cIdx) cur else plan
+            val bindK = stp.bind[p]
+            val rec = if (wgt[p] == 0.0) 0L else max(0L, (stp.rate[p] * wgt[p]).roundToLong() + adj)
             val manual = state.liveOverride["$m|$q"]
-            val live = manual ?: rec
+            val fixed = if (lset.fixedMonthly > 0 && weight[p] > 0) (lset.fixedMonthly * weight[p] * gf(p)).roundToLong() else null
+            val live = manual ?: fixed ?: rec
 
             val purchases = state.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(f.start) && !it.isAfter(f.end) && (cut == null || it.isAfter(cut)) } == true }
             val snap = snaps.lastOrNull { !it.first.isBefore(f.start) && !it.first.isAfter(f.end) && (cut == null || it.first.isAfter(cut)) }
@@ -610,6 +654,7 @@ object Engine {
             val endMoney = if (past && snap != null) startMoney + surplus[p] - spentKnown
             else startMoney + surplus[p] - max(live, spentKnown)
             money = endMoney
+            expectedNext = startMoney + surplus[p] - live
 
             // долг на конец периода
             val hi = when (q) { 0 -> 9; 1 -> 24; else -> 31 }
@@ -622,7 +667,7 @@ object Engine {
             val cd = cardLoans.sumOf { cardDebtAt(it.id, f.end) }
             periods.add(Period(p, m, q, f.start, f.end, f.income, f.loanPay, f.bills, f.plans, f.prepay, f.save, f.fund, f.preBy, f.canBy,
                 live, rec, manual != null, startMoney, endMoney, purchases.sumOf { it.amount }, spentKnown,
-                snap?.first, cd, dS.roundToLong(), (dA + cd).roundToLong(), f.items, if (bindK >= 0 && weight[p] > 0) flows[bindK].end else null))
+                snap?.first, cd, dS.roundToLong(), (dA + cd).roundToLong(), f.items, if (bindK >= 0 && weight[p] > 0) flows[bindK].end else null, bindK >= 0 && bindK == stp.win[p] - 1 && stp.win[p] < NP))
         }
 
         val months = (0 until H).map { m ->

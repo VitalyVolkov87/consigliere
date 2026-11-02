@@ -4,6 +4,7 @@ package ru.vitaly.budget.ui
 
 import android.content.Intent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -118,6 +119,32 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
                 Column(Modifier.weight(1f)) { Text("Валюты и курсы", fontWeight = FontWeight.Bold); Muted(if (s.currencies.isEmpty()) "только рубли" else s.currencies.joinToString { "$it ${pct(s.rate(it))} ₽" }) }
                 Text("›")
             }
+        }
+
+        Section("На жизнь")
+        Card {
+            val ls = s.live
+            fun setL(f: (LiveSettings) -> LiveSettings) = vm.update { it.copy(live = f(it.live)) }
+            Text("Горизонт сглаживания", fontWeight = FontWeight.Bold)
+            FlowRow(Modifier.padding(top = 4.dp)) {
+                listOf(6 to "6 мес.", 12 to "12 мес.", 24 to "24 мес.", 0 to "весь план").forEach { (v, t) -> ChipSel(t, ls.horizonMonths == v) { setL { it.copy(horizonMonths = v) } } }
+            }
+            Muted("Сумма «на жизнь» одинаковая ступеньками: до самой «узкой» точки впереди (где денег впритык) или до края горизонта. Длиннее горизонт — ровнее сумма, но откладывать на будущие траты начнёшь раньше. Ступеньки считаются от начала плана и не пересчитываются сами по себе — только когда факт расходится с планом или ты меняешь данные.")
+            Text("Потратил больше или меньше плана", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+            listOf(
+                "Разложить на оставшиеся месяцы ступеньки" to "следующие периоды до «узкой» точки станут чуть меньше или больше",
+                "В резерв" to "сумма на жизнь не меняется, разница копится или берётся из остатка",
+                "На следующий период" to "вся разница — в ближайший период",
+            ).forEachIndexed { i, (t, sub) ->
+                Row(Modifier.fillMaxWidth().clickable { setL { it.copy(overspend = i) } }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.RadioButton(ls.overspend == i, { setL { it.copy(overspend = i) } })
+                    Column(Modifier.weight(1f)) { Text(t); Muted(sub) }
+                }
+            }
+            FieldRow("Рост на жизнь, % в год") { NumField(ls.growthPct, { v -> setL { it.copy(growthPct = v.coerceIn(0.0, 50.0)) } }, 70.dp) }
+            Muted("С каждым январём сумма растёт на этот процент — под инфляцию. 0 — без роста.")
+            FieldRow("Своя сумма в месяц") { MoneyField(ls.fixedMonthly.takeIf { it > 0 }, { v -> setL { it.copy(fixedMonthly = v ?: 0) } }, width = 120.dp, placeholder = "авто") }
+            Muted("Если задать — на жизнь будет ровно столько, остальное уйдёт в резерв. В «Месяцах» видно, не уходит ли остаток в минус.")
         }
 
         Section("Напоминания")

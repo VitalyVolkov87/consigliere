@@ -43,7 +43,7 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)
     val hs = rememberScrollState()
     Column(Modifier.fillMaxSize()) {
-    r.months.getOrNull(selM)?.let { m -> DetailPane(vm, r, m, selP?.let { idx -> r.periods.getOrNull(idx) }) }
+    r.months.getOrNull(selM)?.let { m -> DetailPane(vm, s, r, m, selP?.let { idx -> r.periods.getOrNull(idx) }) }
     LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -182,7 +182,7 @@ private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past
 
 /** Закреплённая сводка по месяцу или периоду. */
 @Composable
-private fun DetailPane(vm: AppVM, r: Result, m: MonthSum, p: ru.vitaly.budget.engine.Period?) {
+private fun DetailPane(vm: AppVM, s: AppState, r: Result, m: MonthSum, p: ru.vitaly.budget.engine.Period?) {
     val title = if (p != null) "${d(p.start)} – ${d(p.end)} · ${p.label}" else monthName(m.ym)
     val start = p?.startMoney ?: m.startMoney
     val inc = p?.income ?: m.income
@@ -221,10 +221,9 @@ private fun DetailPane(vm: AppVM, r: Result, m: MonthSum, p: ru.vitaly.budget.en
         Muted(if (end >= start) "к концу остаток на счетах вырастет на ${money(end - start)}" else "расходы больше дохода на ${money(start - end)} — покрываются остатком с прошлых месяцев", Modifier.padding(top = 2.dp))
         val bind = p?.liveBind ?: m.periods.firstOrNull()?.liveBind
         if (bind != null) {
-            val from = p?.start ?: m.ym.atDay(1)
-            val edge = !bind.isBefore(from.plusMonths(12))
-            Muted(if (edge) "Как считается «на жизнь»: всё, что останется за ближайшие 13 месяцев (до ${dy(bind)}) после кредитов, досрочки, постоянных платежей и покупок, делится поровну на эти месяцы. Окно сдвигается каждый месяц: уходит один месяц, добавляется новый со своим доходом (отпускные, премии, январь с праздниками) и платежами — поэтому сумма немного плавает."
-                else "Как считается «на жизнь»: ровная сумма, при которой остаток не уйдёт в минус ни в один из ближайших 13 месяцев. Сейчас её ограничивает ${dy(bind)} — к этой дате деньги почти закончатся (впереди меньше доход, больше платежи или крупная покупка). Когда эта дата пройдёт, сумма вырастет.", Modifier.padding(top = 4.dp))
+            val edge = p?.liveEdge ?: m.periods.firstOrNull()?.liveEdge ?: false
+            Muted(if (edge) "«На жизнь» одинаковая до ${dy(bind)}: это край горизонта сглаживания (${if (s.live.horizonMonths > 0) "${s.live.horizonMonths} мес." else "весь план"}). Всё, что остаётся после кредитов, досрочки, постоянных платежей и покупок, разложено поровну до этой даты; дальше — следующая ступенька. Сумма меняется, только если факт отличается от плана или ты меняешь данные. Горизонт — в «Настройки → На жизнь»."
+                else "«На жизнь» одинаковая до ${dy(bind)} — к этой дате деньги почти закончатся (дальше больше платежи, меньше доход или крупная покупка). После неё сумма поднимется следующей ступенькой. Меняется, только если факт отличается от плана или ты меняешь данные.", Modifier.padding(top = 4.dp))
         }
     }
 }

@@ -388,4 +388,76 @@ class ScenarioTest {
         }
         assertTrue(r.periods.drop(r.now.period.idx).take(30).all { it.liveBind != null })
     }
+
+    /* ---------------- «на жизнь»: ступеньки ---------------- */
+
+    private fun liveState(today: String = "2027-01-02", f: (AppState) -> AppState = { it }) = f(AppState(
+        startMonth = "2027-01", fakeToday = today, onboarded = true, horizonMonths = 48,
+        accounts = listOf(Account("c", "Карта")),
+        snapshots = listOf(Snapshot("2027-01-01", mapOf("c" to 100_000))),
+        otherIncomes = listOf(OtherIncome("i", "Доход", amount = 100_000, day = 10, accountId = "c")),
+        holidays = Defaults.HOLIDAYS, workSaturdays = Defaults.WORK_SATURDAYS,
+    ))
+    private fun liveOf(r: ru.vitaly.budget.engine.Result, ym: String) = r.months.first { it.ym == YearMonth.parse(ym) }.live
+
+    @Test fun staircaseHoldsUntilTightPoint() {
+        val r = Engine.compute(liveState { it.copy(plans = listOf(PlannedItem("big", "Ремонт", amount = 300_000, date = "2027-07-15"))) })
+        val first = (1..6).map { liveOf(r, "2027-%02d".format(it)) }
+        println("STAIR ${r.months.take(14).map { it.live }} bind=${r.periods[0].liveBind}")
+        assertTrue("до покупки сумма ровная: $first", first.max() - first.min() <= 3)
+        assertEquals(LocalDate.of(2027, 7, 24), r.periods[0].liveBind)
+        assertTrue("после покупки ступенька вверх", liveOf(r, "2027-09") > first[0] + 15_000)
+        assertTrue("остаток не уходит в минус", r.periods.take(40).all { it.endMoney >= -2 })
+    }
+
+    @Test fun noDriftWhenNothingChanges() {
+        val f: (AppState) -> AppState = { it.copy(plans = listOf(PlannedItem("big", "Ремонт", amount = 300_000, date = "2027-07-15"))) }
+        val a = Engine.compute(liveState("2027-01-02", f)); val b = Engine.compute(liveState("2027-01-27", f))
+        for (i in 4 until 60) assertTrue("период $i: ${a.periods[i].live} vs ${b.periods[i].live}", abs(a.periods[i].live - b.periods[i].live) <= 2)
+    }
+
+    private fun overspend(mode: Int, buy: Long) = Engine.compute(liveState("2027-01-12") { it.copy(live = it.live.copy(overspend = mode),
+        purchases = if (buy > 0) listOf(Purchase("p", "2027-01-11", "", "", buy, "c")) else emptyList()) })
+
+    @Test fun overspendSpreadOverStep() {
+        val base = overspend(0, 0); val r = overspend(0, 60_000)
+        val c = r.now.period.idx
+        val over = 60_000 - r.periods[c].live
+        assertTrue(over > 0)
+        val cut = (c + 1 until 60).sumOf { base.periods[it].live - r.periods[it].live }
+        near(over.toDouble(), cut.toDouble(), 40.0, "перерасход разложен на следующие периоды")
+        assertTrue("разложен, а не вычтен разом", r.periods[c + 1].live > 0)
+    }
+
+    @Test fun overspendToReserve() {
+        val base = overspend(1, 0); val r = overspend(1, 60_000)
+        val c = r.now.period.idx
+        for (i in c + 1 until 60) assertEquals(base.periods[i].live, r.periods[i].live)
+        assertTrue(r.periods[c].endMoney < base.periods[c].endMoney)
+    }
+
+    @Test fun overspendToNextPeriod() {
+        val base = overspend(2, 0); val r = overspend(2, 60_000)
+        val c = r.now.period.idx
+        val over = 60_000 - r.periods[c].live
+        assertEquals(maxOf(0L, base.periods[c + 1].live - over), r.periods[c + 1].live)
+        val cut = (c + 1 until 60).sumOf { base.periods[it].live - r.periods[it].live }
+        near(over.toDouble(), cut.toDouble(), 5.0)
+    }
+
+    @Test fun fixedMonthlyAndGrowth() {
+        val fx = Engine.compute(liveState { it.copy(live = it.live.copy(fixedMonthly = 50_000)) })
+        (0 until 24).forEach { assertTrue("${fx.months[it].live}", abs(fx.months[it].live - 50_000) <= 2) }
+        val g = Engine.compute(liveState { it.copy(live = it.live.copy(growthPct = 10.0, horizonMonths = 0)) })
+        near(liveOf(g, "2027-03") * 1.1, liveOf(g, "2028-03").toDouble(), 5.0, "рост 10% с января")
+    }
+
+    @Test fun horizonDecidesHowEarlyToSave() {
+        val f: (AppState) -> AppState = { it.copy(plans = listOf(PlannedItem("car", "Машина", amount = 600_000, date = "2028-09-15"))) }
+        val h12 = Engine.compute(liveState { f(it).copy(live = it.live.copy(horizonMonths = 12)) })
+        val h24 = Engine.compute(liveState { f(it).copy(live = it.live.copy(horizonMonths = 24)) })
+        println("H12 ${h12.months.take(24).map { it.live }}\nH24 ${h24.months.take(24).map { it.live }}")
+        assertTrue("с горизонтом 24 откладывать начинаем сразу", liveOf(h12, "2027-02") > liveOf(h24, "2027-02") + 10_000)
+        assertTrue(h24.periods.take(70).all { it.endMoney >= -2 })
+    }
 }

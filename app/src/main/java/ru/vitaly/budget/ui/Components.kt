@@ -57,8 +57,18 @@ fun Section(title: String, right: String = "", onRight: (() -> Unit)? = null) {
 }
 
 @Composable
-fun Muted(text: String, modifier: Modifier = Modifier, color: Color? = null) =
-    Text(text, style = MaterialTheme.typography.bodySmall, color = color ?: MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+fun Muted(text: String, modifier: Modifier = Modifier, color: Color? = null) {
+    val c = color ?: MaterialTheme.colorScheme.onSurfaceVariant
+    // длинные пояснения сворачиваются до первой фразы
+    if (text.length <= 180) { Text(text, style = MaterialTheme.typography.bodySmall, color = c, modifier = modifier); return }
+    var open by androidx.compose.runtime.saveable.rememberSaveable(text.take(60)) { androidx.compose.runtime.mutableStateOf(false) }
+    val first = text.substringBefore(". ").substringBefore(":\n").substringBefore("\n")
+    val short = if (first.length in 20..150) first.trimEnd('.', ':') + "…" else text.take(110).trimEnd() + "…"
+    androidx.compose.foundation.layout.Column(modifier.clickable { open = !open }) {
+        Text(if (open) text else short, style = MaterialTheme.typography.bodySmall, color = c)
+        Text(if (open) "свернуть ▴" else "подробнее ▾", style = MaterialTheme.typography.bodySmall, color = C.acc)
+    }
+}
 
 @Composable
 fun Big(text: String, size: Int = 30, color: Color = Color.Unspecified) =
