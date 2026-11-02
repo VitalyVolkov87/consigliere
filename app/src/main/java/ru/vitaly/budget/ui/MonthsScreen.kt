@@ -24,7 +24,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.Icons
+import kotlin.math.roundToLong
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
@@ -70,10 +72,10 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
         }
         itemsIndexed(r.months.filterIndexed { i, _ -> showPast || i >= cur }, key = { _, m -> m.m }) { _, m -> val i = m.m
             Column {
-                TableRowView(hs, vis, i == cur, i < cur, monthRow(m).let { if (openM == i) it.copy(label = "▾ " + it.label) else it.copy(label = "▸ " + it.label) }, selected = i == selM && selP == null,
+                TableRowView(hs, vis, i == cur, i < cur, monthRow(m, r).let { if (openM == i) it.copy(label = "▾ " + it.label) else it.copy(label = "▸ " + it.label) }, selected = i == selM && selP == null,
                     onClick = { if (selM == i && selP == null) openM = if (openM == i) null else i else { selM = i; selP = null; openM = i } })
                 if (i == openM) m.periods.forEach { p ->
-                    TableRowView(hs, vis, p.idx == r.now.period.idx, false, periodRow(p), sub = true, selected = selP == p.idx, onClick = { selM = i; selP = if (selP == p.idx) null else p.idx })
+                    TableRowView(hs, vis, p.idx == r.now.period.idx, false, periodRow(p).let { pr -> if (p.prepay > 0) preInfo(r, p.m).let { (a, b) -> pr.copy(pre = a, closes = b) } else pr }, sub = true, selected = selP == p.idx, onClick = { selM = i; selP = if (selP == p.idx) null else p.idx })
                 }
             }
         }
@@ -147,9 +149,17 @@ private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold:
 /** Колонки таблицы месяцев — как в исходной таблице. */
 private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Траты по плану", "Накопления, цели", "На жизнь", "Резерв ±", "Остаток на счетах", "Долг всего", "Гашу досрочно")
 
-private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean, val manualLive: Boolean = false)
+private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean, val manualLive: Boolean = false,
+    /** на какие кредиты досрочка в этом месяце и какие кредиты в нём закрываются */
+    val pre: List<Pair<String, Long>> = emptyList(), val closes: List<String> = emptyList())
 
-private fun monthRow(m: MonthSum) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney - m.startMoney, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney, m.periods.any { it.liveIsManual })
+/** досрочка месяца по кредитам и закрытия */
+private fun preInfo(r: Result, m: Int): Pair<List<Pair<String, Long>>, List<String>> =
+    r.sim.tracks.filter { (it.months.getOrNull(m)?.prepay ?: 0.0) > 0.5 }.sortedByDescending { it.months[m].prepay }.map { it.loan.title to it.months[m].prepay.roundToLong() } to
+        r.sim.tracks.filter { it.closeMonth == m }.map { it.loan.title }
+
+private fun monthRow(m: MonthSum, r: Result? = null) = TRow(monthShort(m.ym), listOf(m.income, m.loanPay, m.bills, m.prepay, m.plans, m.save + m.fund, m.live, m.endMoney - m.startMoney, m.endMoney, m.debtAll, m.debtStrategy), m.endMoney < m.startMoney, m.periods.any { it.liveIsManual },
+    r?.let { preInfo(it, m.m).first } ?: emptyList(), r?.let { preInfo(it, m.m).second } ?: emptyList())
 
 private fun periodRow(p: ru.vitaly.budget.engine.Period) = TRow("${p.start.dayOfMonth}–${p.end.dayOfMonth}", listOf(p.income, p.loanPay, p.bills, p.prepay, p.plans, p.save + p.fund, p.live, p.endMoney - p.startMoney, p.endMoney, p.debtAllEnd, p.debtStrategyEnd), p.endMoney < p.startMoney, p.liveIsManual)
 
@@ -170,6 +180,7 @@ private fun TableRowView(hs: ScrollState, vis: List<Int>, current: Boolean, past
         Row(Modifier.horizontalScroll(hs), verticalAlignment = Alignment.CenterVertically) {
             vis.forEach { i -> val c = cols[i]
                 val w = if (i == 7 || i == 8) 92.dp else 84.dp
+                if (i == 3) PrepayInfoCell(header, row)
                 if (header) Text(c, Modifier.width(w).padding(end = 6.dp), fontSize = 10.sp, color = muted, textAlign = TextAlign.End, maxLines = 2, lineHeight = 11.sp)
                 else {
                     val v = row!!.vals[i]
@@ -330,4 +341,32 @@ fun Waterfall(start: Long, inc: Long, loans: Long, bills: Long, pre: Long, other
         Icon(Icons.Outlined.Info, "Пояснение", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (open && hint.isNotEmpty()) Muted(hint, Modifier.padding(top = 2.dp))
+}
+
+
+/** Узкая колонка после «Досрочки»: ⓘ — на какие кредиты досрочка; флажок — в этом месяце кредит закрывается. */
+@Composable
+private fun PrepayInfoCell(header: Boolean, row: TRow?) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
+        if (!header && row != null && (row.pre.isNotEmpty() || row.closes.isNotEmpty())) {
+            val closes = row.closes.isNotEmpty()
+            Box(Modifier.size(22.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (closes) C.live else androidx.compose.ui.graphics.Color.Transparent).clickable { open = true }, contentAlignment = Alignment.Center) {
+                Icon(if (closes) Icons.Filled.Flag else Icons.Outlined.Info, "досрочка", Modifier.size(if (closes) 14.dp else 16.dp),
+                    tint = if (closes) androidx.compose.ui.graphics.Color.White else C.pre)
+            }
+            if (open) androidx.compose.material3.AlertDialog(onDismissRequest = { open = false },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = { open = false }) { Text("Понятно") } },
+                title = { Text("Досрочка · ${row.label.removePrefix("▾ ").removePrefix("▸ ")}") },
+                text = {
+                    Column {
+                        if (row.pre.isEmpty()) Muted("Досрочки нет.")
+                        row.pre.forEach { (t, a) -> KV(t, money(a) + " ₽") }
+                        if (closes) Text("🏁 Закрывается: " + row.closes.joinToString(", "), fontWeight = FontWeight.Bold, color = C.live, modifier = Modifier.padding(top = 8.dp))
+                        if (closes) Muted("Со следующего месяца его платёж добавится к досрочке следующего по очереди кредита.")
+                    }
+                })
+        }
+    }
 }

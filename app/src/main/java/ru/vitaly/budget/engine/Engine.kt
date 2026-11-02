@@ -977,7 +977,7 @@ object Engine {
             stratFinish, allFinish, today, now, periods.firstOrNull()?.startMoney ?: 0, base?.first, payments, closeIdx,
             accNow, lastSnap?.first, fundNow, fundDone, state.funds.associate { f -> f.id to (fundPlanned.firstOrNull { it.third.id == f.id && !it.first.isBefore(today) }?.second ?: 0L) }, cardAuto.map { Triple(it.first, it.second, it.third.id) }, cardInterest, cardNow,
             payoffEff.toMap(),
-            periods.drop(curIdx).take(36).firstOrNull { it.endMoney < -100 }?.let { it.end to -it.endMoney }, accShort)
+            periods.drop(curIdx).take(36).firstOrNull { it.endMoney < -100 }?.let { it.end to -it.endMoney }, accountShort = accShort)
     }
 
     /** Сценарий: другой порядок погашения в стратегии. Возвращает переплату по её кредитам и месяц закрытия. */

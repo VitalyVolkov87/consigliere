@@ -466,12 +466,19 @@ fun WPrepay(d0: AppState, set: (AppState) -> Unit) {
     val bestIdx = variants.indices.minByOrNull { variants[it].second.first } ?: 0
     Card {
         Text("Досрочка в месяц", fontWeight = FontWeight.Bold)
-        Big(rub(st.monthly), 26)
-        var sl by remember(st.monthly) { mutableFloatStateOf(st.monthly.toFloat().coerceIn(1000f, maxV.toFloat())) }
-        TickSlider(sl, 1000f, maxV.toFloat(), { sl = ((it / 1000).roundToLong() * 1000).toFloat() }) {
-            set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = sl.toLong()) else it }))
+        // снежный ком: платежи уже закрытых кредитов прибавились к досрочке — ползунок показывает её сегодняшний размер
+        val rNow = remember(d) { Engine.compute(d) }
+        val capNow = rNow.sim.caps.getOrNull(rNow.now.period.m)?.get(st.id) ?: 0L
+        val freedNow = if (st.snowball && capNow > st.monthly) capNow - st.monthly else 0L
+        val eff = st.monthly + freedNow
+        val top = maxOf(maxV, eff)
+        Big(rub(eff), 26)
+        if (freedNow > 0) Muted("из них ${money(freedNow)} — платежи закрытых и уменьшенных кредитов (снежный ком)")
+        var sl by remember(eff) { mutableFloatStateOf(eff.toFloat().coerceIn(1000f, top.toFloat())) }
+        TickSlider(sl, 1000f, top.toFloat(), { sl = ((it / 1000).roundToLong() * 1000).toFloat() }) {
+            set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(monthly = (sl.toLong() - freedNow).coerceAtLeast(0)) else it }))
         }
-        Row { Muted("1 000", Modifier.weight(1f)); Muted("засечки — 10, 20, 30… тыс", Modifier.weight(2f)); Muted(money(maxV)) }
+        Row { Muted("1 000", Modifier.weight(1f)); Muted("засечки — 10, 20, 30… тыс", Modifier.weight(2f)); Muted(money(top)) }
         Muted("Максимум — ${money(maxV)} ₽: столько в обычный месяц остаётся от дохода после платежей по кредитам, постоянных расходов и покупок по плану (с месяца начала досрочки). Досрочка + деньги на жизнь ≈ этой сумме. Ниже видно, сколько останется на жизнь.")
         var stT by remember { mutableStateOf(st.startMonth?.let { fmtMy(it) } ?: "") }
         FieldRow("Начать с месяца (мм.гггг)") { DateText(stT, { t -> stT = t; set(d.copy(strategies = d.strategies.map { if (it.id == st.id) it.copy(startMonth = parseMy(t)?.toString()) else it })) }, Modifier.width(118.dp), "сразу", TextAlign.Center, month = true) }

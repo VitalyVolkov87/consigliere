@@ -114,7 +114,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
         }
         s.strategies.forEach { st ->
             val ls = s.loans.filter { it.strategyId == st.id && it.priority > 0 && !closed(it) }.sortedBy { it.priority }
-            item { Section("${st.emoji} ${st.name} · ${money(st.monthly)}/мес" + (st.startMonth?.let { " с ${monthShort(YearMonth.parse(it))}" } ?: ""), "планировщик ›", onRight = { vm.go(Route.PlannerR(st.id)) }) }
+            item { Section("${st.emoji} ${st.name} · ${money((r.sim.caps.getOrNull(r.now.period.m)?.get(st.id) ?: 0L).takeIf { it > 0 } ?: st.monthly)}/мес" + (st.startMonth?.let { " с ${monthShort(YearMonth.parse(it))}" } ?: ""), "планировщик ›", onRight = { vm.go(Route.PlannerR(st.id)) }) }
             item {
                 Card(onClick = { vm.go(Route.PlannerR(st.id)) }) {
                     Gantt(ls.map { l -> l.title to (r.sim.tracks.firstOrNull { it.loan.id == l.id }?.closeMonth ?: Engine.LOAN_MONTHS) }, r.start)
@@ -122,7 +122,7 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
             }
             item {
                 Card {
-                    ls.forEach { l -> LoanRow(vm, r, l) }
+                    ls.forEachIndexed { i, l -> LoanRow(vm, r, l, i + 1) }
                 }
             }
         }
@@ -155,13 +155,13 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
 }
 
 @Composable
-fun LoanRow(vm: AppVM, r: Result, l: Loan) {
+fun LoanRow(vm: AppVM, r: Result, l: Loan, num: Int? = null) {
     val t = r.sim.tracks.firstOrNull { it.loan.id == l.id }
     val curM = r.now.period.m
     val bal = if (l.kind == LoanKind.CARD) r.cardNow[l.id] ?: l.balance else (t?.balanceAfter(curM - 1)?.roundToLong() ?: l.balance)
     val close = t?.closeMonth?.let { r.start.plusMonths(it.toLong()) }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        KV("${kindEmoji(l.kind)} ${if (l.priority > 0 && l.strategyId != null) "${l.priority} · " else ""}${l.title}", money(bal), bold = true,
+        KV("${kindEmoji(l.kind)} ${if (num != null) "$num · " else ""}${l.title}", money(bal), bold = true,
             sub = if (l.kind == LoanKind.CARD) cardSub(r, l) else listOfNotNull(if (l.payment > 0) "платёж ${money(l.payment)} · ${l.day}-го" else null, close?.let { "→ ${monthShort(it)}" }, l.note.ifEmpty { null }).joinToString(" · "),
             onClick = { vm.go(Route.LoanR(l.id)) })
         val frac = if (l.balance > 0) (1f - bal.toFloat() / l.balance) else 1f
