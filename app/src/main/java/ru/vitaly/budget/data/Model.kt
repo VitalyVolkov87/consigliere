@@ -115,6 +115,8 @@ data class Strategy(
     val monthly: Long,
     val startMonth: String? = null,
     val snowball: Boolean = true,
+    /** день месяца для досрочки (0 — сразу после второй выплаты) */
+    val prepayDay: Int = 0,
 )
 
 @Serializable
@@ -305,6 +307,10 @@ data class CapitalPlan(
     val expense: Long = 0,
 )
 
+/** Перевод между своими счетами. */
+@Serializable
+data class Transfer(val id: String, val date: String, val from: String, val to: String, val amount: Long, val note: String = "")
+
 @Serializable
 data class AppState(
     val version: Int = 8,
@@ -352,6 +358,9 @@ data class AppState(
     val manualRates: List<String> = emptyList(),
     /** подтверждённые операции: ключ операции -> фактическая сумма */
     val confirmed: Map<String, Long> = emptyMap(),
+    /** границы периодов месяца (два дня); пусто — по дням выплат зарплаты */
+    val periodDays: List<Int> = emptyList(),
+    val transfers: List<Transfer> = emptyList(),
     /** мастер первоначальной настройки пройден */
     val onboarded: Boolean = false,
 ) {

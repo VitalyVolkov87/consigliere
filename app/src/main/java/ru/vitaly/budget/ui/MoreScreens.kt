@@ -139,7 +139,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         fun group(title: String, kinds: Set<ru.vitaly.budget.engine.ItemKind>, add: String?, onAdd: (() -> Unit)?) {
-            val g = items.filter { it.kind in kinds }
+            val g = items.filter { it.kind in kinds && (it.kind != ru.vitaly.budget.engine.ItemKind.PLAN || it.done) }
             item { Section(title, add ?: "", onRight = onAdd) }
             item {
                 Card {
@@ -156,7 +156,7 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
             }
         }
         group("Обязательные", setOf(ru.vitaly.budget.engine.ItemKind.LOAN, ru.vitaly.budget.engine.ItemKind.BILL), "+ постоянный платёж") { vm.go(Route.BillR(null)) }
-        group("Покупки по плану", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), "+ запланировать") { vm.go(Route.PlanR(null)) }
+        group("Куплено по плану", setOf(ru.vitaly.budget.engine.ItemKind.PLAN), null, null)
         if (items.any { it.kind == ru.vitaly.budget.engine.ItemKind.PREPAY || it.kind == ru.vitaly.budget.engine.ItemKind.SAVE || it.kind == ru.vitaly.budget.engine.ItemKind.FUND })
             group("Досрочка и накопления", setOf(ru.vitaly.budget.engine.ItemKind.PREPAY, ru.vitaly.budget.engine.ItemKind.SAVE, ru.vitaly.budget.engine.ItemKind.FUND), null, null)
         item { Section("Траты на жизнь", "+ трата", onRight = { vm.sheet.value = Sheet.PURCHASE }) }
@@ -174,13 +174,9 @@ fun PurchasesScreen(vm: AppVM, s: AppState, r: Result) {
             item {
                 Card {
                     ps.forEach { p ->
-                        var ask by remember { mutableStateOf(false) }
-                        ActionRow("🛒", p.name.ifEmpty { p.category.ifEmpty { "Трата" } }, listOf(p.category, s.accounts.firstOrNull { it.id == p.accountId }?.name ?: "").filter { it.isNotEmpty() }.joinToString(" · ")) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(money(p.amount), fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.width(6.dp))
-                                if (ask) Pill("удалить", C.pay) { vm.update { st -> st.copy(purchases = st.purchases.filter { it.id != p.id }) } }
-                                else Pill("✕", C.res) { ask = true }
+                        Row(Modifier.fillMaxWidth().clickable { vm.go(Route.PurchaseR(p.id)) }) {
+                            ActionRow("🛒", p.name.ifEmpty { p.category.ifEmpty { "Трата" } }, listOf(p.category, s.accounts.firstOrNull { it.id == p.accountId }?.name ?: "").filter { it.isNotEmpty() }.joinToString(" · ")) {
+                                Text(money(p.amount) + "  ›", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

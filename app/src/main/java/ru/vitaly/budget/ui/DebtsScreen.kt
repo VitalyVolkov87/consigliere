@@ -47,6 +47,9 @@ fun DebtsScreen(vm: AppVM, s: AppState, r: Result) {
                 KV("Экономия на процентах от досрочки", rub(r.overpayNoPrepay - r.overpay), vColor = C.live)
             }
         }
+        s.loans.filter { it.id in r.sim.underpaid }.takeIf { it.isNotEmpty() }?.let { bad ->
+            item { Card { Text("Платёж меньше процентов", fontWeight = FontWeight.Bold, color = C.pay); Muted("${bad.joinToString { "«${it.name}»" }}: такой платёж не гасит долг. Для расчёта взят платёж на 10 лет — открой кредит и поправь сумму.") } }
+        }
         item {
             var yrs by remember { mutableIntStateOf(0) }
             val n = listOf(12, 36, 60)[yrs]
@@ -172,6 +175,10 @@ fun PlannerScreen(vm: AppVM, s: AppState, r: Result, sid: String) {
                 FieldRow("+ освободившиеся платежи") {
                     Pill(if (st.snowball) "вкл" else "выкл", C.live, filled = st.snowball) { vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(snowball = !it.snowball) else it }) } }
                 }
+                FieldRow("День досрочки (0 — после 2-й выплаты)") {
+                    IntField(st.prepayDay, { v -> vm.update { a -> a.copy(strategies = a.strategies.map { if (it.id == sid) it.copy(prepayDay = v.coerceIn(0, 31)) else it }) } })
+                }
+                Muted("Некоторые банки принимают частичную досрочку только в дату платежа — тогда впиши этот день.")
             }
         }
         item { Section("Порядок досрочного погашения") }

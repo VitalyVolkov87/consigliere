@@ -2,6 +2,7 @@
 
 package ru.vitaly.budget.ui
 
+import kotlin.math.abs
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -204,8 +205,15 @@ private fun WWork(vm: AppVM, d: AppState, today: LocalDate, set: (AppState) -> U
         val cur = Salary0.okladNow(p, today)
         Text("Оклад в месяц, до налога", fontWeight = FontWeight.Bold)
         FieldRow("Сейчас") { MoneyField(cur, { v -> up(p.copy(oklad = p.oklad.dropLast(1) + (p.oklad.lastOrNull() ?: OkladStep(YearMonth.from(today).toString(), 0)).copy(amount = v ?: 0))) }, width = 130.dp) }
-        FieldRow("Районный коэффициент, %") { NumField(p.rkPct, { up(p.copy(rkPct = it)) }) }
-        FieldRow("Северная надбавка, %") { NumField(p.snPct, { up(p.copy(snPct = it)) }) }
+        var adv by remember { mutableStateOf(p.rkPct + p.snPct > 0) }
+        Row(Modifier.fillMaxWidth().clickable { adv = !adv }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Дополнительно: районный и северные", Modifier.weight(1f), fontSize = 14.sp, color = C.acc)
+            Text(if (adv) "▲" else "▼", color = C.acc)
+        }
+        if (adv) {
+            FieldRow("Районный коэффициент, %") { NumField(p.rkPct, { up(p.copy(rkPct = it)) }) }
+            FieldRow("Северная надбавка, %") { NumField(p.snPct, { up(p.copy(snPct = it)) }) }
+        }
         FieldRow("Аванс приходит, число") { IntField(p.advanceDay, { up(p.copy(advanceDay = it.coerceIn(1, 31))) }) }
         FieldRow("Зарплата за месяц приходит, число") { IntField(p.salaryDay, { up(p.copy(salaryDay = it.coerceIn(1, 31))) }) }
         Muted("На карту", Modifier.padding(top = 6.dp, bottom = 4.dp))
@@ -559,6 +567,14 @@ private fun WDone(d: AppState) {
         if (ms.any { it.plans > 0 }) KV("Покупки по плану", money(ms.sumOf { it.plans } / n))
         if (ms.any { it.fund + it.save > 0 }) KV("Накопления и цели", money(ms.sumOf { it.fund + it.save } / n))
         KV("На жизнь", money(ms.sumOf { it.live } / n), bold = true, vColor = C.live)
+        val rest = ms.sumOf { it.income - it.loanPay - it.bills - it.prepay - it.plans - it.fund - it.save - it.live } / n
+        if (abs(rest) >= 100) KV(if (rest > 0) "Остаётся на счетах" else "Берётся со счетов", money(abs(rest)))
+        Muted("Средние за ${ms.firstOrNull()?.let { monthShort(it.ym) } ?: ""} – ${ms.lastOrNull()?.let { monthShort(it.ym) } ?: ""}. Доход включает отпускные и премии, поэтому в отдельные месяцы он больше или меньше среднего.")
+    }
+    val bad = d.loans.filter { it.id in r.sim.underpaid }
+    if (bad.isNotEmpty()) Card {
+        Text("Проверь платежи", fontWeight = FontWeight.Bold, color = C.pay)
+        Muted("Платёж по ${bad.joinToString { "«${it.name}»" }} меньше начисляемых процентов — такой долг никогда не закроется. Для расчёта взят платёж на 10 лет; поправь сумму платежа в кредите.")
     }
     if (d.loans.isNotEmpty()) {
         val H = minOf(r.months.size, r0.months.size)
@@ -580,7 +596,8 @@ private fun WDone(d: AppState) {
             Muted("С досрочкой обязательные платежи (зелёная) падают быстрее, чем без неё (красная), а кредиты закрываются раньше. Синяя — сколько всего ты отдаёшь на кредиты по плану.")
             Spacer(Modifier.height(6.dp))
             KV("Сейчас долгов", rub(r.months.getOrNull(r.now.period.m)?.debtAll ?: 0))
-            KV("Переплата процентами", "${thousands(r.overpay)} вместо ${thousands(r0.overpay)}", vColor = C.live)
+            KV("Переплата процентами с досрочкой", rub(r.overpay), vColor = C.live)
+            KV("Переплата без досрочки", rub(r0.overpay))
             KV("Экономия", rub(r0.overpay - r.overpay), bold = true, vColor = C.live)
             r.strategyFinish.values.filterNotNull().maxOrNull()?.let { a ->
                 val b = r0.strategyFinish.values.filterNotNull().maxOrNull()

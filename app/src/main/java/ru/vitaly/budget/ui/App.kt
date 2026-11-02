@@ -62,6 +62,7 @@ fun App(vm: AppVM) {
         Route.Taxes -> "Налог с зарплаты"
         Route.WorkCalendar -> "Рабочий календарь"
         Route.Currencies -> "Валюты и курсы"
+        is Route.PurchaseR -> "Трата"
         is Route.LoanHistR -> s.loans.firstOrNull { it.id == route.id }?.let { "График: ${it.title}" } ?: "График"
         is Route.FundR -> if (route.id == null) "Отложить на цель" else s.funds.firstOrNull { it.id == route.id }?.let { "${it.emoji} ${it.name}" } ?: "Цель"
         is Route.AccountR -> if (route.id == null) "Новый счёт" else s.accounts.firstOrNull { it.id == route.id }?.name ?: "Счёт"
@@ -122,6 +123,7 @@ fun App(vm: AppVM) {
                 Route.Taxes -> TaxScreen(vm, s)
                 Route.WorkCalendar -> WorkCalendarScreen(vm, s, r)
                 Route.Currencies -> CurrencyScreen(vm, s)
+                is Route.PurchaseR -> key(route.id) { PurchaseEditScreen(vm, s, route.id) }
                 is Route.LoanHistR -> key(route.id) { LoanHistoryScreen(vm, s, r, route.id) }
                 is Route.FundR -> key(route.id) { FundEditScreen(vm, s, r, route.id) }
                 is Route.AccountR -> key(route.id) { AccountEditScreen(vm, s, r, route.id) }
@@ -144,10 +146,10 @@ fun App(vm: AppVM) {
 
 @Composable
 fun QuickAdd(vm: AppVM, s: AppState, r: Result, start: Sheet) {
-    var tab by remember { mutableIntStateOf(start.ordinal) }
+    var tab by remember { mutableIntStateOf(when (start) { Sheet.PURCHASE -> 0; Sheet.INCOME -> 1; Sheet.BALANCES -> 3 }) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        Segmented(listOf("🛒 Трата", "💰 Доход", "💳 Остатки"), tab) { tab = it }
-        when (tab) { 0 -> PurchaseForm(vm, s, r); 1 -> IncomeForm(vm, s, r); else -> BalancesForm(vm, s, r) }
+        Segmented(listOf("🛒 Трата", "💰 Доход", "🔁 Перевод", "💳 Остатки"), tab) { tab = it }
+        when (tab) { 0 -> PurchaseForm(vm, s, r); 1 -> IncomeForm(vm, s, r); 2 -> TransferForm(vm, s, r); else -> BalancesForm(vm, s, r) }
     }
 }
 
@@ -174,7 +176,11 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
         Muted("Категория (не обязательно)", Modifier.padding(top = 8.dp, bottom = 4.dp))
         FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
         Muted("Со счёта", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow { s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } } }
+        FlowRow {
+            s.accounts.filter { it.inBudget }.forEach { a -> ChipSel(a.name, a.id == acc) { acc = a.id } }
+            s.loans.filter { it.kind == LoanKind.CARD }.forEach { c -> ChipSel("💳 ${c.name}", c.id == acc) { acc = c.id } }
+        }
+        if (s.loans.any { it.id == acc && it.kind == LoanKind.CARD }) Muted("С кредитки: долг по карте вырастет, обязательный платёж пересчитается.")
         Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
         if (plan == 0) {
             DatePick(r.today, back) { back = it }
@@ -320,5 +326,55 @@ fun DatePick(today: java.time.LocalDate, back: Int, onBack: (Int) -> Unit) {
     }
     if (other) FieldRow("Дата (дд.мм.гггг)") {
         TextFieldY(t, { x -> t = x; parseDmy(x)?.let { d0 -> onBack(java.time.temporal.ChronoUnit.DAYS.between(d0, today).toInt()) } }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable
+fun TransferForm(vm: AppVM, s: AppState, r: Result) {
+    var amount by remember { mutableStateOf<Long?>(null) }
+    var from by remember { mutableStateOf(s.accounts.firstOrNull()?.id ?: "") }
+    var to by remember { mutableStateOf(s.accounts.getOrNull(1)?.id ?: "") }
+    var back by remember { mutableIntStateOf(0) }
+    Column {
+        Muted("Сколько", Modifier.align(Alignment.CenterHorizontally))
+        MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp)
+        Muted("Откуда", Modifier.padding(top = 8.dp, bottom = 4.dp))
+        FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == from) { from = a.id } } }
+        Muted("Куда", Modifier.padding(top = 4.dp, bottom = 4.dp))
+        FlowRow { s.accounts.filter { it.id != from }.forEach { a -> ChipSel(a.name, a.id == to) { to = a.id } } }
+        Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
+        DatePick(r.today, back) { back = it }
+        val fb = s.acc(from)?.inBudget ?: true; val tb = s.acc(to)?.inBudget ?: true
+        Muted(when {
+            fb && !tb -> "Перевод в накопления: деньги уйдут из бюджета, «на жизнь» станет меньше."
+            !fb && tb -> "Из накоплений в бюджет: «на жизнь» станет больше."
+            else -> "Перевод между своими счетами: общая сумма не меняется, пересчитаются остатки карт."
+        })
+        PrimaryButton("Перевести") {
+            val a = amount ?: return@PrimaryButton
+            if (a <= 0 || from == to || to.isEmpty()) return@PrimaryButton
+            vm.update { st -> st.copy(transfers = st.transfers + Transfer(newId(), r.today.minusDays(back.toLong()).toString(), from, to, a)) }
+            vm.sheet.value = null
+        }
+    }
+}
+
+@Composable
+fun PurchaseEditScreen(vm: AppVM, s: AppState, id: String) {
+    val orig = s.purchases.firstOrNull { it.id == id } ?: return
+    var p by remember { mutableStateOf(orig) }
+    var dT by remember { mutableStateOf(fmtDmy(orig.date)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Card {
+            FieldRow("Сумма") { MoneyField(p.amount, { p = p.copy(amount = it ?: 0) }, width = 140.dp) }
+            FieldRow("Что") { TextFieldY(p.name, { p = p.copy(name = it) }, Modifier.width(200.dp)) }
+            FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dT, { t -> dT = t; parseDmy(t)?.let { p = p.copy(date = it.toString()) } }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
+            Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
+            FlowRow { s.categories.forEach { c -> ChipSel(c, c == p.category) { p = p.copy(category = if (p.category == c) "" else c) } } }
+            Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp))
+            FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == p.accountId) { p = p.copy(accountId = a.id) } } }
+        }
+        PrimaryButton("Сохранить") { vm.update { st -> st.copy(purchases = st.purchases.map { if (it.id == p.id) p else it }) }; vm.back() }
+        SecondaryButton("Удалить") { vm.update { st -> st.copy(purchases = st.purchases.filter { it.id != p.id }) }; vm.back() }
     }
 }

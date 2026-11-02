@@ -245,7 +245,14 @@ fun BillEditScreen(vm: AppVM, s: AppState, id: String?) {
             FieldRow("Сумма (примерно)") { MoneyField(b.amount, { b = b.copy(amount = it ?: 0) }) }
             FieldRow("День месяца") { TextFieldY(dayText, { dayText = it; it.toIntOrNull()?.let { d -> b = b.copy(day = d.coerceIn(1, 31)) } }, Modifier.width(60.dp), align = TextAlign.End) }
             Muted("Со счёта", Modifier.padding(top = 6.dp, bottom = 4.dp)); AccountChips(s, b.accountId) { b = b.copy(accountId = it) }
-            Muted("Месяцы (пусто — каждый месяц)", Modifier.padding(top = 6.dp, bottom = 4.dp))
+            Muted("Как часто", Modifier.padding(top = 6.dp, bottom = 4.dp))
+            FlowRow {
+                val cm = Engine0.today(s).monthValue
+                ChipSel("каждый месяц", b.months.isEmpty()) { b = b.copy(months = emptyList()) }
+                ChipSel("раз в квартал", b.months.size == 4) { b = b.copy(months = (0..3).map { ((cm - 1 + it * 3) % 12) + 1 }.sorted()) }
+                ChipSel("раз в год", b.months.size == 1) { b = b.copy(months = listOf(cm)) }
+            }
+            Muted("Месяцы платежа (для годовых: страховка, налог на имущество, ОСАГО)", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { (1..12).forEach { mo -> ChipSel(java.time.Month.of(mo).getDisplayName(java.time.format.TextStyle.SHORT_STANDALONE, java.util.Locale("ru")), mo in b.months) {
                 b = b.copy(months = if (mo in b.months) b.months - mo else (b.months + mo).sorted()) } } }
         }

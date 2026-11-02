@@ -34,7 +34,10 @@ fun MonthsScreen(vm: AppVM, s: AppState, r: Result) {
     var selM by remember { mutableIntStateOf(cur) }
     var openM by remember { mutableStateOf<Int?>(cur) }
     // показываем только колонки, в которых есть данные
-    val vis = remember(r) { cols.indices.filter { c -> c == 0 || c == 6 || c == 7 || r.months.any { monthRow(it).vals[c] != 0L } } }
+    val vis = remember(r) {
+        val allPrepaid = r.months.all { it.debtStrategy == it.debtAll }
+        cols.indices.filter { c -> (c == 0 || c == 6 || c == 7 || r.months.any { monthRow(it).vals[c] != 0L }) && !(c == 9 && allPrepaid) }
+    }
     var selP by remember { mutableStateOf<Int?>(null) }
     var showPast by remember { mutableStateOf(false) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = 0)

@@ -43,6 +43,7 @@ sealed class Route {
     data class AccountR(val id: String?) : Route()
     data class FundR(val id: String?) : Route()
     data class LoanHistR(val id: String) : Route()
+    data class PurchaseR(val id: String) : Route()
     data object Taxes : Route()
     data object WorkCalendar : Route()
     data object Currencies : Route()

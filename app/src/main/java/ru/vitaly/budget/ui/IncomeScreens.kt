@@ -3,6 +3,7 @@
 package ru.vitaly.budget.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -80,6 +81,33 @@ fun IncomeScreen(vm: AppVM, s: AppState, r: Result) {
                         }
                         Pill("›", C.acc) { vm.go(Route.EventR(e.id)) }
                     }
+                }
+            }
+        }
+        val morts = s.loans.filter { it.kind == LoanKind.MORTGAGE }
+        if (morts.isNotEmpty()) {
+            item { Section("Налоговый вычет по ипотеке") }
+            item {
+                Card {
+                    Muted("Можно вернуть 13% от уплаченных процентов по ипотеке (с процентов до 3 млн ₽ — до 390 000 ₽ за всё время) и 13% от стоимости жилья (до 260 000 ₽). Деньги приходят после подачи 3-НДФЛ, обычно через 1–3 месяца.")
+                    val y = r.today.year
+                    for (yy in listOf(y - 1, y)) {
+                        val interest = morts.sumOf { l -> r.sim.tracks.firstOrNull { it.loan.id == l.id }?.months?.withIndex()?.filter { (i, _) -> r.start.plusMonths(i.toLong()).year == yy }?.sumOf { it.value.interest } ?: 0.0 }
+                        if (interest < 1) continue
+                        val ded = (minOf(interest, 3_000_000.0) * 0.13).roundToLong()
+                        val name = "Вычет по ипотеке за $yy"
+                        val added = s.otherIncomes.any { it.name == name }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("За $yy год ≈ ${money(ded)} ₽", fontWeight = FontWeight.SemiBold)
+                                Muted("проценты ${money(interest.roundToLong())} ₽ × 13%" + if (r.start.year == yy && r.start.monthValue > 1) " (с ${monthName(r.start).lowercase()}, раньше — по справке банка)" else "")
+                            }
+                            if (added) Muted("✓ добавлен") else Pill("добавить", C.acc) {
+                                vm.update { st -> st.copy(otherIncomes = st.otherIncomes + OtherIncome(newId(), name, "🧾", ded, date = "${yy + 1}-05-15", accountId = st.salaries.firstOrNull()?.accountId ?: "")) }
+                            }
+                        }
+                    }
+                    Muted("Добавится как доход 15 мая следующего года — дату и сумму можно поправить в «Другие доходы». Эти деньги удобно направить в досрочку.", Modifier.padding(top = 6.dp))
                 }
             }
         }
@@ -166,10 +194,16 @@ fun SalaryEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
             }
             Pill("+ повышение оклада с месяца", C.acc) { p = p.copy(oklad = p.oklad + OkladStep(YearMonth.from(today).plusMonths(1).toString(), p.oklad.lastOrNull()?.amount ?: 0)) }
             Spacer(Modifier.height(8.dp))
-            Text("Надбавки к окладу, %", fontWeight = FontWeight.Bold)
-            FieldRow("Районный коэффициент") { NumField(p.rkPct, { p = p.copy(rkPct = it) }) }
-            FieldRow("Северная надбавка") { NumField(p.snPct, { p = p.copy(snPct = it) }) }
-            Muted("Если надбавок нет — оставь пустыми. Например, районный 1,5 — это 50%.")
+            var adv by remember { mutableStateOf(p.rkPct + p.snPct > 0) }
+            Row(Modifier.fillMaxWidth().clickable { adv = !adv }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Дополнительно: районный коэффициент и северные надбавки", Modifier.weight(1f), fontSize = 14.sp, color = C.acc)
+                Text(if (adv) "▲" else "▼", color = C.acc)
+            }
+            if (adv) {
+                FieldRow("Районный коэффициент, %") { NumField(p.rkPct, { p = p.copy(rkPct = it) }) }
+                FieldRow("Северная надбавка, %") { NumField(p.snPct, { p = p.copy(snPct = it) }) }
+                Muted("Для Крайнего Севера и приравненных местностей. Например, районный 1,5 — это 50%.")
+            }
         }
         Card {
             Text("Когда платят", fontWeight = FontWeight.Bold)

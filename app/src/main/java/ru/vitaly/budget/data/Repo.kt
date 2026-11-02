@@ -56,7 +56,48 @@ class Repo(private val context: Context) {
             tmp.renameTo(target)
         } catch (_: Exception) {
         }
+        autoBackup(s)
     }
+
+    /* ---------- автокопии: раз в день, последние 14 дней на профиль + файл в «Загрузки» ---------- */
+    private val backupDir: File get() = File(context.filesDir, "backups").apply { mkdirs() }
+
+    data class Backup(val file: File, val date: String, val profile: String)
+
+    fun backups(): List<Backup> = (backupDir.listFiles() ?: emptyArray()).filter { it.name.endsWith(".json") }.mapNotNull { f ->
+        val parts = f.name.removeSuffix(".json").split("__")
+        if (parts.size == 2) Backup(f, parts[1], parts[0]) else null
+    }.sortedByDescending { it.date }
+
+    private fun autoBackup(s: AppState) {
+        try {
+            val pid = _profiles.value.active
+            val day = java.time.LocalDate.now().toString()
+            val f = File(backupDir, "${pid}__$day.json")
+            val first = !f.exists()
+            f.writeText(json.encodeToString(s))
+            backups().filter { it.profile == pid }.drop(14).forEach { it.file.delete() }
+            if (first) toDownloads(s, day)
+        } catch (_: Exception) {}
+    }
+
+    /** Копия в общую папку «Загрузки/Деньги» — переживёт удаление приложения. */
+    private fun toDownloads(s: AppState, day: String) {
+        if (android.os.Build.VERSION.SDK_INT < 29) return
+        try {
+            val name = (_profiles.value.list.firstOrNull { it.id == _profiles.value.active }?.name ?: "профиль").replace(Regex("[^\\p{L}\\p{N}]+"), "_")
+            val cr = context.contentResolver
+            val v = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "dengi_${name}_$day.json")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/Деньги")
+            }
+            val uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return
+            cr.openOutputStream(uri)?.use { it.write(json.encodeToString(s).toByteArray()) }
+        } catch (_: Exception) {}
+    }
+
+    fun restore(b: Backup): Boolean = importJson(b.file.readText())
 
     fun exportJson(): String = json.encodeToString(_state.value)
 

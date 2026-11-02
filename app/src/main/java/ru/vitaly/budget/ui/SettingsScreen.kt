@@ -76,6 +76,13 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
 
         Section("Расчёт")
         Card {
+            Text("Периоды внутри месяца", fontWeight = FontWeight.Bold)
+            val (b1, b2) = ru.vitaly.budget.engine.Engine.bounds(s)
+            Muted("Месяц делится на три части по дням поступлений: сейчас 1–${b1 - 1}, ${b1}–${b2 - 1}, $b2–конец. По умолчанию — дни выплаты зарплаты и аванса. «Сегодня» показывает текущую часть.")
+            FieldRow("Первая граница (число)") { IntField(b1, { v -> vm.update { it.copy(periodDays = listOf(v, b2)) } }) }
+            FieldRow("Вторая граница (число)") { IntField(b2, { v -> vm.update { it.copy(periodDays = listOf(b1, v)) } }) }
+            if (s.periodDays.isNotEmpty()) Pill("как в зарплате", C.acc) { vm.update { it.copy(periodDays = emptyList()) } }
+            Spacer(Modifier.height(10.dp))
             Text("Горизонт плана", fontWeight = FontWeight.Bold)
             Muted("На сколько вперёд считать доходы, платежи и сумму «на жизнь». Больше — точнее «резерв», но медленнее.")
             Spacer(Modifier.height(6.dp))
@@ -125,6 +132,22 @@ fun SettingsScreen(vm: AppVM, s: AppState) {
             TextFieldY(importText, { importText = it }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = "вставь сюда резервную копию")
             SecondaryButton("Загрузить из текста") { msg = if (vm.repo.importJson(importText)) "Загружено" else "Не удалось прочитать" }
             if (msg.isNotEmpty()) Muted(msg, color = C.live)
+        }
+        Card {
+            Text("Автокопии", fontWeight = FontWeight.Bold)
+            Muted("Каждый день приложение само сохраняет копию: внутри (последние 14 дней) и файлом в «Загрузки/Деньги» — он останется, даже если удалить приложение.")
+            val pid = vm.repo.profiles.collectAsState().value.active
+            val list = remember(s) { vm.repo.backups().filter { it.profile == pid }.take(7) }
+            if (list.isEmpty()) Muted("Копий пока нет — появится после первого изменения.")
+            var ask by remember { mutableStateOf<ru.vitaly.budget.data.Repo.Backup?>(null) }
+            list.forEach { b ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Text(runCatching { dy(LocalDate.parse(b.date)) }.getOrDefault(b.date), Modifier.weight(1f))
+                    if (ask == b) {
+                        Pill("точно вернуть?", C.pay, filled = true) { msg = if (vm.repo.restore(b)) "Восстановлено на ${b.date}" else "Не удалось"; ask = null }
+                    } else Pill("вернуть", C.acc) { ask = b }
+                }
+            }
         }
         Card {
             Text("Проверка: подменить «сегодня»", fontWeight = FontWeight.Bold)
