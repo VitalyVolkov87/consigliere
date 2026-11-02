@@ -125,8 +125,11 @@ fun yellowBg(): Color = if (LocalDark.current) C.yellowDark else C.yellow
 /** Жёлтое поле ввода суммы. */
 @Composable
 fun MoneyField(value: Long?, onChange: (Long?) -> Unit, modifier: Modifier = Modifier, width: Dp = 110.dp, bold: Boolean = true, placeholder: String = "0") {
-    var text by remember(value) { mutableStateOf(value?.takeIf { it != 0L }?.let { money(it) } ?: "") }
+    fun fmt(v: Long?) = v?.takeIf { it != 0L }?.let { money(it) } ?: ""
+    // текст поля живёт своей жизнью, пока его набирают: иначе форматирование (пробелы) сдвигает курсор и цифры переставляются
+    var text by remember { mutableStateOf(fmt(value)) }
     var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(value) { if (parseMoney(text) != value && !(value == 0L && text.isEmpty())) text = fmt(value) }
     BasicTextField(
         value = text,
         onValueChange = { t -> text = t; onChange(parseMoney(t)) },
@@ -134,7 +137,7 @@ fun MoneyField(value: Long?, onChange: (Long?) -> Unit, modifier: Modifier = Mod
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         textStyle = TextStyle(fontSize = 15.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal, textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = modifier.width(width).clip(RoundedCornerShape(9.dp)).background(yellowBg()).onFocusChanged { focused = it.isFocused }.padding(horizontal = 9.dp, vertical = 6.dp),
+        modifier = modifier.width(width).clip(RoundedCornerShape(9.dp)).background(yellowBg()).onFocusChanged { f -> if (focused && !f.isFocused) text = fmt(parseMoney(text)); focused = f.isFocused }.padding(horizontal = 9.dp, vertical = 6.dp),
         decorationBox = { inner -> ClearBox(focused && text.isNotEmpty(), { text = ""; onChange(null) }) { Box(contentAlignment = Alignment.CenterEnd) { if (text.isEmpty()) Muted(placeholder); inner() } } },
     )
 }
