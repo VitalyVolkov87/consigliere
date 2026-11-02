@@ -219,6 +219,7 @@ private fun WWork(vm: AppVM, d: AppState, today: LocalDate, set: (AppState) -> U
         Muted("На карту", Modifier.padding(top = 6.dp, bottom = 4.dp))
         FlowRow { d.accounts.forEach { a -> ChipSel(a.name, a.id == p.accountId) { up(p.copy(accountId = a.id)) } } }
     }
+    Card { BonusEditor(p.bonuses, p.rkPct + p.snPct > 0) { up(p.copy(bonuses = it)) } }
     val cal = ru.vitaly.budget.engine.WorkCal(d.holidays, d.workSaturdays)
     val ym = YearMonth.from(today)
     val (months, _) = ru.vitaly.budget.engine.Salary.calc(p, d.events, cal, ym, ym.plusMonths(2), true, d.tax)

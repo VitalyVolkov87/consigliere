@@ -89,6 +89,8 @@ fun StackedBars(
     height: Dp = 140.dp,
     /** подписывать сумму столбика: 0 — нет, 1 — каждый, k — каждый k-й */
     labelEvery: Int = 0,
+    /** подписывать каждый слой внутри столбика (если помещается) */
+    segLabels: Boolean = false,
 ) {
     val maxV = maxOf(stacks.maxOfOrNull { s -> s.sumOf { it.first.coerceAtLeast(0) } } ?: 1L, lines.maxOfOrNull { l -> l.first.maxOrNull() ?: 0L } ?: 0L).coerceAtLeast(1)
     val ink = MaterialTheme.colorScheme.onSurface
@@ -105,11 +107,16 @@ fun StackedBars(
             val x = i * slot + (slot - bw) / 2
             for ((v, c) in s) {
                 val h = hh * v.coerceAtLeast(0) / maxV
-                drawRect(c, Offset(x, y - h), Size(bw, h)); y -= h
+                drawRect(c, Offset(x, y - h), Size(bw, h))
+                if (segLabels && v > 0 && h >= 12.dp.toPx() && i % labelEvery.coerceAtLeast(1) == 0) {
+                    val sp = android.graphics.Paint(paint).apply { color = android.graphics.Color.WHITE }
+                    drawContext.canvas.nativeCanvas.drawText(shortK(v), x + bw / 2, y - h / 2 + 3.dp.toPx(), sp)
+                }
+                y -= h
             }
             if (labelEvery > 0 && i % labelEvery == 0) {
                 val tot = s.sumOf { it.first.coerceAtLeast(0) }
-                if (tot > 0) drawContext.canvas.nativeCanvas.drawText(if (tot >= 1_000_000) String.format(java.util.Locale("ru"), "%.1fм", tot / 1e6) else "${(tot + 500) / 1000}", x + bw / 2, y - 3.dp.toPx(), paint)
+                if (tot > 0) drawContext.canvas.nativeCanvas.drawText(shortK(tot), x + bw / 2, y - 3.dp.toPx(), paint)
             }
             if (i == selected) drawRect(ink, Offset(x - 2, top), Size(bw + 4, hh), style = Stroke(2.dp.toPx()))
         }
@@ -123,6 +130,9 @@ fun StackedBars(
         }
     }
 }
+
+/** подпись столбика: тысячи или «1,2м» */
+fun shortK(v: Long): String = if (v >= 1_000_000) String.format(java.util.Locale("ru"), "%.1fм", v / 1e6) else "${(v + 500) / 1000}"
 
 /** Площадь со слоями (каждый слой — значения по месяцам), маркеры закрытия. */
 @Composable

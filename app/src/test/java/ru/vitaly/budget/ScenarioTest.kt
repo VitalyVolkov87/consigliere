@@ -379,4 +379,13 @@ class ScenarioTest {
         assertEquals(500L, p("Перевод 500 ₽ Ивану И. Баланс 1 000 ₽")?.first)
         assertTrue(BankParser.relevant("ru.sberbankmobile")); assertFalse(BankParser.relevant("org.telegram.messenger"))
     }
+
+    @Test fun liveBindDiag() {
+        val s = Defaults.vitaly().copy(fakeToday = "2026-11-02")
+        val r = Engine.compute(s)
+        r.months.drop(3).take(16).forEach { m ->
+            println("LIVE ${m.ym} live=${m.live} end=${m.endMoney} inc=${m.income} loan=${m.loanPay} pre=${m.prepay} bind=${m.periods.map { it.liveBind }}")
+        }
+        assertTrue(r.periods.drop(r.now.period.idx).take(30).all { it.liveBind != null })
+    }
 }

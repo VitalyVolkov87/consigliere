@@ -93,10 +93,16 @@ fun ProChart(series: List<ChartSeries>, x: List<YearMonth>, height: Dp = 210.dp,
             }
             // подписи X: январь каждого года или каждые несколько месяцев
             paint.textAlign = android.graphics.Paint.Align.CENTER
-            val every = when { n <= 13 -> 1; n <= 37 -> 3; n <= 73 -> 6; else -> 12 }
+            // шаг подписей — чтобы не налезали друг на друга при любой ширине
+            val pxPerMonth = w / (n - 1)
+            val gap = 8.dp.toPx()
+            val every = listOf(1, 2, 3, 6, 12, 24, 36, 60, 120).first { e ->
+                val sample = if (e >= 12) "2046" else "фев 46"
+                paint.measureText(sample) + gap <= pxPerMonth * e
+            }
             for (i in 0 until n) {
                 val ym = x[i]
-                val show = if (every == 12) ym.monthValue == 1 else (i % every == 0)
+                val show = if (every >= 12) ym.monthValue == 1 && (ym.year % (every / 12) == 0) else (i % every == 0)
                 if (!show) continue
                 val lab = if (every >= 12) ym.year.toString() else if (ym.monthValue == 1 || i == 0) "${monthAbbr(ym)} ${ym.year % 100}" else monthAbbr(ym)
                 drawContext.canvas.nativeCanvas.drawText(lab, xp(i), size.height - 4.dp.toPx(), paint)

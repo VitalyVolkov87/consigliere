@@ -56,6 +56,8 @@ data class Period(
     val cardDebtEnd: Long,
     val debtStrategyEnd: Long, val debtAllEnd: Long,
     val items: List<PeriodItem>,
+    /** конец периода, который ограничивает сумму на жизнь (там деньги почти на нуле) */
+    val liveBind: LocalDate? = null,
 ) {
     val days: Int get() = (ChronoUnit.DAYS.between(start, end) + 1).toInt()
     val label: String get() = listOf("начало месяца", "середина месяца", "конец месяца")[q]
@@ -565,11 +567,12 @@ object Engine {
             val startMoney = money
             // рекомендуемая сумма на жизнь в месяц
             var rate = Double.MAX_VALUE
+            var bindK = -1
             for (k in p until min(NP, p + HORIZON)) {
                 val wd = W[k + 1] - W[p]
                 if (wd <= 1e-9) continue
                 val r = (startMoney + S[k + 1] - S[p]) / wd
-                if (r < rate) rate = r
+                if (r < rate) { rate = r; bindK = k }
             }
             val rec = if (weight[p] == 0.0 || rate == Double.MAX_VALUE) 0L else max(0L, (rate * weight[p]).roundToLong())
             val manual = state.liveOverride["$m|$q"]
@@ -619,7 +622,7 @@ object Engine {
             val cd = cardLoans.sumOf { cardDebtAt(it.id, f.end) }
             periods.add(Period(p, m, q, f.start, f.end, f.income, f.loanPay, f.bills, f.plans, f.prepay, f.save, f.fund, f.preBy, f.canBy,
                 live, rec, manual != null, startMoney, endMoney, purchases.sumOf { it.amount }, spentKnown,
-                snap?.first, cd, dS.roundToLong(), (dA + cd).roundToLong(), f.items))
+                snap?.first, cd, dS.roundToLong(), (dA + cd).roundToLong(), f.items, if (bindK >= 0 && weight[p] > 0) flows[bindK].end else null))
         }
 
         val months = (0 until H).map { m ->

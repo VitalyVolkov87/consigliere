@@ -135,7 +135,7 @@ private fun Ledger(label: String, v: String, c: Color = Color.Unspecified, bold:
 }
 
 /** Колонки таблицы месяцев — как в исходной таблице. */
-private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Резерв: + отложить, − взять", "Остаток на счетах", "Долг всего", "Долг досрочных")
+private val cols = listOf("Доход", "Кредиты", "Постоянные", "Досрочка", "Покупки по плану", "Накопления, цели", "На жизнь", "Резерв ±", "Остаток на счетах", "Долг всего", "Долг досрочных")
 
 private data class TRow(val label: String, val vals: List<Long>, val endDrop: Boolean)
 
@@ -219,6 +219,8 @@ private fun DetailPane(vm: AppVM, r: Result, m: MonthSum, p: ru.vitaly.budget.en
             }
         }
         Muted(if (end >= start) "к концу остаток на счетах вырастет на ${money(end - start)}" else "расходы больше дохода на ${money(start - end)} — покрываются остатком с прошлых месяцев", Modifier.padding(top = 2.dp))
+        val bind = p?.liveBind ?: m.periods.firstOrNull()?.liveBind
+        if (bind != null) Muted("«На жизнь» — ровная сумма, при которой остаток на счетах не уйдёт в минус ни в один из ближайших 13 месяцев. Сейчас её ограничивает ${d(bind)}${if (bind.year != m.ym.year) "." + bind.year % 100 else ""}: к этой дате деньги почти закончатся. Сумма меняется, когда меняется самая «узкая» точка впереди: начинаются или растут платежи, меньше доход (январь, отпуск), нужен запас под покупку.", Modifier.padding(top = 4.dp))
     }
 }
 
