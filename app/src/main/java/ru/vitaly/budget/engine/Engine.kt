@@ -362,7 +362,15 @@ object Engine {
                 while (bi < cbuys.size && !cbuys[bi].first.isAfter(pd)) { val (bd, ba) = cbuys[bi]; bi++; debt += ba; tl.add(CardEv(bd, ba)) }
                 while (oi < offs.size && !offs[oi].first.isAfter(pd)) {
                     val (d, p) = offs[oi]; oi++
-                    val want = if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else p.amount
+                    if (p.status != PlanStatus.DONE && p.payoffFull && debt > 0.5 && (ge == null || d.isAfter(ge))) {
+                        // весь долг: банк начислит проценты на дату погашения
+                        val accFrom = if (ge != null && ge.isAfter(last)) ge else last
+                        var acc = debt * c.ratePct / 100 / 365 * ChronoUnit.DAYS.between(accFrom, d).coerceAtLeast(0)
+                        if (!retroDone && c.retroInterest) { acc += debt * c.ratePct / 100 / 365 * c.graceDays; retroDone = true }
+                        debt += acc; total += acc; if (acc >= 0.5) tl.add(CardEv(d, acc.roundToLong()))
+                        last = d
+                    }
+                    val want = if (p.status == PlanStatus.DONE) (p.fact ?: p.amount) else if (p.payoffFull) Math.round(debt) else p.amount
                     val eff = if (p.status == PlanStatus.DONE) want else min(want.toDouble(), debt).roundToLong().coerceAtLeast(0)
                     payoffEff[p.id] = eff; debt -= eff; paidSince += eff; tl.add(CardEv(d, -eff))
                 }

@@ -179,7 +179,6 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
     var plan by remember { mutableIntStateOf(0) }
     var billDay by remember { mutableIntStateOf(r.today.dayOfMonth) }
     var planDate by remember { mutableStateOf(fmtDmy(r.today.plusDays(7).toString())) }
-    var payoff by remember { mutableStateOf<String?>(null) }
     Column {
         Segmented(listOf("Потратил", "Планирую", "Каждый месяц"), plan) { plan = it }
         Muted("Сумма", Modifier.align(Alignment.CenterHorizontally))
@@ -222,20 +221,6 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
                 listOf("через неделю" to 7L, "через месяц" to 30L).forEach { (t, dd) -> ChipSel(t, planDate == fmtDmy(r.today.plusDays(dd).toString())) { planDate = fmtDmy(r.today.plusDays(dd).toString()) } }
             }
             FieldRow("Дата (дд.мм.гггг)") { TextFieldY(planDate, { planDate = it }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
-            val cards = s.loans.filter { it.kind == LoanKind.CARD }
-            if (cards.isNotEmpty()) {
-                Muted("Это погашение кредитки?", Modifier.padding(top = 6.dp, bottom = 4.dp))
-                FlowRow {
-                    ChipSel("нет", payoff == null) { payoff = null }
-                    cards.forEach { c -> ChipSel("💳 ${c.name}", payoff == c.id) {
-                        payoff = c.id
-                        if (amount == null || amount == 0L) amount = r.cardNow[c.id]
-                        if (name.isBlank()) name = "Погашение: ${c.name}"
-                        if (acc == c.id) acc = s.accounts.firstOrNull { it.inBudget }?.id ?: ""
-                    } }
-                }
-                if (payoff != null) Muted("Сумма уменьшит долг по карте (сейчас ${money(r.cardNow[payoff] ?: 0)} ₽). Если к дате долг меньше — спишется только остаток. Со счёта — откуда переводишь деньги на карту.")
-            }
             Muted("Запланированная покупка заранее уменьшит «на жизнь» так, чтобы к дате на неё хватило денег.")
         }
         PrimaryButton(when (plan) { 0 -> "Записать трату"; 1 -> "Запланировать"; else -> "Добавить постоянный платёж" }) {
@@ -254,7 +239,7 @@ fun PurchaseForm(vm: AppVM, s: AppState, r: Result) {
             else if (plan == 2) vm.update { st -> st.copy(bills = st.bills + Bill(newId(), name.trim().ifEmpty { cat.ifEmpty { "Платёж" } }, "🧾", a, billDay, acc)) }
             else {
                 val dt = parseDmy(planDate) ?: return@PrimaryButton
-                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), name.trim().ifEmpty { cat.ifEmpty { "Покупка" } }, if (payoff != null) "💳" else "🛍", a, dt.toString(), accountId = acc, category = cat, payoffLoanId = payoff)) }
+                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), name.trim().ifEmpty { cat.ifEmpty { "Покупка" } }, "🛍", a, dt.toString(), accountId = acc, category = cat)) }
             }
             vm.sheet.value = null
         }
@@ -384,28 +369,60 @@ fun DatePick(today: java.time.LocalDate, back: Int, onBack: (Int) -> Unit) {
 @Composable
 fun TransferForm(vm: AppVM, s: AppState, r: Result) {
     var amount by remember { mutableStateOf<Long?>(null) }
-    var from by remember { mutableStateOf(s.accounts.firstOrNull()?.id ?: "") }
+    var from by remember { mutableStateOf(s.accounts.firstOrNull { it.inBudget }?.id ?: s.accounts.firstOrNull()?.id ?: "") }
     var to by remember { mutableStateOf(s.accounts.getOrNull(1)?.id ?: "") }
-    var back by remember { mutableIntStateOf(0) }
+    var dateT by remember { mutableStateOf(fmtDmy(r.today.toString())) }
+    var full by remember { mutableStateOf(true) }
+    val cards = s.loans.filter { it.kind == LoanKind.CARD }
+    val card = cards.firstOrNull { it.id == to }
+    val date = parseDmy(dateT)
+    val future = date != null && date.isAfter(r.today)
     Column {
-        Muted("Сколько", Modifier.align(Alignment.CenterHorizontally))
-        MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp)
-        Muted("Откуда", Modifier.padding(top = 8.dp, bottom = 4.dp))
+        Muted("Откуда", Modifier.padding(top = 4.dp, bottom = 4.dp))
         FlowRow { s.accounts.forEach { a -> ChipSel(a.name, a.id == from) { from = a.id } } }
         Muted("Куда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        FlowRow { s.accounts.filter { it.id != from }.forEach { a -> ChipSel(a.name, a.id == to) { to = a.id } } }
+        FlowRow {
+            s.accounts.filter { it.id != from }.forEach { a -> ChipSel(a.name, a.id == to) { to = a.id } }
+            cards.forEach { c -> ChipSel("💳 ${c.name}", c.id == to) { to = c.id } }
+        }
         Muted("Когда", Modifier.padding(top = 4.dp, bottom = 4.dp))
-        DatePick(r.today, back) { back = it }
+        FlowRow {
+            listOf("сегодня" to 0L, "вчера" to -1L, "через неделю" to 7L, "через месяц" to 30L).forEach { (t, dd) ->
+                val v = fmtDmy(r.today.plusDays(dd).toString()); ChipSel(t, dateT == v) { dateT = v }
+            }
+        }
+        FieldRow("Дата (дд.мм.гггг)") { TextFieldY(dateT, { dateT = it }, Modifier.width(130.dp), align = androidx.compose.ui.text.style.TextAlign.Center) }
+        if (card != null && future) {
+            Segmented(listOf("Весь долг на дату", "Своя сумма"), if (full) 0 else 1) { full = it == 0 }
+        }
+        if (card == null || !future || !full) {
+            Muted("Сколько", Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
+            MoneyField(amount, { amount = it }, Modifier.align(Alignment.CenterHorizontally), width = 200.dp)
+        }
         val fb = s.acc(from)?.inBudget ?: true; val tb = s.acc(to)?.inBudget ?: true
         Muted(when {
+            card != null && future && full -> "Сумма посчитается сама: долг по карте на эту дату плюс проценты, если льготный период к тому времени закончится. Сейчас долг ${money(r.cardNow[card.id] ?: 0)} ₽. Перевод заранее уменьшит «на жизнь», чтобы к дате хватило денег."
+            card != null && future -> "Плановый перевод на кредитку: уменьшит долг и засчитается в обязательный платёж. Если долг к дате меньше — переведётся только остаток."
+            card != null -> "Перевод на кредитку: долг по карте уменьшится на эту сумму."
+            future && fb && !tb -> "Плановый перевод в накопления: к этой дате «на жизнь» оставит на него деньги."
             fb && !tb -> "Перевод в накопления: деньги уйдут из бюджета, «на жизнь» станет меньше."
             !fb && tb -> "Из накоплений в бюджет: «на жизнь» станет больше."
             else -> "Перевод между своими счетами: общая сумма не меняется, пересчитаются остатки карт."
         })
-        PrimaryButton("Перевести") {
-            val a = amount ?: return@PrimaryButton
-            if (a <= 0 || from == to || to.isEmpty()) return@PrimaryButton
-            vm.update { st -> st.copy(transfers = st.transfers + Transfer(newId(), r.today.minusDays(back.toLong()).toString(), from, to, a)) }
+        PrimaryButton(if (future) "Запланировать перевод" else "Перевести") {
+            val d0 = date ?: return@PrimaryButton
+            if (from == to || to.isEmpty()) return@PrimaryButton
+            if (card != null) {
+                val isFull = future && full
+                val a = if (isFull) (r.cardNow[card.id] ?: card.balance) else (amount ?: return@PrimaryButton)
+                if (a <= 0 && !isFull) return@PrimaryButton
+                vm.update { st -> st.copy(plans = st.plans + PlannedItem(newId(), "Перевод на ${card.name}", "🔁", a, d0.toString(),
+                    status = if (future) PlanStatus.PLANNED else PlanStatus.DONE, fact = if (future) null else a, accountId = from, payoffLoanId = card.id, payoffFull = isFull)) }
+            } else {
+                val a = amount ?: return@PrimaryButton
+                if (a <= 0) return@PrimaryButton
+                vm.update { st -> st.copy(transfers = st.transfers + Transfer(newId(), d0.toString(), from, to, a)) }
+            }
             vm.sheet.value = null
         }
     }

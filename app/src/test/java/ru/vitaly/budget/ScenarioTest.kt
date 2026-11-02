@@ -473,4 +473,20 @@ class ScenarioTest {
         val ls = all.months.take(36).map { it.live }
         assertTrue("без провалов: $ls", ls.zipWithNext().all { (x, y) -> y >= x - 3 })
     }
+
+    @Test fun transferToCardFullDebt() {
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 0, 36.5, 0, 25, "c", limit = 100_000, graceStart = "2027-03-01", graceDays = 30, retroInterest = false)
+        val buy = Purchase("p", "2027-03-01", "", "", 10_000, "cc")
+        // в льготный период — ровно долг, без процентов
+        val inGrace = Engine.compute(state { it.copy(loans = listOf(card), purchases = listOf(buy),
+            plans = listOf(PlannedItem("t", "Перевод", amount = 1, date = "2027-03-20", accountId = "c", payoffLoanId = "cc", payoffFull = true))) })
+        assertEquals(10_000L, inGrace.periods.flatMap { it.items }.single { it.refId == "t" }.amount)
+        assertEquals(0L, inGrace.cardInterest["cc"])
+        // после льготного — долг + проценты за дни после его конца (0,1% в день)
+        val late = Engine.compute(state { it.copy(loans = listOf(card), purchases = listOf(buy),
+            plans = listOf(PlannedItem("t", "Перевод", amount = 1, date = "2027-04-10", accountId = "c", payoffLoanId = "cc", payoffFull = true))) })
+        val paid = late.periods.flatMap { it.items }.single { it.refId == "t" }.amount
+        assertTrue("долг с процентами: $paid", paid > 10_000)
+        assertEquals(0L, late.cardNow["cc"])
+    }
 }

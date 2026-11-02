@@ -38,14 +38,15 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
     var acc by remember { mutableStateOf(orig?.accountId ?: s.accounts.firstOrNull()?.id ?: "") }
     var cat by remember { mutableStateOf(orig?.category ?: "") }
     var note by remember { mutableStateOf(orig?.note ?: "") }
-    var payoff by remember { mutableStateOf(orig?.payoffLoanId) }
+    val payoff = orig?.payoffLoanId
+    var full by remember { mutableStateOf(orig?.payoffFull ?: false) }
     fun build(status: PlanStatus? = null): PlannedItem? {
         val dt = parseDmy(date) ?: return null
         val a = amount ?: return null
         val base = orig ?: PlannedItem(newId(), name, emoji, a, dt.toString())
         return when (status ?: base.status) {
-            PlanStatus.DONE -> base.copy(name = name, emoji = emoji, date = dt.toString(), status = PlanStatus.DONE, fact = a, accountId = acc, category = cat, note = note, payoffLoanId = payoff)
-            else -> base.copy(name = name, emoji = emoji, amount = a, date = dt.toString(), status = status ?: base.status, fact = null, accountId = acc, category = cat, note = note, payoffLoanId = payoff)
+            PlanStatus.DONE -> base.copy(name = name, emoji = emoji, date = dt.toString(), status = PlanStatus.DONE, fact = a, accountId = acc, category = cat, note = note, payoffLoanId = payoff, payoffFull = false)
+            else -> base.copy(name = name, emoji = emoji, amount = a, date = dt.toString(), status = status ?: base.status, fact = null, accountId = acc, category = cat, note = note, payoffLoanId = payoff, payoffFull = payoff != null && full)
         }
     }
     fun save(p: PlannedItem) = vm.update { st -> st.copy(plans = st.plans.filter { it.id != p.id } + p) }
@@ -67,14 +68,12 @@ fun PlanEditScreen(vm: AppVM, s: AppState, id: String?) {
             Muted("Категория", Modifier.padding(top = 6.dp, bottom = 4.dp))
             FlowRow { s.categories.forEach { c -> ChipSel(c, c == cat) { cat = if (cat == c) "" else c } } }
             FieldRow("Заметка") { TextFieldY(note, { note = it }, Modifier.width(200.dp)) }
-            val cards = s.loans.filter { it.kind == LoanKind.CARD }
-            if (cards.isNotEmpty()) {
-                Muted("Это погашение кредитки?", Modifier.padding(top = 6.dp, bottom = 4.dp))
-                FlowRow {
-                    ChipSel("нет", payoff == null) { payoff = null }
-                    cards.forEach { c -> ChipSel(c.title, payoff == c.id) { payoff = c.id } }
+            s.loans.firstOrNull { it.id == payoff }?.let { c ->
+                Muted("Перевод на кредитку «${c.name}»: уменьшит долг по карте и засчитается в обязательный платёж.", Modifier.padding(top = 6.dp))
+                if (orig?.status != PlanStatus.DONE) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Весь долг на дату"); Muted("сумма посчитается сама, с процентами") }
+                    androidx.compose.material3.Switch(full, { full = it })
                 }
-                if (payoff != null) Muted("Сумма уменьшит долг по карте. Если долг к этой дате меньше — спишется только остаток.")
             }
         }
         if (orig == null) {
@@ -208,17 +207,17 @@ fun LoanEditScreen(vm: AppVM, s: AppState, r: Result, id: String?) {
                 }
                 androidx.compose.material3.Switch(l.retroInterest, { l = l.copy(retroInterest = it) })
             }
-            Muted("Обязательный платёж = ${pct(l.minPct)}% долга + начисленные проценты. Погашение кредитки — кнопка «Запланировать погашение» ниже или «+ → Трата → Планирую → Это погашение кредитки»: " +
+            Muted("Обязательный платёж = ${pct(l.minPct)}% долга + начисленные проценты. Погасить кредитку — «+ → Перевод», в «Куда» выбрать карту (можно на будущую дату, «весь долг на дату»): " +
                 "оно засчитывается в обязательный платёж. Если долг останется после льготного срока, начнут идти проценты по ставке.", Modifier.padding(top = 6.dp))
             if (orig != null) {
-                SecondaryButton("Запланировать погашение") {
+                SecondaryButton("Запланировать перевод всего долга") {
                     val id = newId()
                     val dt = (graceEnd(orig)?.takeIf { it.isAfter(r.today) } ?: r.today.plusDays(7))
-                    vm.update { st -> st.copy(plans = st.plans + PlannedItem(id, "Погашение: ${orig.name}", "💳", r.cardNow[orig.id] ?: orig.balance, dt.toString(),
-                        accountId = st.accounts.firstOrNull { it.inBudget }?.id ?: "", payoffLoanId = orig.id)) }
+                    vm.update { st -> st.copy(plans = st.plans + PlannedItem(id, "Перевод на ${orig.name}", "🔁", r.cardNow[orig.id] ?: orig.balance, dt.toString(),
+                        accountId = st.accounts.firstOrNull { it.inBudget }?.id ?: "", payoffLoanId = orig.id, payoffFull = true)) }
                     vm.go(Route.PlanR(id))
                 }
-                Muted("Создаст покупку-погашение на весь текущий долг ${graceEnd(orig)?.takeIf { it.isAfter(r.today) }?.let { "к концу льготного периода" } ?: "через неделю"} — сумму и дату можно поменять. Можно добавить несколько погашений.")
+                Muted("Перевод всего долга с процентами ${graceEnd(orig)?.takeIf { it.isAfter(r.today) }?.let { "в последний день льготного периода" } ?: "через неделю"}; дату можно поменять. Частичные переводы — «+ → Перевод» с картой в «Куда».")
                 val pays = r.cardPays.filter { it.third == orig.id && !it.first.isBefore(r.today) }.take(6)
                 Text("Платежи по плану", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
                 if (pays.isEmpty()) Muted("обязательных платежей нет — долг закрывается погашениями")

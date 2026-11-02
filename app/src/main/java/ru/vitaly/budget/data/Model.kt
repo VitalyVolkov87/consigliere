@@ -156,8 +156,10 @@ data class PlannedItem(
     val accountId: String = "",
     val category: String = "",
     val note: String = "",
-    /** если это погашение кредитки — id долга-карты */
+    /** если это перевод на кредитку — id долга-карты */
     val payoffLoanId: String? = null,
+    /** перевод на кредитку: погасить весь долг на дату (с начисленными процентами) */
+    val payoffFull: Boolean = false,
 )
 
 @Serializable
