@@ -82,7 +82,7 @@ object BankParser {
         if (amount <= 0) return null
         // продавец: текст после суммы до «Баланс/Доступно» или точки; иначе перед суммой
         var after = t.substring(m.range.last + 1).trim().trimStart('.', ',', ' ')
-        after = after.split(Regex("(?i)(баланс|доступно|остаток|ост\\.|\\. )"))[0].trim().trimEnd('.', ',')
+        after = after.split(Regex("(баланс|доступно|остаток|ост\\.|\\. )", RegexOption.IGNORE_CASE))[0].trim().trimEnd('.', ',')
         val merchant = after.take(40).ifBlank { "" }
         return amount to merchant
     }

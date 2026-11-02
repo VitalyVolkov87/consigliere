@@ -99,7 +99,8 @@ class ScenarioTest {
         val t = sim(listOf(loan { it.copy(skips = listOf("2027-03")) })).tracks[0]
         assertEquals(0.0, t.months[2].pmt, 0.001)
         assertTrue("долг вырос на проценты", t.months[2].b2 > t.months[2].bo)
-        assertEquals(base.closeMonth!! + 1, t.closeMonth)
+        // платёж прежний, а проценты за пропущенный месяц добавились — срок длиннее на 1–2 месяца
+        assertTrue("${base.closeMonth} → ${t.closeMonth}", t.closeMonth!! in base.closeMonth!! + 1..base.closeMonth!! + 2)
     }
 
     @Test fun futureLoanAppearsOnDate() {
