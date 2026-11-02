@@ -93,16 +93,18 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Muted(if (past) "Осталось на жизнь (итог периода)" else "Осталось на жизнь до ${d(p.end)}")
-                        Big(rub(left), 28, if (left < 0) C.pay else C.live)
-                        Muted("потрачено ${money(spent)} из ${money(p.live)}")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Big(rub(left), 28, if (left < 0) C.pay else C.live)
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.size(34.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable { editLive = true },
+                                contentAlignment = Alignment.Center) {
+                                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Edit, "Изменить сумму на жизнь", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Muted("потрачено ${money(spent)} из ${money(p.live)}" + if (p.liveIsManual) " · своя сумма" else "")
                         if (isCur) Muted(n.nextIncomeDate?.let { "$daysToIncome ${dayWord(daysToIncome)} $toWhat" } ?: "${n.daysLeft} ${dayWord(n.daysLeft)} до конца периода")
                         else Muted("${p.days} ${dayWord(p.days)}")
                     }
-                }
-                androidx.compose.material3.OutlinedButton(onClick = { editLive = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 44.dp)) {
-                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Edit, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (p.liveIsManual) "Своя сумма на жизнь: ${money(p.live)} — изменить" else "Изменить сумму на жизнь (${money(p.live)})")
                 }
                 if (left < 0) Muted("Потрачено больше, чем было на этот период, на ${money(-left)} ₽.", Modifier.padding(top = 6.dp), color = C.pay)
             }
