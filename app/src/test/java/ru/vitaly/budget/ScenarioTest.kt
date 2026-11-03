@@ -634,11 +634,22 @@ class ScenarioTest {
         assertEquals(97_837L, r.cardNow["72e01d0a"])
     }
 
-    @Test fun sameDaySnapshotsLatestWins() {
+    @Test fun sameDaySnapshotsInOrder() {
+        // два ввода в один день: второй — новое состояние (не замена); в остатках на сейчас — последний
         val a = Snapshot("2027-03-10", mapOf("c" to 10_000, "c2" to 0), created = 1000, id = "a")
         val b = Snapshot("2027-03-10", mapOf("c" to 50_000, "c2" to 0), created = 2000, id = "b")
         val r = Engine.compute(state("2027-03-10") { it.copy(snapshots = it.snapshots + a + b) })
         assertEquals(50_000L, r.accountNow["c"])
+    }
+
+    @Test fun sameDayCardSpendCounts() {
+        // учёт с марта, первые остатки 05.03 утром, вечером того же дня по кредитке на 500 больше долга
+        val card = Loan("cc", "Кредитка", LoanKind.CARD, 0, 25.0, 0, 1, "c", limit = 100_000)
+        val a = Snapshot("2027-03-05", mapOf("c" to 50_000, "c2" to 0), mapOf("cc" to 10_000), created = 1000, id = "a")
+        val b = Snapshot("2027-03-05", mapOf("c" to 50_000, "c2" to 0), mapOf("cc" to 10_500), created = 2000, id = "b")
+        val r = Engine.compute(state("2027-03-05") { it.copy(startMonth = "2027-03", loans = listOf(card), snapshots = listOf(a, b), liveOverride = mapOf("0|0" to 2_500L)) })
+        assertEquals(500L, r.now.spent)
+        assertEquals(10_500L, r.cardNow["cc"])
     }
 
     @Test fun prepayReducedWhenMoneyShort() {

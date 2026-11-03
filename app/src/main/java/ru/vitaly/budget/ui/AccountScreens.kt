@@ -96,8 +96,7 @@ fun AccountsScreen(vm: AppVM, s: AppState, r: Result) {
                         }
                         if (openM) ms.forEach { (dt, sn) ->
                             var openS by remember(sn.id, sn.created) { mutableStateOf(false) }
-                            // за один день действует последний ввод — более ранние заменены
-                            val replaced = s.snapshots.any { it.date == sn.date && it.created > sn.created }
+                            val replaced = false
                             val time = sn.created.takeIf { it > 0 }?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { t -> " %02d:%02d".format(t.hour, t.minute) } } ?: ""
                             Row(Modifier.fillMaxWidth().clickable { openS = !openS }.padding(start = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {

@@ -469,11 +469,15 @@ object Engine {
         // стартовые деньги
         val firstStart = start.atDay(1)
         // несколько вводов за один день — действует последний (исправление), остальные остаются в истории
-        val snaps = state.snapshots.groupBy { it.date }.values.map { g -> g.maxBy { it.created } }
-            .mapNotNull { s -> runCatching { LocalDate.parse(s.date) to s }.getOrNull() }.sortedBy { it.first }
+        // вводы остатков по порядку: по дате, в один день — по времени ввода (каждый — новое состояние счетов)
+        val snaps = state.snapshots.mapNotNull { s -> runCatching { LocalDate.parse(s.date) to s }.getOrNull() }
+            .sortedWith(compareBy({ it.first }, { it.second.created }))
+        fun snKey(sn: Snapshot) = sn.id.ifEmpty { "${sn.date}#${sn.created}" }
         // база — последний ввод остатков до начала плана; если его нет — первый ввод внутри плана (новый пользователь)
         val base = snaps.lastOrNull { it.first.isBefore(firstStart) } ?: snaps.firstOrNull()
         val cut: LocalDate? = base?.first?.takeIf { !it.isBefore(firstStart) }
+        val baseIdx = if (base == null) -1 else snaps.indexOf(base)
+        fun afterBase(i: Int) = i > baseIdx
         var money = base?.second?.let { state.rub(it.balances) { a -> a.inBudget } } ?: 0L
         val cardDebt = HashMap<String, Long>()
         cardLoans.forEach { cardDebt[it.id] = base?.second?.cardDebts?.get(it.id) ?: it.balance }
@@ -502,7 +506,7 @@ object Engine {
             var bi = 0
             var pending = 0.0
             // ввод фактического долга по карте: с этой даты считаем от него (проценты, обязательный платёж, «весь долг»)
-            val csnaps = snaps.filter { (d, sn) -> c.id in sn.cardDebts && !d.isBefore(firstStart) && (base == null || d.isAfter(base.first)) }
+            val csnaps = snaps.withIndex().filter { (i, p) -> c.id in p.second.cardDebts && !p.first.isBefore(firstStart) && afterBase(i) }.map { it.value }
             var si = 0
             var prevSnap: LocalDate? = base?.first
             fun applySnap(d: LocalDate, sn: Snapshot) {
@@ -517,7 +521,7 @@ object Engine {
                 val corr = fact - debt.roundToLong()
                 debt = fact.toDouble()
                 if (debt <= 0.5) { pending = 0.0; paidSince = 0.0 }
-                if (corr != 0L) { tl.add(CardEv(d, corr)); snapCorr["${c.id}|$d"] = (snapCorr["${c.id}|$d"] ?: 0L) + corr }
+                if (corr != 0L) { tl.add(CardEv(d, corr)); snapCorr["${c.id}|${snKey(sn)}"] = corr }
                 prevSnap = d
             }
             for (pd in pays) {
@@ -815,7 +819,11 @@ object Engine {
             val live = manual ?: fixed ?: rec
 
             val purchases = state.purchases.filter { pu -> runCatching { LocalDate.parse(pu.date) }.getOrNull()?.let { !it.isBefore(f.start) && !it.isAfter(f.end) } == true && (cut == null || posted(pu, base!!.second)) }
-            val snap = snaps.lastOrNull { !it.first.isBefore(f.start) && !it.first.isAfter(f.end) && (cut == null || it.first.isAfter(cut)) }
+            val snapIx = snaps.indices.lastOrNull { i -> val sd = snaps[i].first; !sd.isBefore(f.start) && !sd.isAfter(f.end) && (base == null || afterBase(i)) }
+            val snap = snapIx?.let { snaps[it] }
+            // поправки долга по кредиткам по вводам этого периода до выбранного
+            fun corrIn(): Long = if (snapIx == null) 0L else (0..snapIx).filter { i -> !snaps[i].first.isBefore(f.start) && afterBase(i) }
+                .sumOf { i -> cardLoans.sumOf { c -> snapCorr["${c.id}|${snKey(snaps[i].second)}"] ?: 0L } }
             var spentKnown: Long
             var recon: Recon? = null
             // денег больше расчёта (раньше потратили меньше, чем выделялось) — не «траты наоборот», а излишек: он уходит на следующие периоды
@@ -828,7 +836,7 @@ object Engine {
                 val moneyS = state.rub(snap.second.balances) { a -> a.inBudget } - earmarked(d)
                 var cardDelta = 0L
                 // расхождение введённого долга по картам с расчётом — неучтённые траты с карт
-                for (c in cardLoans) for ((sd, _) in snaps) if (!sd.isBefore(f.start) && !sd.isAfter(d)) cardDelta += snapCorr["${c.id}|$sd"] ?: 0L
+                cardDelta += corrIn()
                 val cardIds = cardLoans.map { it.id }.toSet()
                 val cardBuys = purchases.filter { it.accountId in cardIds && !LocalDate.parse(it.date).isAfter(d) && !posted(it, snap.second) }.sumOf { it.amount }
                 val spentFact = startMoney + inTo - outTo - moneyS + cardDelta + cardBuys
@@ -845,7 +853,7 @@ object Engine {
             // траты с кредитки — это траты на жизнь, но деньги со счетов уходят позже, платежами по карте (они уже в расходах)
             val cardIdsP = cardLoans.map { it.id }.toSet()
             var cardCons = purchases.filter { it.accountId in cardIdsP }.sumOf { it.amount }
-            if (snap != null) for (c in cardLoans) for ((sd, _) in snaps) if (!sd.isBefore(f.start) && !sd.isAfter(snap.first)) cardCons += snapCorr["${c.id}|$sd"] ?: 0L
+            if (snap != null) cardCons += corrIn()
             val past = f.end.isBefore(today)
             val endMoney = if (past && snap != null) startMoney + surplus[p] - spentKnown + cardCons + extra
             else startMoney + surplus[p] - max(live, spentKnown) + cardCons + extra
