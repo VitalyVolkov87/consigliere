@@ -152,6 +152,17 @@ data class Strategy(
     val snowBase: Long = 0,
 )
 
+/** Разовая досрочка на выбранный кредит в выбранный день (сверх стратегии). */
+@Serializable
+data class ExtraPrepay(
+    val id: String,
+    val loanId: String,
+    val date: String,
+    val amount: Long,
+    val reduce: ReduceMode = ReduceMode.PAYMENT,
+    val accountId: String = "",
+)
+
 @Serializable
 data class Bill(
     val id: String,
@@ -435,6 +446,10 @@ data class AppState(
     val prepayOverride: Map<String, Long> = emptyMap(),
     /** "strategyId|m" -> id кредита, куда в этом месяце идёт досрочка первой (иначе — по очереди стратегии) */
     val prepayTarget: Map<String, String> = emptyMap(),
+    /** "strategyId|m" -> что уменьшает досрочка стратегии в этом месяце (иначе — как в кредите) */
+    val prepayMode: Map<String, ReduceMode> = emptyMap(),
+    /** разовые досрочки на выбранный кредит */
+    val extraPrepays: List<ExtraPrepay> = emptyList(),
     /** "m|q" -> сумма на жизнь в периоде (ручная) */
     val liveOverride: Map<String, Long> = emptyMap(),
     /** для проверки: подменить «сегодня» */

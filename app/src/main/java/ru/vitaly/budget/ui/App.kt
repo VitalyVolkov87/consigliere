@@ -228,6 +228,7 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
             else -> if (a == null) st.copy(confirmed = st.confirmed - it.key) else st.copy(confirmed = st.confirmed + (it.key to a))
         }
     }
+    if (it.key.startsWith("xpre|")) { st0.extraPrepays.firstOrNull { e -> e.id == it.key.removePrefix("xpre|") }?.let { e -> ExtraPrepaySheet(vm, e) }; return }
     val plan = if (it.kind == K.PLAN) st0.plans.firstOrNull { p -> p.id == it.refId } else null
     if (plan != null) { PlanQuick(vm, plan); return }
     val regular = it.planned != null
@@ -249,6 +250,9 @@ fun ConfirmSheet(vm: AppVM, it: ru.vitaly.budget.engine.PeriodItem) {
                     vm.update { st -> st.copy(prepayTarget = if (t.loan.id == open.first().loan.id) st.prepayTarget - "$sid|$m" else st.prepayTarget + ("$sid|$m" to t.loan.id)) }
                 } } }
                 Muted("По умолчанию — по очереди стратегии. Если сумма больше долга, остаток уйдёт на следующий по очереди.")
+                val mode = st0.prepayMode["$sid|$m"] ?: st0.loans.firstOrNull { l -> l.id == cur }?.reduce ?: ReduceMode.PAYMENT
+                Muted("Досрочка уменьшает", Modifier.padding(top = 6.dp, bottom = 4.dp))
+                Segmented(listOf("платёж", "срок"), mode.ordinal) { i -> vm.update { st -> st.copy(prepayMode = st.prepayMode + ("$sid|$m" to ReduceMode.entries[i])) } }
             }
             PrimaryButton("Сохранить") { setAmount(v ?: it.amount); vm.confirm.value = null }
             if (it.done) SecondaryButton("Как по расчёту (${money(it.planned ?: it.amount)})") { setAmount(null); vm.confirm.value = null }
