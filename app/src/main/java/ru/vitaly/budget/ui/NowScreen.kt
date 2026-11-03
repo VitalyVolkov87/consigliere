@@ -7,6 +7,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CreditCard
@@ -64,6 +67,8 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val bank by ru.vitaly.budget.data.BankQueue.items.collectAsState()
     var showAll by remember { mutableStateOf(false) }
+    var dateX by remember { mutableFloatStateOf(-1f) }
+    var rowX by remember { mutableFloatStateOf(-1f) }
     Column(Modifier.fillMaxSize()) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // после записи новой операции — показать список операций
@@ -74,30 +79,48 @@ fun NowScreen(vm: AppVM, s: AppState, r: Result) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("‹", fontSize = 22.sp, modifier = Modifier.clickable { if (sel > 0) sel-- }.padding(horizontal = 8.dp))
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("${d(p.start)} – ${d(p.end)}", fontWeight = FontWeight.SemiBold)
+                        Text("${d(p.start)} – ${d(p.end)}", fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.onGloballyPositioned { dateX = it.boundsInRoot().left })
                         Muted(if (isCur) "текущий период" else if (past) "прошлый период" else "будущий период", color = if (isCur) null else C.big)
                     }
                     Text("›", fontSize = 22.sp, modifier = Modifier.clickable { if (sel < r.periods.lastIndex) sel++ }.padding(horizontal = 8.dp))
                 }
                 if (!isCur) Text("вернуться к сегодня", Modifier.fillMaxWidth().clickable { sel = cur.idx }.padding(bottom = 4.dp), fontSize = 12.sp, color = C.acc, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val frac = if (p.live > 0) (spent.toFloat() / p.live).coerceIn(0f, 1f) else 0f
+                Row(Modifier.onGloballyPositioned { rowX = it.boundsInRoot().left }, verticalAlignment = Alignment.CenterVertically) {
+                    // кольцо: зелёное — сколько осталось; трата открывает серое сверху по часовой;
+                    // перерасход — светло-красное поверх серого, больше 100% — тёмно-красный второй круг
+                    val ratio = if (p.live > 0) spent.toFloat() / p.live else if (spent > 0) 2f else 0f
                     Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
                         val track = MaterialTheme.colorScheme.surfaceContainerHighest
-                        val col = if (left < 0) C.pay else C.live
+                        val light = C.pay.copy(alpha = .45f)
                         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                             val st = 12.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - st, size.height - st)
                             val tl = androidx.compose.ui.geometry.Offset(st / 2, st / 2)
-                            drawArc(track, 0f, 360f, false, tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(st))
-                            drawArc(col, -90f, 360f * frac, false, tl, sz, style = androidx.compose.ui.graphics.drawscope.Stroke(st, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(st)
+                            drawArc(track, 0f, 360f, false, tl, sz, style = stroke)
+                            if (ratio <= 1f) {
+                                if (p.live > 0) drawArc(C.live, -90f + 360f * ratio, 360f * (1f - ratio), false, tl, sz, style = stroke)
+                            } else {
+                                val over = ratio - 1f
+                                drawArc(light, -90f, 360f * over.coerceAtMost(1f), false, tl, sz, style = stroke)
+                                if (over > 1f) drawArc(C.pay, -90f, 360f * (over - 1f).coerceAtMost(1f), false, tl, sz, style = stroke)
+                            }
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${(frac * 100).toInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("потрачено", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (ratio <= 1f) {
+                                Text("${((1f - ratio) * 100).roundToInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("осталось", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                Text(if (p.live > 0) "+${((ratio - 1f) * 100).roundToInt()}%" else "+", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = C.pay)
+                                Text("выше плана", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                    Spacer(Modifier.width(14.dp))
+                    // левый край текста — под левым краем дат периода
+                    val dens = androidx.compose.ui.platform.LocalDensity.current
+                    val gap = with(dens) { (dateX - rowX - 104.dp.toPx()).toDp() }.let { if (dateX < 0 || rowX < 0 || it < 10.dp) 14.dp else it }
+                    Spacer(Modifier.width(gap))
                     Column {
                         Muted(if (past) "Осталось на жизнь (итог периода)" else "Осталось на жизнь до ${d(p.end)}")
                         Row(verticalAlignment = Alignment.CenterVertically) {
