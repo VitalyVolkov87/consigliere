@@ -672,6 +672,20 @@ class ScenarioTest {
         assertEquals(20_000L, r1.sim.caps[m]["s"])
     }
 
+    @Test fun cardSpendAfterManualLiveCounts() {
+        // реальные данные: 03.11 введены остатки, на текущий период своя сумма 2 500; 04.11 по кредитке доступно на 500 меньше
+        val text = javaClass.classLoader!!.getResource("vitaly-2026-11-03.json")!!.readText()
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val st0 = Defaults.migrate(json.decodeFromString<ru.vitaly.budget.data.FullBackup>(text).profiles.first().state)
+        val base = st0.snapshots.first()
+        val s1 = st0.copy(fakeToday = "2026-11-04", liveOverride = mapOf("0|0" to 2_500L),
+            snapshots = st0.snapshots + base.copy(date = "2026-11-04", cardDebts = mapOf("72e01d0a" to 98_337L), created = base.created + 86_400_000, id = "s2"))
+        val r = Engine.compute(s1)
+        println("CARDSPEND spent=${r.now.spent} live=${r.now.period.live} recon=${r.now.period.recon} card=${r.cardNow}")
+        assertEquals(2_500L, r.now.period.live)
+        assertEquals(500L, r.now.spent)
+    }
+
     @Test fun regularTransfers() {
         // регулярно в накопления — как взнос, не как расход
         val sav = Engine.compute(state { it.copy(accounts = it.accounts + Account("s", "Копилка", kind = AccountKind.SAVINGS, inBudget = false),
