@@ -4,6 +4,7 @@ import com.wolfpaw.consigliere.claude.core.store.Budget
 import com.wolfpaw.consigliere.claude.core.store.Codec
 import com.wolfpaw.consigliere.claude.core.store.Commands
 import com.wolfpaw.consigliere.claude.core.store.Document
+import com.wolfpaw.consigliere.claude.core.store.Edits
 import com.wolfpaw.consigliere.claude.core.store.Json
 import com.wolfpaw.consigliere.claude.core.store.JsonException
 import com.wolfpaw.consigliere.claude.core.store.Repository
@@ -102,5 +103,87 @@ class EngineTest {
         // Не потратили — остаток уходит в будущие периоды, и сумма больше.
         val saved = Engine(budget).compute(Moment(Date.of(2026, 11, 26), 12 * 60))
         assertTrue(saved.allocated.minor > 900_010L)
+    }
+}
+
+class EditsTest {
+    private val w = SyntheticWorld
+    private val budget = Budget(
+        id = "main", name = "Личный", profile = w.profile, opening = Moment(w.today, 18 * 60),
+        openingBalances = w.situation.balances,
+    )
+    private val doc = Document(listOf(budget), "main")
+
+    private fun Budget.cardOn(date: Date) = Ledger(profile, opening, openingBalances, facts).stateAt(Moment(date, 23 * 60)).balances.getValue("card")
+
+    @Test
+    fun changedSalaryKeepsThePast() {
+        val old = w.profile.recurring.first { it.id == "salary25" }
+        val cmd = Edits.saveRecurring(budget, old, old.copy(amount = w.rub(80_000)), Date.of(2026, 12, 15), "salary25b")
+        val edited = cmd.apply(doc).active!!
+        assertEquals(2, edited.profile.recurring.count { it.name == "Зарплата" && it.day == 25 })
+        // 25 ноября пришло 72 000 по старым условиям, 25 декабря — 80 000 по новым.
+        assertEquals(budget.cardOn(Date.of(2026, 11, 30)), edited.cardOn(Date.of(2026, 11, 30)))
+        assertEquals(budget.cardOn(Date.of(2026, 12, 26)) + w.rub(8_000), edited.cardOn(Date.of(2026, 12, 26)))
+    }
+
+    @Test
+    fun renameIsInPlace() {
+        val old = w.profile.recurring.first { it.id == "net" }
+        val edited = Edits.saveRecurring(budget, old, old.copy(name = "Связь"), Date.of(2026, 12, 15), "x").apply(doc).active!!
+        assertEquals(listOf("Связь"), edited.profile.recurring.filter { it.id == "net" }.map { it.name })
+        assertEquals(w.profile.recurring.size, edited.profile.recurring.size)
+    }
+
+    @Test
+    fun removedBillStopsFromToday() {
+        val old = w.profile.recurring.first { it.id == "net" }
+        val edited = Edits.removeRecurring(budget, old, Date.of(2026, 12, 15)).apply(doc).active!!
+        // 22 ноября связь списалась, 22 декабря — уже нет.
+        assertEquals(budget.cardOn(Date.of(2026, 11, 30)), edited.cardOn(Date.of(2026, 11, 30)))
+        assertEquals(budget.cardOn(Date.of(2026, 12, 23)) + w.rub(1_200), edited.cardOn(Date.of(2026, 12, 23)))
+    }
+
+    @Test
+    fun changedLoanStartsNewVersionTomorrow() {
+        val today = Date.of(2026, 12, 10)
+        val engine = Engine(budget)
+        val current = engine.rolledTo(today).loans.first { it.id == "l235" }
+        val stored = w.profile.loans.first { it.id == "l235" }
+        val cmd = Edits.saveLoan(budget, stored, current, current.copy(payment = w.rub(15_000)), today, "l235b")
+        val edited = cmd.apply(doc).active!!
+        // Прежняя версия заплатила 20 ноября, новая платит 20 декабря уже 15 000.
+        assertEquals(budget.cardOn(Date.of(2026, 12, 10)), edited.cardOn(Date.of(2026, 12, 10)))
+        assertEquals(budget.cardOn(Date.of(2026, 12, 20)) - w.rub(3_600), edited.cardOn(Date.of(2026, 12, 20)))
+        // На сегодня — одна действующая версия с тем же долгом.
+        val rolled = Engine(edited).rolledTo(today).loans.filter { it.name == "Кредит 23,5%" }
+        assertEquals(listOf(current.balance), rolled.map { it.balance })
+        assertEquals(listOf("l235b"), rolled.map { it.id })
+        // И сразу после — долг уменьшается по новому платежу.
+        val after = Engine(edited).rolledTo(Date.of(2026, 12, 21)).loans.first { it.id == "l235b" }
+        assertEquals(current.balance.minor + Schedule.interest(current.balance.minor, 2350) - 1_500_000, after.balance.minor)
+    }
+
+    @Test
+    fun newLoanDoesNotRewriteThePast() {
+        val today = Date.of(2026, 12, 10)
+        val loan = Loan("new", "Рассрочка", w.rub(30_000), 0, w.rub(5_000), 1, "card")
+        val edited = Edits.saveLoan(budget, null, null, loan, today, "unused").apply(doc).active!!
+        assertEquals(budget.cardOn(today), edited.cardOn(today))
+        assertEquals(budget.cardOn(Date.of(2027, 1, 1)) - w.rub(5_000), edited.cardOn(Date.of(2027, 1, 1)))
+    }
+
+    @Test
+    fun newAccountBringsItsBalance() {
+        val edited = Commands.UpsertAccount(Account("cash", "Наличные"), w.rub(3_000)).apply(doc).active!!
+        val state = Ledger(edited.profile, edited.opening, edited.openingBalances, edited.facts).stateAt(Moment(Date.of(2026, 12, 1)))
+        assertEquals(w.rub(3_000), state.balances["cash"])
+    }
+
+    @Test
+    fun loanVersionsSurviveStorage() {
+        val loan = w.profile.loans.first().copy(from = Date.of(2026, 12, 11), until = Date.of(2027, 1, 5))
+        val withLoan = Commands.UpsertLoan(loan).apply(doc)
+        assertEquals(withLoan, Codec.decode(Codec.encode(withLoan)))
     }
 }

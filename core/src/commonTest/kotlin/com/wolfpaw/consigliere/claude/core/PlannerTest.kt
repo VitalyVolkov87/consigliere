@@ -132,3 +132,59 @@ class LiquidityTest {
         assertTrue(l.days.all { d -> d.balances.values.all { !it.isNegative } })
     }
 }
+
+class DebtOutlookTest {
+    private val outlook = DebtOutlooks.build(SyntheticWorld.profile, SyntheticWorld.plan())
+
+    @Test
+    fun strategyClosesEarlierThanWithoutPrepay() {
+        assertEquals(Date.of(2028, 2, 26), outlook.strategyDone)
+        // Без досрочки: 27,9% — апрель 2031, 23,5% — октябрь 2030 (независимый расчёт, loans.py).
+        assertEquals(YearMonth(2031, 4), outlook.strategyDoneWithout?.yearMonth)
+        assertEquals(YearMonth(2030, 10), outlook.loans.first { it.loan.id == "l235" }.closesWithout?.yearMonth)
+    }
+
+    @Test
+    fun orderAndTotals() {
+        assertEquals(listOf("l279", "l235", "auto", "mortgage"), outlook.loans.map { it.loan.id })
+        assertEquals(237_201_404L, outlook.total.minor)
+        assertEquals(Date.of(2026, 11, 26), outlook.nextPrepay?.date)
+        assertEquals(Money.rubles(20_000), outlook.nextPrepay?.amount)
+    }
+
+    @Test
+    fun interestSavedIsAboutTwoHundredThousand() {
+        println("interestSaved = ${outlook.interestSaved.minor}")
+        assertTrue(outlook.interestSaved.minor in 19_000_000L..21_000_000L)
+    }
+}
+
+class PriorityTest {
+    private val w = SyntheticWorld
+    private val overspent = w.situation.copy(
+        balances = w.situation.balances + ("card" to w.rub(13_400 - 11_200)),
+        currentPeriodRemaining = w.rub(-3_000),
+    )
+    // Тот же мир без перерасхода: те же деньги, но на жизнь в периоде ничего не осталось и не перерасходовано.
+    private val exact = overspent.copy(balances = overspent.balances + ("card" to w.rub(13_400 - 8_200)), currentPeriodRemaining = Money.zero())
+
+    private fun level(priority: PrepayPriority, s: Situation) =
+        Planner(w.profile.copy(priority = priority)).plan(s, YearMonth(2030, 12)).segments.first().monthlyLiving
+
+    @Test
+    fun keepPrepaySpreadsOverspendIntoLiving() {
+        assertTrue(level(PrepayPriority.KEEP_PREPAY, overspent) < level(PrepayPriority.KEEP_PREPAY, exact))
+    }
+
+    @Test
+    fun keepLivingTakesOverspendFromNearestPrepay() {
+        val plan = Planner(w.profile.copy(priority = PrepayPriority.KEEP_LIVING)).plan(overspent, YearMonth(2030, 12))
+        assertEquals(level(PrepayPriority.KEEP_PREPAY, exact), plan.segments.first().monthlyLiving)
+        assertEquals(w.rub(20_000) to w.rub(17_000), plan.prepayCuts[YearMonth(2026, 11)])
+    }
+
+    @Test
+    fun keepLivingChangesNothingWithoutOverspend() {
+        assertEquals(level(PrepayPriority.KEEP_PREPAY, exact), level(PrepayPriority.KEEP_LIVING, exact))
+    }
+}

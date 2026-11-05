@@ -12,6 +12,7 @@ data class Overview(
     val consumed: Consumption,
     val plan: Plan,
     val liquidity: Liquidity,
+    val debts: DebtOutlook,
     /** Сумму текущего периода ещё не закрепили: приложение закрепляет её командой. */
     val toLock: Pair<Date, Money>?,
 ) {
@@ -48,14 +49,23 @@ class Engine(private val budget: Budget) {
         val liquidity = LiquidityPlanner.build(profile, plan, ledger.balances, spendFrom,
             plan.periods.drop(1).take(2).lastOrNull()?.period?.end ?: current.end)
         return Overview(now, profile, ledger, current, allocated, consumed, plan, liquidity,
+            debts = DebtOutlooks.build(profile, plan),
             toLock = if (locked == null) current.start to allocated else null)
     }
 
-    /** Профиль с остатками кредитов на конец дня [date]: платежи и досрочка по расписанию считаются исполненными. */
+    /**
+     * Профиль с остатками кредитов на конец дня [date]: платежи и досрочка по расписанию считаются исполненными.
+     * Закончившиеся версии кредитов убираются, будущие (начнутся завтра) остаются как есть.
+     */
     fun rolledTo(date: Date): Profile {
         if (date <= budget.opening.date) return budget.profile
         val sim = Schedule(budget.profile).run(budget.opening.date.plusDays(1), date)
-        return budget.profile.copy(loans = budget.profile.loans.map { it.copy(balance = Money(sim.loanBalances.getValue(it.id))) })
+        return budget.profile.copy(loans = budget.profile.loans
+            .filter { it.until == null || it.until > date }
+            .map { loan ->
+                val started = loan.from == null || loan.from <= date
+                if (started) loan.copy(balance = Money(sim.loanBalances.getValue(loan.id)), from = null) else loan
+            })
     }
 
     /**

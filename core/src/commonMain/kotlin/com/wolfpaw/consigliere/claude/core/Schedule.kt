@@ -32,7 +32,7 @@ class Schedule(private val profile: Profile) {
         val debtLog = mutableListOf<Pair<Date, Long>>()
         val planned = mutableMapOf<YearMonth, Long>()
         val strategyLoans = profile.loans.filter { it.strategyOrder != null }.sortedBy { it.strategyOrder }
-        var strategyDone = strategyLoans.isNotEmpty() && strategyLoans.all { balances.getValue(it.id) == 0L }
+        var strategyDone = false
         val initialDebt = balances.values.sum()
         val s = profile.strategy
 
@@ -43,7 +43,7 @@ class Schedule(private val profile: Profile) {
             var debtChanged = false
             for (loan in profile.loans) {
                 val bal = balances.getValue(loan.id)
-                if (bal == 0L || ym.atDayClamped(loan.paymentDay) != day) continue
+                if (bal == 0L || !loan.activeOn(day) || ym.atDayClamped(loan.paymentDay) != day) continue
                 val due = bal + interest(bal, loan.annualRateBp)
                 val pay = minOf(loan.payment.minor, due)
                 balances[loan.id] = due - pay
@@ -51,13 +51,14 @@ class Schedule(private val profile: Profile) {
                 if (due == pay) closings[loan.id] = day
                 debtChanged = true
             }
-            if (s != null && strategyLoans.isNotEmpty() && ym.atDayClamped(s.prepayDay) == day) {
+            val active = strategyLoans.filter { it.activeOn(day) }
+            if (s != null && active.isNotEmpty() && ym.atDayClamped(s.prepayDay) == day) {
                 if (!strategyDone) {
-                    val freed = strategyLoans.filter { balances.getValue(it.id) == 0L }.sumOf { it.payment.minor }
+                    val freed = active.filter { balances.getValue(it.id) == 0L }.sumOf { it.payment.minor }
                     val full = s.monthly.minor + freed
                     planned[ym] = full
                     var budget = maxOf(full - (cuts[ym] ?: 0L), 0L)
-                    for (loan in strategyLoans) {
+                    for (loan in active) {
                         val bal = balances.getValue(loan.id)
                         if (bal == 0L || budget <= 0L) continue
                         val p = minOf(budget, bal)
@@ -67,12 +68,12 @@ class Schedule(private val profile: Profile) {
                         if (bal == p) closings[loan.id] = day
                         debtChanged = true
                     }
-                    if (strategyLoans.all { balances.getValue(it.id) == 0L }) {
+                    if (active.all { balances.getValue(it.id) == 0L }) {
                         strategyDone = true
                         if (budget > 0 && s.afterDone == AfterStrategy.SAVE) events += saving(day, budget, s)
                     }
                 } else if (s.afterDone == AfterStrategy.SAVE) {
-                    events += saving(day, s.monthly.minor + strategyLoans.sumOf { it.payment.minor }, s)
+                    events += saving(day, s.monthly.minor + active.sumOf { it.payment.minor }, s)
                 }
             }
             if (debtChanged) debtLog += day to balances.values.sum()

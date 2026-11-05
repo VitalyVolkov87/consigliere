@@ -65,7 +65,7 @@ class Planner(private val profile: Profile) {
     fun plan(situation: Situation, horizon: YearMonth): Plan {
         val budgetIds = profile.accounts.filter { it.inBudget }.map { it.id }.toSet()
         val cash = situation.balances.filterKeys { it in budgetIds }.values.sumOf { it.minor }
-        var cuts = emptyMap<YearMonth, Long>()
+        var cuts = if (profile.priority == PrepayPriority.KEEP_LIVING) livingFirstCuts(situation, horizon) else emptyMap()
         var built = build(situation, horizon, cash, cuts)
         // Гибкая досрочка: если даже без трат на жизнь деньги уходят в минус в ближайших трёх периодах,
         // досрочка этих периодов уменьшается на нехватку, начиная с ближайшей к ней.
@@ -86,6 +86,24 @@ class Planner(private val profile: Profile) {
             built = build(situation, horizon, cash, cuts)
         }
         return built.plan
+    }
+
+    /**
+     * Приоритет «жизнь»: перерасход текущего периода покрывается из ближайшей досрочки, а не из будущих денег на жизнь.
+     * Денежный поток после уменьшенной досрочки тот же, что без перерасхода, поэтому сумма на жизнь не падает.
+     */
+    private fun livingFirstCuts(situation: Situation, horizon: YearMonth): Map<YearMonth, Long> {
+        var need = -situation.currentPeriodRemaining.minor
+        if (need <= 0) return emptyMap()
+        val planned = Schedule(profile).run(situation.today.plusDays(1), horizon.last).plannedPrepay
+        val cuts = mutableMapOf<YearMonth, Long>()
+        for ((ym, amount) in planned.entries.sortedBy { it.key }) {
+            if (need <= 0) break
+            val take = minOf(need, amount)
+            if (take > 0) cuts[ym] = take
+            need -= take
+        }
+        return cuts
     }
 
     private class Built(val plan: Plan, val events: List<PlanEvent>, val e0: Long, val nets: List<Long>, val periods: List<Period>) {

@@ -66,7 +66,7 @@ data class OneOff(
 enum class ReduceMode { TERM, PAYMENT }
 
 /**
- * Кредит. [balance] — остаток долга на дату расчёта, [annualRateBp] — ставка в сотых долях процента (27,9% = 2790).
+ * Кредит. [balance] — остаток долга на начало расчёта (или на начало дня [from]), [annualRateBp] — ставка в сотых долях процента (27,9% = 2790).
  * [strategyOrder] — место в очереди досрочки (1 — гасится первым); null — кредит вне стратегии.
  */
 data class Loan(
@@ -79,12 +79,21 @@ data class Loan(
     val account: String,
     val strategyOrder: Int? = null,
     val reduce: ReduceMode = ReduceMode.TERM,
+    val from: Date? = null,
+    val until: Date? = null,
 ) {
     init {
         require(annualRateBp in 0..100_000) { "Ставка вне разумных пределов: $annualRateBp" }
         require(paymentDay in 1..31) { "День платежа — от 1 до 31" }
         require(!balance.isNegative) { "Долг не может быть отрицательным" }
+        require(from == null || until == null || from <= until.plusDays(1)) { "Кредит заканчивается раньше, чем начинается" }
     }
+
+    /**
+     * Версия кредита действует с [from] по [until]. Изменённые условия — новая версия с сегодняшним долгом,
+     * а прежняя заканчивается: так прошлые платежи в учёте остаются как были.
+     */
+    fun activeOn(day: Date): Boolean = (from == null || day >= from) && (until == null || day <= until)
 }
 
 /** Что делать с деньгами снежного кома, когда все кредиты стратегии закрыты. */

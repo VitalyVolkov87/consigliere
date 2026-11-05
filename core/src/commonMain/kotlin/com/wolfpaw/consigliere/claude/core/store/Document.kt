@@ -89,7 +89,8 @@ object Codec {
         },
         "loans" to p.loans.map {
             obj("id" to it.id, "name" to it.name, "balance" to it.balance.minor, "rateBp" to it.annualRateBp, "payment" to it.payment.minor,
-                "day" to it.paymentDay, "account" to it.account, "order" to it.strategyOrder, "reduce" to it.reduce.name)
+                "day" to it.paymentDay, "account" to it.account, "order" to it.strategyOrder, "reduce" to it.reduce.name,
+                "from" to it.from?.toString(), "until" to it.until?.toString())
         },
         "strategy" to p.strategy?.let {
             obj("monthly" to it.monthly.minor, "day" to it.prepayDay, "account" to it.account, "afterDone" to it.afterDone.name, "savingsAccount" to it.savingsAccount)
@@ -135,7 +136,8 @@ object Codec {
         loans = o.array("loans").map {
             val l = it as JsonObject
             Loan(l.string("id"), l.string("name"), Money(l.long("balance")), l.int("rateBp"), Money(l.long("payment")), l.int("day"), l.string("account"),
-                strategyOrder = l.longOrNull("order")?.toInt(), reduce = ReduceMode.valueOf(l.stringOrNull("reduce") ?: "TERM"))
+                strategyOrder = l.longOrNull("order")?.toInt(), reduce = ReduceMode.valueOf(l.stringOrNull("reduce") ?: "TERM"),
+                from = l.stringOrNull("from")?.let(Date::parse), until = l.stringOrNull("until")?.let(Date::parse))
         },
         strategy = o.objOrNull("strategy")?.let {
             Strategy(Money(it.long("monthly")), it.int("day"), it.string("account"),
