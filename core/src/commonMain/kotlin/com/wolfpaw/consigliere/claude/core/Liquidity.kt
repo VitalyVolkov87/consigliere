@@ -28,7 +28,7 @@ object LiquidityPlanner {
         val bal = budget.associateWith { balancesToday[it]?.minor ?: 0L }.toMutableMap()
         val periods = plan.periods.filter { it.period.start <= until }
         val events = periods.flatMap { it.events }.filter { it.date <= until }
-        val incomeDates = events.filter { it.kind == EventKind.INCOME }.map { it.date }.toSortedSet()
+        val incomeDates = events.filter { it.kind == EventKind.INCOME }.map { it.date }.distinct().sorted()
 
         // Первый проход: остатки без переводов; при минусе — перевод, и проход повторяется.
         val advice = mutableListOf<TransferAdvice>()

@@ -67,9 +67,9 @@ data class DateRange(val start: Date, val endInclusive: Date) : Iterable<Date> {
     operator fun contains(d: Date) = d >= start && d <= endInclusive
     val days: Int get() = (endInclusive - start + 1).coerceAtLeast(0)
     override fun iterator(): Iterator<Date> = object : Iterator<Date> {
-        var next = start
-        override fun hasNext() = next <= endInclusive
-        override fun next(): Date = next.also { next = it.plusDays(1) }
+        private var cursor = start
+        override fun hasNext() = cursor <= endInclusive
+        override fun next(): Date = cursor.also { cursor = it.plusDays(1) }
     }
 }
 
