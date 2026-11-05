@@ -25,7 +25,7 @@ object DebtOutlooks {
      */
     fun build(profile: Profile, plan: Plan): DebtOutlook {
         val horizon = plan.periods.lastOrNull()?.period?.end ?: plan.today
-        val without = Schedule(profile.copy(strategy = null)).run(plan.today.plusDays(1), horizon)
+        val without = Schedule(profile.withoutPrepay()).run(plan.today.plusDays(1), horizon)
 
         val loanEvents = plan.periods.flatMap { it.events }
             .filter { it.loanId != null && (it.kind == EventKind.LOAN_PAYMENT || it.kind == EventKind.PREPAY) }
@@ -59,9 +59,9 @@ object PrepayVariants {
     fun compare(profile: Profile, from: Date, to: Date, amounts: List<Money>): List<PrepayVariant> {
         val strategy = profile.strategy ?: return emptyList()
         val loans = profile.loans.filter { it.strategyOrder != null && !it.balance.isZero }
-        val paidWithout = paid(Schedule(profile.copy(strategy = null)).run(from, to))
+        val paidWithout = paid(Schedule(profile.withoutPrepay()).run(from, to))
         return amounts.map { monthly ->
-            val sim = Schedule(profile.copy(strategy = strategy.copy(monthly = monthly))).run(from, to)
+            val sim = Schedule(profile.copy(strategy = strategy.copy(monthly = monthly), prepayOverrides = emptyMap())).run(from, to)
             val done = if (loans.isEmpty() || loans.any { it.id !in sim.closings }) null else loans.maxOf { sim.closings.getValue(it.id) }
             PrepayVariant(monthly, done, Money(maxOf(paidWithout - paid(sim), 0L)))
         }
@@ -72,3 +72,6 @@ object PrepayVariants {
         sim.events.filter { it.loanId != null && (it.kind == EventKind.LOAN_PAYMENT || it.kind == EventKind.PREPAY) }.sumOf { it.amount.minor } +
             sim.loanBalances.values.sum()
 }
+
+/** Тот же профиль без досрочки: ни стратегии, ни разовых досрочек. */
+internal fun Profile.withoutPrepay(): Profile = copy(strategy = null, extraPrepays = emptyList(), prepayOverrides = emptyMap(), strategyHistory = emptyList())

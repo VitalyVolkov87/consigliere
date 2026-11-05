@@ -67,11 +67,11 @@ object LiquidityPlanner {
                 b[livingAccount] = (b[livingAccount] ?: 0L) - it.living.minor
             }
             for (t in transfers) { b[t.from] = b.getValue(t.from) - t.amount.minor; b[t.to] = b.getValue(t.to) + t.amount.minor }
-            for (e in todays) if (e.account in b) b[e.account] = b.getValue(e.account) + e.budgetDelta
+            for (e in todays) for ((acc, v) in e.moves()) if (acc in b) b[acc] = b.getValue(acc) + v
             days += AccountDay(day, todays, transfers, b.mapValues { Money(it.value) })
             val bad = budget.firstOrNull { (b[it] ?: 0L) < 0 }
             if (bad != null) {
-                val cause = todays.lastOrNull { it.account == bad && it.kind != EventKind.INCOME }
+                val cause = todays.lastOrNull { it.account == bad && it.kind != EventKind.INCOME && it.kind != EventKind.LOAN_RECEIVED }
                 return days to Shortage(day, bad, -b.getValue(bad), cause)
             }
         }

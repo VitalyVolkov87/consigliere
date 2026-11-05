@@ -145,30 +145,55 @@ class EditsTest {
     }
 
     @Test
-    fun changedLoanStartsNewVersionTomorrow() {
+    fun changedLoanTermsStartTomorrow() {
         val today = Date.of(2026, 12, 10)
-        val engine = Engine(budget)
-        val current = engine.rolledTo(today).loans.first { it.id == "l235" }
+        val current = Engine(budget).rolledTo(today).loans
+        val now = current.first { it.id == "l235" }
         val stored = w.profile.loans.first { it.id == "l235" }
-        val cmd = Edits.saveLoan(budget, stored, current, current.copy(payment = w.rub(15_000)), today, "l235b")
-        val edited = cmd.apply(doc).active!!
-        // Прежняя версия заплатила 20 ноября, новая платит 20 декабря уже 15 000.
+        val edited = Edits.saveLoan(budget, stored, current, now.copy(payment = w.rub(15_000)), today).apply(doc).active!!
+        // 20 ноября — по прежним условиям, 20 декабря — уже 15 000.
         assertEquals(budget.cardOn(Date.of(2026, 12, 10)), edited.cardOn(Date.of(2026, 12, 10)))
         assertEquals(budget.cardOn(Date.of(2026, 12, 20)) - w.rub(3_600), edited.cardOn(Date.of(2026, 12, 20)))
-        // На сегодня — одна действующая версия с тем же долгом.
-        val rolled = Engine(edited).rolledTo(today).loans.filter { it.name == "Кредит 23,5%" }
-        assertEquals(listOf(current.balance), rolled.map { it.balance })
-        assertEquals(listOf("l235b"), rolled.map { it.id })
-        // И сразу после — долг уменьшается по новому платежу.
-        val after = Engine(edited).rolledTo(Date.of(2026, 12, 21)).loans.first { it.id == "l235b" }
-        assertEquals(current.balance.minor + Schedule.interest(current.balance.minor, 2350) - 1_500_000, after.balance.minor)
+        // Тот же кредит, тот же долг на сегодня; дальше — по новому платежу.
+        val rolled = Engine(edited).rolledTo(today).loans.first { it.id == "l235" }
+        assertEquals(now.balance, rolled.balance)
+        assertEquals(listOf(Date.of(2026, 12, 11)), rolled.terms.map { it.from })
+        val after = Engine(edited).rolledTo(Date.of(2026, 12, 21)).loans.first { it.id == "l235" }
+        assertEquals(w.rub(15_000), after.payment)
+        assertEquals(now.balance.minor + Schedule.interest(now.balance.minor, 2350) - 1_500_000, after.balance.minor)
+        // Другие кредиты не изменились: их долги закреплены на сегодня.
+        assertEquals(current.first { it.id == "l279" }.balance, Engine(edited).rolledTo(today).loans.first { it.id == "l279" }.balance)
+    }
+
+    @Test
+    fun correctedDebtAppliesFromToday() {
+        val today = Date.of(2026, 12, 10)
+        val current = Engine(budget).rolledTo(today).loans
+        val now = current.first { it.id == "auto" }
+        val stored = w.profile.loans.first { it.id == "auto" }
+        val edited = Edits.saveLoan(budget, stored, current, now.copy(balance = w.rub(20_000)), today).apply(doc).active!!
+        assertEquals(w.rub(20_000), Engine(edited).rolledTo(today).loans.first { it.id == "auto" }.balance)
+        // Деньги прошлого не изменились.
+        assertEquals(budget.piggyOn(today), edited.piggyOn(today))
+    }
+
+    @Test
+    fun reorderKeepsTodaysBalances() {
+        val today = Date.of(2027, 1, 10)
+        val current = Engine(budget).rolledTo(today).loans
+        val edited = Edits.reorderLoans(budget, current, mapOf("l279" to 2, "l235" to 1), today).apply(doc).active!!
+        val after = Engine(edited).rolledTo(today).loans
+        assertEquals(current.map { it.balance }, after.map { it.balance })
+        // 26 января досрочка идёт уже на 23,5%.
+        val jan27 = Engine(edited).rolledTo(Date.of(2027, 1, 27)).loans
+        assertTrue(jan27.first { it.id == "l235" }.balance < current.first { it.id == "l235" }.balance - w.rub(15_000))
     }
 
     @Test
     fun newLoanDoesNotRewriteThePast() {
         val today = Date.of(2026, 12, 10)
         val loan = Loan("new", "Рассрочка", w.rub(30_000), 0, w.rub(5_000), 1, "card")
-        val edited = Edits.saveLoan(budget, null, null, loan, today, "unused").apply(doc).active!!
+        val edited = Edits.saveLoan(budget, null, emptyList(), loan, today).apply(doc).active!!
         assertEquals(budget.cardOn(today), edited.cardOn(today))
         assertEquals(budget.cardOn(Date.of(2027, 1, 1)) - w.rub(5_000), edited.cardOn(Date.of(2027, 1, 1)))
     }
@@ -215,7 +240,9 @@ class EditsTest {
 
     @Test
     fun loanVersionsSurviveStorage() {
-        val loan = w.profile.loans.first().copy(from = Date.of(2026, 12, 11), until = Date.of(2027, 1, 5))
+        val loan = w.profile.loans.first().copy(issue = Date.of(2026, 12, 11), closedAt = Date.of(2027, 1, 5), kind = LoanKind.MORTGAGE,
+            payType = PaymentType.DIFF, terms = listOf(LoanTerms(Date.of(2027, 1, 1), rateBp = 1990)), corrections = listOf(BalancePoint(Date.of(2026, 12, 20), w.rub(1))),
+            skips = setOf(YearMonth(2027, 2)), receiveTo = "card", minPrepay = w.rub(10_000), basePayment = w.rub(5_000))
         val withLoan = Commands.UpsertLoan(loan).apply(doc)
         assertEquals(withLoan, Codec.decode(Codec.encode(withLoan)))
     }

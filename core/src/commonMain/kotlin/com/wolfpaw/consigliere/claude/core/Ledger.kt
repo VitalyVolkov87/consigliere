@@ -31,6 +31,9 @@ data class Spending(
     val account: String,
     val category: String? = null,
     val includedIn: String? = null,
+    /** Трата по плану (на будущую дату): деньги на неё откладываются заранее и в «на жизнь» не входят. */
+    val planned: Boolean = false,
+    val note: String? = null,
 ) : Fact
 
 /** Доход вне расписания, записанный вручную: подарок, возврат долга. */
@@ -95,11 +98,20 @@ data class LedgerState(
     val reconciliations: List<Reconciliation>,
     val capitalChange: Money,
     val unexplainedIncrease: Money,
+    /** Отложено на цели к моменту [at]. */
+    val goalTotals: Map<String, Money> = emptyMap(),
 ) {
     fun consumptionIn(p: Period): Consumption = consumption[p] ?: Consumption(Money.zero(), Money.zero())
 
-    fun budgetCash(profile: Profile): Money =
-        Money(balances.filterKeys { profile.account(it).inBudget }.values.sumOf { it.minor })
+    /** Деньги на счетах бюджета. */
+    fun budgetBalance(profile: Profile): Money = Money(balances.filterKeys { profile.isBudget(it) }.values.sumOf { it.minor })
+
+    /** Отложено на цели, которые лежат на счетах бюджета. */
+    fun earmarked(profile: Profile): Money =
+        Money(profile.goals.filter { profile.isBudget(it.account) }.sumOf { goalTotals[it.id]?.minor ?: 0L })
+
+    /** Свободные деньги бюджета: на счетах минус отложенное на цели. */
+    fun budgetCash(profile: Profile): Money = budgetBalance(profile) - earmarked(profile)
 }
 
 /**
@@ -123,7 +135,10 @@ class Ledger(
         var unexplained = 0L
         val budget = profile.accounts.filter { it.inBudget }.map { it.id }.toSet()
 
-        val scheduled = if (now.date > opening.date) Schedule(profile).run(opening.date.plusDays(1), now.date).events else emptyList()
+        val goalStart = profile.goals.associate { g -> g.id to g.ops.filter { it.date <= opening.date }.sumOf { it.amount.minor } }
+        val sim = if (now.date > opening.date) Schedule(profile).run(opening.date.plusDays(1), now.date, goalStart = goalStart) else null
+        val scheduled = sim?.events ?: emptyList()
+        val goalTotals = sim?.goalTotals ?: goalStart
         val snapshotsById = facts.filterIsInstance<Snapshot>().associateBy { it.id }
 
         // Порядок обработки: момент; плановое — в начале дня; «уже учтённая» покупка — перед своим вводом остатков.
@@ -140,14 +155,13 @@ class Ledger(
         var lastBudgetSnapshot: Moment = opening
         for (item in items) {
             item.scheduled?.let { e ->
-                if (e.account in balances) balances[e.account] = balances.getValue(e.account) + e.budgetDelta
-                e.toAccount?.let { to -> if (to in balances) balances[to] = balances.getValue(to) + e.amount.minor }
+                for ((acc, v) in e.moves()) if (acc in balances) balances[acc] = balances.getValue(acc) + v
             }
             when (val f = item.fact) {
                 null -> {}
                 is Spending -> {
                     val p = Periods.containing(f.at.date, policy)
-                    recorded[p] = (recorded[p] ?: 0L) + f.amount.minor
+                    if (!f.planned) recorded[p] = (recorded[p] ?: 0L) + f.amount.minor
                     // «Уже учтённая» покупка обрабатывается перед своим вводом остатков: ожидаемый остаток меньше,
                     // поэтому второй раз деньги не списываются, а «Без категории» становится меньше.
                     balances[f.account] = balances.getValue(f.account) - f.amount.minor
@@ -209,6 +223,7 @@ class Ledger(
             reconciliations = recs,
             capitalChange = Money(capital),
             unexplainedIncrease = Money(unexplained),
+            goalTotals = goalTotals.mapValues { Money(it.value) },
         )
     }
 

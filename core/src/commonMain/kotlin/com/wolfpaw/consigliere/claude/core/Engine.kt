@@ -37,12 +37,14 @@ class Engine(private val budget: Budget) {
         }
         val horizon = today.yearMonth.plusMonths(years * 12)
         val locked = budget.locked[current.start]
-        val allocated = locked ?: openingAllocation(current, horizon)
+        val allocated = profile.liveOverrides[current.start] ?: locked ?: openingAllocation(current, horizon)
         val situation = Situation(
             today = today,
             balances = ledger.balances,
             currentPeriodAllocated = allocated,
             currentPeriodRemaining = allocated - consumed.total,
+            planned = budget.facts.filter { it.at.date > today },
+            goalTotals = ledger.goalTotals,
         )
         val plan = Planner(profile).plan(situation, horizon)
         val spendFrom = livingAccount ?: profile.accounts.first { it.inBudget }.id
@@ -59,12 +61,25 @@ class Engine(private val budget: Budget) {
      */
     fun rolledTo(date: Date): Profile {
         if (date <= budget.opening.date) return budget.profile
-        val sim = Schedule(budget.profile).run(budget.opening.date.plusDays(1), date)
+        val goalStart = budget.profile.goals.associate { g -> g.id to g.ops.filter { it.date <= budget.opening.date }.sumOf { it.amount.minor } }
+        val sim = Schedule(budget.profile).run(budget.opening.date.plusDays(1), date, goalStart = goalStart)
         return budget.profile.copy(loans = budget.profile.loans
-            .filter { it.until == null || it.until > date }
+            .filter { it.closedAt == null || it.closedAt > date }
             .map { loan ->
-                val started = loan.from == null || loan.from <= date
-                if (started) loan.copy(balance = Money(sim.loanBalances.getValue(loan.id)), from = null) else loan
+                val st = sim.loanStates.getValue(loan.id)
+                if (!st.issued) loan
+                else loan.copy(
+                    balance = Money(st.balance),
+                    payment = Money(st.payment),
+                    basePayment = Money(st.base).takeIf { it.minor != st.payment },
+                    annualRateBp = loan.rateOn(date),
+                    paymentDay = loan.dayOn(date),
+                    account = loan.accountOn(date),
+                    terms = loan.terms.filter { it.from > date },
+                    corrections = loan.corrections.filter { it.date > date },
+                    issue = null,
+                    receiveTo = null,
+                )
             })
     }
 
@@ -76,7 +91,8 @@ class Engine(private val budget: Budget) {
         if (budget.opening.date < period.start) {
             val at = Moment(period.start.minusDays(1), 24 * 60 - 1)
             val ledger = Ledger(budget.profile, budget.opening, budget.openingBalances, budget.facts).stateAt(at)
-            val plan = Planner(rolledTo(at.date)).plan(Situation(at.date, ledger.balances, Money.zero(), Money.zero()), horizon)
+            val plan = Planner(rolledTo(at.date)).plan(Situation(at.date, ledger.balances, Money.zero(), Money.zero(),
+                budget.facts.filter { it.at.date > at.date }, ledger.goalTotals), horizon)
             return plan.periods.first { it.period == period }.living
         }
         val ledger = Ledger(budget.profile, budget.opening, budget.openingBalances, budget.facts).stateAt(budget.opening)

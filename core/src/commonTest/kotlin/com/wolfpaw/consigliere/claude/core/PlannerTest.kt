@@ -22,10 +22,11 @@ object SyntheticWorld {
         ),
         oneOffs = listOf(OneOff("save1", "Накопления", FlowKind.SAVING, rub(5_000), Date.of(2026, 11, 25), "card")),
         loans = listOf(
-            Loan("l279", "Кредит 27,9%", rub(118_400), 2790, rub(3_900), 26, "piggy", strategyOrder = 1),
-            Loan("l235", "Кредит 23,5%", rub(352_000), 2350, rub(11_400), 20, "card", strategyOrder = 2),
-            Loan("auto", "Автокредит 18,9%", Money(4_161_404), 1890, rub(21_300), 28, "piggy"),
-            Loan("mortgage", "Ипотека 11,2%", rub(1_860_000), 1120, rub(24_200), 5, "piggy"),
+            // Проценты помесячно (ставка / 12): так посчитан независимый расчёт макетов.
+            Loan("l279", "Кредит 27,9%", rub(118_400), 2790, rub(3_900), 26, "piggy", strategyOrder = 1, dailyInterest = false),
+            Loan("l235", "Кредит 23,5%", rub(352_000), 2350, rub(11_400), 20, "card", strategyOrder = 2, dailyInterest = false),
+            Loan("auto", "Автокредит 18,9%", Money(4_161_404), 1890, rub(21_300), 28, "piggy", dailyInterest = false),
+            Loan("mortgage", "Ипотека 11,2%", rub(1_860_000), 1120, rub(24_200), 5, "piggy", dailyInterest = false),
         ),
         strategy = Strategy(monthly = rub(20_000), prepayDay = 26, account = "piggy"),
     )
