@@ -37,8 +37,8 @@ fun App(buildLabel: String) {
     val today = remember { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
     val periods = remember(today) { Periods.inMonth(YearMonth.of(today)) }
 
-    MaterialTheme {
-        Surface(Modifier.fillMaxSize()) {
+    ConsigliereTheme {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(
                 Modifier.safeDrawingPadding().padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
