@@ -261,3 +261,37 @@ class PrepayVariantsTest {
         println("variants: " + v.joinToString { "${it.monthly.minor / 100}: ${it.done} ${it.interestSaved.minor / 100}" })
     }
 }
+
+class CapitalTest {
+    private val w = SyntheticWorld
+    private val profile = w.profile.copy(strategy = w.profile.strategy!!.copy(savingsAccount = "deposit"))
+    private val plan = Planner(profile).plan(w.situation, YearMonth(2041, 12))
+    private fun fc(s: InvestStrategy?) = CapitalPlanner.forecast(profile, plan, w.situation.balances, emptyMap(), Money.rubles(13_400), s)
+
+    @Test
+    fun higherReturnGrowsFaster() {
+        val cons = fc(InvestCatalog.CONSERVATIVE)
+        val growth = fc(InvestCatalog.GROWTH)
+        assertEquals(Money.rubles(150_000), cons.now.savings)
+        assertTrue(growth.at(20).savings > cons.at(20).savings)
+        assertTrue(cons.at(20).savings > cons.at(10).savings)
+        // Своих денег внесено одинаково — разница только в доходе от вложений.
+        assertEquals(cons.at(20).contributed, growth.at(20).contributed)
+    }
+
+    @Test
+    fun cushionIsMonthsOfExpenses() {
+        val f = fc(null)
+        assertEquals(Money(f.monthlyExpense.minor * 6), f.cushionTarget)
+        assertEquals(Money(f.monthlyExpense.minor * 300), f.freedomCapital)
+        assertEquals(CapitalPhase.DEBTS, f.phase)
+    }
+
+    @Test
+    fun expensiveDebtsComeFirst() {
+        val f = fc(InvestCatalog.BALANCED)
+        val advice = CapitalPlanner.advice(profile, plan, f, DebtOutlooks.build(profile, plan))
+        assertEquals("Сначала — дорогие кредиты", advice.first().title)
+        assertTrue(advice.first().text.contains("27,9%"))
+    }
+}

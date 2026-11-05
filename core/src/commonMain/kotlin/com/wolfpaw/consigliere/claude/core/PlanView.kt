@@ -14,8 +14,10 @@ data class PlanRow(
     val to: Date,
     val start: Money,
     val income: Money,
-    val payments: Money,
+    val loanPayments: Money,
+    val bills: Money,
     val prepay: Money,
+    val planned: Money,
     val savings: Money,
     val living: Money,
     val end: Money,
@@ -29,7 +31,14 @@ data class PlanRow(
     val levelTo: Money?,
     /** Кредиты, закрывшиеся внутри строки: название и дата. */
     val closings: List<Pair<String, Date>>,
-)
+    /** Досрочка по кредитам внутри строки: название и сумма. */
+    val prepayTo: List<Pair<String, Money>>,
+    val livingManual: Boolean,
+) {
+    val payments: Money get() = loanPayments + bills
+    /** Резерв: «+» — откладываем из толстого месяца, «−» — берём в тонкий. */
+    val reserve: Money get() = end - start
+}
 
 /** Веха плана: закрытие кредита или новая ступенька суммы на жизнь. */
 data class Milestone(val date: Date, val loanName: String? = null, val level: Money? = null)
@@ -45,13 +54,16 @@ class PlanView(private val plan: Plan, private val profile: Profile) {
         fun sum(f: (PlanPeriod) -> Money) = Money(rows.sumOf { f(it).minor })
         return PlanRow(
             level = level, key = key, from = first.period.start, to = last.period.end,
-            start = first.start, income = sum { it.income }, payments = sum { it.payments }, prepay = sum { it.prepay },
-            savings = sum { it.savings }, living = sum { it.living }, end = last.end,
+            start = first.start, income = sum { it.income }, loanPayments = sum { it.loanPayments }, bills = sum { it.bills },
+            prepay = sum { it.prepay }, planned = sum { it.planned }, savings = sum { it.savings }, living = sum { it.living }, end = last.end,
             minimum = min.minimum, minimumDate = min.minimumDate, debtEnd = last.debtEnd,
             isCurrent = rows.any { it.isCurrent }, hasBinding = rows.any { it.isBindingPoint },
             levelFrom = plan.levelAt(first.period), levelTo = plan.levelAt(last.period),
             closings = plan.loanClosings.filter { (_, d) -> d >= first.period.start && d <= last.period.end }
                 .map { (id, d) -> (names[id] ?: id) to d }.sortedBy { it.second },
+            prepayTo = rows.flatMap { it.events }.filter { it.kind == EventKind.PREPAY }.groupBy { it.loanId }
+                .map { (id, evs) -> (names[id] ?: id ?: "") to Money(evs.sumOf { it.amount.minor }) }.sortedByDescending { it.second },
+            livingManual = rows.any { it.livingManual },
         )
     }
 
