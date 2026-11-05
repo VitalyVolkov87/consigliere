@@ -183,11 +183,15 @@ class Planner(private val profile: Profile) {
             val evs = byPeriod[i]
             val live = if (i == 0) reserve else living[i - 1]
             val startMoney = money
-            // Минимум свободных денег: жизнь периода считается отложенной с его начала.
-            var free = startMoney - live
+            // Минимум свободных денег: жизнь периода отложена с его первого дня,
+            // а плановые операции первого дня проходят в его начале (зарплата в день начала периода уже пришла).
+            val byDay = evs.groupBy { it.date }.toSortedMap(compareBy { it })
+            val firstDay = if (i == 0) today else p.start
+            var free = startMoney - live + (byDay[firstDay]?.sumOf { it.budgetDelta } ?: 0L)
             var minFree = free
-            var minDate = if (i == 0) today else p.start
-            for ((date, dayEvents) in evs.groupBy { it.date }.toSortedMap(compareBy { it })) {
+            var minDate = firstDay
+            for ((date, dayEvents) in byDay) {
+                if (date == firstDay) continue
                 free += dayEvents.sumOf { it.budgetDelta }
                 if (free < minFree) { minFree = free; minDate = date }
             }

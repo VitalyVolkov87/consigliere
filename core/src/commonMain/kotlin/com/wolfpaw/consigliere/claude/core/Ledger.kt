@@ -59,7 +59,8 @@ enum class FindingCode {
     PARTIAL_BUDGET_SNAPSHOT,
 }
 
-data class Finding(val code: FindingCode, val sourceIds: List<String>, val amount: Money)
+/** Подсказка сверки. [title] и [date] — плановая операция, на которую похожа разница. */
+data class Finding(val code: FindingCode, val sourceIds: List<String>, val amount: Money, val title: String? = null, val date: Date? = null)
 
 /** Итог одного ввода остатков. */
 data class Reconciliation(
@@ -184,7 +185,7 @@ class Ledger(
                     if (diff != 0L) {
                         scheduled.filter { it.date > lastBudgetSnapshot.date && it.date <= f.at.date && it.account in entered }
                             .filter { (it.kind == EventKind.INCOME && it.amount.minor == -diff) || (it.kind != EventKind.INCOME && it.amount.minor == diff) }
-                            .forEach { findings += Finding(FindingCode.SCHEDULED_NOT_OBSERVED, listOf(f.id), it.amount) }
+                            .forEach { findings += Finding(FindingCode.SCHEDULED_NOT_OBSERVED, listOf(f.id), it.amount, it.title, it.date) }
                     }
                     if (diff > 0 && budget.any { it !in entered }) findings += Finding(FindingCode.PARTIAL_BUDGET_SNAPSHOT, listOf(f.id), Money(diff))
                     recs += Reconciliation(

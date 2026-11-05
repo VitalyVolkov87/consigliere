@@ -188,3 +188,60 @@ class PriorityTest {
         assertEquals(level(PrepayPriority.KEEP_PREPAY, exact), level(PrepayPriority.KEEP_LIVING, exact))
     }
 }
+
+class PlanViewTest {
+    private val plan = SyntheticWorld.plan()
+    private val view = PlanView(plan, SyntheticWorld.profile)
+
+    @Test
+    fun fullMonthsGetTheMonthlyLevel() {
+        val months = view.months()
+        assertEquals("2026-11", months.first().key)
+        assertTrue(months.first().isCurrent)
+        // Декабрь 2026 целиком на первой ступеньке.
+        assertEquals(Money(4_500_050), months.first { it.key == "2026-12" }.living)
+        assertEquals(Money(4_911_231), months.first { it.key == "2027-06" }.living)
+    }
+
+    @Test
+    fun rowsAddUp() {
+        val years = view.years()
+        assertEquals(plan.periods.sumOf { it.living.minor }, years.sumOf { it.living.minor })
+        assertEquals(plan.periods.last().end, years.last().end)
+        for (y in years) {
+            val months = view.months(y.key.toInt())
+            assertEquals(y.income, Money(months.sumOf { it.income.minor }))
+            assertEquals(y.minimum, months.minOf { it.minimum })
+            assertEquals(y.debtEnd, months.last().debtEnd)
+        }
+        // Узкое место 9 января 2027: денег почти ноль.
+        val jan = view.months().first { it.key == "2027-01" }
+        assertTrue(jan.hasBinding)
+        // С ипотеки 5 января и до зарплаты 10-го свободных денег почти нет.
+        assertEquals(Date.of(2027, 1, 5), jan.minimumDate)
+        assertTrue(jan.minimum.minor in 0L..100L)
+    }
+
+    @Test
+    fun closingsAndMilestones() {
+        val y2026 = view.years().first()
+        assertEquals(listOf("Автокредит 18,9%" to Date.of(2026, 12, 28)), y2026.closings)
+        val m = view.milestones()
+        assertEquals(Date.of(2026, 12, 28), m.first().date)
+        assertEquals(Money(4_767_618), m.first { it.level != null }.level)
+        assertEquals(3, view.periods(YearMonth(2026, 12)).size)
+    }
+
+    @Test
+    fun noPeriodShowsFalseShortage() {
+        // Зарплата в первый день периода приходит раньше, чем откладывается жизнь, — минус не показывается.
+        assertEquals(null, plan.periods.firstOrNull { it.minimum.minor < -100 })
+    }
+
+    @Test
+    fun capitalGrowsBySavings() {
+        val c = view.capital(SyntheticWorld.situation.balances)
+        assertEquals(Money.rubles(150_000), c.first().second)
+        assertEquals(Money.rubles(155_000), c[1].second)
+    }
+}

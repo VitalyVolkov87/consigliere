@@ -108,6 +108,7 @@ class LedgerTest {
         val f = s.reconciliations.single().findings.single()
         assertEquals(FindingCode.SCHEDULED_NOT_OBSERVED, f.code)
         assertEquals(r(72_000), f.amount)
+        assertEquals("Зарплата" to day, f.title to f.date)
     }
 
     @Test
