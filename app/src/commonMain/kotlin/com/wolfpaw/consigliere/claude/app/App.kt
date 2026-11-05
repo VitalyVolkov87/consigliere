@@ -17,10 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.claude.core.Date
 import com.wolfpaw.consigliere.claude.core.Periods
-import com.wolfpaw.consigliere.claude.core.YearMonth
 import kotlinx.datetime.Clock
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
 
@@ -29,13 +28,16 @@ private val monthsGenitive = listOf(
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
 )
 
-private fun LocalDate.human(): String = "$dayOfMonth ${monthsGenitive[monthNumber - 1]}"
+private fun Date.human(): String = "$day ${monthsGenitive[month - 1]}"
 
 /** Первый экран-заглушка: проверяет, что сборка, подпись и общее ядро работают на телефоне. */
 @Composable
 fun App(buildLabel: String) {
-    val today = remember { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
-    val periods = remember(today) { Periods.inMonth(YearMonth.of(today)) }
+    val today = remember {
+        val t = Clock.System.todayIn(TimeZone.currentSystemDefault())
+        Date.of(t.year, t.monthNumber, t.dayOfMonth)
+    }
+    val periods = remember(today) { Periods.inMonth(today.yearMonth) }
 
     ConsigliereTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -56,7 +58,7 @@ fun App(buildLabel: String) {
                     val current = today in p
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            "${p.start.dayOfMonth}–${p.end.dayOfMonth}" + if (current) " · сейчас" else "",
+                            "${p.start.day}–${p.end.day}" + if (current) " · сейчас" else "",
                             fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                         )
                         Text(

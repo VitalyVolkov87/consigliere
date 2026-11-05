@@ -14,7 +14,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            api("org.jetbrains.kotlinx:kotlinx-datetime:0.6.2")
+            // Ядро без внешних зависимостей: свои даты и точная арифметика.
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

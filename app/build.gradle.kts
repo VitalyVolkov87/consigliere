@@ -21,6 +21,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(project(":core"))
+            implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.6.2")
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.material3)
