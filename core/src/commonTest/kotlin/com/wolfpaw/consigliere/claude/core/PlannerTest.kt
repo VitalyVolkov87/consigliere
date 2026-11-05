@@ -295,3 +295,22 @@ class CapitalTest {
         assertTrue(advice.first().text.contains("27,9%"))
     }
 }
+
+class HighlightsTest {
+    private val plan = SyntheticWorld.plan()
+    private val h = Highlights.build(SyntheticWorld.profile, plan)
+
+    @Test
+    fun keyMomentsAreThere() {
+        val closed = h.filter { it.kind == HighlightKind.LOAN_CLOSED }
+        assertEquals(Date.of(2026, 12, 28), closed.first().date)
+        assertTrue(closed.first().text.contains("на жизнь станет больше"))
+        val levels = h.filter { it.kind == HighlightKind.LEVEL }
+        assertEquals(Money(4_767_618), levels.first().amount)
+        assertTrue(h.any { it.kind == HighlightKind.BINDING && it.date == Date.of(2027, 1, 5) })
+        assertTrue(h.any { it.kind == HighlightKind.STRATEGY_DONE })
+        // Страховка в декабре — нерегулярный платёж.
+        assertTrue(h.any { it.kind == HighlightKind.BIG_SPEND && it.title == "Страховка" })
+        assertEquals(h.sortedBy { it.date }.map { it.date }, h.map { it.date })
+    }
+}

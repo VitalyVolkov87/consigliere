@@ -13,6 +13,8 @@ data class Overview(
     val plan: Plan,
     val liquidity: Liquidity,
     val debts: DebtOutlook,
+    val highlights: List<Highlight>,
+    val capital: CapitalForecast,
     /** Сумму текущего периода ещё не закрепили: приложение закрепляет её командой. */
     val toLock: Pair<Date, Money>?,
 ) {
@@ -52,6 +54,8 @@ class Engine(private val budget: Budget) {
             plan.periods.drop(1).take(2).lastOrNull()?.period?.end ?: current.end)
         return Overview(now, profile, ledger, current, allocated, consumed, plan, liquidity,
             debts = DebtOutlooks.build(profile, plan),
+            highlights = Highlights.build(profile, plan),
+            capital = CapitalPlanner.forecast(profile, plan, ledger.balances, ledger.goalTotals, ledger.budgetCash(profile)),
             toLock = if (locked == null) current.start to allocated else null)
     }
 
