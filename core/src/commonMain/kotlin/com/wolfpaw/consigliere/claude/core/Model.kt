@@ -127,16 +127,28 @@ data class Profile(
     val strategy: Strategy? = null,
     val periodPolicy: PeriodPolicy = PeriodPolicy(),
     val priority: PrepayPriority = PrepayPriority.KEEP_PREPAY,
+    /** Прежние условия досрочки по порядку дат: учёт прошлого идёт по тем, что действовали тогда. */
+    val strategyHistory: List<StrategyPeriod> = emptyList(),
 ) {
     init {
         val ids = accounts.map { it.id }
         require(ids.toSet().size == ids.size) { "Повторяются ID счетов" }
         (recurring.map { it.account } + oneOffs.map { it.account } + loans.map { it.account } + listOfNotNull(strategy?.account))
             .forEach { require(it in ids) { "Неизвестный счёт: $it" } }
+        require(strategyHistory.zipWithNext().all { (a, b) -> a.until < b.until }) { "История досрочки — по возрастанию дат" }
     }
 
     fun account(id: String): Account = accounts.first { it.id == id }
+
+    /** Условия досрочки, действовавшие в день [day]. */
+    fun strategyOn(day: Date): Strategy? {
+        val past = strategyHistory.firstOrNull { day <= it.until }
+        return if (past != null) past.strategy else strategy
+    }
 }
+
+/** Прежняя стратегия досрочки: действовала по [until] включительно. null — досрочки тогда не было. */
+data class StrategyPeriod(val until: Date, val strategy: Strategy?)
 
 /**
  * Положение дел на сегодня: деньги на счетах бюджета и что осталось на жизнь в текущем периоде.

@@ -180,6 +180,26 @@ class EditsTest {
         assertEquals(w.rub(3_000), state.balances["cash"])
     }
 
+    private fun Budget.piggyOn(date: Date) = Ledger(profile, opening, openingBalances, facts).stateAt(Moment(date, 23 * 60)).balances.getValue("piggy")
+
+    @Test
+    fun changedPrepayKeepsThePast() {
+        val today = Date.of(2026, 12, 10)
+        val s = w.profile.strategy!!
+        val edited = Edits.saveStrategy(budget, s.copy(monthly = w.rub(25_000)), today).apply(doc)
+        val b = edited.active!!
+        assertEquals(budget.piggyOn(Date.of(2026, 11, 30)), b.piggyOn(Date.of(2026, 11, 30)))
+        assertEquals(budget.piggyOn(Date.of(2026, 12, 27)) - w.rub(5_000), b.piggyOn(Date.of(2026, 12, 27)))
+        // Вторая правка в тот же день не теряет условия, действовавшие до сегодня.
+        val twice = Edits.saveStrategy(b, s.copy(monthly = w.rub(30_000)), today).apply(edited).active!!
+        assertEquals(listOf(StrategyPeriod(today, s)), twice.profile.strategyHistory)
+        assertEquals(edited, Codec.decode(Codec.encode(edited)))
+        // Выключенная досрочка тоже сохраняется в истории.
+        val off = Edits.saveStrategy(budget, null, today).apply(doc)
+        assertEquals(off, Codec.decode(Codec.encode(off)))
+        assertEquals(budget.piggyOn(Date.of(2026, 12, 27)) + w.rub(20_000), off.active!!.piggyOn(Date.of(2026, 12, 27)))
+    }
+
     @Test
     fun loanVersionsSurviveStorage() {
         val loan = w.profile.loans.first().copy(from = Date.of(2026, 12, 11), until = Date.of(2027, 1, 5))

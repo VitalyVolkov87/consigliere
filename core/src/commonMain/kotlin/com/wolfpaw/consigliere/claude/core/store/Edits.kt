@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.claude.core.store
 import com.wolfpaw.consigliere.claude.core.Date
 import com.wolfpaw.consigliere.claude.core.Loan
 import com.wolfpaw.consigliere.claude.core.Recurring
+import com.wolfpaw.consigliere.claude.core.Strategy
 
 /**
  * Правки профиля, которые берегут прошлое. Учёт пересчитывает остатки от начала по расписанию,
@@ -61,4 +62,8 @@ object Edits {
     fun removeLoan(budget: Budget, stored: Loan, today: Date): Command =
         if (!budget.started(today) || (stored.from != null && stored.from > today)) Commands.Batch(listOf(Commands.RemoveLoan(stored.id)), "Удалён кредит «${stored.name}»")
         else Commands.Batch(listOf(Commands.UpsertLoan(stored.copy(until = today))), "Удалён кредит «${stored.name}»")
+
+    /** Новые условия досрочки действуют с завтрашнего дня; сегодняшняя досрочка уже прошла по прежним. */
+    fun saveStrategy(budget: Budget, new: Strategy?, today: Date): Command =
+        Commands.SetStrategy(new, keepUntil = if (budget.started(today)) today else null)
 }

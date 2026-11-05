@@ -34,7 +34,6 @@ class Schedule(private val profile: Profile) {
         val strategyLoans = profile.loans.filter { it.strategyOrder != null }.sortedBy { it.strategyOrder }
         var strategyDone = false
         val initialDebt = balances.values.sum()
-        val s = profile.strategy
 
         for (day in from..to) {
             val ym = day.yearMonth
@@ -51,6 +50,7 @@ class Schedule(private val profile: Profile) {
                 if (due == pay) closings[loan.id] = day
                 debtChanged = true
             }
+            val s = profile.strategyOn(day)
             val active = strategyLoans.filter { it.activeOn(day) }
             if (s != null && active.isNotEmpty() && ym.atDayClamped(s.prepayDay) == day) {
                 if (!strategyDone) {

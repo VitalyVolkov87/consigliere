@@ -14,6 +14,7 @@ import com.wolfpaw.consigliere.claude.core.Recurring
 import com.wolfpaw.consigliere.claude.core.Snapshot
 import com.wolfpaw.consigliere.claude.core.Spending
 import com.wolfpaw.consigliere.claude.core.Strategy
+import com.wolfpaw.consigliere.claude.core.StrategyPeriod
 import com.wolfpaw.consigliere.claude.core.Transfer
 
 /**
@@ -135,9 +136,17 @@ object Commands {
         override fun apply(doc: Document) = doc.editProfile { it.copy(oneOffs = it.oneOffs.filter { r -> r.id != id }) }
     }
 
-    data class SetStrategy(val strategy: Strategy?) : Command {
-        override val label = "Изменена досрочка"
-        override fun apply(doc: Document) = doc.editProfile { it.copy(strategy = strategy) }
+    /**
+     * Новые условия досрочки. [keepUntil] — по какой день действовали прежние: они уходят в историю,
+     * чтобы учёт прошлого их не потерял. Повторная правка в тот же день историю не дублирует.
+     */
+    data class SetStrategy(val strategy: Strategy?, val keepUntil: Date? = null) : Command {
+        override val label = if (strategy == null) "Досрочка выключена" else "Изменена досрочка"
+        override fun apply(doc: Document) = doc.editProfile { p ->
+            val history = if (keepUntil == null || p.strategy == strategy || p.strategyHistory.any { it.until >= keepUntil }) p.strategyHistory
+            else p.strategyHistory + StrategyPeriod(keepUntil, p.strategy)
+            p.copy(strategy = strategy, strategyHistory = history)
+        }
     }
 
     data class SetPriority(val priority: PrepayPriority) : Command {

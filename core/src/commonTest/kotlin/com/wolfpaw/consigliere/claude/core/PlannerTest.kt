@@ -245,3 +245,18 @@ class PlanViewTest {
         assertEquals(Money.rubles(155_000), c[1].second)
     }
 }
+
+class PrepayVariantsTest {
+    @Test
+    fun moreMoneyClosesSoonerAndSavesMore() {
+        val w = SyntheticWorld
+        val outlook = DebtOutlooks.build(w.profile, w.plan())
+        val v = PrepayVariants.compare(w.profile, w.today.plusDays(1), Date.of(2038, 12, 31),
+            listOf(w.rub(15_000), w.rub(20_000), w.rub(25_000)))
+        assertEquals(outlook.interestSaved, v[1].interestSaved)
+        assertEquals(outlook.strategyDone, v[1].done)
+        assertTrue(v[0].done!! > v[1].done!! && v[1].done!! > v[2].done!!)
+        assertTrue(v[0].interestSaved < v[1].interestSaved && v[1].interestSaved < v[2].interestSaved)
+        println("variants: " + v.joinToString { "${it.monthly.minor / 100}: ${it.done} ${it.interestSaved.minor / 100}" })
+    }
+}

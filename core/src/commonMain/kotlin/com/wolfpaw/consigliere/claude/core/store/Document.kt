@@ -19,6 +19,7 @@ import com.wolfpaw.consigliere.claude.core.ReduceMode
 import com.wolfpaw.consigliere.claude.core.Snapshot
 import com.wolfpaw.consigliere.claude.core.Spending
 import com.wolfpaw.consigliere.claude.core.Strategy
+import com.wolfpaw.consigliere.claude.core.StrategyPeriod
 import com.wolfpaw.consigliere.claude.core.Transfer
 
 /**
@@ -92,9 +93,8 @@ object Codec {
                 "day" to it.paymentDay, "account" to it.account, "order" to it.strategyOrder, "reduce" to it.reduce.name,
                 "from" to it.from?.toString(), "until" to it.until?.toString())
         },
-        "strategy" to p.strategy?.let {
-            obj("monthly" to it.monthly.minor, "day" to it.prepayDay, "account" to it.account, "afterDone" to it.afterDone.name, "savingsAccount" to it.savingsAccount)
-        },
+        "strategy" to p.strategy?.let(::strategy),
+        "strategyHistory" to p.strategyHistory.map { obj("until" to it.until.toString(), "strategy" to it.strategy?.let(::strategy)) },
         "periodStarts" to p.periodPolicy.startDays,
         "priority" to p.priority.name,
     )
@@ -139,13 +139,20 @@ object Codec {
                 strategyOrder = l.longOrNull("order")?.toInt(), reduce = ReduceMode.valueOf(l.stringOrNull("reduce") ?: "TERM"),
                 from = l.stringOrNull("from")?.let(Date::parse), until = l.stringOrNull("until")?.let(Date::parse))
         },
-        strategy = o.objOrNull("strategy")?.let {
-            Strategy(Money(it.long("monthly")), it.int("day"), it.string("account"),
-                AfterStrategy.valueOf(it.stringOrNull("afterDone") ?: "SAVE"), it.stringOrNull("savingsAccount"))
+        strategy = o.objOrNull("strategy")?.let(::strategy),
+        strategyHistory = o.array("strategyHistory").map {
+            val h = it as JsonObject
+            StrategyPeriod(Date.parse(h.string("until")), h.objOrNull("strategy")?.let(::strategy))
         },
         periodPolicy = PeriodPolicy(o.array("periodStarts").map { (it as JsonNumber).value.toInt() }.ifEmpty { listOf(10, 25) }),
         priority = PrepayPriority.valueOf(o.stringOrNull("priority") ?: "KEEP_PREPAY"),
     )
+
+    private fun strategy(s: Strategy) =
+        obj("monthly" to s.monthly.minor, "day" to s.prepayDay, "account" to s.account, "afterDone" to s.afterDone.name, "savingsAccount" to s.savingsAccount)
+
+    private fun strategy(o: JsonObject) = Strategy(Money(o.long("monthly")), o.int("day"), o.string("account"),
+        AfterStrategy.valueOf(o.stringOrNull("afterDone") ?: "SAVE"), o.stringOrNull("savingsAccount"))
 
     private fun fact(o: JsonObject): Fact {
         val id = o.string("id")

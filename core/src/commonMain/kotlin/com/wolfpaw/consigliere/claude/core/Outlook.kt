@@ -50,3 +50,25 @@ object DebtOutlooks {
         )
     }
 }
+
+/** Что даёт сумма досрочки: когда закроются кредиты стратегии и сколько процентов не придётся платить. */
+data class PrepayVariant(val monthly: Money, val done: Date?, val interestSaved: Money)
+
+object PrepayVariants {
+    /** Сравнить суммы досрочки по расписанию с [from] по [to] (без учёта нехватки денег на жизнь). */
+    fun compare(profile: Profile, from: Date, to: Date, amounts: List<Money>): List<PrepayVariant> {
+        val strategy = profile.strategy ?: return emptyList()
+        val loans = profile.loans.filter { it.strategyOrder != null && !it.balance.isZero }
+        val paidWithout = paid(Schedule(profile.copy(strategy = null)).run(from, to))
+        return amounts.map { monthly ->
+            val sim = Schedule(profile.copy(strategy = strategy.copy(monthly = monthly))).run(from, to)
+            val done = if (loans.isEmpty() || loans.any { it.id !in sim.closings }) null else loans.maxOf { sim.closings.getValue(it.id) }
+            PrepayVariant(monthly, done, Money(maxOf(paidWithout - paid(sim), 0L)))
+        }
+    }
+
+    /** Выплачено по кредитам плюс долг в конце: исходный долг одинаков, разница — проценты. */
+    private fun paid(sim: Simulation): Long =
+        sim.events.filter { it.loanId != null && (it.kind == EventKind.LOAN_PAYMENT || it.kind == EventKind.PREPAY) }.sumOf { it.amount.minor } +
+            sim.loanBalances.values.sum()
+}
