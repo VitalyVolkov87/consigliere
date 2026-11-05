@@ -55,7 +55,7 @@ class Schedule(private val profile: Profile) {
             if (s != null && active.isNotEmpty() && ym.atDayClamped(s.prepayDay) == day) {
                 if (!strategyDone) {
                     val freed = active.filter { balances.getValue(it.id) == 0L }.sumOf { it.payment.minor }
-                    val full = s.monthly.minor + freed
+                    val full = profile.prepayOverrides[ym]?.minor ?: (s.monthly.minor + freed)
                     planned[ym] = full
                     var budget = maxOf(full - (cuts[ym] ?: 0L), 0L)
                     for (loan in active) {

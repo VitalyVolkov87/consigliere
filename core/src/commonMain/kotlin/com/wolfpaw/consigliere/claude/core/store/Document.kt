@@ -20,6 +20,7 @@ import com.wolfpaw.consigliere.claude.core.Snapshot
 import com.wolfpaw.consigliere.claude.core.Spending
 import com.wolfpaw.consigliere.claude.core.Strategy
 import com.wolfpaw.consigliere.claude.core.StrategyPeriod
+import com.wolfpaw.consigliere.claude.core.YearMonth
 import com.wolfpaw.consigliere.claude.core.Transfer
 
 /**
@@ -97,6 +98,7 @@ object Codec {
         "strategyHistory" to p.strategyHistory.map { obj("until" to it.until.toString(), "strategy" to it.strategy?.let(::strategy)) },
         "periodStarts" to p.periodPolicy.startDays,
         "priority" to p.priority.name,
+        "prepayOverrides" to JsonObject(p.prepayOverrides.entries.sortedBy { it.key }.associate { (m, v) -> m.toString() to JsonNumber(v.minor) }),
     )
 
     private fun fact(f: Fact): JsonObject = when (f) {
@@ -146,6 +148,10 @@ object Codec {
         },
         periodPolicy = PeriodPolicy(o.array("periodStarts").map { (it as JsonNumber).value.toInt() }.ifEmpty { listOf(10, 25) }),
         priority = PrepayPriority.valueOf(o.stringOrNull("priority") ?: "KEEP_PREPAY"),
+        prepayOverrides = o.objOrNull("prepayOverrides")?.fields.orEmpty().map { (k, v) ->
+            val (y, m) = k.split('-').map(String::toInt)
+            YearMonth(y, m) to Money((v as JsonNumber).value)
+        }.toMap(),
     )
 
     private fun strategy(s: Strategy) =

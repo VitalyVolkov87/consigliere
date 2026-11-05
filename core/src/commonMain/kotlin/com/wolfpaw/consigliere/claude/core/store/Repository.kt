@@ -16,6 +16,7 @@ import com.wolfpaw.consigliere.claude.core.Spending
 import com.wolfpaw.consigliere.claude.core.Strategy
 import com.wolfpaw.consigliere.claude.core.StrategyPeriod
 import com.wolfpaw.consigliere.claude.core.Transfer
+import com.wolfpaw.consigliere.claude.core.YearMonth
 
 /**
  * Команда — одно действие человека. Меняет только свои сущности в текущем документе
@@ -146,6 +147,14 @@ object Commands {
             val history = if (keepUntil == null || p.strategy == strategy || p.strategyHistory.any { it.until >= keepUntil }) p.strategyHistory
             else p.strategyHistory + StrategyPeriod(keepUntil, p.strategy)
             p.copy(strategy = strategy, strategyHistory = history)
+        }
+    }
+
+    /** Досрочка месяца [month] вручную; null — вернуть расчётную. */
+    data class SetPrepayOverride(val month: YearMonth, val amount: Money?) : Command {
+        override val label = if (amount == null) "Досрочка месяца — по расчёту" else "Досрочка месяца изменена"
+        override fun apply(doc: Document) = doc.editProfile {
+            it.copy(prepayOverrides = if (amount == null) it.prepayOverrides - month else it.prepayOverrides + (month to amount))
         }
     }
 

@@ -129,6 +129,11 @@ data class Profile(
     val priority: PrepayPriority = PrepayPriority.KEEP_PREPAY,
     /** Прежние условия досрочки по порядку дат: учёт прошлого идёт по тем, что действовали тогда. */
     val strategyHistory: List<StrategyPeriod> = emptyList(),
+    /**
+     * Досрочка конкретного месяца, выбранная вручную (ползунок). Каждый месяц ползунок стоит на расчётной сумме
+     * (сумма стратегии плюс платежи закрытых кредитов очереди), пока человек сам не сдвинет его для этого месяца.
+     */
+    val prepayOverrides: Map<YearMonth, Money> = emptyMap(),
 ) {
     init {
         val ids = accounts.map { it.id }

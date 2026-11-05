@@ -11,8 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +35,7 @@ import com.wolfpaw.consigliere.claude.app.rateText
 import com.wolfpaw.consigliere.claude.app.rub
 import com.wolfpaw.consigliere.claude.app.ui.CardBox
 import com.wolfpaw.consigliere.claude.app.ui.DateBadge
+import com.wolfpaw.consigliere.claude.app.ui.LinkText
 import com.wolfpaw.consigliere.claude.app.ui.Muted
 import com.wolfpaw.consigliere.claude.app.ui.ScreenColumn
 import com.wolfpaw.consigliere.claude.app.ui.ScreenTitle
@@ -41,9 +47,12 @@ import com.wolfpaw.consigliere.claude.app.ui.Title
 import com.wolfpaw.consigliere.claude.app.ui.WarningCard
 import com.wolfpaw.consigliere.claude.app.ui.extra
 import com.wolfpaw.consigliere.claude.core.LoanOutlook
+import com.wolfpaw.consigliere.claude.core.Money
 import com.wolfpaw.consigliere.claude.core.Overview
 import com.wolfpaw.consigliere.claude.core.PrepayPriority
+import com.wolfpaw.consigliere.claude.core.YearMonth
 import com.wolfpaw.consigliere.claude.core.store.Commands
+import kotlin.math.roundToLong
 
 /** «Долги»: сколько, когда закроются, досрочка и что делать, если денег меньше, чем по плану. */
 @Composable
@@ -93,6 +102,9 @@ fun DebtsScreen(model: AppModel, o: Overview) {
                 SecondaryButton("Настроить досрочку", Modifier.fillMaxWidth()) { model.nav.push(Route.Edit(Section.STRATEGY)) }
             }
         }
+
+        val next = d.nextPrepay
+        if (strategy != null && next != null) PrepaySlider(model, o, next.date.yearMonth)
 
         o.plan.prepayCuts.entries.minByOrNull { it.key }?.let { (month, cut) ->
             WarningCard("Досрочка ${month.inMonth()} уменьшена: ${cut.first.rub()} → ${cut.second.rub()}, чтобы хватило на платежи и жизнь.")
@@ -169,5 +181,42 @@ private fun LoanRow(model: AppModel, o: Overview, l: LoanOutlook, order: Int?, c
             } + (l.closesWithout?.takeIf { order != null && it != closes }?.let { " · без досрочки — ${it.yearMonth.inMonth()}" } ?: "")
             Text(text, fontSize = 13.sp, color = if (current) MaterialTheme.colorScheme.primary else extra.muted)
         }
+    }
+}
+
+/**
+ * Ползунок досрочки ближайшего месяца. Стоит на расчётной сумме (сумма стратегии плюс платежи закрытых кредитов очереди);
+ * сдвинутый вручную действует только в этом месяце, в следующем снова встаёт на расчёт (решение Виталия).
+ */
+@Composable
+private fun PrepaySlider(model: AppModel, o: Overview, month: YearMonth) {
+    val s = o.profile.strategy ?: return
+    val computed = s.monthly + Money(o.profile.loans.filter { it.strategyOrder != null && it.balance.isZero }.sumOf { it.payment.minor })
+    val override = o.profile.prepayOverrides[month]
+    val chosen = override ?: computed
+    val max = maxOf(computed.minor * 2, chosen.minor, 100_000L)
+    var value by remember(chosen) { mutableStateOf(chosen.minor.toFloat()) }
+    val step = 50_000f // 500 ₽
+    val shown = Money(((value / step).roundToLong() * step).toLong())
+    CardBox {
+        Title("Досрочка ${month.inMonth()}")
+        Text(shown.rub(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        Slider(
+            value = value,
+            onValueChange = { value = it },
+            valueRange = 0f..max.toFloat(),
+            onValueChangeFinished = {
+                val amount = Money(((value / step).roundToLong() * step).toLong())
+                if (amount != chosen) model.execute(Commands.SetPrepayOverride(month, if (amount == computed) null else amount))
+            },
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Muted("По расчёту ${computed.rub()}", Modifier.weight(1f))
+            if (override != null) LinkText("Вернуть расчёт") { model.execute(Commands.SetPrepayOverride(month, null)) }
+        }
+        Muted(
+            if (override != null) "Выбрано вручную только на этот месяц. В следующем ползунок снова встанет на расчётную сумму."
+            else "Сдвиньте, если в этом месяце хотите внести больше или меньше. Со следующего месяца — снова по расчёту.",
+        )
     }
 }

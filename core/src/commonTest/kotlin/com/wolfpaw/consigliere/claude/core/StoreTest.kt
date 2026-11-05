@@ -201,6 +201,19 @@ class EditsTest {
     }
 
     @Test
+    fun prepaySliderChangesOnlyItsMonth() {
+        val nov = YearMonth(2026, 11)
+        val edited = Commands.SetPrepayOverride(nov, w.rub(30_000)).apply(doc)
+        val b = edited.active!!
+        assertEquals(budget.piggyOn(Date.of(2026, 11, 27)) - w.rub(10_000), b.piggyOn(Date.of(2026, 11, 27)))
+        // В декабре ползунок снова на расчётной сумме: разница та же, новых отличий нет.
+        assertEquals(budget.piggyOn(Date.of(2026, 12, 27)) - w.rub(10_000), b.piggyOn(Date.of(2026, 12, 27)))
+        assertEquals(edited, Codec.decode(Codec.encode(edited)))
+        val back = Commands.SetPrepayOverride(nov, null).apply(edited)
+        assertEquals(doc, back)
+    }
+
+    @Test
     fun loanVersionsSurviveStorage() {
         val loan = w.profile.loans.first().copy(from = Date.of(2026, 12, 11), until = Date.of(2027, 1, 5))
         val withLoan = Commands.UpsertLoan(loan).apply(doc)
