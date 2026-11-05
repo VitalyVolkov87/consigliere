@@ -11,6 +11,8 @@ data class PlanEvent(
     val account: String,
     val title: String,
     val loanId: String? = null,
+    /** Куда уходят деньги при переводе в накопления, если счёт известен. */
+    val toAccount: String? = null,
 ) {
     /** Изменение денег бюджета: доход — плюс, остальное — минус. */
     val budgetDelta: Long get() = if (kind == EventKind.INCOME) amount.minor else -amount.minor
@@ -103,7 +105,7 @@ class Planner(private val profile: Profile) {
         val policy = profile.periodPolicy
         val current = Periods.containing(today, policy)
         val periods = Periods.between(today.yearMonth, horizon, policy).filter { it >= current }
-        val sim = simulate(today.plusDays(1), horizon.last, cuts)
+        val sim = Schedule(profile).run(today.plusDays(1), horizon.last, cuts)
         val byPeriod = periods.map { p -> sim.events.filter { it.date in p } }
         val nets = byPeriod.map { evs -> evs.sumOf { it.budgetDelta } }
 
@@ -202,89 +204,6 @@ class Planner(private val profile: Profile) {
         return Built(plan, sim.events, e0, futureNets, future)
     }
 
-    private class Simulation(
-        val events: List<PlanEvent>,
-        val closings: Map<String, Date>,
-        val debtLog: List<Pair<Date, Long>>,
-        val plannedPrepay: Map<YearMonth, Long>,
-        val initialDebt: Long,
-    ) {
-        fun debtAt(date: Date): Long = debtLog.lastOrNull { it.first <= date }?.second ?: initialDebt
-    }
-
-    /** События и графики кредитов день за днём с [from] по [to]. */
-    private fun simulate(from: Date, to: Date, cuts: Map<YearMonth, Long>): Simulation {
-        val events = mutableListOf<PlanEvent>()
-        val balances = profile.loans.associate { it.id to it.balance.minor }.toMutableMap()
-        val closings = mutableMapOf<String, Date>()
-        val debtLog = mutableListOf<Pair<Date, Long>>()
-        val planned = mutableMapOf<YearMonth, Long>()
-        val strategyLoans = profile.loans.filter { it.strategyOrder != null }.sortedBy { it.strategyOrder }
-        var strategyDone = strategyLoans.isNotEmpty() && strategyLoans.all { balances.getValue(it.id) == 0L }
-        val initialDebt = balances.values.sum()
-
-        for (day in from..to) {
-            val ym = day.yearMonth
-            for (r in profile.recurring) if (r.dateIn(ym) == day) events += PlanEvent(day, r.kind.event(), r.amount, r.account, r.name)
-            for (o in profile.oneOffs) if (o.date == day) events += PlanEvent(day, o.kind.event(), o.amount, o.account, o.name)
-            var debtChanged = false
-            for (loan in profile.loans) {
-                val bal = balances.getValue(loan.id)
-                if (bal == 0L || ym.atDayClamped(loan.paymentDay) != day) continue
-                val due = bal + interest(bal, loan.annualRateBp)
-                val pay = minOf(loan.payment.minor, due)
-                balances[loan.id] = due - pay
-                events += PlanEvent(day, EventKind.LOAN_PAYMENT, Money(pay), loan.account, loan.name, loan.id)
-                if (due - pay == 0L) closings[loan.id] = day
-                debtChanged = true
-            }
-            val s = profile.strategy
-            if (s != null && strategyLoans.isNotEmpty() && ym.atDayClamped(s.prepayDay) == day) {
-                val freed = strategyLoans.filter { balances.getValue(it.id) == 0L }.sumOf { it.payment.minor }
-                if (!strategyDone) {
-                    val full = s.monthly.minor + freed
-                    planned[ym] = full
-                    var budget = maxOf(full - (cuts[ym] ?: 0L), 0L)
-                    for (loan in strategyLoans) {
-                        val bal = balances.getValue(loan.id)
-                        if (bal == 0L || budget <= 0L) continue
-                        val p = minOf(budget, bal)
-                        balances[loan.id] = bal - p
-                        budget -= p
-                        events += PlanEvent(day, EventKind.PREPAY, Money(p), s.account, loan.name, loan.id)
-                        if (bal - p == 0L) closings[loan.id] = day
-                        debtChanged = true
-                    }
-                    if (strategyLoans.all { balances.getValue(it.id) == 0L }) {
-                        strategyDone = true
-                        if (budget > 0 && s.afterDone == AfterStrategy.SAVE) {
-                            events += PlanEvent(day, EventKind.SAVING, Money(budget), s.account, "Накопления")
-                        }
-                    }
-                } else if (s.afterDone == AfterStrategy.SAVE) {
-                    val amount = s.monthly.minor + strategyLoans.sumOf { it.payment.minor }
-                    events += PlanEvent(day, EventKind.SAVING, Money(amount), s.account, "Накопления")
-                }
-            }
-            if (debtChanged) debtLog += day to balances.values.sum()
-        }
-        return Simulation(events, closings, debtLog, planned, initialDebt)
-    }
-
-    private fun FlowKind.event(): EventKind = when (this) {
-        FlowKind.INCOME -> EventKind.INCOME
-        FlowKind.BILL -> EventKind.BILL
-        FlowKind.SAVING -> EventKind.SAVING
-    }
-
-    companion object {
-        /** Проценты за месяц: остаток × ставка / 12, округление до копейки по правилам арифметики. */
-        fun interest(balance: Long, annualRateBp: Int): Long {
-            val num = balance * annualRateBp
-            val den = 120_000L
-            return (num + den / 2) / den
-        }
-    }
 }
 
 internal fun floorDiv(a: Long, b: Long): Long = a.floorDiv(b)

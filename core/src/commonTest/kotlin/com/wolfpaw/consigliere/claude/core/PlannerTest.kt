@@ -112,3 +112,23 @@ class PlannerTest {
         assertTrue(firstThree.all { it.end.minor >= -100 })
     }
 }
+
+class LiquidityTest {
+    @Test
+    fun suggestsTransfersSoThatEveryAccountPays() {
+        val w = SyntheticWorld
+        val plan = w.plan()
+        val l = LiquidityPlanner.build(w.profile, plan, w.situation.balances, "card", Date.of(2026, 12, 9))
+        assertEquals(
+            listOf(
+                Triple(Date.of(2026, 11, 18), "piggy" to "card", 740_000L),
+                Triple(Date.of(2026, 11, 25), "card" to "piggy", 2_560_000L),
+            ),
+            l.advice.map { Triple(it.date, it.from to it.to, it.amount.minor) },
+        )
+        val nov30 = l.days.first { it.date == Date.of(2026, 11, 30) }
+        assertEquals(Money(3_239_990), nov30.balances["card"]) // на жизнь 9 000,10
+        assertEquals(Money.rubles(24_200), nov30.balances["piggy"])
+        assertTrue(l.days.all { d -> d.balances.values.all { !it.isNegative } })
+    }
+}
