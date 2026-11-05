@@ -133,6 +133,7 @@ data class Profile(
     init {
         val ids = accounts.map { it.id }
         require(ids.toSet().size == ids.size) { "Повторяются ID счетов" }
+        require(accounts.any { it.inBudget }) { "Нужен хотя бы один счёт с деньгами на жизнь" }
         (recurring.map { it.account } + oneOffs.map { it.account } + loans.map { it.account } + listOfNotNull(strategy?.account))
             .forEach { require(it in ids) { "Неизвестный счёт: $it" } }
         require(strategyHistory.zipWithNext().all { (a, b) -> a.until < b.until }) { "История досрочки — по возрастанию дат" }
