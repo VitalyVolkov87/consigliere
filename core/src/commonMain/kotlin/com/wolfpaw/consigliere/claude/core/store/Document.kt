@@ -33,6 +33,8 @@ data class Budget(
     val openingBalances: Map<String, Money>,
     val facts: List<Fact> = emptyList(),
     val locked: Map<Date, Money> = emptyMap(),
+    /** Сколько уже потрачено на жизнь в периоде начала учёта до [opening]. */
+    val openingSpent: Money = Money.zero(),
 )
 
 /** Все данные приложения. Один файл, одна версия формата. */
@@ -72,6 +74,7 @@ object Codec {
         "profile" to profile(b.profile),
         "facts" to b.facts.map(::fact),
         "locked" to b.locked.entries.sortedBy { it.key }.map { obj("period" to it.key.toString(), "amount" to it.value.minor) },
+        "openingSpent" to b.openingSpent.minor,
     )
 
     private fun profile(p: Profile) = obj(
@@ -114,6 +117,7 @@ object Codec {
         profile = profile(o.obj("profile")),
         facts = o.array("facts").map { fact(it as JsonObject) },
         locked = o.array("locked").associate { val l = it as JsonObject; Date.parse(l.string("period")) to Money(l.long("amount")) },
+        openingSpent = Money(o.longOrNull("openingSpent") ?: 0L),
     )
 
     private fun profile(o: JsonObject) = Profile(

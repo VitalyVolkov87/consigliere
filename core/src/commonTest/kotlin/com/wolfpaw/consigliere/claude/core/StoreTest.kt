@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class StoreTest {
     private val w = SyntheticWorld
@@ -65,5 +66,41 @@ class StoreTest {
         assertEquals(4, repo.document.active!!.facts.size)
         assertNull(repo.undo())
         assertEquals(repo.document, Codec.decode(saved))
+    }
+}
+
+class EngineTest {
+    private val w = SyntheticWorld
+    private val budget = Budget(
+        id = "main", name = "Личный", profile = w.profile, opening = Moment(w.today, 18 * 60),
+        openingBalances = w.situation.balances, locked = mapOf(Date.of(2026, 11, 10) to Money.rubles(22_500)),
+        openingSpent = Money.rubles(14_300),
+    )
+
+    @Test
+    fun overviewOnOpeningDayMatchesThePlan() {
+        val o = Engine(budget).compute(Moment(w.today, 20 * 60))
+        assertEquals(Money.rubles(8_200), o.remaining)
+        assertEquals(4_500_050L, o.plan.segments.first().monthlyLiving.minor)
+        assertEquals(null, o.toLock)
+        assertEquals(2, o.liquidity.advice.size)
+    }
+
+    @Test
+    fun loansRollForwardWithTime() {
+        val later = Engine(budget).rolledTo(Date.of(2026, 12, 31))
+        assertEquals(Money.zero(), later.loans.first { it.id == "auto" }.balance)
+    }
+
+    @Test
+    fun newPeriodGetsAllocationFromPlanAndAsksToLock() {
+        // Остаток периода потрачен, как в макетах: план на 24 ноября 23:59 даёт 9 000,10 ₽ на 25–30 ноября.
+        val spent = budget.copy(facts = listOf(Spending("rest", Moment(Date.of(2026, 11, 24), 12 * 60), Money.rubles(8_200), "card")))
+        val o = Engine(spent).compute(Moment(Date.of(2026, 11, 26), 12 * 60))
+        assertEquals(Date.of(2026, 11, 25), o.toLock?.first)
+        assertEquals(900_010L, o.allocated.minor)
+        // Не потратили — остаток уходит в будущие периоды, и сумма больше.
+        val saved = Engine(budget).compute(Moment(Date.of(2026, 11, 26), 12 * 60))
+        assertTrue(saved.allocated.minor > 900_010L)
     }
 }
