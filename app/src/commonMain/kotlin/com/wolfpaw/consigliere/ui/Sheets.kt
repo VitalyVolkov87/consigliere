@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -231,5 +234,57 @@ fun GoalSheet(g: Goal?, now: Now, onClose: () -> Unit, onDelete: (String) -> Uni
         }
         if (g != null) Text(if (armed) "Нажмите ещё раз — удалить цель" else "Удалить цель", color = if (armed) C.red else C.muted, fontSize = 14.sp,
             modifier = Modifier.clickable { if (armed) onDelete(g.id) else armed = true }.padding(vertical = 6.dp))
+    }
+}
+
+/**
+ * Месяц водопадом (как в «Деньгах»): резерв приходит на начало месяца, к нему — доходы,
+ * из этого — обязательное и жизнь; что осталось — резерв на конец, он уходит в следующий месяц.
+ */
+@Composable
+fun MonthSheet(pm: PlanMonth, incomes: List<Flow>, fixed: List<Flow>, adj: Kop, onClose: () -> Unit) {
+    val life = pm.life
+    val end = pm.reserveEnd
+    val steps = listOf(
+        Triple("Резерв\nна начало", pm.reserveStart, 0),
+        Triple("Доходы", pm.income, 1),
+        Triple("Обязат.\nи цели", -pm.fixed, 1),
+        Triple("Жизнь", -life, 1),
+        Triple("Резерв\nна конец", end, 0),
+    )
+    BottomSheet(onClose) {
+        Text(monthTitle(pm.ym), color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        Muted("Резерв приходит на начало месяца и вместе с доходами идёт на платежи и жизнь. Что осталось — резерв следующего месяца.", 13)
+        val top = maxOf(pm.reserveStart + pm.income, pm.reserveStart, 1L)
+        Canvas(Modifier.fillMaxWidth().height(170.dp)) {
+            val n = steps.size; val gap = 14.dp.toPx(); val w = (size.width - gap * (n - 1)) / n
+            fun y(v: Long) = size.height * (1f - v.toFloat() / top)
+            var level = 0L
+            steps.forEachIndexed { i, (_, v, kind) ->
+                val x = i * (w + gap)
+                val (a, b) = if (kind == 0) 0L to v else level to level + v
+                val color = when { i == 0 || i == n - 1 -> C.accent; v >= 0 -> C.green; i == 3 -> C.spent; else -> C.amber }
+                drawRect(color, Offset(x, y(maxOf(a, b))), Size(w, maxOf(2f, y(minOf(a, b)) - y(maxOf(a, b)))))
+                if (i < n - 1) {
+                    val next = if (kind == 0) v else level + v
+                    drawLine(C.faint, Offset(x + w, y(next)), Offset(x + w + gap, y(next)), 2f)
+                }
+                level = if (kind == 0) v else level + v
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            steps.forEach { (t, v, _) ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(fmtRub(v), color = C.text, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(t, color = C.muted, fontSize = 10.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        }
+        if (adj != 0L) Muted("По плану на жизнь ${fmtRub(life)}; с переносом ${if (adj < 0) "перерасхода" else "экономии"} прошлых частей — ${fmtRub(life + adj)}.", 12)
+        Muted("ДОХОДЫ", 12)
+        incomes.forEach { f -> Row(Modifier.fillMaxWidth()) { Text("${f.date.d} · ${f.title}", color = C.text, fontSize = 14.sp, modifier = Modifier.weight(1f)); Text("+" + fmtRub(f.amount), color = C.green, fontSize = 14.sp) } }
+        Muted("ОБЯЗАТЕЛЬНОЕ И ЦЕЛИ", 12)
+        fixed.forEach { f -> Row(Modifier.fillMaxWidth()) { Text("${f.date.d} · ${f.title}", color = C.text, fontSize = 14.sp, modifier = Modifier.weight(1f)); Text("−" + fmtRub(f.amount), color = C.text, fontSize = 14.sp) } }
+        Spacer(Modifier.height(8.dp))
     }
 }

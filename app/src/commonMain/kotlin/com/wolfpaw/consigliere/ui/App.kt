@@ -65,7 +65,7 @@ fun App(model: AppModel) {
         Box(Modifier.weight(1f)) {
             when (tab) {
                 Tab.NOW -> NowScreen(now, tip = TIPS.firstOrNull { it.first !in profile.tipsSeen }, onTip = { model.tipSeen(it) }, onAdd = { sheet = "add" }, onData = { sheet = "data" }, onAccounts = { sheet = "accounts" }, onOp = { sheet = "op:$it" })
-                Tab.PLAN -> PlanScreen(engine.plan, now.lifeAdj)
+                Tab.PLAN -> PlanScreen(engine.plan, now.lifeAdj) { sheet = "month:$it" }
                 Tab.GOALS -> GoalsScreen(now, profile, engine) { sheet = "goal:" + (it ?: "") }
             }
         }
@@ -82,7 +82,10 @@ fun App(model: AppModel) {
             "add" -> AddSheet(now, onClose = { sheet = null }) { amount, acc, cat, note, income ->
                 if (income) model.addIncome(amount, acc, note) else model.addSpend(amount, acc, cat, note); sheet = null }
             "data" -> DataSheet(profile, onClose = { sheet = null }, onSetup = { sheet = "setup" }, onEdit = { sheet = "edit" }, onReset = { model.resetToDemo(); sheet = null })
-            else -> if (sheet?.startsWith("goal:") == true) {
+            else -> if (sheet?.startsWith("month:") == true) {
+                val k = sheet!!.removePrefix("month:").toInt()
+                engine.plan.getOrNull(k)?.let { pm -> MonthSheet(pm, engine.incomes(pm.ym), engine.fixed(pm.ym), now.lifeAdj[pm.ym] ?: 0L) { sheet = null } }
+            } else if (sheet?.startsWith("goal:") == true) {
                 val g = profile.goals.firstOrNull { it.id == sheet!!.removePrefix("goal:") }
                 GoalSheet(g, now, onClose = { sheet = null }, onDelete = { model.deleteGoal(it); sheet = null }) { model.saveGoal(it); sheet = null }
             } else {
@@ -317,7 +320,7 @@ private fun AccountsStrip(now: Now, onClick: () -> Unit) {
 // ---------- План ----------
 
 @Composable
-fun PlanScreen(plan: List<PlanMonth>, adj: Map<YearMonth, Kop> = emptyMap()) {
+fun PlanScreen(plan: List<PlanMonth>, adj: Map<YearMonth, Kop> = emptyMap(), onMonth: (Int) -> Unit = {}) {
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Text("План", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(12.dp)) {
@@ -330,7 +333,7 @@ fun PlanScreen(plan: List<PlanMonth>, adj: Map<YearMonth, Kop> = emptyMap()) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { cols.forEachIndexed { i, c -> Text(c, color = C.muted, fontSize = 11.sp, modifier = Modifier.weight(if (i == 0) 0.8f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 plan.forEachIndexed { k, m ->
-                    Row(Modifier.fillMaxWidth().background(if (k == 0) C.selected else Color.Transparent).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(Modifier.fillMaxWidth().background(if (k == 0) C.selected else Color.Transparent).clickable { onMonth(k) }.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Text(monthShort(m.ym), color = C.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(0.8f))
                         Cell(fmtRub(m.income), C.green); Cell(fmtRub(m.fixed), C.text)
                         Cell((if (m.reserveDelta > 0) "+" else "") + fmtRub(m.reserveDelta), if (m.reserveDelta >= 0) C.accent else Color(0xFFF2913F))
