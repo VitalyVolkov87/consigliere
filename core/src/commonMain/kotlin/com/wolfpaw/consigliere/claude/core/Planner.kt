@@ -173,7 +173,7 @@ class Planner(private val profile: Profile) {
     private fun plannedEvents(facts: List<Fact>, today: Date): List<PlanEvent> = facts.mapNotNull { f ->
         if (f.at.date <= today) return@mapNotNull null
         when (f) {
-            is Spending -> PlanEvent(f.at.date, EventKind.PLANNED, f.amount, f.account, f.category ?: "Трата по плану", refId = f.id)
+            is Spending -> PlanEvent(f.at.date, EventKind.PLANNED, f.amount, f.account, f.note?.takeIf { it.isNotBlank() } ?: f.category ?: "Трата по плану", refId = f.id)
             is Receipt -> PlanEvent(f.at.date, EventKind.INCOME, f.amount, f.account, f.title, refId = f.id)
             is Transfer -> PlanEvent(f.at.date, if (profile.isBudget(f.to)) EventKind.TRANSFER else EventKind.SAVING, f.amount, f.from,
                 "Перевод", toAccount = f.to, refId = f.id)

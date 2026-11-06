@@ -100,6 +100,8 @@ data class LedgerState(
     val unexplainedIncrease: Money,
     /** Отложено на цели к моменту [at]. */
     val goalTotals: Map<String, Money> = emptyMap(),
+    /** Плановые операции с начала учёта по сегодня (исполненные). */
+    val scheduled: List<PlanEvent> = emptyList(),
 ) {
     fun consumptionIn(p: Period): Consumption = consumption[p] ?: Consumption(Money.zero(), Money.zero())
 
@@ -224,6 +226,7 @@ class Ledger(
             capitalChange = Money(capital),
             unexplainedIncrease = Money(unexplained),
             goalTotals = goalTotals.mapValues { Money(it.value) },
+            scheduled = scheduled,
         )
     }
 

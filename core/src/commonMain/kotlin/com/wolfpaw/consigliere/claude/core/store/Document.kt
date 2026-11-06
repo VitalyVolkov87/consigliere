@@ -63,7 +63,7 @@ data class Budget(
 )
 
 /** Все данные приложения. Один файл, одна версия формата. */
-data class Document(val budgets: List<Budget>, val activeId: String) {
+data class Document(val budgets: List<Budget>, val activeId: String, val theme: Int = 0) {
     init {
         require(budgets.map { it.id }.toSet().size == budgets.size) { "Повторяются ID профилей" }
         require(budgets.isEmpty() || budgets.any { it.id == activeId }) { "Нет активного профиля $activeId" }
@@ -80,7 +80,7 @@ data class Document(val budgets: List<Budget>, val activeId: String) {
 /** Запись и чтение документа в JSON. Формат версионирован; поля только добавляются. */
 object Codec {
     fun encode(doc: Document): String = Json.write(
-        obj("format" to "consigliere-c", "version" to Document.VERSION, "active" to doc.activeId, "budgets" to doc.budgets.map(::budget)),
+        obj("format" to "consigliere-c", "version" to Document.VERSION, "active" to doc.activeId, "theme" to doc.theme, "budgets" to doc.budgets.map(::budget)),
         pretty = true,
     )
 
@@ -89,7 +89,7 @@ object Codec {
         if (root.stringOrNull("format") != "consigliere-c") throw JsonException("Это не файл «Консильери C»")
         val version = root.long("version")
         if (version > Document.VERSION) throw JsonException("Файл новее приложения (версия $version). Обновите приложение.")
-        return Document(root.array("budgets").map { budget(it as JsonObject) }, root.string("active"))
+        return Document(root.array("budgets").map { budget(it as JsonObject) }, root.string("active"), root.longOrNull("theme")?.toInt() ?: 0)
     }
 
     // ── кодирование ──

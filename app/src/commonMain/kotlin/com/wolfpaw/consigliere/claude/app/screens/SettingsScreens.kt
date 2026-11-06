@@ -2,19 +2,17 @@ package com.wolfpaw.consigliere.claude.app.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,267 +20,257 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.claude.app.AppModel
-import com.wolfpaw.consigliere.claude.app.Demo
 import com.wolfpaw.consigliere.claude.app.Route
-import com.wolfpaw.consigliere.claude.app.Section
+import com.wolfpaw.consigliere.claude.app.full
 import com.wolfpaw.consigliere.claude.app.input
-import com.wolfpaw.consigliere.claude.app.inMonth
+import com.wolfpaw.consigliere.claude.app.my
 import com.wolfpaw.consigliere.claude.app.parseMoney
+import com.wolfpaw.consigliere.claude.app.parseMy
+import com.wolfpaw.consigliere.claude.app.parseRate
+import com.wolfpaw.consigliere.claude.app.rateInput
 import com.wolfpaw.consigliere.claude.app.rateText
 import com.wolfpaw.consigliere.claude.app.rub
-import com.wolfpaw.consigliere.claude.app.title
-import com.wolfpaw.consigliere.claude.app.ui.BottomAction
 import com.wolfpaw.consigliere.claude.app.ui.CardBox
-import com.wolfpaw.consigliere.claude.app.ui.Choice
 import com.wolfpaw.consigliere.claude.app.ui.Field
+import com.wolfpaw.consigliere.claude.app.ui.FormScreen
+import com.wolfpaw.consigliere.claude.app.ui.Icons
 import com.wolfpaw.consigliere.claude.app.ui.Line
 import com.wolfpaw.consigliere.claude.app.ui.Muted
 import com.wolfpaw.consigliere.claude.app.ui.NavRow
+import com.wolfpaw.consigliere.claude.app.ui.Notice
+import com.wolfpaw.consigliere.claude.app.ui.Pill
 import com.wolfpaw.consigliere.claude.app.ui.PrimaryButton
 import com.wolfpaw.consigliere.claude.app.ui.SecondaryButton
 import com.wolfpaw.consigliere.claude.app.ui.SectionLabel
+import com.wolfpaw.consigliere.claude.app.ui.Segmented
 import com.wolfpaw.consigliere.claude.app.ui.Separator
 import com.wolfpaw.consigliere.claude.app.ui.SubHeader
 import com.wolfpaw.consigliere.claude.app.ui.SwitchRow
 import com.wolfpaw.consigliere.claude.app.ui.Title
-import com.wolfpaw.consigliere.claude.core.AfterStrategy
+import com.wolfpaw.consigliere.claude.app.ui.Tone
+import com.wolfpaw.consigliere.claude.app.ui.pal
 import com.wolfpaw.consigliere.claude.core.Money
+import com.wolfpaw.consigliere.claude.core.Overview
 import com.wolfpaw.consigliere.claude.core.PeriodPolicy
-import com.wolfpaw.consigliere.claude.core.Periods
-import com.wolfpaw.consigliere.claude.core.PrepayVariant
-import com.wolfpaw.consigliere.claude.core.PrepayVariants
-import com.wolfpaw.consigliere.claude.core.Strategy
-import com.wolfpaw.consigliere.claude.core.store.Budget
+import com.wolfpaw.consigliere.claude.core.income.TaxBracket
+import com.wolfpaw.consigliere.claude.core.income.TaxSettings
 import com.wolfpaw.consigliere.claude.core.store.Codec
-import com.wolfpaw.consigliere.claude.core.store.Command
 import com.wolfpaw.consigliere.claude.core.store.Commands
-import com.wolfpaw.consigliere.claude.core.store.Edits
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-/** Досрочка «снежный ком»: сумма, день, счёт, что дальше; сравнение сумм; порядок кредитов. */
+/** «Ещё»: всё, что настраивается редко. */
 @Composable
-internal fun StrategyScreen(model: AppModel, budget: Budget) {
-    val p = budget.profile
-    val o = model.overview
-    val today = model.now().date
-    val s = p.strategy
-    val budgetAccounts = p.accounts.filter { it.inBudget }
-    val savingAccounts = p.accounts.filter { !it.inBudget }
-
-    var enabled by remember { mutableStateOf(s != null) }
-    var amount by remember { mutableStateOf(s?.monthly?.input() ?: "") }
-    var day by remember { mutableStateOf((s?.prepayDay ?: 26).toString()) }
-    var account by remember { mutableStateOf(s?.account ?: budgetAccounts.first().id) }
-    var after by remember { mutableStateOf(s?.afterDone ?: AfterStrategy.SAVE) }
-    var savings by remember { mutableStateOf(s?.savingsAccount ?: savingAccounts.firstOrNull()?.id) }
-
-    val monthly = parseMoney(amount)?.takeIf { it.minor > 0 }
-    val dayValue = day.toIntOrNull()?.takeIf { it in 1..31 }
-    val valid = !enabled || (monthly != null && dayValue != null)
-
-    // Сравнение сумм считается в фоне: 15 лет по дням для трёх вариантов.
-    var variants by remember { mutableStateOf<List<PrepayVariant>>(emptyList()) }
-    LaunchedEffect(monthly, o) {
-        val ov = o ?: return@LaunchedEffect
-        val profile = ov.profile
-        val m = monthly ?: return@LaunchedEffect
-        val step = Money.rubles(5_000)
-        val amounts = listOfNotNull((m - step).takeIf { it.minor > 0 }, m, m + step)
-        val end = ov.plan.periods.last().period.end
-        val base = profile.strategy ?: Strategy(m, dayValue ?: 26, account)
-        variants = withContext(Dispatchers.Default) {
-            PrepayVariants.compare(profile.copy(strategy = base), today.plusDays(1), end, amounts)
+fun MoreScreen(model: AppModel, o: Overview) {
+    val p = o.profile
+    val nav = model.nav
+    Column(Modifier.fillMaxSize()) {
+        SubHeader("Ещё", model.document.active?.name, onBack = { nav.pop() })
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                CardBox(padding = 12) {
+                    NavRow("Доходы", if (p.salaries.isEmpty()) "зарплата, подработка, аренда" else "работа: ${p.salaries.joinToString { it.name }}", Icons.Work) { nav.push(Route.Incomes) }
+                    Separator()
+                    NavRow("Обязательные платежи", "связь, коммунальные, подписки, переводы", Icons.Calendar) { nav.push(Route.Bills) }
+                    Separator()
+                    NavRow("Счета", "${p.accounts.size} · ввод остатков", Icons.Bank) { nav.push(Route.Accounts) }
+                    Separator()
+                    NavRow("Категории и лимиты", "${p.categories.size} категорий", Icons.List) { nav.push(Route.Categories) }
+                }
+            }
+            item {
+                CardBox(padding = 12) {
+                    NavRow("Настройки", "периоды, сумма на жизнь, тема", Icons.Settings) { nav.push(Route.Settings) }
+                    Separator()
+                    NavRow("Налог с зарплаты", if (p.tax.enabled) p.tax.name else "не удерживается", Icons.Chart) { nav.push(Route.Tax) }
+                    Separator()
+                    NavRow("Профили", "отдельный бюджет для семьи или примера", Icons.Swap) { nav.push(Route.Profiles) }
+                    Separator()
+                    NavRow("Резервная копия", "сохранить или восстановить все данные", Icons.Undo) { nav.push(Route.Backup) }
+                }
+            }
+            item { Muted("Консильери C · данные хранятся только на телефоне.", Modifier.padding(8.dp), size = 12) }
         }
     }
+}
 
-    Column(Modifier.fillMaxSize()) {
-        SubHeader("Досрочка", "Стратегия «Снежный ком»", onBack = { model.nav.pop() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CardBox {
-                SwitchRow("Гасить досрочно", "Каждый месяц одна сумма идёт на первый кредит очереди; закрыт — вместе с его платежом на следующий", enabled) { enabled = it }
+/** Периоды, сумма на жизнь, тема, начало учёта. */
+@Composable
+fun SettingsScreen(model: AppModel, o: Overview) {
+    val budget = model.document.active ?: return
+    val p = o.profile
+    var days by remember { mutableStateOf(p.periodPolicy.startDays.joinToString(", ")) }
+    var growth by remember { mutableStateOf(p.live.growthBp.takeIf { it > 0 }?.let { rateInput(it) } ?: "") }
+    var fixed by remember { mutableStateOf(p.live.fixedMonthly?.input() ?: "") }
+    val parsedDays = days.split(',', ' ', ';').filter { it.isNotBlank() }.map { it.toIntOrNull() }
+    val policy = if (parsedDays.any { it == null }) null else runCatching { PeriodPolicy(parsedDays.filterNotNull().sorted()) }.getOrNull()
+    FormScreen("Настройки", onBack = { model.nav.pop() }, action = "Сохранить", onAction = {
+        val pol = policy ?: return@FormScreen model.say("Дни границ — числа от 2 до 28 через запятую")
+        val live = p.live.copy(growthBp = parseRate(growth) ?: 0, fixedMonthly = parseMoney(fixed)?.takeIf { it.minor > 0 })
+        val ok = model.execute(Commands.Batch(listOfNotNull(
+            if (pol != p.periodPolicy) Commands.SetPeriodPolicy(pol) else null,
+            if (live != p.live) Commands.EditProfile("Сумма на жизнь") { it.copy(live = live) } else null,
+        ), "Настройки сохранены"))
+        if (ok) model.nav.pop()
+    }) {
+        Title("Тема")
+        Segmented(listOf("Как в системе", "Светлая", "Тёмная"), model.document.theme, { model.execute(Commands.SetTheme(it), announce = false) }, compact = true)
+        Separator()
+        Title("Периоды")
+        Field(days, { days = it }, "Дни начала периодов", hint = "Обычно — дни выплат: 10, 25. Можно три: 10, 20, 25", error = if (policy == null) "Числа от 2 до 28 по возрастанию" else null)
+        Muted("Период — от выплаты до выплаты: в нём тратим то, что выделено на жизнь. Сумма месяца делится между периодами по дням.", size = 12)
+        Separator()
+        Title("Сумма на жизнь")
+        RateField(growth, { growth = it }, "Рост с каждым январём", hint = "на инфляцию; пусто — без роста")
+        MoneyField(fixed, { fixed = it }, "Своя сумма в месяц", hint = "пусто — считать автоматически: всё, что остаётся после платежей и досрочки")
+        if (parseMoney(fixed) != null) Notice("Своя сумма: остаток копится на счетах, а если её не хватает на платежи — приложение предупредит.", Tone.INFO)
+        Separator()
+        Title("Учёт")
+        Line("Начат", budget.opening.date.full())
+        if (!budget.openingSpent.isZero) Line("Потрачено в первом периоде до начала", budget.openingSpent.rub())
+    }
+}
+
+/** Налог: прогрессивная шкала, отдельная шкала для северных, налог с аванса, доход с начала года. */
+@Composable
+fun TaxScreen(model: AppModel, o: Overview) {
+    val t = o.profile.tax
+    var enabled by remember { mutableStateOf(t.enabled) }
+    var advance by remember { mutableStateOf(t.withholdAdvance) }
+    var ytdMonth by remember { mutableStateOf(t.ytdMonth?.my() ?: "") }
+    var ytdBase by remember { mutableStateOf(t.ytdBase.takeIf { it.minor > 0 }?.input() ?: "") }
+    FormScreen("Налог с зарплаты", onBack = { model.nav.pop() }, action = "Сохранить", onAction = {
+        if (ytdMonth.isNotBlank() && parseMy(ytdMonth) == null) return@FormScreen model.say("Месяц вида 03.2026")
+        val updated = t.copy(enabled = enabled, withholdAdvance = advance, ytdMonth = parseMy(ytdMonth), ytdBase = parseMoney(ytdBase) ?: Money.zero())
+        if (model.execute(Commands.EditProfile("Налог сохранён") { it.copy(tax = updated) })) model.nav.pop()
+    }) {
+        SwitchRow("Удерживать ${t.name}", "Работодатель платит на руки за вычетом налога", enabled) { enabled = it }
+        if (enabled) {
+            SwitchRow("Налог с аванса", "Иначе весь налог — из второй выплаты", advance) { advance = it }
+            Title("Основная шкала")
+            Brackets(t.main)
+            Title("Районный и северные")
+            if (t.allowance.isEmpty()) Muted("По основной шкале.") else Brackets(t.allowance)
+            Muted("Шкала прогрессивная: ставка растёт с доходом с начала года. Северные надбавки облагаются по своей шкале (13% до 5 млн, дальше 15%).", size = 12)
+            Separator()
+            Title("Если учёт начат не с января")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MonthField(ytdMonth, { ytdMonth = it }, "На начало месяца", Modifier.weight(1f))
+                MoneyField(ytdBase, { ytdBase = it }, "Доход с января", Modifier.weight(1f))
             }
-            if (enabled) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field(amount, { amount = it }, "Сумма в месяц", Modifier.weight(1.4f), keyboard = KeyboardType.Decimal, suffix = "₽",
-                        error = if (amount.isNotBlank() && monthly == null) "Сумма больше нуля" else null)
-                    Field(day, { day = it.filter(Char::isDigit).take(2) }, "День", Modifier.weight(1f), keyboard = KeyboardType.Number,
-                        error = if (day.isNotBlank() && dayValue == null) "От 1 до 31" else null)
-                }
-                Muted("Лучше на следующий день после зарплаты: так досрочка не мешает платежам.")
-                SectionLabel("Со счёта")
-                Choice(budgetAccounts.map { it.id to it.name }, account) { account = it }
-                SectionLabel("Когда кредиты очереди закроются")
-                Choice(listOf(AfterStrategy.SAVE to "Откладывать", AfterStrategy.LIVING to "Тратить на жизнь"), after) { after = it }
-                if (after == AfterStrategy.SAVE && savingAccounts.isNotEmpty()) {
-                    Choice(listOf<Pair<String?, String>>(null to "Без счёта") + savingAccounts.map { it.id to it.name }, savings) { savings = it }
-                }
-
-                if (variants.isNotEmpty()) {
-                    CardBox {
-                        Title("Что даёт сумма")
-                        variants.forEach { v ->
-                            val current = v.monthly == monthly
-                            Line(
-                                v.monthly.rub() + if (current) " · сейчас" else "",
-                                (v.done?.let { "до " + it.yearMonth.inMonth().removePrefix("в ") } ?: "не закроются") + " · −" + v.interestSaved.rub(),
-                                bold = current,
-                            )
-                        }
-                        Muted("Срок — когда закроются все кредиты очереди. После «−» — проценты, которые не придётся платить.")
-                    }
-                }
-
-                val queue = (o?.profile ?: p).loans.filter { it.strategyOrder != null }.sortedBy { it.strategyOrder }
-                CardBox {
-                    Title("Очередь")
-                    if (queue.isEmpty()) Muted("В очереди нет кредитов. Включите «В очереди досрочки» в карточке кредита.")
-                    queue.forEachIndexed { i, l -> Line("${i + 1}. ${l.name}", rateText(l.annualRateBp)) }
-                    val byRate = queue.sortedByDescending { it.annualRateBp }
-                    if (queue.size > 1 && byRate != queue) {
-                        SecondaryButton("Упорядочить по ставке", Modifier.fillMaxWidth()) {
-                            val commands = mutableListOf<Command>()
-                            byRate.forEachIndexed { i, l ->
-                                val stored = p.loans.first { it.id == l.id }
-                                if (stored.strategyOrder != i + 1) {
-                                    commands += Edits.saveLoan(budget, stored, l, l.copy(strategyOrder = i + 1), today, model.newId("l"))
-                                }
-                            }
-                            model.execute(Commands.Batch(commands, "Очередь по ставке"))
-                        }
-                    }
-                    Muted("Первым выгоднее гасить кредит с самой высокой ставкой.")
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        BottomAction("Сохранить", enabled = valid) {
-            val new = if (!enabled) null else Strategy(monthly!!, dayValue!!, account, after, if (after == AfterStrategy.SAVE) savings else null)
-            if (new == s) {
-                model.nav.pop()
-            } else if (model.execute(Edits.saveStrategy(budget, new, today))) {
-                model.nav.pop()
+            Muted("Из справки 2-НДФЛ или расчётных листков: облагаемый доход с начала года. Тогда налог в конце года посчитается точно.", size = 12)
+            if (t.main != TaxSettings().main || t.allowance != TaxSettings().allowance) Pill("Вернуть шкалы РФ") {
+                model.execute(Commands.EditProfile("Шкалы налога РФ") { it.copy(tax = it.tax.copy(main = TaxSettings().main, allowance = TaxSettings().allowance)) })
             }
         }
     }
 }
 
-/** Границы периодов: дни, с которых начинаются периоды месяца. */
 @Composable
-internal fun PeriodsScreen(model: AppModel, budget: Budget) {
-    val current = budget.profile.periodPolicy
-    var text by remember { mutableStateOf(current.startDays.joinToString(", ")) }
-    val days = text.split(',', ' ', ';').filter { it.isNotBlank() }.map { it.toIntOrNull() }
-    val policy = runCatching { PeriodPolicy(days.map { it!! }.sorted().distinct()) }.getOrNull()
-    val today = model.now().date
-
-    Column(Modifier.fillMaxSize()) {
-        SubHeader("Периоды", "На сколько частей делить месяц", onBack = { model.nav.pop() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Muted("Удобно делить по дням зарплаты: деньги на жизнь выдаются с каждым поступлением. Сумма месяца делится между периодами по числу дней.")
-            Choice(listOf("10, 25" to "10 и 25", "15" to "15", "5, 20" to "5 и 20"), text) { text = it }
-            Field(text, { text = it }, "Дни начала периодов", keyboard = KeyboardType.Number,
-                error = if (policy == null) "Дни от 2 до 28 через запятую" else null)
-            policy?.let { pol ->
-                CardBox {
-                    Title("Как будет в ${today.yearMonth.title().lowercase()}")
-                    Periods.inMonth(today.yearMonth, pol).forEach { per -> Line(per.title(), "${per.days} дн.") }
-                }
-            }
-            Muted("Новые границы действуют сразу. Сумма текущего периода посчитается заново.")
-        }
-        BottomAction("Сохранить", enabled = policy != null && policy != current) {
-            if (model.execute(Commands.SetPeriodPolicy(policy!!))) model.nav.pop()
-        }
+private fun Brackets(list: List<TaxBracket>) {
+    var from = Money.zero()
+    list.forEach { b ->
+        val upTo = b.upTo
+        Line(if (upTo == null) "свыше ${from.rub()}" else "до ${upTo.rub()}", rateText(b.rateBp))
+        if (upTo != null) from = upTo
     }
 }
 
-/** Профили: несколько бюджетов в одном приложении — свой, семейный, пример. */
+/** Профили: несколько независимых бюджетов (свой, семейный, пример). */
 @Composable
-internal fun ProfilesScreen(model: AppModel) {
+fun ProfilesScreen(model: AppModel) {
     val doc = model.document
-    val active = doc.active
-    var name by remember(active?.id) { mutableStateOf(active?.name ?: "") }
+    var rename by remember { mutableStateOf<String?>(null) }
+    var delete by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize()) {
         SubHeader("Профили", onBack = { model.nav.pop() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CardBox(padding = 12) {
-                doc.budgets.forEachIndexed { i, b ->
-                    if (i > 0) Separator()
-                    NavRow(b.name, if (b.id == doc.activeId) "Открыт сейчас" else "Открыть") {
-                        if (b.id != doc.activeId) {
-                            model.execute(Commands.SelectBudget(b.id))
-                            model.nav.reset()
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                CardBox(padding = 12) {
+                    doc.budgets.forEachIndexed { i, b ->
+                        if (i > 0) Separator()
+                        val active = b.id == doc.activeId
+                        NavRow(b.name, (if (active) "открыт · " else "") + "с ${b.opening.date.full()}", if (active) Icons.Check else Icons.Wallet) {
+                            if (!active) {
+                                model.execute(Commands.SelectBudget(b.id))
+                                model.nav.reset()
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill("Переименовать") { rename = b.id }
+                            Pill("Удалить", pal.overspend) { delete = b.id }
                         }
                     }
                 }
             }
-            if (active != null) {
-                Field(name, { name = it }, "Название профиля")
-                if (name.isNotBlank() && name.trim() != active.name) {
-                    PrimaryButton("Переименовать", Modifier.fillMaxWidth()) { model.execute(Commands.RenameBudget(active.id, name.trim())) }
-                }
-            }
-            SecondaryButton("Новый профиль", Modifier.fillMaxWidth()) { model.nav.push(Route.Setup) }
-            if (doc.budgets.none { it.id == "demo" }) {
+            item { PrimaryButton("Новый профиль", Modifier.fillMaxWidth(), Icons.Plus) { model.nav.push(Route.Setup) } }
+            if (doc.budgets.none { it.id == "demo" }) item {
                 SecondaryButton("Открыть пример", Modifier.fillMaxWidth()) {
-                    model.execute(Commands.CreateBudget(Demo.budget(model.now())))
+                    model.execute(Commands.CreateBudget(com.wolfpaw.consigliere.claude.app.Demo.budget(model.now())))
                     model.nav.reset()
                 }
             }
-            if (active != null) {
-                SecondaryButton("Удалить профиль «${active.name}»", Modifier.fillMaxWidth()) {
-                    if (model.execute(Commands.DeleteBudget(active.id))) model.nav.reset()
-                }
-                Muted("Удаление можно отменить кнопкой «Вернуть», пока приложение открыто. Надёжнее — сначала сделать резервную копию.")
-            }
         }
+    }
+    rename?.let { id ->
+        var text by remember(id) { mutableStateOf(doc.budgets.firstOrNull { it.id == id }?.name ?: "") }
+        AlertDialog(
+            onDismissRequest = { rename = null },
+            title = { Text("Название профиля") },
+            text = { Field(text, { text = it }, "Название") },
+            confirmButton = { TextButton(onClick = { if (text.isNotBlank()) model.execute(Commands.RenameBudget(id, text.trim())); rename = null }) { Text("Сохранить") } },
+            dismissButton = { TextButton(onClick = { rename = null }) { Text("Отмена") } },
+        )
+    }
+    delete?.let { id ->
+        AlertDialog(
+            onDismissRequest = { delete = null },
+            title = { Text("Удалить «${doc.budgets.firstOrNull { it.id == id }?.name ?: ""}»?") },
+            text = { Text("Все его записи и настройки удалятся. Отменить можно сразу после удаления.") },
+            confirmButton = { TextButton(onClick = { model.execute(Commands.DeleteBudget(id)); delete = null; model.nav.reset() }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { delete = null }) { Text("Отмена") } },
+        )
     }
 }
 
-/** Резервная копия: весь файл данных текстом — скопировать и восстановить. */
+/** Резервная копия: весь документ одним текстом — скопировать или вставить. */
 @Composable
-internal fun BackupScreen(model: AppModel) {
+fun BackupScreen(model: AppModel) {
     val clipboard = LocalClipboardManager.current
-    var pasted by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize()) {
-        SubHeader("Резервная копия", onBack = { model.nav.pop() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CardBox {
-                Title("Сохранить")
-                Muted("Все профили и записи копируются текстом. Вставьте его в заметку или письмо себе — это и есть копия.")
-                PrimaryButton("Скопировать копию", Modifier.fillMaxWidth()) {
-                    val text = Codec.encode(model.document)
-                    clipboard.setText(AnnotatedString(text))
-                    model.say("Копия в буфере: ${text.length / 1024 + 1} КБ")
-                }
-            }
-            CardBox {
-                Title("Восстановить")
-                Muted("Вставьте текст копии. Текущие данные заменятся; «Вернуть» отменит замену, пока приложение открыто.")
-                OutlinedTextField(
-                    pasted, { pasted = it; error = null }, Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp),
-                    label = { Text("Текст копии") }, isError = error != null,
-                    supportingText = if (error != null) {
-                        { Text(error ?: "") }
-                    } else null,
-                )
-                SecondaryButton("Вставить из буфера", Modifier.fillMaxWidth()) { pasted = clipboard.getText()?.text ?: "" }
-                PrimaryButton("Восстановить", Modifier.fillMaxWidth(), enabled = pasted.isNotBlank()) {
-                    val doc = runCatching { Codec.decode(pasted.trim()) }
-                    doc.onSuccess {
-                        if (model.execute(Commands.Restore(it))) {
-                            pasted = ""
-                            model.nav.reset()
-                        }
-                    }.onFailure { error = "Это не копия «Консильери C»: ${it.message}" }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
+    var text by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    FormScreen("Резервная копия", onBack = { model.nav.pop() }) {
+        Muted("Все профили, записи и настройки — одним текстом. Сохраните его в заметки или отправьте себе; чтобы восстановить, вставьте сюда.", size = 13)
+        PrimaryButton("Скопировать копию", Modifier.fillMaxWidth(), Icons.Check) {
+            clipboard.setText(AnnotatedString(Codec.encode(model.document)))
+            model.say("Копия скопирована в буфер обмена")
+        }
+        Separator()
+        Title("Восстановить")
+        Field(text, { text = it }, "Вставьте текст копии", Modifier.heightIn(min = 120.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Вставить из буфера") { clipboard.getText()?.let { text = it.text } }
+        }
+        SecondaryButton("Восстановить из текста", Modifier.fillMaxWidth(), Icons.Undo) {
+            if (text.isBlank()) model.say("Вставьте текст копии") else confirm = true
         }
     }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Заменить все данные?") },
+        text = { Text("Текущие профили заменятся данными из копии. Отменить можно сразу после восстановления.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirm = false
+                val doc = try {
+                    Codec.decode(text)
+                } catch (e: RuntimeException) {
+                    model.say("Не получилось прочитать копию: ${e.message ?: "неверный формат"}")
+                    null
+                }
+                if (doc != null && model.execute(Commands.Restore(doc))) model.nav.reset()
+            }) { Text("Заменить") }
+        },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } },
+    )
 }

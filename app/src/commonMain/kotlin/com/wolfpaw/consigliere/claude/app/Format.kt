@@ -120,3 +120,53 @@ fun parseRate(text: String): Int? {
     if (frac.length > 2) return null
     return whole * 100 + frac.padEnd(2, '0').toInt()
 }
+
+/** «25.12.2026». */
+fun Date.dmy(): String = "${day.toString().padStart(2, '0')}.${month.toString().padStart(2, '0')}.$year"
+
+/** «25.12.2026» или «25.12.26» → дата; ошибка — null. */
+fun parseDmy(text: String): Date? {
+    val p = text.trim().split('.')
+    if (p.size != 3) return null
+    val d = p[0].toIntOrNull() ?: return null
+    val m = p[1].toIntOrNull() ?: return null
+    val y = p[2].toIntOrNull()?.let { if (p[2].length == 2) 2000 + it else it } ?: return null
+    if (p[2].length != 2 && p[2].length != 4) return null
+    return runCatching { Date.of(y, m, d) }.getOrNull()
+}
+
+/** «12.2026». */
+fun YearMonth.my(): String = "${month.toString().padStart(2, '0')}.$year"
+
+fun parseMy(text: String): YearMonth? {
+    val p = text.trim().split('.')
+    if (p.size != 2) return null
+    val m = p[0].toIntOrNull()?.takeIf { it in 1..12 } ?: return null
+    val y = p[1].toIntOrNull()?.takeIf { it in 2000..2100 } ?: return null
+    return YearMonth(y, m)
+}
+
+/** Короткие тысячи для графиков: «45», «1,2 м». */
+fun Money.short(): String {
+    val rub = minor / 100
+    return when {
+        kotlin.math.abs(rub) >= 1_000_000 -> {
+            val m = rub / 100_000
+            "${m / 10}${if (m % 10 != 0L) "," + kotlin.math.abs(m % 10) else ""} м"
+        }
+        else -> "${rub / 1000}"
+    }
+}
+
+/** Процент из сотых долей: 1500 → «15». */
+fun pct(bp: Int): String = rateText(bp).removeSuffix("%")
+
+/** «3 месяца», «1 год 2 мес.» */
+fun monthsText(n: Int): String = when {
+    n < 12 -> plural(n, "месяц", "месяца", "месяцев")
+    n % 12 == 0 -> plural(n / 12, "год", "года", "лет")
+    else -> plural(n / 12, "год", "года", "лет") + " ${n % 12} мес."
+}
+
+/** «Ноябрь 2026» → «ноябрь 2026». */
+fun YearMonth.titleLower(): String = title().replaceFirstChar { it.lowercase() }

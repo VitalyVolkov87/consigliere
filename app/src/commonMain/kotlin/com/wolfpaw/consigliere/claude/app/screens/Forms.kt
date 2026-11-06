@@ -1,8 +1,15 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.wolfpaw.consigliere.claude.app.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,201 +17,194 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.claude.app.full
 import com.wolfpaw.consigliere.claude.app.input
+import com.wolfpaw.consigliere.claude.app.my
 import com.wolfpaw.consigliere.claude.app.parseMoney
+import com.wolfpaw.consigliere.claude.app.parseMy
 import com.wolfpaw.consigliere.claude.app.parseRate
-import com.wolfpaw.consigliere.claude.app.rateInput
-import com.wolfpaw.consigliere.claude.app.ui.Choice
+import com.wolfpaw.consigliere.claude.app.rub
+import com.wolfpaw.consigliere.claude.app.shortName
+import com.wolfpaw.consigliere.claude.app.ui.Chip
+import com.wolfpaw.consigliere.claude.app.ui.DateField
 import com.wolfpaw.consigliere.claude.app.ui.Field
 import com.wolfpaw.consigliere.claude.app.ui.Muted
-import com.wolfpaw.consigliere.claude.app.ui.SectionLabel
-import com.wolfpaw.consigliere.claude.app.ui.SwitchRow
+import com.wolfpaw.consigliere.claude.app.ui.Segmented
+import com.wolfpaw.consigliere.claude.app.ui.pal
 import com.wolfpaw.consigliere.claude.core.Account
+import com.wolfpaw.consigliere.claude.core.AmountChoice
+import com.wolfpaw.consigliere.claude.core.AmountRange
 import com.wolfpaw.consigliere.claude.core.Date
-import com.wolfpaw.consigliere.claude.core.FlowKind
-import com.wolfpaw.consigliere.claude.core.Loan
 import com.wolfpaw.consigliere.claude.core.Money
-import com.wolfpaw.consigliere.claude.core.OneOff
+import com.wolfpaw.consigliere.claude.core.Profile
 import com.wolfpaw.consigliere.claude.core.Recurring
+import com.wolfpaw.consigliere.claude.core.YearMonth
 
-/*
- * Формы ввода: состояние полей и проверка. Одни и те же формы — в первой настройке и в правке профиля.
- * Пока поле не заполнено, ошибку не показываем: человек ещё печатает.
- */
+/* Общие части форм ввода: суммы, даты, счета, «когда» для разовых и регулярных операций. */
 
-private const val MONEY_HINT = "Сумма вида 1250 или 1250,50"
-
-private fun moneyError(text: String, required: Boolean = true, positive: Boolean = true): String? = when {
-    text.isBlank() -> if (required) "" else null
-    parseMoney(text) == null -> MONEY_HINT
-    positive && parseMoney(text)!!.minor <= 0 -> "Больше нуля"
-    else -> null
-}
-
-private fun dayError(text: String): String? = when {
-    text.isBlank() -> ""
-    text.toIntOrNull()?.let { it in 1..31 } != true -> "День месяца от 1 до 31"
-    else -> null
-}
-
-/** Ошибка для показа: пустая строка — «не заполнено», её не показываем, но сохранять нельзя. */
-private fun shown(error: String?) = error?.ifEmpty { null }
-
-class AccountForm(account: Account?, balance: Money?) {
-    var name by mutableStateOf(account?.name ?: "")
-    var inBudget by mutableStateOf(account?.inBudget ?: true)
-    var balance by mutableStateOf(balance?.input() ?: "")
-
-    val valid get() = name.isNotBlank() && moneyError(balance, required = false, positive = false) == null
-
-    fun build(id: String) = Account(id, name.trim(), inBudget)
-    fun balanceValue(): Money = parseMoney(balance) ?: Money.zero()
-}
-
+/** Подпись над группой полей. */
 @Composable
-fun AccountFields(f: AccountForm, budgetToggle: Boolean, showBalance: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Field(f.name, { f.name = it }, "Название", hint = "Например: Карта, Копилка, Наличные, Вклад")
-        if (showBalance) {
-            Field(f.balance, { f.balance = it }, "Сколько на нём сейчас", keyboard = KeyboardType.Decimal, suffix = "₽",
-                error = shown(moneyError(f.balance, required = false, positive = false)))
-        }
-        if (budgetToggle) {
-            SwitchRow(
-                "Деньги на жизнь",
-                if (f.inBudget) "Счёт участвует в бюджете: с него платят и тратят" else "Накопления: в деньги на жизнь не входят",
-                f.inBudget,
-            ) { f.inBudget = it }
-        } else {
-            Muted(
-                (if (f.inBudget) "Счёт бюджета." else "Счёт накоплений.") +
-                    " Чтобы переложить деньги между бюджетом и накоплениями, запишите перевод.",
-            )
-        }
+fun FormLabel(text: String) = Muted(text, Modifier.padding(top = 4.dp))
+
+/** Чипы с переносом строк: счета, категории, кредиты. */
+@Composable
+fun <T> FlowChips(options: List<Pair<T, String>>, selected: T?, onSelect: (T) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (value, label) -> Chip(label, value == selected) { onSelect(value) } }
     }
 }
 
-class RecurringForm(item: Recurring?, kind: FlowKind, account: String) {
-    val original = item
-    var name by mutableStateOf(item?.name ?: "")
-    var kind by mutableStateOf(item?.kind ?: kind)
-    var amount by mutableStateOf(item?.amount?.input() ?: "")
-    var day by mutableStateOf(item?.day?.toString() ?: "")
-    var account by mutableStateOf(item?.account ?: account)
-
-    val valid get() = name.isNotBlank() && moneyError(amount) == null && dayError(day) == null
-
-    fun build(id: String) = Recurring(
-        id = id, name = name.trim(), kind = kind, amount = parseMoney(amount)!!, day = day.toInt(), account = account,
-        months = original?.months ?: emptySet(), from = original?.from, until = original?.until,
+/** Поле суммы: только цифры, пробелы и запятая. */
+@Composable
+fun MoneyField(text: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, hint: String? = null, big: Boolean = false, allowMinus: Boolean = false) {
+    val bad = text.isNotBlank() && parseMoney(text) == null
+    Field(
+        text, { t -> onChange(t.filter { it.isDigit() || it == ',' || it == '.' || it == ' ' || (allowMinus && it == '-') }.take(16)) },
+        label, modifier, KeyboardType.Decimal, suffix = "₽", error = if (bad) "Сумма вида 1250 или 1250,50" else null, hint = hint, big = big,
     )
 }
 
+/** Поле процента: «27,9». */
 @Composable
-fun RecurringFields(f: RecurringForm, accounts: List<Account>, kinds: List<Pair<FlowKind, String>>? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (kinds != null) Choice(kinds, f.kind) { f.kind = it }
-        Field(f.name, { f.name = it }, "Название",
-            hint = when (f.kind) {
-                FlowKind.INCOME -> "Например: Зарплата, Аванс"
-                FlowKind.BILL -> "Например: Связь, Коммунальные, Аренда"
-                FlowKind.SAVING -> "Например: В копилку на отпуск"
-            })
+fun RateField(text: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, hint: String? = null) {
+    val bad = text.isNotBlank() && parseRate(text) == null
+    Field(text, { t -> onChange(t.filter { it.isDigit() || it == ',' || it == '.' }.take(7)) }, label, modifier, KeyboardType.Decimal, suffix = "%",
+        error = if (bad) "Число вида 12,5" else null, hint = hint)
+}
+
+/** Поле целого числа в пределах [range]. */
+@Composable
+fun IntField(text: String, onChange: (String) -> Unit, label: String, range: IntRange, modifier: Modifier = Modifier, hint: String? = null, suffix: String? = null) {
+    val v = text.toIntOrNull()
+    val bad = text.isNotBlank() && (v == null || v !in range)
+    Field(text, { t -> onChange(t.filter { it.isDigit() }.take(5)) }, label, modifier, KeyboardType.Number, suffix = suffix,
+        error = if (bad) "От ${range.first} до ${range.last}" else null, hint = hint)
+}
+
+/** Поле месяца «мм.гггг». Пусто — допустимо, если [emptyHint] задан. */
+@Composable
+fun MonthField(text: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, emptyHint: String? = null) {
+    val bad = text.isNotBlank() && parseMy(text) == null
+    Field(text, { t -> onChange(t.filter { it.isDigit() || it == '.' }.take(7)) }, label, modifier, KeyboardType.Number,
+        error = if (bad) "Месяц вида 03.2027" else null, hint = if (text.isBlank()) emptyHint else null)
+}
+
+/** Счёт: чипы. [onlyBudget] — только счета бюджета. */
+@Composable
+fun AccountChips(profile: Profile, selected: String?, onSelect: (String) -> Unit, onlyBudget: Boolean = false, exclude: String? = null) {
+    val list = profile.accounts.filter { (!onlyBudget || it.inBudget) && it.id != exclude }
+    FlowChips(list.map { it.id to it.name }, selected, onSelect)
+}
+
+fun Profile.firstBudget(): Account = accounts.first { it.inBudget }
+
+/** Как часто бывает регулярная операция. */
+enum class Freq(val title: String) { MONTH("каждый месяц"), QUARTER("раз в квартал"), YEAR("раз в год") }
+
+/** Когда: дата разовой операции или правило регулярной. Живёт в окне «+», чтобы вкладки делили одну дату. */
+class WhenState(today: Date) {
+    var date by mutableStateOf<Date?>(today)
+    var day by mutableStateOf(today.day.toString())
+    var freq by mutableStateOf(Freq.MONTH)
+    var startMonth by mutableStateOf(today.month)
+    var from by mutableStateOf("")
+    var until by mutableStateOf("")
+
+    fun months(): Set<Int> = when (freq) {
+        Freq.MONTH -> emptySet()
+        Freq.QUARTER -> (0..3).map { ((startMonth - 1 + it * 3) % 12) + 1 }.toSet()
+        Freq.YEAR -> setOf(startMonth)
+    }
+
+    fun dayValue(): Int? = day.toIntOrNull()?.takeIf { it in 1..31 }
+    fun fromDate(): Date? = parseMy(from)?.first
+    fun untilDate(): Date? = parseMy(until)?.last
+
+    /** Правило регулярной операции из полей; null — поля заполнены с ошибкой. */
+    fun valid(): Boolean = dayValue() != null && (from.isBlank() || parseMy(from) != null) && (until.isBlank() || parseMy(until) != null)
+
+    fun load(r: Recurring) {
+        day = r.day.toString()
+        freq = when (r.months.size) { 0 -> Freq.MONTH; 1 -> Freq.YEAR; else -> Freq.QUARTER }
+        startMonth = r.months.minOrNull() ?: startMonth
+        from = r.from?.yearMonth?.my() ?: ""
+        until = r.until?.yearMonth?.my() ?: ""
+    }
+}
+
+/** Блок «Когда». Разово — быстрые даты и любая дата в прошлом или будущем; регулярно — число, частота, с/по. */
+@Composable
+fun WhenBlock(regular: Boolean, w: WhenState, today: Date) {
+    FormLabel("Когда")
+    if (!regular) {
+        val quick = listOf(-2 to "позавчера", -1 to "вчера", 0 to "сегодня", 1 to "завтра", 7 to "через неделю")
+        FlowChips(quick.map { (d, t) -> today.plusDays(d) to t }, w.date) { w.date = it }
+        DateField(w.date, { w.date = it }, "Дата", today,
+            hint = w.date?.let { d -> if (d > today) "Будущая — деньги отложатся заранее" else if (d < today) "Прошлая дата: ${d.full()}" else null })
+    } else {
+        FlowChips(Freq.entries.map { it to it.title }, w.freq) { w.freq = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field(f.amount, { f.amount = it }, "Сумма", Modifier.weight(1.4f), keyboard = KeyboardType.Decimal, suffix = "₽", error = shown(moneyError(f.amount)))
-            Field(f.day, { f.day = it.filter(Char::isDigit).take(2) }, "День", Modifier.weight(1f), keyboard = KeyboardType.Number, error = shown(dayError(f.day)))
+            IntField(w.day, { w.day = it }, "Число месяца", 1..31, Modifier.weight(1f))
+            if (w.freq != Freq.MONTH) IntField(w.startMonth.toString(), { t -> t.toIntOrNull()?.takeIf { it in 1..12 }?.let { w.startMonth = it } },
+                if (w.freq == Freq.YEAR) "Месяц (1–12)" else "Первый месяц", 1..12, Modifier.weight(1f))
         }
-        val months = f.original?.months.orEmpty()
-        if (months.isNotEmpty()) Muted("Бывает не каждый месяц: ${months.sorted().joinToString()}.")
-        SectionLabel(if (f.kind == FlowKind.INCOME) "На счёт" else "Со счёта")
-        Choice(accounts.map { it.id to it.name }, f.account) { f.account = it }
-        Muted("Если в месяце нет такого дня, операция будет в последний день месяца.")
-    }
-}
-
-class LoanForm(loan: Loan?, account: String) {
-    val original = loan
-    var name by mutableStateOf(loan?.name ?: "")
-    var balance by mutableStateOf(loan?.balance?.input() ?: "")
-    var rate by mutableStateOf(loan?.annualRateBp?.let(::rateInput) ?: "")
-    var payment by mutableStateOf(loan?.payment?.input() ?: "")
-    var day by mutableStateOf(loan?.paymentDay?.toString() ?: "")
-    var account by mutableStateOf(loan?.account ?: account)
-    var inStrategy by mutableStateOf(loan?.strategyOrder != null)
-
-    private val rateError get() = when {
-        rate.isBlank() -> ""
-        parseRate(rate)?.let { it in 0..100_000 } != true -> "Ставка вида 27,9"
-        else -> null
-    }
-
-    val valid get() = name.isNotBlank() && moneyError(balance, positive = false) == null && rateError == null &&
-        moneyError(payment) == null && dayError(day) == null
-
-    fun build(id: String, order: Int?) = Loan(
-        id = id, name = name.trim(), balance = parseMoney(balance)!!, annualRateBp = parseRate(rate)!!, payment = parseMoney(payment)!!,
-        paymentDay = day.toInt(), account = account, strategyOrder = if (inStrategy) order else null,
-        reduce = original?.reduce ?: com.wolfpaw.consigliere.claude.core.ReduceMode.TERM,
-        from = original?.from, until = original?.until,
-    )
-
-    @Composable
-    fun Fields(accounts: List<Account>) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field(name, { name = it }, "Название", hint = "Например: Ипотека, Кредит 27,9%, Рассрочка")
-            Field(balance, { balance = it }, "Долг сейчас", keyboard = KeyboardType.Decimal, suffix = "₽",
-                error = shown(moneyError(balance, positive = false)), hint = "Сколько осталось вернуть — видно в приложении банка")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field(rate, { rate = it }, "Ставка", Modifier.weight(1f), keyboard = KeyboardType.Decimal, suffix = "%", error = shown(rateError))
-                Field(day, { day = it.filter(Char::isDigit).take(2) }, "День платежа", Modifier.weight(1f), keyboard = KeyboardType.Number, error = shown(dayError(day)))
-            }
-            Field(payment, { payment = it }, "Платёж в месяц", keyboard = KeyboardType.Decimal, suffix = "₽", error = shown(moneyError(payment)))
-            SectionLabel("Со счёта")
-            Choice(accounts.map { it.id to it.name }, account) { account = it }
-            SwitchRow("В очереди досрочки", "Снежный ком гасит такие кредиты по очереди, начиная с самой высокой ставки", inStrategy) { inStrategy = it }
+        if (w.freq == Freq.QUARTER) Muted("в " + w.months().sorted().joinToString { YearMonth(2000, it).shortName() })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MonthField(w.from, { w.from = it }, "С месяца", Modifier.weight(1f), "сразу")
+            MonthField(w.until, { w.until = it }, "По месяц", Modifier.weight(1f), "без конца")
         }
     }
 }
 
-class OneOffForm(item: OneOff?, account: String, private val today: Date) {
-    var name by mutableStateOf(item?.name ?: "")
-    var kind by mutableStateOf(item?.kind ?: FlowKind.BILL)
-    var amount by mutableStateOf(item?.amount?.input() ?: "")
-    var date by mutableStateOf(item?.date?.let { "${it.day.pad()}.${it.month.pad()}.${it.year}" } ?: "")
-    var account by mutableStateOf(item?.account ?: account)
+/** Сумма постоянная или плавающая: минимум, максимум и что брать в расчёт. */
+class AmountState(initial: Recurring? = null) {
+    var floating by mutableStateOf(initial?.range != null)
+    var amount by mutableStateOf(initial?.let { r -> if (r.range?.use ?: AmountChoice.CUSTOM == AmountChoice.CUSTOM) r.amount.input() else "" } ?: "")
+    var min by mutableStateOf(initial?.range?.min?.input() ?: "")
+    var max by mutableStateOf(initial?.range?.max?.input() ?: "")
+    var use by mutableStateOf(initial?.range?.use ?: AmountChoice.AVERAGE)
 
-    fun parsedDate(): Date? {
-        val p = date.trim().split('.')
-        if (p.size != 3) return null
-        val (d, m, y) = p.map { it.toIntOrNull() ?: return null }
-        return runCatching { Date.of(if (y < 100) 2000 + y else y, m, d) }.getOrNull()?.takeIf { it.day == d && it.month == m }
+    fun range(): AmountRange? {
+        if (!floating) return null
+        val lo = parseMoney(min) ?: return null
+        val hi = parseMoney(max) ?: return null
+        if (hi < lo || lo.isNegative) return null
+        return AmountRange(lo, hi, use)
     }
 
-    private val dateError get() = when {
-        date.isBlank() -> ""
-        parsedDate() == null -> "Дата вида 25.12.2026"
-        else -> null
+    /** Сумма в расчёте; null — не заполнено. */
+    fun effective(): Money? {
+        if (!floating) return parseMoney(amount)?.takeIf { it.minor > 0 }
+        val r = range() ?: return null
+        return when (use) {
+            AmountChoice.MIN -> r.min
+            AmountChoice.MAX -> r.max
+            AmountChoice.AVERAGE -> Money((r.min.minor + r.max.minor) / 2)
+            AmountChoice.CUSTOM -> parseMoney(amount)
+        }?.takeIf { it.minor > 0 }
     }
 
-    val valid get() = name.isNotBlank() && moneyError(amount) == null && dateError == null
+    /** Значение для [Recurring.amount]: своя сумма или та, что в расчёте. */
+    fun stored(): Money? = if (floating && use == AmountChoice.CUSTOM) parseMoney(amount) else effective()
+}
 
-    fun build(id: String) = OneOff(id, name.trim(), kind, parseMoney(amount)!!, parsedDate()!!, account)
-
-    @Composable
-    fun Fields(accounts: List<Account>) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Choice(listOf(FlowKind.BILL to "Расход", FlowKind.INCOME to "Доход", FlowKind.SAVING to "В накопления"), kind) { kind = it }
-            Field(name, { name = it }, "Название", hint = if (kind == FlowKind.INCOME) "Например: Премия, Отпускные" else "Например: Отпуск, Ремонт, Подарки")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field(amount, { amount = it }, "Сумма", Modifier.weight(1.2f), keyboard = KeyboardType.Decimal, suffix = "₽", error = shown(moneyError(amount)))
-                Field(date, { date = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, "Дата", Modifier.weight(1f),
-                    keyboard = KeyboardType.Number, error = shown(dateError))
-            }
-            parsedDate()?.takeIf { it < today }?.let { Muted("Дата в прошлом: операция будет учтена как уже прошедшая.") }
-            SectionLabel(if (kind == FlowKind.INCOME) "На счёт" else "Со счёта")
-            Choice(accounts.map { it.id to it.name }, account) { account = it }
+@Composable
+fun AmountBlock(a: AmountState, label: String = "Сумма") {
+    Segmented(listOf("Сумма постоянная", "Сумма плавает"), if (a.floating) 1 else 0, { a.floating = it == 1 }, compact = true)
+    if (!a.floating) MoneyField(a.amount, { a.amount = it }, label, big = true)
+    else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MoneyField(a.min, { a.min = it }, "Минимум", Modifier.weight(1f))
+            MoneyField(a.max, { a.max = it }, "Максимум", Modifier.weight(1f))
         }
+        FormLabel("Считать в плане")
+        FlowChips(AmountChoice.entries.map { it to it.title }, a.use) { a.use = it }
+        if (a.use == AmountChoice.CUSTOM) MoneyField(a.amount, { a.amount = it }, "Своя сумма")
+        else a.effective()?.let { Text("в расчёт идёт ${it.rub()}", fontSize = 13.sp, color = pal.live) }
     }
 }
 
-private fun Int.pad() = toString().padStart(2, '0')
+/** Пояснение под формой. */
+@Composable
+fun FormHint(text: String) = Column(Modifier.padding(top = 2.dp)) { Muted(text, size = 12) }

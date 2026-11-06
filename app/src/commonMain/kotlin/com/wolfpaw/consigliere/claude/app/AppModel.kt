@@ -28,7 +28,7 @@ interface Storage {
 }
 
 /** Сообщение внизу экрана. [serial] различает одинаковые тексты подряд. */
-data class Notice(val text: String, val undoable: Boolean, val serial: Long)
+data class Snack(val text: String, val undoable: Boolean, val serial: Long)
 
 /**
  * Состояние приложения: документ, расчёт, навигация и действия. Один экземпляр на процесс.
@@ -50,7 +50,7 @@ class AppModel(private val storage: Storage, private val clock: () -> Moment) {
         private set
     var overview by mutableStateOf<Overview?>(null)
         private set
-    var notice by mutableStateOf<Notice?>(null)
+    var snack by mutableStateOf<Snack?>(null)
         private set
 
     fun now(): Moment = clock()
@@ -77,13 +77,13 @@ class AppModel(private val storage: Storage, private val clock: () -> Moment) {
     }
 
     fun say(text: String) {
-        notice = Notice(text, undoable = false, serial = ++serial)
+        snack = Snack(text, undoable = false, serial = ++serial)
     }
 
     /** Выполнить действие человека. Ошибка проверки не ломает данные: показывается сообщением. */
     fun execute(command: Command, announce: Boolean = true): Boolean = try {
         document = repository.execute(command)
-        if (announce) notice = Notice(command.label, undoable = true, serial = ++serial)
+        if (announce) snack = Snack(command.label, undoable = true, serial = ++serial)
         true
     } catch (e: IllegalArgumentException) {
         say(e.message ?: "Не получилось")

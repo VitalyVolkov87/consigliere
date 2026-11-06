@@ -41,7 +41,28 @@ private fun <T> List<T>.upsert(item: T, id: (T) -> String): List<T> =
 object Commands {
     data class CreateBudget(val budget: Budget) : Command {
         override val label = "Создан профиль «${budget.name}»"
-        override fun apply(doc: Document) = Document(doc.budgets.upsert(budget) { it.id }, budget.id)
+        override fun apply(doc: Document) = Document(doc.budgets.upsert(budget) { it.id }, budget.id, doc.theme)
+    }
+
+    data class SetTheme(val theme: Int) : Command {
+        override val label = "Изменена тема"
+        override fun apply(doc: Document) = doc.copy(theme = theme)
+    }
+
+    /** Заменить профиль бюджета целиком — только для правок из одного места (мастер, своя сумма на жизнь, настройки). */
+    data class EditProfile(override val label: String, val edit: (Profile) -> Profile) : Command {
+        override fun apply(doc: Document): Document {
+            val active = doc.active ?: error("Нет активного профиля")
+            return doc.copy(budgets = doc.budgets.map { if (it.id == active.id) it.copy(profile = edit(it.profile)) else it })
+        }
+    }
+
+    /** Правка бюджета целиком: начальные остатки, потраченное до начала учёта. */
+    data class EditBudget(override val label: String, val edit: (Budget) -> Budget) : Command {
+        override fun apply(doc: Document): Document {
+            val active = doc.active ?: error("Нет активного профиля")
+            return doc.copy(budgets = doc.budgets.map { if (it.id == active.id) edit(it) else it })
+        }
     }
 
     data class SelectBudget(val id: String) : Command {
@@ -53,7 +74,7 @@ object Commands {
         override val label = "Удалён профиль"
         override fun apply(doc: Document): Document {
             val rest = doc.budgets.filter { it.id != id }
-            return Document(rest, if (doc.activeId == id) rest.firstOrNull()?.id ?: "" else doc.activeId)
+            return Document(rest, if (doc.activeId == id) rest.firstOrNull()?.id ?: "" else doc.activeId, doc.theme)
         }
     }
 
@@ -87,8 +108,9 @@ object Commands {
         override val label = "Удалён счёт"
         override fun apply(doc: Document) = doc.editActive { b ->
             val p = b.profile
-            val used = p.recurring.any { it.account == id } || p.oneOffs.any { it.account == id } || p.loans.any { it.account == id } ||
-                p.strategy?.account == id || p.strategy?.savingsAccount == id || b.facts.any { f ->
+            val used = p.recurring.any { it.account == id || it.toAccount == id } || p.oneOffs.any { it.account == id } ||
+                p.loans.any { it.account == id || it.receiveTo == id } || p.salaries.any { it.account == id } || p.goals.any { it.account == id } ||
+                p.extraPrepays.any { it.account == id } || p.strategy?.account == id || p.strategy?.savingsAccount == id || b.facts.any { f ->
                     when (f) {
                         is Spending -> f.account == id
                         is Receipt -> f.account == id
