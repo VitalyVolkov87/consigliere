@@ -41,6 +41,8 @@ data class Profile(
     val balancesAt: Date = startMonth.first,
     val ops: List<Op> = emptyList(),
     val overspendThresholdBp: Int = 2500,
+    /** План начат с этого дня (первый запуск в середине месяца): резерв на начало = свои деньги в этот день. */
+    val planFrom: Date? = null,
 )
 
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */
@@ -68,8 +70,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             vacationPays(job).filter { it.date.ym == ym }.forEach { out += Flow(it.date, "Отпускные$tag", it.net, Flow.Kind.INCOME) }
         }
         profile.side.forEach { out += Flow(ym.day(it.day), it.name, it.amount, Flow.Kind.INCOME) }
-        return out.sortedBy { it.date }
+        return out.filter(::inPlan).sortedBy { it.date }
     }
+
+    private fun inPlan(f: Flow) = profile.planFrom == null || f.date > profile.planFrom
 
     val loanMonths: List<LoanMonth> by lazy { payoff(profile.loans, profile.prepay, months) }
 
@@ -86,7 +90,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             if (lm.prepay > 0) out += Flow(ym.day(20), "Досрочно", lm.prepay, Flow.Kind.PREPAY)
         }
         profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL) }
-        return out.sortedBy { it.date }
+        return out.filter(::inPlan).sortedBy { it.date }
     }
 
     val plan: List<PlanMonth> by lazy {
@@ -97,8 +101,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     fun now(today: Date): Now {
         val month = plan.firstOrNull { it.ym == today.ym } ?: plan.first()
-        val parts = splitMonth(month.ym, paydays(month.ym), month.life)
-        val spends = profile.ops.filter { it.amount < 0 }
+        val from = profile.planFrom?.takeIf { it.ym == month.ym } ?: month.ym.first
+        val parts = splitMonth(month.ym, paydays(month.ym), month.life, from)
+        val spends = profile.ops.filter { it.amount < 0 && it.date >= from }
         val spent = parts.map { p -> -spends.filter { p.contains(it.date) }.sumOf { it.amount } }
         val accounts = profile.accounts.map { a ->
             a.copy(balance = a.balance + profile.ops.filter { it.account == a.name && !it.inBalance }.sumOf { it.amount })

@@ -24,8 +24,8 @@ fun splitByWeights(total: Kop, weights: List<Int>): List<Kop> {
  * Части месяца: границы — фактические дни выплат [paydays] внутри месяца (после переноса).
  * Деньги на жизнь [life] делятся по числу дней.
  */
-fun splitMonth(ym: YearMonth, paydays: List<Date>, life: Kop): List<Part> {
-    val starts = (listOf(ym.first) + paydays.filter { it.ym == ym && it != ym.first }).distinct().sorted()
+fun splitMonth(ym: YearMonth, paydays: List<Date>, life: Kop, from: Date = ym.first): List<Part> {
+    val starts = (listOf(from) + paydays.filter { it.ym == ym && it > from }).distinct().sorted()
     val bounds = starts.mapIndexed { i, s -> s to (if (i + 1 < starts.size) starts[i + 1].plusDays(-1) else ym.last) }
     val money = splitByWeights(life, bounds.map { (s, e) -> (e.epochDay - s.epochDay + 1).toInt() })
     return bounds.mapIndexed { i, (s, e) -> Part(s, e, money[i]) }

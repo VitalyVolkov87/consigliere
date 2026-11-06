@@ -179,3 +179,15 @@ class StoreTest {
         assertEquals(rub(11_900), now.partLeft(1))
     }
 }
+
+class MidMonthStartTest {
+    @Test fun planFromToday() {
+        val p = Demo.profile.copy(demo = false, reserveStart = rub(34_900), planFrom = Demo.today, ops = emptyList())
+        val e = Engine(p)
+        val now = e.now(Demo.today)
+        assertEquals(Demo.today, now.parts.first().start)
+        assertTrue(e.incomes(YearMonth(2026, 11)).all { it.date > Demo.today })
+        assertTrue(e.plan.all { it.reserveEnd >= 0 })
+        assertEquals(now.month.life, now.parts.sumOf { it.allotted })
+    }
+}

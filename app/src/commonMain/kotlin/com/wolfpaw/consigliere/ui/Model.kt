@@ -57,4 +57,9 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun deleteOp(id: String) = save(profile.copy(ops = profile.ops.filterNot { it.id == id }))
 
     fun resetToDemo() = save(Demo.profile)
+
+    /** Свои данные из первого запуска: учебный пример заменяется. */
+    fun startOwn(p: Profile) = save(p)
+
+    val realToday: Date get() = clock()
 }

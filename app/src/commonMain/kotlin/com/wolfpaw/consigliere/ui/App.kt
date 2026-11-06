@@ -51,9 +51,13 @@ fun App(model: AppModel) {
     val profile = model.profile
     val engine = remember(profile) { model.engine }
     val now = remember(profile) { model.now() }
+    if (sheet == "setup") {
+        SetupScreen(model.realToday, onCancel = { sheet = null }) { model.startOwn(it); sheet = null; tab = Tab.NOW }
+        return
+    }
     Box(Modifier.fillMaxSize().background(C.bg)) {
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        if (profile.demo) DemoBanner()
+        if (profile.demo) DemoBanner { sheet = "setup" }
         Box(Modifier.weight(1f)) {
             when (tab) {
                 Tab.NOW -> NowScreen(now, onAdd = { sheet = "add" }, onData = { sheet = "data" })
@@ -71,16 +75,21 @@ fun App(model: AppModel) {
     }
         when (sheet) {
             "add" -> AddSheet(now, onClose = { sheet = null }) { amount, acc, cat, note -> model.addSpend(amount, acc, cat, note); sheet = null }
-            "data" -> DataSheet(profile, onClose = { sheet = null }, onReset = { model.resetToDemo(); sheet = null })
+            "data" -> DataSheet(profile, onClose = { sheet = null }, onSetup = { sheet = "setup" }, onReset = { model.resetToDemo(); sheet = null })
         }
     }
 }
 
 @Composable
-private fun DemoBanner() {
-    Row(Modifier.fillMaxWidth().background(C.bannerBg).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Учебный пример. ", color = Color(0xFFFFE3A3), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Text("Выдуманная семья — нажимайте что угодно.", color = Color(0xFFFFE3A3), fontSize = 13.sp)
+private fun DemoBanner(onStart: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(C.bannerBg).padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Учебный пример", color = Color(0xFFFFE3A3), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Выдуманная семья — нажимайте что угодно", color = Color(0xFFFFE3A3), fontSize = 12.sp)
+        }
+        Box(Modifier.clip(RoundedCornerShape(18.dp)).background(C.amber).clickable { onStart() }.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text("Настроить мой план", color = Color(0xFF1A1405), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
     }
 }
 

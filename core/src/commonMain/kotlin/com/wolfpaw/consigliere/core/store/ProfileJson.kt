@@ -37,6 +37,7 @@ object ProfileJson {
         "balancesAt" to d(p.balancesAt),
         "ops" to p.ops.map { obj("id" to it.id, "date" to d(it.date), "amount" to it.amount, "account" to it.account, "category" to it.category, "note" to it.note, "inBalance" to it.inBalance) },
         "overspendThresholdBp" to p.overspendThresholdBp,
+        "planFrom" to p.planFrom?.let { d(it) },
     )
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
@@ -66,6 +67,7 @@ object ProfileJson {
             balancesAt = o.stringOrNull("balancesAt")?.let { pd(it) } ?: start.first,
             ops = o.objs("ops").map { Op(it.string("id"), pd(it.string("date")), it.long("amount"), it.string("account"), it.stringOrNull("category") ?: "", it.stringOrNull("note") ?: "", it.bool("inBalance", false)) },
             overspendThresholdBp = o.longOrNull("overspendThresholdBp")?.toInt() ?: 2500,
+            planFrom = o.stringOrNull("planFrom")?.let { pd(it) },
         )
     }
 }

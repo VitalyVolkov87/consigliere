@@ -114,7 +114,7 @@ fun AddSheet(now: Now, onClose: () -> Unit, onSave: (Kop, String, String, String
 
 /** «Мои данные»: пока — что внутри и возврат к учебному примеру. Полные редакторы — следующим шагом. */
 @Composable
-fun DataSheet(profile: Profile, onClose: () -> Unit, onReset: () -> Unit) {
+fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onReset: () -> Unit) {
     BottomSheet(onClose) {
         Text("Мои данные", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
         Muted(if (profile.demo) "Сейчас открыт учебный пример — выдуманная семья." else "Ваши данные.")
@@ -130,6 +130,11 @@ fun DataSheet(profile: Profile, onClose: () -> Unit, onReset: () -> Unit) {
             HatIcon(C.green, 20); Spacer(Modifier.width(8.dp))
             Text("Омерта. Приложение не передаёт данные с телефона", color = C.green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
-        BigButton("Вернуть учебный пример", true, onReset)
+        BigButton(if (profile.demo) "Настроить мой план" else "Настроить заново", true, onSetup)
+        if (!profile.demo) {
+            var sure by remember { mutableStateOf(false) }
+            Text(if (sure) "Точно? Ваши данные удалятся. Нажмите ещё раз" else "Открыть учебный пример вместо своих данных",
+                color = if (sure) C.red else C.amber, fontSize = 14.sp, modifier = Modifier.clickable { if (sure) onReset() else sure = true }.padding(vertical = 6.dp))
+        }
     }
 }
