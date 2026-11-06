@@ -217,3 +217,17 @@ class RolloverTest {
         assertEquals(now.monthLife, now.parts.sumOf { it.allotted })
     }
 }
+
+class BalancesTest {
+    @Test fun plannedFlowsMoveBalances() {
+        val e = Engine(Demo.profile)
+        val before = e.balances(Demo.today)
+        val later = Date(2026, 11, 26)
+        val after = e.balances(later)
+        val flows = (e.incomes(YearMonth(2026, 11)) + e.fixed(YearMonth(2026, 11))).filter { it.date > Demo.today && it.date <= later }
+        val net = flows.sumOf { if (it.kind == Flow.Kind.INCOME) it.amount else -it.amount }
+        assertEquals(before.first { it.name == "Карта" }.balance + net, after.first { it.name == "Карта" }.balance)
+        val goalIn = flows.filter { it.kind == Flow.Kind.GOAL }.sumOf { it.amount }
+        assertEquals(before.first { it.name == "Вклад" }.balance + goalIn, after.first { it.name == "Вклад" }.balance)
+    }
+}

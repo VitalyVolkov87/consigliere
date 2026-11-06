@@ -100,6 +100,30 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     fun paydays(ym: YearMonth): List<Date> = incomes(ym).filter { it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") }.map { it.date }
 
     /**
+     * Остатки на [today]: введённые на [Profile.balancesAt] + записанные операции + то, что по плану уже прошло
+     * после [Profile.balancesAt] (доходы пришли, платежи ушли) — на первый свой счёт; взнос в цель — со своего
+     * счёта на счёт цели. Если по факту иначе — поправит сверка.
+     */
+    fun balances(today: Date): List<Account> {
+        val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
+        val delta = HashMap<String, Kop>()
+        fun add(acc: String?, k: Kop) { if (acc != null) delta[acc] = (delta[acc] ?: 0L) + k }
+        profile.ops.filter { !it.inBalance }.forEach { add(it.account, it.amount) }
+        var ym = profile.balancesAt.ym
+        while (ym <= today.ym && ym <= months.last()) {
+            if (ym >= profile.startMonth) {
+                (incomes(ym) + fixed(ym)).filter { it.date > profile.balancesAt && it.date <= today }.forEach { f ->
+                    val sign = if (f.kind == Flow.Kind.INCOME) 1 else -1
+                    add(main, sign * f.amount)
+                    if (f.kind == Flow.Kind.GOAL) add(profile.goals.firstOrNull { it.name == f.title }?.account, f.amount)
+                }
+            }
+            ym = ym.next()
+        }
+        return profile.accounts.map { a -> a.copy(balance = a.balance + (delta[a.name] ?: 0L)) }
+    }
+
+    /**
      * Текущее положение на [today]. Месяцы проходятся с начала плана: каждая закончившаяся часть закрывается,
      * её перерасход или экономия переносится по FIN-OVERSPEND — в следующую часть (небольшой) или по дням
      * до конца узкого месяца (крупный, последний в месяце, экономия). Переносы в будущие месяцы — в [Now.lifeAdj].
@@ -108,9 +132,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         val savingsNames = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
         val spends = profile.ops.filter { it.amount < 0 && it.account !in savingsNames && it.category != "Сверка" }
         val adj = HashMap<YearMonth, Kop>()
-        val accounts = profile.accounts.map { a ->
-            a.copy(balance = a.balance + profile.ops.filter { it.account == a.name && !it.inBalance }.sumOf { it.amount })
-        }
+        val accounts = balances(today)
         val target = if (plan.any { it.ym == today.ym }) today.ym else plan.first().ym
         for (pm in plan) {
             if (pm.ym > target) break
