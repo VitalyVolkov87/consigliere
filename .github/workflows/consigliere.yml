@@ -1,0 +1,92 @@
+name: Консильери
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+
+# Новый запуск отменяет устаревший: минуты сборки на GitHub ограничены.
+concurrency:
+  group: consigliere-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      # Отпечаток сертификата WolfpaW: выпуск без него не публикуется.
+      WOLFPAW_SHA256: fe96ce1beac2c1c9ff96a24ec6c3cf9ff1c6d1168a6b5a20b51b6eb9ab8739a4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Тесты ядра (JVM)
+        run: gradle :core:jvmTest --no-daemon --stacktrace
+
+      - name: Ключ подписи
+        run: |
+          test -n "$KS_B64" || { echo "В секретах нет ключа подписи"; exit 1; }
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Сборка APK
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Проверка подписи
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" > signer.txt
+          grep -i "SHA-256" signer.txt | head -1
+          tr -d ':' < signer.txt | tr 'A-F' 'a-f' | grep -q "$WOLFPAW_SHA256" || { echo "APK подписан не ключом WolfpaW"; exit 1; }
+          cp "$APK" Consigliere.apk
+
+      - name: Публикация
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: consigliere
+          target_commitish: ${{ github.sha }}
+          name: Консильери — последняя сборка
+          body: |
+            Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
+            Установите Consigliere.apk. «Консильери» (com.wolfpaw.consigliere) ставится рядом со старыми «Деньгами» и ничего не заменяет.
+          prerelease: true
+          make_latest: false
+          files: Consigliere.apk
+
+  ios:
+    # Сборка на macOS стоит в 10 раз дороже: запускается, только если в сообщении коммита есть [ios].
+    if: contains(github.event.head_commit.message, '[ios]')
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-kotlin-2.1.21
+      - name: Тесты ядра и сборка фреймворка iOS (симулятор)
+        run: gradle :core:iosSimulatorArm64Test :app:linkDebugFrameworkIosSimulatorArm64 --no-daemon --stacktrace

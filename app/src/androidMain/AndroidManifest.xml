@@ -5,9 +5,9 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="Консильери C"
+        android:label="Консильери"
         android:supportsRtl="true"
-        android:theme="@style/Theme.ConsigliereC">
+        android:theme="@style/Theme.Consigliere">
 
         <activity
             android:name=".MainActivity"

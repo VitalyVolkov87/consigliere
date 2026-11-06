@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "consigliere-c"
+rootProject.name = "consigliere"
 include(":core", ":app")

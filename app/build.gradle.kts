@@ -13,7 +13,7 @@ kotlin {
     }
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
-            baseName = "ConsigliereC"
+            baseName = "Consigliere"
             isStatic = true
         }
     }
@@ -34,16 +34,16 @@ kotlin {
 }
 
 android {
-    namespace = "com.wolfpaw.consigliere.claude"
+    namespace = "com.wolfpaw.consigliere"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.wolfpaw.consigliere.claude"
+        applicationId = "com.wolfpaw.consigliere"
         minSdk = 26
         targetSdk = 35
         val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionCode = run
-        versionName = "0.2.$run"
+        versionName = "0.3.$run"
     }
 
     // Ключ WolfpaW приходит из секретов GitHub; без него выпускная сборка остаётся неподписанной.

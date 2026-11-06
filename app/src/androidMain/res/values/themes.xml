@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="window_background">#F2F4F8</color>
-    <style name="Theme.ConsigliereC" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <color name="window_background">#0D1117</color>
+    <style name="Theme.Consigliere" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:statusBarColor">#0D1117</item>
+        <item name="android:navigationBarColor">#161B23</item>
     </style>
 </resources>

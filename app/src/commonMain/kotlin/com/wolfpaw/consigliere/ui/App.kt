@@ -1,0 +1,324 @@
+package com.wolfpaw.consigliere.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.core.*
+
+/** Цвета — как в макетах (тёмная тема). */
+object C {
+    val bg = Color(0xFF0D1117); val surface = Color(0xFF161B23); val raised = Color(0xFF1F2530); val line = Color(0xFF262D38)
+    val text = Color(0xFFE6EAF1); val muted = Color(0xFF9AA3B2); val faint = Color(0xFF5A6474)
+    val accent = Color(0xFF8FA8FF); val primary = Color(0xFF2A4FC2); val selected = Color(0xFF1C2742)
+    val green = Color(0xFF4CC38A); val red = Color(0xFFFF8A8E); val violet = Color(0xFFB59BFF); val spent = Color(0xFF7C93F0)
+    val amber = Color(0xFFFFC53D); val bannerBg = Color(0xFF3A2F14)
+}
+
+private val MONTHS = listOf("Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь")
+private val SHORT = listOf("янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
+private val PREP = listOf("январе", "феврале", "марте", "апреле", "мае", "июне", "июле", "августе", "сентябре", "октябре", "ноябре", "декабре")
+private val GEN = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
+fun monthTitle(ym: YearMonth) = "${MONTHS[ym.m - 1]} ${ym.y}"
+fun monthShort(ym: YearMonth) = "${SHORT[ym.m - 1]} ${ym.y % 100}"
+fun dayMonth(d: Date) = "${d.d} ${GEN[d.m - 1]}"
+
+enum class Tab(val title: String) { NOW("Сейчас"), PLAN("План"), GOALS("Цели") }
+
+@Composable
+fun App() {
+    var tab by remember { mutableStateOf(Tab.NOW) }
+    val now = remember { Demo.now() }
+    Column(Modifier.fillMaxSize().background(C.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        DemoBanner()
+        Box(Modifier.weight(1f)) {
+            when (tab) {
+                Tab.NOW -> NowScreen(now)
+                Tab.PLAN -> PlanScreen(Demo.plan)
+                Tab.GOALS -> GoalsScreen(now)
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(64.dp).background(C.surface)) {
+            Tab.entries.forEach { t ->
+                Box(Modifier.weight(1f).fillMaxHeight().clickable { tab = t }, contentAlignment = Alignment.Center) {
+                    Text(t.title, color = if (t == tab) C.accent else C.muted, fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DemoBanner() {
+    Row(Modifier.fillMaxWidth().background(C.bannerBg).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Учебный пример. ", color = Color(0xFFFFE3A3), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text("Выдуманная семья — нажимайте что угодно.", color = Color(0xFFFFE3A3), fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun Money(k: Kop, size: Int = 15, color: Color = C.text, bold: Boolean = false) =
+    Text(fmtRub(k), color = color, fontSize = size.sp, fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.SemiBold, maxLines = 1)
+
+@Composable
+private fun Muted(s: String, size: Int = 13, modifier: Modifier = Modifier) = Text(s, color = C.muted, fontSize = size.sp, modifier = modifier)
+
+// ---------- Сейчас ----------
+
+@Composable
+fun NowScreen(now: Now) {
+    var part by remember { mutableStateOf<Int?>(null) }   // null — весь месяц
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(monthTitle(now.month.ym), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                Box(Modifier.clip(RoundedCornerShape(20.dp)).background(C.raised).padding(horizontal = 14.dp, vertical = 9.dp)) { Text("Мои данные", color = C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
+            MonthStrip(now, part) { part = it }
+            Spacer(Modifier.height(12.dp))
+            if (part == null) MonthTop(now) else PartTop(now, part!!)
+            Spacer(Modifier.height(14.dp))
+            if (part == null) PartsList(now) { part = it } else PartFeed(now, part!!)
+            Spacer(Modifier.height(12.dp))
+        }
+        AccountsStrip(now)
+    }
+}
+
+@Composable
+private fun MonthStrip(now: Now, sel: Int?, onPick: (Int?) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.width(104.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(if (sel == null) C.primary else C.selected)
+            .clickable { onPick(null) }.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
+            Text("весь месяц", color = C.text.copy(alpha = .85f), fontSize = 11.sp)
+            Money(now.monthLeft, 17, Color.White, true)
+            Text("осталось", color = C.text.copy(alpha = .75f), fontSize = 10.sp)
+        }
+        Column(Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                now.parts.forEachIndexed { i, p ->
+                    val past = i < now.partIndex
+                    val left = if (past) p.allotted - now.spent[i] else now.partLeft(i)
+                    Column(Modifier.weight(p.days.toFloat()).clip(RoundedCornerShape(12.dp))
+                        .background(if (sel == i) C.selected else C.surface)
+                        .border(2.dp, if (sel == i) C.accent else C.line, RoundedCornerShape(12.dp))
+                        .clickable { onPick(i) }.padding(horizontal = 7.dp, vertical = 4.dp)) {
+                        Text("${p.start.d}–${p.end.d}", color = C.muted, fontSize = 11.sp, maxLines = 1)
+                        Money(left, 14, if (past) C.muted else if (left < 0) C.red else C.text)
+                    }
+                }
+            }
+            Timeline(now)
+        }
+    }
+}
+
+@Composable
+private fun Timeline(now: Now) {
+    val ym = now.month.ym
+    val pays = now.parts.drop(1).map { it.start.d }
+    Box(Modifier.fillMaxWidth().height(34.dp)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width; fun x(d: Int) = (d - 1f) / ym.days * w
+            val y = size.height / 2
+            drawRoundRect(C.line, Offset(0f, y - 2), Size(w, 4f), CornerRadius(2f))
+            drawRoundRect(C.faint, Offset(0f, y - 2), Size(x(now.today.d), 4f), CornerRadius(2f))
+            pays.forEach { drawCircle(C.bg, 7.dp.toPx(), Offset(x(it), y)); drawCircle(C.green, 5.dp.toPx(), Offset(x(it), y)) }
+            drawRoundRect(C.accent, Offset(x(now.today.d) - 1.5f, y - 6.dp.toPx()), Size(3f, 12.dp.toPx()), CornerRadius(1.5f))
+        }
+    }
+}
+
+@Composable
+private fun Bar(fraction: Float, over: Boolean = false) {
+    Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(C.line)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight().background(if (over) C.red else C.spent))
+    }
+}
+
+@Composable
+private fun MonthTop(now: Now) {
+    val m = now.month
+    Money(now.monthLeft, 40, C.text, true)
+    Muted("осталось на жизнь в ${PREP[m.ym.m - 1]} из ${fmtRub(m.life)}", 14)
+    Spacer(Modifier.height(8.dp))
+    Bar(now.spentMonth.toFloat() / m.life)
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Muted("потрачено ${fmtRub(now.spentMonth)}", modifier = Modifier.weight(1f))
+        Muted(now.parts.drop(now.partIndex).mapIndexed { k, p -> (if (k == 0) "до ${p.end.d}-го — " else "с ${p.start.d}-го — ") + fmtRub(now.partLeft(now.partIndex + k)) }.joinToString(" · "))
+    }
+    Spacer(Modifier.height(6.dp))
+    Muted("✓ Все платежи месяца уже вычтены · резерв на следующие месяцы — ${fmtRub(m.reserveEnd)}", 12)
+}
+
+@Composable
+private fun PartTop(now: Now, i: Int) {
+    val p = now.parts[i]; val left = now.partLeft(i)
+    Money(left, 40, if (left < 0) C.red else C.text, true)
+    Muted(if (left < 0) "перерасход до ${dayMonth(p.end)}" else "можно потратить до ${dayMonth(p.end)}", 14)
+    Spacer(Modifier.height(8.dp))
+    Bar(now.spent[i].toFloat() / maxOf(1L, p.allotted), left < 0)
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Muted("потрачено ${fmtRub(now.spent[i])}", modifier = Modifier.weight(1f)); Muted("выделено ${fmtRub(p.allotted)}")
+    }
+}
+
+@Composable
+private fun PartsList(now: Now, onPick: (Int) -> Unit) {
+    Text("${MONTHS[now.month.ym.m - 1]} по периодам", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(horizontal = 12.dp)) {
+        now.parts.forEachIndexed { i, p ->
+            val state = when { i < now.partIndex -> "прошёл"; i == now.partIndex -> "сейчас"; else -> "впереди" }
+            Row(Modifier.fillMaxWidth().clickable { onPick(i) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (i == now.partIndex) C.accent else if (i < now.partIndex) C.faint else C.green))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("${p.start.d}–${dayMonth(p.end)} · $state", color = C.text, fontWeight = if (i == now.partIndex) FontWeight.Bold else FontWeight.Normal, fontSize = 15.sp)
+                    Muted("потрачено ${fmtRub(now.spent[i])} из ${fmtRub(p.allotted)}")
+                }
+                Text("›", color = C.faint, fontSize = 20.sp)
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    Muted("БЛИЖАЙШЕЕ", 12)
+    now.flows.filter { it.date > now.today }.take(4).forEach { FlowRow(it) }
+}
+
+@Composable
+private fun PartFeed(now: Now, i: Int) {
+    val p = now.parts[i]
+    Text("${p.start.d}–${dayMonth(p.end)} по дням", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(6.dp))
+    now.flows.filter { p.contains(it.date) }.forEach { FlowRow(it) }
+}
+
+@Composable
+private fun FlowRow(f: Flow) {
+    val income = f.kind == Flow.Kind.INCOME
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(f.title, color = C.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Muted(dayMonth(f.date) + if (f.kind == Flow.Kind.PREPAY || f.kind == Flow.Kind.GOAL) " · уже вычтено" else "", 12)
+        }
+        Text((if (income) "+" else "−") + fmtRub(f.amount), color = if (income) C.green else C.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun AccountsStrip(now: Now) {
+    Column(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Muted("Можно расплатиться сейчас ", 13); Money(now.canPayNow, 17, C.text, true)
+        }
+        Muted("свои ${fmtRub(now.ownMoney)} + свободно на кредитке ${fmtRub(now.freeCredit)}", 12)
+        Row { Muted("накопления ", 12); Text(fmtRub(now.savings), color = C.violet, fontSize = 12.sp); Muted("   долг по кредитке ", 12); Text(fmtRub(now.cardDebt), color = C.red, fontSize = 12.sp) }
+    }
+}
+
+// ---------- План ----------
+
+@Composable
+fun PlanScreen(plan: List<PlanMonth>) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Text("План", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(12.dp)) {
+            Muted("На жизнь в месяц")
+            Staircase(plan.take(12))
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(C.surface)) {
+            val cols = listOf("Месяц", "Доход", "Обязат. и цели", "Резерв ±", "Жизнь")
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { cols.forEachIndexed { i, c -> Text(c, color = C.muted, fontSize = 11.sp, modifier = Modifier.weight(if (i == 0) 0.8f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                plan.forEachIndexed { k, m ->
+                    Row(Modifier.fillMaxWidth().background(if (k == 0) C.selected else Color.Transparent).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(monthShort(m.ym), color = C.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(0.8f))
+                        Cell(fmtRub(m.income), C.green); Cell(fmtRub(m.fixed), C.text)
+                        Cell((if (m.reserveDelta > 0) "+" else "") + fmtRub(m.reserveDelta), if (m.reserveDelta >= 0) C.accent else Color(0xFFF2913F))
+                        Cell(fmtRub(m.life), C.green, true)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun RowScope.Cell(s: String, c: Color, bold: Boolean = false) =
+    Text(s, color = c, fontSize = 14.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f), textAlign = TextAlign.End, maxLines = 1)
+
+@Composable
+private fun Staircase(plan: List<PlanMonth>) {
+    val max = plan.maxOf { it.life }.toFloat(); val min = plan.minOf { it.life }.toFloat() * 0.85f
+    Canvas(Modifier.fillMaxWidth().height(110.dp).padding(vertical = 8.dp)) {
+        val w = size.width / plan.size
+        fun y(v: Long) = size.height - (v - min) / (max - min) * size.height
+        plan.forEachIndexed { i, m ->
+            drawLine(C.green, Offset(i * w, y(m.life)), Offset((i + 1) * w, y(m.life)), 6f)
+            if (i > 0 && plan[i - 1].life != m.life) drawLine(C.green, Offset(i * w, y(plan[i - 1].life)), Offset(i * w, y(m.life)), 6f)
+        }
+    }
+    Row { Muted(monthShort(plan.first().ym), 11, Modifier.weight(1f)); Muted(monthShort(plan.last().ym), 11) }
+}
+
+// ---------- Цели ----------
+
+@Composable
+fun GoalsScreen(now: Now) {
+    val lm = Demo.loanMonths
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+        Text("Цели", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
+        val debt = Demo.loans.sumOf { it.balance }
+        val money = now.ownMoney + now.savings
+        Card {
+            Text("Капитал сейчас, ${dayMonth(now.today)}: ${fmtRub(money - debt)} ₽", color = C.text, fontWeight = FontWeight.Bold)
+            Muted("деньги ${fmtRub(money)} минус долги ${fmtRub(debt)}")
+        }
+        Spacer(Modifier.height(10.dp))
+        Card {
+            Text("Погасить кредиты", color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Muted("досрочно ${fmtRub(Demo.prepay)} в месяц · сначала дорогие")
+            Demo.loans.forEachIndexed { i, l ->
+                val closed = lm.firstOrNull { it.balances[i] == 0L }?.ym
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${i + 1}. ${l.name} · ${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0').trimEnd('0').ifEmpty { "0" }}%", color = C.text)
+                        Muted(if (closed != null) "закроется: ${monthShort(closed)}" else "")
+                    }
+                    Money(l.balance, 15, if (i == 0) C.red else C.accent)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Card {
+            Text("${Demo.goal.first.removePrefix("Цель ")}", color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Muted("по ${fmtRub(Demo.goal.second)} в месяц до ${monthShort(Demo.goal.third)} · на Вкладе")
+        }
+    }
+}
+
+@Composable
+private fun Card(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(14.dp), content = content)
