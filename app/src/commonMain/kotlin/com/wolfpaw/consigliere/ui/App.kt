@@ -54,8 +54,8 @@ private fun AppContent(model: AppModel, ui: UiState) {
         Box(Modifier.weight(1f)) {
             when (ui.tab) {
                 0 -> NowScreen(model, ui.part, { ui.part = it }, ui.monthShift, { ui.monthShift = it }, act)
-                1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }) { ui.tab = 2 }
-                else -> GoalsScreen(now, profile, engine) { ui.sheet = SheetReq("goal", id = it) }
+                1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }) { ui.sheet = SheetReq("strategy") }
+                else -> GoalsScreen(model, engine, now) { ui.sheet = it }
             }
         }
         NavBar(ui.tab) { ui.tab = it; if (it == 0) { ui.part = null; ui.monthShift = 0 } }
@@ -81,6 +81,11 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "data" -> DataSheet(profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
             onReset = { model.resetToDemo(); ui.sheet = null })
         sh.kind == "month" -> MonthPlanSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, close) { ui.sheet = SheetReq("flow", flow = it) }
-        sh.kind == "goal" -> GoalSheet(profile.goals.firstOrNull { it.id == sh.id }, now, close, onDelete = { model.deleteGoal(it); close() }) { model.saveGoal(it); close() }
+        sh.kind == "goal" -> GoalSheet2(model, now, profile.goals.firstOrNull { it.id == sh.id }, close)
+        sh.kind == "strategy" -> StrategySheet(model, engine, close)
+        sh.kind == "loan" -> LoanSheet(model, engine, now, sh.id?.toIntOrNull() ?: 0, close) { ui.sheet = SheetReq("add:payoff") }
+        sh.kind == "cushion" -> CushionSheet(model, engine, now, close)
+        sh.kind == "capital" -> CapitalSheet(engine, now, close)
+        sh.kind == "invest" -> InvestSheet(close)
     }
 }

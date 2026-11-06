@@ -63,7 +63,7 @@ object Demo {
         listOf(vacation), earnings12 = rub(979_200),
     )
     val loans = listOf(Loan("Кредитка", rub(118_400), 2790, rub(2_600)), Loan("Потребкредит", rub(266_900), 1490, rub(18_600)))
-    val goal = Goal("vac", "Цель «Отпуск»", rub(7_000), YearMonth(2027, 6), account = "Вклад")
+    val goal = Goal("vac", "Отпуск", rub(7_000), YearMonth(2027, 6), account = "Вклад", target = rub(94_000), icon = "plane")
 
     private fun op(n: Int, d: Int, a: Long, cat: String, note: String, acc: String = "Карта") = Op("d$n", Date(2026, 11, d), -rub(a), acc, cat, note, inBalance = true)
 
@@ -76,7 +76,7 @@ object Demo {
         bills = listOf(Bill("b1", "Связь", rub(900), 5), Bill("b2", "Коммуналка", rub(6_200), 10), Bill("b3", "Интернет", rub(700), 24)),
         loans = loans,
         prepay = rub(15_000),
-        goals = listOf(goal),
+        goals = listOf(goal), cushionMonths = 3, cushionAccount = "Подушка",
         accounts = listOf(
             Account("Карта", Account.Kind.OWN, rub(31_900)),
             Account("Наличные", Account.Kind.OWN, rub(3_000)),

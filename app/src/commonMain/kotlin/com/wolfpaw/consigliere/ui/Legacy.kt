@@ -48,54 +48,6 @@ fun parseRub(s: String): Kop? {
 }
 
 @Composable
-fun GoalsScreen(now: Now, profile: Profile, engine: Engine, onGoal: (String?) -> Unit = {}) {
-    val lm = engine.loanMonths
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-        Text("Цели", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
-        val debt = -now.accounts.filter { it.kind == Account.Kind.CARD }.sumOf { it.balance } + profile.loans.filter { l -> now.accounts.none { it.name == l.name } }.sumOf { it.balance }
-        val money = now.ownMoney + now.savings
-        Card {
-            Text("Капитал сейчас, ${dayMonth(now.today)}: ${fmtRub(money - debt)} ₽", color = C.text, fontWeight = FontWeight.Bold)
-            Muted("деньги ${fmtRub(money)} минус долги ${fmtRub(debt)}")
-        }
-        if (profile.loans.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Card {
-                Text("Погасить кредиты", color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Muted("досрочно ${fmtRub(profile.prepay)} в месяц · в порядке списка")
-                profile.loans.forEachIndexed { i, l ->
-                    val closed = lm.firstOrNull { it.balances[i] == 0L }?.ym
-                    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${i + 1}. ${l.name} · ${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0')}%", color = C.text)
-                            Muted(if (closed != null) "закроется: ${monthShort(closed)}" else "дольше горизонта плана")
-                        }
-                        Money(l.balance, 15, if (i == 0) C.red else C.accent)
-                    }
-                }
-            }
-        }
-        profile.goals.forEach { g ->
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.clickable { onGoal(g.id) }) {
-                Card {
-                    Text(g.name, color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Muted("по ${fmtRub(g.monthly)} в месяц до ${monthShort(g.until)}" + (g.account?.let { " · $it" } ?: ""))
-                }
-            }
-        }
-        Text("+ Цель", color = C.accent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.clickable { onGoal(null) }.padding(vertical = 14.dp))
-        Muted("Цель — это отложить определённую сумму каждый месяц. Она вычитается из денег на жизнь, как обязательный платёж.", 12)
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-@Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(14.dp), content = content)
-
-/** «Мои данные»: пока — что внутри и возврат к учебному примеру. Полные редакторы — следующим шагом. */
-@Composable
 fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onEdit: () -> Unit, onReset: () -> Unit) {
     BottomSheet(onClose) {
         Text("Мои данные", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
@@ -128,49 +80,6 @@ fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onEdit
 }
 
 /** Цель: сколько откладывать в месяц, до какого месяца, на какой счёт. [g] == null — новая. */
-@Composable
-fun GoalSheet(g: Goal?, now: Now, onClose: () -> Unit, onDelete: (String) -> Unit, onSave: (Goal) -> Unit) {
-    var name by remember { mutableStateOf(g?.name ?: "") }
-    var monthly by remember { mutableStateOf(g?.monthly?.let { (it / 100).toString() } ?: "") }
-    var until by remember { mutableStateOf(g?.until?.let { "${it.m.toString().padStart(2, '0')}.${it.y}" } ?: "") }
-    val savingsAcc = now.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }
-    var acc by remember { mutableStateOf(g?.account ?: savingsAcc.firstOrNull()) }
-    var armed by remember { mutableStateOf(false) }
-    val untilYm = until.trim().split('.', '/').let { p ->
-        val m = p.getOrNull(0)?.toIntOrNull(); val y = p.getOrNull(1)?.toIntOrNull()?.let { if (it < 100) 2000 + it else it }
-        if (m != null && y != null && m in 1..12) YearMonth(y, m) else null
-    }
-    val amount = parseRub(monthly) ?: 0
-    BottomSheet(onClose) {
-        Text(if (g == null) "Новая цель" else "Цель", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-        Field("Название", name, number = false) { name = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Откладывать в месяц", monthly, suffix = "₽", modifier = Modifier.weight(1f)) { monthly = it }
-            Field("До (мм.гггг)", until, modifier = Modifier.weight(1f)) { until = it }
-        }
-        if (savingsAcc.isNotEmpty()) {
-            Muted("Куда откладывать")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip("никуда", acc == null, Modifier.weight(1f)) { acc = null }
-                savingsAcc.forEach { a -> Chip(a, acc == a, Modifier.weight(1f)) { acc = a } }
-            }
-        }
-        if (amount > 0 && untilYm != null) {
-            val months = generateSequence(now.month.ym) { it.next() }.takeWhile { it <= untilYm }.count()
-            Muted("К ${monthTitle(untilYm).lowercase()} наберётся ${fmtRub(amount * months)} ₽ — $months мес. по ${fmtRub(amount)}", 13)
-        }
-        BigButton(if (g == null) "Добавить цель" else "Сохранить", amount > 0 && untilYm != null) {
-            onSave(Goal(g?.id ?: "g${now.today.epochDay}-${kotlin.random.Random.nextInt(100000)}", name.ifBlank { "Цель" }, amount, untilYm!!, g?.day ?: 10, acc))
-        }
-        if (g != null) Text(if (armed) "Нажмите ещё раз — удалить цель" else "Удалить цель", color = if (armed) C.red else C.muted, fontSize = 14.sp,
-            modifier = Modifier.clickable { if (armed) onDelete(g.id) else armed = true }.padding(vertical = 6.dp))
-    }
-}
-
-/**
- * Месяц водопадом (как в «Деньгах»): резерв приходит на начало месяца, к нему — доходы,
- * из этого — обязательное и жизнь; что осталось — резерв на конец, он уходит в следующий месяц.
- */
 @Composable
 fun MonthSheet(pm: PlanMonth, incomes: List<Flow>, fixed: List<Flow>, adj: Kop, onClose: () -> Unit) {
     val life = pm.life

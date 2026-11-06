@@ -28,7 +28,9 @@ data class Bill(val id: String, val name: String, val amount: Kop, val day: Int,
 }
 
 /** Цель: сколько откладывать в месяц, до какого месяца и на какой счёт. */
-data class Goal(val id: String, val name: String, val monthly: Kop, val until: YearMonth, val day: Int = 10, val account: String? = null)
+/** Цель: [monthly] в месяц до [until]; [target] — сколько нужно, [have] — уже есть (если не на отдельном счёте), [icon] — значок. */
+data class Goal(val id: String, val name: String, val monthly: Kop, val until: YearMonth, val day: Int = 10, val account: String? = null,
+                val target: Kop = 0, val have: Kop = 0, val icon: String = "flag")
 
 /** Записанная операция. amount < 0 — трата, > 0 — доход. [account] — имя счёта. */
 /** [inBalance] — уже учтена в остатке счёта на дату сверки (записана задним числом или до сверки). */
@@ -52,6 +54,11 @@ data class Profile(
     val overspendThresholdBp: Int = 2500,
     /** План начат с этого дня (первый запуск в середине месяца): резерв на начало = свои деньги в этот день. */
     val planFrom: Date? = null,
+    /** Как направлять досрочку: rate / small / free / custom (порядок списка). */
+    val strategy: String = "custom",
+    /** Подушка: на сколько месяцев расходов и на каком счёте; 0 — не настроена. */
+    val cushionMonths: Int = 0,
+    val cushionAccount: String? = null,
     /** Разовые досрочные погашения: кредит по номеру в [loans], дата, сумма, счёт. */
     val prepayOnce: List<OncePrepay> = emptyList(),
     /** Разовые изменения плановых строк: ключ «ref@гггг-мм», значение — сумма (0 — пропустить в этом месяце). */
@@ -101,7 +108,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     private fun inPlan(f: Flow) = profile.planFrom == null || f.date > profile.planFrom
 
     val loanMonths: List<LoanMonth> by lazy {
-        payoff(profile.loans, profile.prepay, months, profile.prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } })
+        payoff(profile.loans, profile.prepay, months, profile.prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } },
+            payoffOrder(profile.loans, profile.strategy))
     }
 
     fun fixed(ym: YearMonth): List<Flow> {

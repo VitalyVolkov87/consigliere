@@ -1,0 +1,442 @@
+package com.wolfpaw.consigliere.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.*
+
+private fun pctText(bp: Int) = "${bp / 100}," + (bp % 100).toString().padStart(2, '0').trimEnd('0').ifEmpty { "0" } + "%"
+private fun ymLong(ym: YearMonth) = "${GEN[ym.m - 1]} ${ym.y}"
+private fun ymShortDate(ym: YearMonth) = "${SHORT[ym.m - 1]}\n${ym.y}"
+
+/** Что известно о целях для экрана и листов. */
+class GoalsData(val engine: Engine, val now: Now) {
+    val p = engine.profile
+    val plan = PlanData(engine, now)
+    val debtNow: Kop = p.loans.sumOf { it.balance } + now.accounts.filter { a -> a.kind == Account.Kind.CARD && p.loans.none { it.name == a.name } }.sumOf { -it.balance }
+    val moneyNow: Kop = now.ownMoney + now.savings
+    val allClosed: YearMonth? = engine.loanMonths.firstOrNull { it.balances.all { b -> b == 0L } }?.ym
+    val capitalPlus: YearMonth? = plan.months.firstOrNull { m -> plan.months.indexOf(m).let { true } && (m.reserveEnd + plan.savings(m.ym).values.sum() - plan.debt(m.ym).sum()) >= 0 }?.ym
+    fun balanceOf(acc: String?) = now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L
+    fun goalHave(g: Goal) = if (g.account != null) balanceOf(g.account) else g.have
+    /** Подушка: цель, начало (месяц после закрытия кредитов), взнос (освободившиеся платежи), когда наберётся. */
+    data class Cushion(val target: Kop, val have: Kop, val start: YearMonth, val monthly: Kop, val done: YearMonth)
+    val cushion: Cushion? = if (p.cushionMonths <= 0) null else {
+        val start = (allClosed ?: now.month.ym).next()
+        val pm = engine.plan.firstOrNull { it.ym == start } ?: engine.plan.last()
+        val bills = engine.fixed(pm.ym).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
+        val target = ((pm.life + bills) * p.cushionMonths + 9_999) / 10_000 * 10_000
+        val have = balanceOf(p.cushionAccount)
+        val monthly = maxOf(rub(1_000), p.loans.sumOf { it.payment } + p.prepay)
+        var ym = start; var acc = have; while (acc < target) { acc += monthly; if (acc < target) ym = ym.next() }
+        Cushion(target, have, start, monthly, ym)
+    }
+}
+
+@Composable
+fun GoalsScreen(model: AppModel, engine: Engine, now: Now, open: (SheetReq) -> Unit) {
+    val d = remember(engine, now) { GoalsData(engine, now) }
+    var loansOpen by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Hdr("Цели") { DataBtn { open(SheetReq("data")) } }
+        Body(gap = 10) {
+            CardBox(onClick = { open(SheetReq("capital")) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Ic("chart", C.green, 22)
+                    Column(Modifier.weight(1f)) {
+                        T("Капитал сейчас, ${dayMonth(now.today)}: ${money(d.moneyNow - d.debtNow)} ₽", 15, 700)
+                        Sub("деньги ${money(d.moneyNow)} минус долги ${money(d.debtNow)}" + (d.capitalPlus?.takeIf { d.moneyNow < d.debtNow }?.let { " · впервые в плюсе в ${PREP[it.m - 1]} ${it.y}" } ?: ""))
+                    }
+                    Ic("chev", C.faint, 18)
+                }
+            }
+            Lbl("ПО ПОРЯДКУ ДАТ")
+            data class Item(val date: YearMonth, val dateLabel: String, val content: @Composable () -> Unit)
+            val items = buildList {
+                d.p.goals.forEach { g ->
+                    val have = d.goalHave(g); val target = if (g.target > 0) g.target else have + g.monthly * (d.plan.months.count { it.ym <= g.until })
+                    add(Item(g.until, "${SHORT[g.until.m - 1]}\n${g.until.y}") {
+                        TimelineCard(g.icon, C.amber, g.name, money(target), (g.account?.let { "на «$it» " } ?: "") + "${money(have)} из ${money(target)} · по ${money(g.monthly)} в месяц",
+                            have.toFloat() / maxOf(1L, target), C.amber) { open(SheetReq("goal", id = g.id)) }
+                    })
+                }
+                if (d.p.loans.isNotEmpty()) add(Item(d.allClosed ?: d.plan.months.last().ym, d.allClosed?.let { ymShortDate(it) } ?: "позже") {
+                    LoansCard(d, loansOpen, { loansOpen = !loansOpen }, open)
+                })
+                d.cushion?.let { c ->
+                    add(Item(c.done, ymShortDate(c.done)) {
+                        TimelineCard("shield", C.violet, "Подушка на ${d.p.cushionMonths} ${plural(d.p.cushionMonths, "месяц", "месяца", "месяцев")}", money(c.target),
+                            "есть ${money(c.have)} · копить начнём в ${PREP[c.start.m - 1]} ${c.start.y}", c.have.toFloat() / maxOf(1L, c.target), C.violet) { open(SheetReq("cushion")) }
+                    })
+                }
+            }.sortedBy { it.date }
+            Column {
+                items.forEachIndexed { k, it ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        Column(Modifier.width(52.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            T(it.dateLabel, 12, 700, align = TextAlign.Center)
+                            Box(Modifier.width(2.dp).weight(1f).padding(top = 4.dp).background(C.line))
+                        }
+                        Box(Modifier.weight(1f).padding(start = 8.dp, bottom = 10.dp)) { it.content() }
+                    }
+                }
+            }
+            Lbl("ЕЩЁ НЕ НАСТРОЕНО")
+            Todo("chart", "Вложения", "что вам доступно и какой риск готовы нести") { open(SheetReq("invest")) }
+            if (d.p.cushionMonths == 0) Todo("shield", "Подушка", "запас на несколько месяцев жизни") { open(SheetReq("cushion")) }
+            Todo("plus", "Своя цель", "машина, ремонт, учёба — что угодно") { open(SheetReq("goal")) }
+        }
+    }
+}
+
+@Composable
+private fun TimelineCard(icon: String, color: Color, title: String, amount: String, sub: String, progress: Float, barColor: Color, onClick: () -> Unit) {
+    CardBox(onClick = onClick, gap = 6) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { Ic(icon, color, 20) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row { T(title, 16, 700, modifier = Modifier.weight(1f)); T(amount, 14, 700) }
+                Sub(sub)
+                Bar(progress, barColor, 6, Modifier.padding(top = 4.dp))
+            }
+            Ic("chev", C.faint, 18)
+        }
+    }
+}
+
+@Composable
+private fun LoansCard(d: GoalsData, expanded: Boolean, onToggle: () -> Unit, open: (SheetReq) -> Unit) {
+    val p = d.p; val total = p.loans.sumOf { it.balance }
+    val paid = total - d.plan.debt(d.now.month.ym).sum()
+    val order = payoffOrder(p.loans, p.strategy)
+    CardBox(gap = 6) {
+        Row(Modifier.clickable { open(SheetReq("strategy")) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { Ic("bolt", C.accent, 20) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                T("Погасить кредиты", 16, 700)
+                Sub("${money(total)} · досрочно ${money(p.prepay)} в месяц · " + when (p.strategy) { "rate" -> "сначала дорогие"; "small" -> "сначала маленькие"; "free" -> "освободить платёж"; else -> "свой порядок" })
+                Bar(paid.toFloat() / maxOf(1L, total), C.accent, 6, Modifier.padding(top = 4.dp))
+            }
+            Ic("chev", C.faint, 18)
+        }
+        if (!expanded) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f).padding(start = 52.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    order.forEachIndexed { k, i ->
+                        val l = p.loans[i]; val c = LOANC[i % LOANC.size]
+                        Tag("${k + 1} · ${l.name} → ${d.plan.closes(i)?.let { monthShort(it) } ?: "позже"}", c, c.copy(alpha = .16f))
+                    }
+                }
+                Ic("chevd", C.muted, 18)
+            }
+        } else {
+            order.forEachIndexed { k, i ->
+                val l = p.loans[i]; val c = LOANC[i % LOANC.size]
+                Li(56, divider = true, onClick = { open(SheetReq("loan", id = "$i")) }) {
+                    Box(Modifier.size(24.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { T("${k + 1}", 12, 700, c) }
+                    Column(Modifier.weight(1f)) { T(l.name, 15, 700); Sub("${pctText(l.rateBp)} · закроется в ${d.plan.closes(i)?.let { PREP[it.m - 1] + " " + it.y } ?: "срок дольше плана"}") }
+                    T(money(d.plan.debt(d.now.month.ym.prev()).getOrNull(i) ?: l.balance), 15, 700, c); Ic("chev", C.faint, 16)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn2("Стратегия", size = 14) { open(SheetReq("strategy")) }
+                Btn2("Погасить сейчас", size = 14) { open(SheetReq("add:payoff")) }
+            }
+            Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { Sub("свернуть"); Ic("chevu", C.muted, 14) }
+        }
+    }
+}
+
+private val LOANC = listOf(Color(0xFFFF8A8E), Color(0xFF8FA8FF), Color(0xFFFFC53D), Color(0xFF4CC38A), Color(0xFFB59BFF))
+
+@Composable
+private fun Todo(icon: String, title: String, sub: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).drawBehind {
+        drawRoundRect(C.line2, style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))), cornerRadius = CornerRadius(20.dp.toPx()))
+    }.clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { Ic(icon, C.accent, 20) }
+        Column(Modifier.weight(1f)) { T(title, 16, 700); Sub(sub) }
+        Pill("Настроить", fg = C.accent, height = 40, onClick = onClick)
+    }
+}
+
+// ---------- Стратегия ----------
+
+/** «Как гасить кредиты» (макеты PayoffStrategy, PayoffStrategy2). */
+@Composable
+fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
+    val p = model.profile
+    val months = engine.months
+    fun run(s: String, extra: Kop = p.prepay) = payoff(p.loans, extra, months, emptyMap(), payoffOrder(p.loans, s))
+    val res = listOf("rate", "small", "free", "custom").associateWith { s -> run(s).let { lm -> (lm.firstOrNull { m -> m.balances.all { it == 0L } }?.ym) to lm.sumOf { it.interest } } }
+    val best = res.minByOrNull { it.value.second }?.key
+    var prepay by remember { mutableStateOf(amountText(p.prepay)) }
+    Sheet(onClose, gap = 10) {
+        Column { H1("Как гасить кредиты"); Sub("в каком порядке направлять деньги сверх обычных платежей") }
+        listOf(Triple("rate", "Сначала дорогие", "досрочка идёт в кредит с самой высокой ставкой"), Triple("small", "Сначала маленькие", "закрываем самый маленький долг — быстрая победа"),
+            Triple("free", "Освободить платёж", "сначала тот, что быстрее снимет ежемесячный платёж"), Triple("custom", "Свой порядок", "вы сами расставляете кредиты")).forEachIndexed { k, (s, t, sub) ->
+            val on = p.strategy == s
+            val (end, int) = res[s]!!
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (on) C.selected else C.surface).border(if (on) 2.dp else 0.dp, if (on) C.accent else Color.Transparent, RoundedCornerShape(16.dp))
+                .clickable { model.setStrategy(s) }.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(22.dp).clip(CircleShape).border(2.dp, if (on) C.accent else C.muted, CircleShape), contentAlignment = Alignment.Center) { if (on) Box(Modifier.size(10.dp).clip(CircleShape).background(C.accent)) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Box(Modifier.size(12.dp, 3.dp).background(listOf(C.accent, C.green, C.amber, C.muted)[k])); T(t, 16, 700) }
+                    Sub(sub, size = 14)
+                    if (s == "custom") Sub(p.loans.joinToString(" → ") { it.name }, size = 14, color = C.text)
+                    else Sub("всё закрыто ${end?.let { "в ${monthShort(it)}" } ?: "позже плана"} · проценты ${money(int)}", size = 14, color = C.text)
+                    if (s == best && p.loans.size > 1) Tag("выгоднее всего", C.green, C.okBg)
+                }
+            }
+        }
+        CardBox(gap = 4, padH = 12) {
+            val none = run(p.strategy, 0)
+            val cur = run(p.strategy)
+            Row { Sub("Долг всего, тыс. ₽", Modifier.weight(1f)); Sub("${monthShort(months.first())} → ${monthShort(months.last())}") }
+            Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+                val max = maxOf(1L, p.loans.sumOf { it.balance }); val W = size.width; val H = size.height - 8.dp.toPx()
+                fun path(lm: List<LoanMonth>) = Path().apply { lm.forEachIndexed { i, m -> val x = i * W / (lm.size - 1); val y = H - m.balances.sum().toFloat() / max * (H - 8.dp.toPx()); if (i == 0) moveTo(x, y) else lineTo(x, y) } }
+                drawLine(C.line, Offset(0f, H), Offset(W, H), 1f)
+                drawPath(path(none), C.muted, style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))))
+                drawPath(path(cur), C.accent, style = Stroke(3.dp.toPx()))
+            }
+            Sub("пунктир — без досрочки: всё закрыто ${none.firstOrNull { m -> m.balances.all { it == 0L } }?.ym?.let { monthShort(it) } ?: "позже плана"}, проценты ${money(none.sumOf { it.interest })}", size = 12)
+        }
+        CardBox(gap = 8, padH = 12) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Ic("gear", C.accent, 18); T("Сколько направлять досрочно", 15, 700) }
+            TextIn(prepay, { prepay = it }, "в месяц", number = true, suffix = "₽ в месяц")
+            Sub("Платёж закрытого кредита идёт в следующий — срок сокращается.", size = 12)
+            Row { Btn2("Сохранить", height = 42, size = 14) { model.setPrepay(parseRub(prepay.replace(" ", "")) ?: 0) } }
+        }
+    }
+}
+
+// ---------- Кредит ----------
+
+/** Кредит (макеты Loan, LoanCard): долг на сегодня, когда закроется, график. */
+@Composable
+fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> Unit, onPay: () -> Unit) {
+    val p = model.profile
+    val l = p.loans.getOrNull(i) ?: return
+    val lm = engine.loanMonths
+    val noPre = remember(p) { payoff(p.loans, 0, engine.months, emptyMap(), payoffOrder(p.loans, p.strategy)) }
+    var tab by remember { mutableStateOf(0) }
+    var edit by remember { mutableStateOf(false) }
+    val today = now.today
+    // Долг сейчас: остаток после последнего платежа + проценты за прошедшие дни.
+    val lastPay = lm.lastOrNull { it.ym.day(l.day) <= today }
+    val principal = lastPay?.balances?.get(i) ?: l.balance
+    val since = lastPay?.ym?.day(l.day) ?: today.ym.prev().day(l.day)
+    val dd = (today.epochDay - since.epochDay).toInt()
+    val accrued = divRound(principal * l.rateBp * dd, 3_650_000)
+    val end = lm.firstOrNull { it.balances[i] == 0L }?.ym; val endNo = noPre.firstOrNull { it.balances[i] == 0L }?.ym
+    Sheet(onClose, gap = 10) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { T(l.name, 20, 800); Sub("${pctText(l.rateBp)} · платёж ${money(l.payment)} ₽ ${l.day}-го") }
+            Pill("Условия") { edit = !edit }
+        }
+        if (edit) LoanEdit(model, i, l) { edit = false }
+        Well(gap = 4) {
+            Row(verticalAlignment = Alignment.CenterVertically) { Sub("Долг на", Modifier.weight(1f), 14); Pill("сегодня, ${dayMonth(today)}", "cal", iconColor = C.accent) }
+            T("${money(principal + accrued)} ₽", 30, 800)
+            Sub("основной долг ${money(principal)} + проценты за ${days(dd)} ${money(accrued)}", size = 12)
+        }
+        Well(gap = 6) {
+            Row { Sub("Когда\nзакроется", Modifier.width(72.dp)); Sub("с досрочкой — ${end?.let { monthShort(it) } ?: "позже плана"} · по графику — ${endNo?.let { monthShort(it) } ?: "позже плана"}") }
+            Canvas(Modifier.fillMaxWidth().height(70.dp)) {
+                val W = size.width; val H = size.height - 6.dp.toPx(); val max = maxOf(1L, l.balance)
+                fun path(x: List<LoanMonth>) = Path().apply { x.forEachIndexed { k, m -> val px = k * W / (x.size - 1); val py = H - m.balances[i].toFloat() / max * (H - 6.dp.toPx()); if (k == 0) moveTo(px, py) else lineTo(px, py) } }
+                drawLine(C.line, Offset(0f, H), Offset(W, H), 1f)
+                drawPath(path(noPre), C.muted, style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))))
+                drawPath(path(lm), C.accent, style = Stroke(2.5.dp.toPx()))
+                val z = lm.indexOfFirst { it.balances[i] == 0L }; if (z > 0) drawCircle(C.green, 5.dp.toPx(), Offset(z * W / (lm.size - 1), H))
+            }
+            if (end != null && endNo != null && endNo > end) {
+                val mm = (endNo.y - end.y) * 12 + endNo.m - end.m
+                Sub("На ${mm} ${plural(mm, "месяц", "месяца", "месяцев")} раньше графика · сбережёте ${money(noPre.sumOf { it.ints.getOrNull(i) ?: 0 } - lm.sumOf { it.ints.getOrNull(i) ?: 0 })} ₽", size = 13, color = C.text)
+            }
+        }
+        Seg(listOf("График", "Изменения условий"), tab) { tab = it }
+        if (tab == 0) Column {
+            Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf("Дата", "Платёж", "Проценты", "Долг").forEachIndexed { k, t -> T(t, 11, 600, C.muted, Modifier.weight(1f), if (k == 0) TextAlign.Start else TextAlign.End) }
+            }
+            lm.filter { it.ym >= now.month.ym && (it.balances[i] > 0 || it.pays.getOrNull(i) ?: 0 > 0) }.take(8).forEach { m ->
+                val cur = m.ym == now.month.ym
+                Row(Modifier.fillMaxWidth().height(40.dp).background(if (cur) C.selected else Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
+                    T("${l.day} ${SHORT[m.ym.m - 1]}", 14, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    T(money((m.pays.getOrNull(i) ?: 0) + (m.prepays.getOrNull(i) ?: 0)), 14, modifier = Modifier.weight(1f), align = TextAlign.End)
+                    T(money(m.ints.getOrNull(i) ?: 0), 14, color = C.muted, modifier = Modifier.weight(1f), align = TextAlign.End)
+                    T(money(m.balances[i]), 14, 600, modifier = Modifier.weight(1f).padding(end = 4.dp), align = TextAlign.End)
+                }
+            }
+            Sub("Платёж включает досрочку этого месяца, если она идёт в этот кредит.", size = 12)
+        } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Sub("Изменения ставки, платежа или рефинансирование — кнопка «Условия» вверху. Новые условия начнут действовать с выбранного месяца.", size = 13)
+            p.prepayOnce.filter { it.loan == i }.forEach { o -> Row { T("${dayMonth(o.date)} · разовая досрочка", 14, modifier = Modifier.weight(1f)); T(money(o.amount), 14, 700) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Изменить условия") { edit = true }; Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
+        Btn("Погасить досрочно", onClick = onPay)
+    }
+}
+
+@Composable
+private fun LoanEdit(model: AppModel, i: Int, l: Loan, onDone: () -> Unit) {
+    var bal by remember { mutableStateOf(amountText(l.balance)) }
+    var rate by remember { mutableStateOf(pctText(l.rateBp).removeSuffix("%")) }
+    var pay by remember { mutableStateOf(amountText(l.payment)) }
+    var day by remember { mutableStateOf("${l.day}") }
+    Well(gap = 8) {
+        T("Условия кредита", 15, 700)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) { Lbl("Остаток сейчас"); TextIn(bal, { bal = it }, number = true, suffix = "₽") }
+            Column(Modifier.weight(0.7f)) { Lbl("Ставка"); TextIn(rate, { rate = it }, number = true, suffix = "%") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) { Lbl("Платёж"); TextIn(pay, { pay = it }, number = true, suffix = "₽") }
+            Column(Modifier.weight(0.7f)) { Lbl("Число"); TextIn(day, { day = it }, number = true) }
+        }
+        Row { Btn2("Сохранить условия", height = 42, size = 14) {
+            model.updateLoan(i, l.copy(balance = parseRub(bal.replace(" ", "")) ?: l.balance, rateBp = ((parseRub(rate) ?: 0L)).toInt(),
+                payment = parseRub(pay.replace(" ", "")) ?: l.payment, day = day.toIntOrNull()?.coerceIn(1, 31) ?: l.day)); onDone() } }
+    }
+}
+
+// ---------- Цель ----------
+
+private val GOAL_KINDS = listOf(Triple("car", "Машина", C.accent), Triple("home", "Ремонт", C.violet), Triple("plane", "Поездка", C.amber),
+    Triple("book", "Учёба", C.green), Triple("gift", "Подарок", C.red), Triple("more", "Другое", C.muted))
+
+/** Цель (макеты GoalEdit, GoalNew): сколько нужно, к какой дате, где копится, по сколько в месяц. */
+@Composable
+fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
+    var icon by remember { mutableStateOf(g?.icon ?: "") }
+    var name by remember { mutableStateOf(g?.name ?: "") }
+    var target by remember { mutableStateOf(g?.target?.takeIf { it > 0 }?.let { amountText(it) } ?: "") }
+    var until by remember { mutableStateOf(g?.until?.let { it.day(1) }) }
+    var cal by remember { mutableStateOf(false) }
+    val savings = now.accounts.filter { it.kind == Account.Kind.SAVINGS }
+    var acc by remember { mutableStateOf(g?.account ?: savings.firstOrNull()?.name) }
+    var haveT by remember { mutableStateOf(g?.have?.takeIf { it > 0 }?.let { amountText(it) } ?: "") }
+    var ask by remember { mutableStateOf(false) }
+    val tgt = parseRub(target.replace(" ", "")) ?: 0L
+    val have = if (acc != null) now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L else parseRub(haveT.replace(" ", "")) ?: 0L
+    val start = now.month.ym.let { if (now.today.d > 10) it.next() else it }
+    val untilYm = until?.ym
+    val n = if (untilYm == null) 0 else maxOf(0, (untilYm.y - start.y) * 12 + untilYm.m - start.m + 1)
+    val monthly = if (n > 0 && tgt > have) ((tgt - have + n - 1) / n + 9_999) / 10_000 * 10_000 else 0L
+    Sheet(onClose, gap = 10) {
+        if (g == null) {
+            H1("Новая цель")
+            GOAL_KINDS.chunked(3).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { (ic, t, c) -> Chip(t, icon == ic, icon = ic, iconColor = c) { icon = ic; if (name.isBlank() || GOAL_KINDS.any { it.second == name }) name = t } } } }
+            TextIn(name, { name = it }, "Название")
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(C.warnBg), contentAlignment = Alignment.Center) { Ic(icon.ifEmpty { "flag" }, C.amber, 20) }
+            Box(Modifier.weight(1f)) { TextIn(name, { name = it }) }
+        }
+        AmountInput(target, { target = it }, label = "Сколько нужно", focus = g == null)
+        DateField(until ?: now.today, now.today, cal, { cal = !cal }, "К какой дате") { until = it; cal = false }
+        if (savings.isNotEmpty()) {
+            Lbl("Где копится")
+            CardBox(gap = 0, padV = 2, padH = 12) {
+                (savings.map { it.name } + listOf<String?>(null)).forEachIndexed { k, a ->
+                    val on = acc == a
+                    Li(52, divider = k < savings.size, onClick = { acc = a }) {
+                        Ic(if (a == null) "cash" else accIcon(savings.first { it.name == a }).first, if (on) C.accent else C.muted, 18)
+                        Column(Modifier.weight(1f)) {
+                            T(a ?: "Не на отдельном счёте", 15, if (on) 700 else 400)
+                            val busy = model.profile.goals.firstOrNull { it.account == a && it.id != g?.id }
+                            Sub(if (a == null) "деньги лежат вместе со своими" else "${money(now.accounts.first { it.name == a }.balance)}" + (busy?.let { " · уже занята целью «${it.name}»" } ?: if (a == model.profile.cushionAccount) " · подушка" else ""), size = 12)
+                        }
+                        if (on) Ic("check", C.accent, 18)
+                    }
+                }
+            }
+        }
+        if (acc == null) Column { Lbl("Уже есть"); TextIn(haveT, { haveT = it }, "0", number = true, suffix = "₽") }
+        if (tgt > 0 && untilYm != null) Well(gap = 6) {
+            Kv(listOf((if (acc != null) "Уже есть на «$acc»" else "Уже есть") to money(have), "Осталось отложить" to money(maxOf(0, tgt - have)),
+                "По ${money(monthly)} · $n ${plural(n, "раз", "раза", "раз")}, с ${GEN[start.m - 1]}" to "${g?.day ?: 10}-го числа"), total = true)
+        } else Sub("Укажите сумму и дату — посчитаю, сколько откладывать в месяц.", size = 13)
+        Sub("Деньги цели не входят в сумму на жизнь: они вычитаются заранее, как платёж.", size = 13)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (g != null) Btn2("Удалить", "trash", red = true) { ask = true }
+            Box(Modifier.weight(1f)) {
+                Btn(if (g == null) "Добавить цель" else "Сохранить", tgt > 0 && untilYm != null && name.isNotBlank()) {
+                    model.saveGoal(Goal(g?.id ?: model.newKey("g"), name.trim(), monthly, untilYm!!, g?.day ?: 10, acc, tgt, if (acc == null) have else 0, icon.ifEmpty { "flag" })); onClose()
+                }
+            }
+        }
+    }
+    if (ask && g != null) Dialog({ ask = false }) {
+        T("Удалить цель «${g.name}»?", 18, 700)
+        Sub("Отложенные деньги останутся на счёте.", size = 14)
+        Row { Btn2("Удалить", red = true, bg = C.raised2) { model.deleteGoal(g.id); onClose() } }
+        Row(Modifier.fillMaxWidth().height(44.dp).clickable { ask = false }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { T("Отмена", 15, 600) }
+    }
+}
+
+/** Подушка (макет Cushion): на сколько месяцев, где лежит, когда наберётся. */
+@Composable
+fun CushionSheet(model: AppModel, engine: Engine, now: Now, onClose: () -> Unit) {
+    val d = remember(engine, now) { GoalsData(engine, now) }
+    var months by remember { mutableStateOf(model.profile.cushionMonths.takeIf { it > 0 } ?: 3) }
+    val savings = now.accounts.filter { it.kind == Account.Kind.SAVINGS }
+    var acc by remember { mutableStateOf(model.profile.cushionAccount ?: savings.firstOrNull()?.name) }
+    Sheet(onClose, gap = 10) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Ic("shield", C.violet, 22); H1("Подушка") }
+        Sub("Запас на случай, если доход пропадёт: обязательные платежи и жизнь на несколько месяцев. Копить начнём, когда закроются кредиты — освободившиеся платежи пойдут сюда.", size = 14)
+        Lbl("На сколько месяцев")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(3, 6, 12).forEach { m -> Chip("$m ${plural(m, "месяц", "месяца", "месяцев")}", months == m, Modifier.weight(1f)) { months = m } } }
+        if (savings.isNotEmpty()) { Lbl("Где лежит"); Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { savings.forEach { a -> Chip(a.name, acc == a.name, Modifier.weight(1f), "shield", C.violet) { acc = a.name } } } }
+        d.cushion?.let { c -> Well(gap = 6) { Kv(listOf("Нужно" to money(c.target / maxOf(1, model.profile.cushionMonths) * months), "Уже есть" to money(c.have), "Копить с" to monthTitle(c.start).lowercase(), "По" to "${money(c.monthly)} в месяц")) } }
+        Btn("Сохранить") { model.setCushion(months, acc); onClose() }
+    }
+}
+
+/** Капитал (по нажатию на карточку): деньги и долги сейчас и по месяцам. */
+@Composable
+fun CapitalSheet(engine: Engine, now: Now, onClose: () -> Unit) {
+    val d = remember(engine, now) { GoalsData(engine, now) }
+    Sheet(onClose, gap = 10) {
+        H1("Капитал")
+        Sub("все деньги минус все долги", size = 14)
+        Well { Kv(listOf("Свои деньги" to money(now.ownMoney), "Накопления" to money(now.savings), "Кредиты" to money(-d.p.loans.sumOf { it.balance }),
+            "Кредитки вне кредитов" to money(-(d.debtNow - d.p.loans.sumOf { it.balance })), "Капитал" to money(d.moneyNow - d.debtNow)), total = true) }
+        d.capitalPlus?.let { Note("По плану капитал станет положительным в ${PREP[it.m - 1]} ${it.y}.", "ok") }
+        Sub("По месяцам — «План» → «Капитал».", size = 13)
+        Btn("Закрыть", onClick = onClose)
+    }
+}
+
+/** Вложения (макеты Invest1–4): с чего начать. */
+@Composable
+fun InvestSheet(onClose: () -> Unit) {
+    Sheet(onClose, gap = 10) {
+        H1("Вложения")
+        Sub("Что вам доступно и какой риск готовы нести. Сначала — закрыть дорогие кредиты и собрать подушку: доходность вложений редко выше 20–28% по кредиткам.", size = 14)
+        listOf(Triple("safe", "Вклады и накопительные счета", "без риска, ставка известна заранее"), Triple("bank", "ОФЗ", "облигации государства: купон, низкий риск"),
+            Triple("chart", "Фонды", "акции и облигации корзиной; риск выше, срок от 3 лет"), Triple("shield", "ИИС", "вычет до 52 000 ₽ в год при взносах")).forEach { (ic, t, s) ->
+            Li(56) { Box(Modifier.size(36.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { Ic(ic, C.accent, 18) }; Column(Modifier.weight(1f)) { T(t, 15, 600); Sub(s) } }
+        }
+        Note("Подробная настройка вложений — следующим шагом. Приложение не даёт инвестиционных рекомендаций.", "info")
+        Btn("Понятно", onClick = onClose)
+    }
+}

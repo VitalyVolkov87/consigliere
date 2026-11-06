@@ -101,6 +101,14 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     fun tipSeen(id: String) = save(profile.copy(tipsSeen = profile.tipsSeen + id))
 
+    fun setStrategy(s: String) = save(profile.copy(strategy = s))
+    fun setPrepay(k: Kop) = save(profile.copy(prepay = k))
+    fun updateLoan(i: Int, l: Loan) = save(profile.copy(loans = profile.loans.mapIndexed { k, x -> if (k == i) l else x }))
+    fun deleteLoan(i: Int) = save(profile.copy(loans = profile.loans.filterIndexed { k, _ -> k != i },
+        prepayOnce = profile.prepayOnce.filter { it.loan != i }.map { if (it.loan > i) it.copy(loan = it.loan - 1) else it }))
+    fun addLoan(l: Loan) = save(profile.copy(loans = profile.loans + l))
+    fun setCushion(months: Int, account: String?) = save(profile.copy(cushionMonths = months, cushionAccount = account))
+
     fun deleteOp(id: String) = save(profile.copy(ops = profile.ops.filterNot { it.id == id }))
 
     fun resetToDemo() = save(Demo.profile)

@@ -62,5 +62,10 @@ class ShotsTest {
         }
         shot("Month") { App(model(demo.copy(demo = false)), UiState(tab = 1, sheet = SheetReq("month", id = "2026-11"))) }
         shot("Goals") { App(model(demo.copy(demo = false)), UiState(tab = 2)) }
+        shot("PayoffStrategy") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("strategy"))) }
+        shot("Loan") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("loan", id = "1"))) }
+        shot("GoalEdit") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal", id = "vac"))) }
+        shot("GoalNew") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal"))) }
+        shot("Cushion") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("cushion"))) }
     }
 }
