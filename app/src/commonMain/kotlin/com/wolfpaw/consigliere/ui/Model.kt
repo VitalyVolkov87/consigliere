@@ -1,0 +1,60 @@
+package com.wolfpaw.consigliere.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.wolfpaw.consigliere.core.*
+import com.wolfpaw.consigliere.core.store.ProfileJson
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+
+/** Где лежат данные: файл в папке приложения. Омерта — никуда больше. */
+interface Storage {
+    fun read(): String?
+    fun write(text: String)
+    fun keepCorrupt(text: String)
+}
+
+/** Сегодня по часам телефона. Учебный пример живёт в своём дне — 18 ноября 2026. */
+fun systemToday(): Date {
+    val t = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+    return Date(t.year, t.monthNumber, t.dayOfMonth)
+}
+
+class AppModel(private val storage: Storage?, private val clock: () -> Date = ::systemToday) {
+    var profile by mutableStateOf(load())
+        private set
+
+    val today: Date get() = if (profile.demo) Demo.today else clock()
+    val engine: Engine get() = Engine(profile)
+    fun now(): Now = engine.now(today)
+
+    private fun load(): Profile {
+        val text = storage?.read() ?: return Demo.profile
+        return try { ProfileJson.read(text) } catch (e: Exception) { storage.keepCorrupt(text); Demo.profile }
+    }
+
+    private fun save(p: Profile) {
+        profile = p
+        storage?.write(ProfileJson.write(p))
+    }
+
+    private var seq = 0
+    private fun newId(): String = "op-${today}-${profile.ops.size}-${seq++}"
+
+    /** Трата: сумма и счёт обязательны, остальное — по желанию. */
+    fun addSpend(amount: Kop, account: String, category: String, note: String, date: Date = today) {
+        if (amount <= 0) return
+        save(profile.copy(ops = profile.ops + Op(newId(), date, -amount, account, category, note.ifBlank { category })))
+    }
+
+    fun addIncome(amount: Kop, account: String, note: String, date: Date = today) {
+        if (amount <= 0) return
+        save(profile.copy(ops = profile.ops + Op(newId(), date, amount, account, "Доход", note.ifBlank { "Доход" })))
+    }
+
+    fun deleteOp(id: String) = save(profile.copy(ops = profile.ops.filterNot { it.id == id }))
+
+    fun resetToDemo() = save(Demo.profile)
+}

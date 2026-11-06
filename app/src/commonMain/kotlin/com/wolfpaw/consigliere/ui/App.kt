@@ -45,16 +45,20 @@ fun dayMonth(d: Date) = "${d.d} ${GEN[d.m - 1]}"
 enum class Tab(val title: String) { NOW("Сейчас"), PLAN("План"), GOALS("Цели") }
 
 @Composable
-fun App() {
+fun App(model: AppModel) {
     var tab by remember { mutableStateOf(Tab.NOW) }
-    val now = remember { Demo.now() }
-    Column(Modifier.fillMaxSize().background(C.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        DemoBanner()
+    var sheet by remember { mutableStateOf<String?>(null) }
+    val profile = model.profile
+    val engine = remember(profile) { model.engine }
+    val now = remember(profile) { model.now() }
+    Box(Modifier.fillMaxSize().background(C.bg)) {
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        if (profile.demo) DemoBanner()
         Box(Modifier.weight(1f)) {
             when (tab) {
-                Tab.NOW -> NowScreen(now)
-                Tab.PLAN -> PlanScreen(Demo.plan)
-                Tab.GOALS -> GoalsScreen(now)
+                Tab.NOW -> NowScreen(now, onAdd = { sheet = "add" }, onData = { sheet = "data" })
+                Tab.PLAN -> PlanScreen(engine.plan)
+                Tab.GOALS -> GoalsScreen(now, profile, engine)
             }
         }
         Row(Modifier.fillMaxWidth().height(64.dp).background(C.surface)) {
@@ -63,6 +67,11 @@ fun App() {
                     Text(t.title, color = if (t == tab) C.accent else C.muted, fontWeight = if (t == tab) FontWeight.Bold else FontWeight.Normal, fontSize = 14.sp)
                 }
             }
+        }
+    }
+        when (sheet) {
+            "add" -> AddSheet(now, onClose = { sheet = null }) { amount, acc, cat, note -> model.addSpend(amount, acc, cat, note); sheet = null }
+            "data" -> DataSheet(profile, onClose = { sheet = null }, onReset = { model.resetToDemo(); sheet = null })
         }
     }
 }
@@ -80,23 +89,31 @@ private fun Money(k: Kop, size: Int = 15, color: Color = C.text, bold: Boolean =
     Text(fmtRub(k), color = color, fontSize = size.sp, fontWeight = if (bold) FontWeight.ExtraBold else FontWeight.SemiBold, maxLines = 1)
 
 @Composable
-private fun Muted(s: String, size: Int = 13, modifier: Modifier = Modifier) = Text(s, color = C.muted, fontSize = size.sp, modifier = modifier)
+internal fun Muted(s: String, size: Int = 13, modifier: Modifier = Modifier) = Text(s, color = C.muted, fontSize = size.sp, modifier = modifier)
 
 // ---------- Сейчас ----------
 
 @Composable
-fun NowScreen(now: Now) {
+fun NowScreen(now: Now, onAdd: () -> Unit, onData: () -> Unit) {
     var part by remember { mutableStateOf<Int?>(null) }   // null — весь месяц
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(monthTitle(now.month.ym), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                Box(Modifier.clip(RoundedCornerShape(20.dp)).background(C.raised).padding(horizontal = 14.dp, vertical = 9.dp)) { Text("Мои данные", color = C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                Box(Modifier.clip(RoundedCornerShape(20.dp)).background(C.raised).clickable { onData() }.padding(horizontal = 14.dp, vertical = 9.dp)) { Text("Мои данные", color = C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             }
             MonthStrip(now, part) { part = it }
             Spacer(Modifier.height(12.dp))
             if (part == null) MonthTop(now) else PartTop(now, part!!)
             Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (part == null) "${MONTHS[now.month.ym.m - 1]} по периодам" else now.parts[part!!].let { "${it.start.d}–${dayMonth(it.end)} по дням" },
+                    color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Box(Modifier.clip(RoundedCornerShape(18.dp)).background(C.primary).clickable { onAdd() }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text("+ Операция", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             if (part == null) PartsList(now) { part = it } else PartFeed(now, part!!)
             Spacer(Modifier.height(12.dp))
         }
@@ -184,8 +201,6 @@ private fun PartTop(now: Now, i: Int) {
 
 @Composable
 private fun PartsList(now: Now, onPick: (Int) -> Unit) {
-    Text("${MONTHS[now.month.ym.m - 1]} по периодам", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(8.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(horizontal = 12.dp)) {
         now.parts.forEachIndexed { i, p ->
             val state = when { i < now.partIndex -> "прошёл"; i == now.partIndex -> "сейчас"; else -> "впереди" }
@@ -208,20 +223,24 @@ private fun PartsList(now: Now, onPick: (Int) -> Unit) {
 @Composable
 private fun PartFeed(now: Now, i: Int) {
     val p = now.parts[i]
-    Text("${p.start.d}–${dayMonth(p.end)} по дням", color = C.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(6.dp))
-    now.flows.filter { p.contains(it.date) }.forEach { FlowRow(it) }
+    val items = now.flows.filter { p.contains(it.date) }.map { it.date to it } +
+        now.ops.filter { p.contains(it.date) }.map { it.date to Flow(it.date, it.note.ifBlank { it.category }, -it.amount, if (it.amount < 0) Flow.Kind.SPEND else Flow.Kind.INCOME) }
+    var day: Date? = null
+    items.sortedBy { it.first }.forEach { (d, f) ->
+        if (d != day) { day = d; Text(dayMonth(d).uppercase() + if (d == now.today) " · СЕГОДНЯ" else "", color = if (d == now.today) C.accent else C.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+        FlowRow(f, planned = d > now.today && f.kind != Flow.Kind.SPEND)
+    }
 }
 
 @Composable
-private fun FlowRow(f: Flow) {
+private fun FlowRow(f: Flow, planned: Boolean = false) {
     val income = f.kind == Flow.Kind.INCOME
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).then(if (planned) Modifier.background(Color.Transparent) else Modifier), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(f.title, color = C.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Muted(dayMonth(f.date) + if (f.kind == Flow.Kind.PREPAY || f.kind == Flow.Kind.GOAL) " · уже вычтено" else "", 12)
+            Muted(when (f.kind) { Flow.Kind.SPEND -> "трата"; Flow.Kind.PREPAY, Flow.Kind.GOAL -> "по плану · уже вычтено"; Flow.Kind.INCOME -> if (planned) "по расчёту" else "доход"; else -> if (planned) "по плану · уже вычтено" else "платёж" }, 12)
         }
-        Text((if (income) "+" else "−") + fmtRub(f.amount), color = if (income) C.green else C.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Text((if (income) "+" else "−") + fmtRub(kotlin.math.abs(f.amount)), color = if (income) C.green else C.text.copy(alpha = if (planned) .7f else 1f), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
     }
 }
 
@@ -286,35 +305,39 @@ private fun Staircase(plan: List<PlanMonth>) {
 // ---------- Цели ----------
 
 @Composable
-fun GoalsScreen(now: Now) {
-    val lm = Demo.loanMonths
+fun GoalsScreen(now: Now, profile: Profile, engine: Engine) {
+    val lm = engine.loanMonths
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
         Text("Цели", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
-        val debt = Demo.loans.sumOf { it.balance }
+        val debt = -now.accounts.filter { it.kind == Account.Kind.CARD }.sumOf { it.balance } + profile.loans.filter { l -> now.accounts.none { it.name == l.name } }.sumOf { it.balance }
         val money = now.ownMoney + now.savings
         Card {
             Text("Капитал сейчас, ${dayMonth(now.today)}: ${fmtRub(money - debt)} ₽", color = C.text, fontWeight = FontWeight.Bold)
             Muted("деньги ${fmtRub(money)} минус долги ${fmtRub(debt)}")
         }
-        Spacer(Modifier.height(10.dp))
-        Card {
-            Text("Погасить кредиты", color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Muted("досрочно ${fmtRub(Demo.prepay)} в месяц · сначала дорогие")
-            Demo.loans.forEachIndexed { i, l ->
-                val closed = lm.firstOrNull { it.balances[i] == 0L }?.ym
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${i + 1}. ${l.name} · ${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0').trimEnd('0').ifEmpty { "0" }}%", color = C.text)
-                        Muted(if (closed != null) "закроется: ${monthShort(closed)}" else "")
+        if (profile.loans.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Card {
+                Text("Погасить кредиты", color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Muted("досрочно ${fmtRub(profile.prepay)} в месяц · в порядке списка")
+                profile.loans.forEachIndexed { i, l ->
+                    val closed = lm.firstOrNull { it.balances[i] == 0L }?.ym
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${i + 1}. ${l.name} · ${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0')}%", color = C.text)
+                            Muted(if (closed != null) "закроется: ${monthShort(closed)}" else "дольше горизонта плана")
+                        }
+                        Money(l.balance, 15, if (i == 0) C.red else C.accent)
                     }
-                    Money(l.balance, 15, if (i == 0) C.red else C.accent)
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Card {
-            Text("${Demo.goal.first.removePrefix("Цель ")}", color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Muted("по ${fmtRub(Demo.goal.second)} в месяц до ${monthShort(Demo.goal.third)} · на Вкладе")
+        profile.goals.forEach { g ->
+            Spacer(Modifier.height(10.dp))
+            Card {
+                Text(g.name, color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Muted("по ${fmtRub(g.monthly)} в месяц до ${monthShort(g.until)}" + (g.account?.let { " · $it" } ?: ""))
+            }
         }
     }
 }

@@ -1,0 +1,113 @@
+package com.wolfpaw.consigliere.core
+
+/** Работа по найму: история условий, отпуска, заработок за 12 месяцев для отпускных. */
+data class Job(
+    val id: String,
+    val name: String,
+    val terms: List<JobTerms>,
+    val vacations: List<Vacation> = emptyList(),
+    val earnings12: Kop = 0,
+) {
+    /** Условия, действующие на дату: последние с from ≤ даты. */
+    fun termsAt(d: Date): JobTerms = terms.filter { it.from <= d }.maxByOrNull { it.from } ?: terms.minBy { it.from }
+}
+
+/** Подработка на самозанятости (FIN-NPD). */
+data class SideIncome(val id: String, val name: String, val amount: Kop, val day: Int, val rateBp: Int = 400)
+
+/** Обязательный платёж каждый месяц. */
+data class Bill(val id: String, val name: String, val amount: Kop, val day: Int, val category: String = "Дом")
+
+/** Цель: сколько откладывать в месяц, до какого месяца и на какой счёт. */
+data class Goal(val id: String, val name: String, val monthly: Kop, val until: YearMonth, val day: Int = 10, val account: String? = null)
+
+/** Записанная операция. amount < 0 — трата, > 0 — доход. [account] — имя счёта. */
+/** [inBalance] — уже учтена в остатке счёта на дату сверки (записана задним числом или до сверки). */
+data class Op(val id: String, val date: Date, val amount: Kop, val account: String, val category: String = "", val note: String = "", val inBalance: Boolean = false)
+
+/** Всё, что человек рассказал о своих деньгах. Хранится только на телефоне. */
+data class Profile(
+    val demo: Boolean,
+    val startMonth: YearMonth,
+    val reserveStart: Kop,
+    val jobs: List<Job> = emptyList(),
+    val side: List<SideIncome> = emptyList(),
+    val bills: List<Bill> = emptyList(),
+    val loans: List<Loan> = emptyList(),
+    val prepay: Kop = 0,
+    val goals: List<Goal> = emptyList(),
+    /** Остатки счетов на дату [balancesAt] (последняя сверка). */
+    val accounts: List<Account> = emptyList(),
+    val balancesAt: Date = startMonth.first,
+    val ops: List<Op> = emptyList(),
+    val overspendThresholdBp: Int = 2500,
+)
+
+/** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */
+class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalendar.russia(), val horizon: Int = 24) {
+
+    val months: List<YearMonth> = generateSequence(profile.startMonth) { it.next() }.take(horizon).toList()
+
+    private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.termsAt(ym.first))
+
+    private val slips = HashMap<Pair<String, YearMonth>, Payslip>()
+    fun slip(job: Job, ym: YearMonth): Payslip = slips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations) }
+
+    fun vacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12) }
+
+    fun incomes(ym: YearMonth): List<Flow> {
+        val out = ArrayList<Flow>()
+        val two = profile.jobs.size > 1
+        for (job in profile.jobs) {
+            val tag = if (two) " · ${job.name}" else ""
+            for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
+                val p = slip(job, x)
+                if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}$tag", p.salaryNet, Flow.Kind.INCOME)
+                if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}$tag", p.advanceNet, Flow.Kind.INCOME)
+            }
+            vacationPays(job).filter { it.date.ym == ym }.forEach { out += Flow(it.date, "Отпускные$tag", it.net, Flow.Kind.INCOME) }
+        }
+        profile.side.forEach { out += Flow(ym.day(it.day), it.name, it.amount, Flow.Kind.INCOME) }
+        return out.sortedBy { it.date }
+    }
+
+    val loanMonths: List<LoanMonth> by lazy { payoff(profile.loans, profile.prepay, months) }
+
+    fun fixed(ym: YearMonth): List<Flow> {
+        val out = ArrayList<Flow>()
+        profile.bills.forEach { out += Flow(ym.day(it.day), it.name, it.amount, Flow.Kind.PAYMENT) }
+        // Налог НПД за прошлый и позапрошлый месяц — по фактической дате платежа.
+        for (x in listOf(ym.prev().prev(), ym.prev())) profile.side.forEach {
+            val n = NpdIncome(x.day(it.day), it.amount, it.rateBp)
+            if (n.taxDate(cal).ym == ym) out += Flow(n.taxDate(cal), "Налог НПД · ${it.name}", n.tax, Flow.Kind.PAYMENT)
+        }
+        loanMonths.firstOrNull { it.ym == ym }?.let { lm ->
+            if (lm.payments > 0) out += Flow(ym.day(25), "Кредиты по графику", lm.payments, Flow.Kind.LOAN)
+            if (lm.prepay > 0) out += Flow(ym.day(20), "Досрочно", lm.prepay, Flow.Kind.PREPAY)
+        }
+        profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL) }
+        return out.sortedBy { it.date }
+    }
+
+    val plan: List<PlanMonth> by lazy {
+        staircase(months.map { ym -> Triple(ym, incomes(ym).sumOf { it.amount }, fixed(ym).sumOf { it.amount }) }, profile.reserveStart)
+    }
+
+    fun paydays(ym: YearMonth): List<Date> = incomes(ym).filter { it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") }.map { it.date }
+
+    fun now(today: Date): Now {
+        val month = plan.firstOrNull { it.ym == today.ym } ?: plan.first()
+        val parts = splitMonth(month.ym, paydays(month.ym), month.life)
+        val spends = profile.ops.filter { it.amount < 0 }
+        val spent = parts.map { p -> -spends.filter { p.contains(it.date) }.sumOf { it.amount } }
+        val accounts = profile.accounts.map { a ->
+            a.copy(balance = a.balance + profile.ops.filter { it.account == a.name && !it.inBalance }.sumOf { it.amount })
+        }
+        return Now(today, month, parts, spent, accounts, (incomes(month.ym) + fixed(month.ym)).sortedBy { it.date }, profile.ops.filter { it.date.ym == month.ym })
+    }
+
+    companion object {
+        private val NAMES = listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
+        fun monthName(ym: YearMonth) = NAMES[ym.m - 1]
+    }
+}

@@ -164,3 +164,18 @@ class PeriodsTest {
         assertEquals("−1 300", fmtRub(-rub(1_300)))
     }
 }
+
+class StoreTest {
+    @Test fun roundTrip() {
+        val p = Demo.profile
+        val back = com.wolfpaw.consigliere.core.store.ProfileJson.read(com.wolfpaw.consigliere.core.store.ProfileJson.write(p))
+        assertEquals(p, back)
+    }
+
+    @Test fun newSpendLowersBalanceAndPart() {
+        val p = Demo.profile.copy(ops = Demo.profile.ops + Op("n1", Demo.today, -rub(500), "Карта", "Кафе"))
+        val now = Engine(p).now(Demo.today)
+        assertEquals(rub(31_400), now.accounts.first { it.name == "Карта" }.balance)
+        assertEquals(rub(11_900), now.partLeft(1))
+    }
+}

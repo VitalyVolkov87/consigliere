@@ -19,17 +19,18 @@ data class Now(
     val spent: List<Kop>,
     val accounts: List<Account>,
     val flows: List<Flow>,
+    val ops: List<Op> = emptyList(),
 ) {
     val spentMonth: Kop get() = spent.sum()
     val monthLeft: Kop get() = month.life - spentMonth
-    val partIndex: Int get() = parts.indexOfFirst { it.contains(today) }
-    /** Осталось в части: выделено − потрачено, с переносом итога прошедших частей. */
+    val partIndex: Int get() = parts.indexOfFirst { it.contains(today) }.let { if (it < 0) parts.lastIndex else it }
+    /** Осталось в части: выделено − потрачено, с переносом итога прошедших частей в текущую. */
     fun partLeft(i: Int): Kop = parts[i].allotted - spent[i] + if (i == partIndex) (0 until i).sumOf { parts[it].allotted - spent[it] } else 0L
     val ownMoney: Kop get() = accounts.filter { it.kind == Account.Kind.OWN }.sumOf { it.balance }
     val savings: Kop get() = accounts.filter { it.kind == Account.Kind.SAVINGS }.sumOf { it.balance }
     val freeCredit: Kop get() = accounts.sumOf { it.freeCredit }
     val cardDebt: Kop get() = -accounts.filter { it.kind == Account.Kind.CARD }.sumOf { it.balance }
-    /** «Можно расплатиться сейчас» = свои деньги + свободный лимит кредиток. */
+    /** «Можно расплатиться сейчас» (FIN-PAY-NOW) = свои деньги + свободный лимит кредиток. */
     val canPayNow: Kop get() = ownMoney + freeCredit
 }
 
@@ -39,77 +40,55 @@ data class Now(
  */
 object Demo {
     val cal = ProductionCalendar.russia()
-    val terms = JobTerms(
-        from = Date(2026, 3, 1), salary = rub(50_000), bonuses = listOf(Bonus("Ежемесячная", 2000)),
-        districtBp = 2000, northBp = 1600, advanceDay = 25, salaryDay = 10,
-    )
-    val vacation = Vacation(Date(2026, 11, 23), Date(2026, 11, 29))
-    val earnings12: Kop = rub(979_200)
-    val side: Kop = rub(26_042)
-    val loans = listOf(
-        Loan("Кредитка", rub(118_400), 2790, rub(2_600)),
-        Loan("Потребкредит", rub(266_900), 1490, rub(18_600)),
-    )
-    val prepay: Kop = rub(15_000)
-    val bills = listOf(Triple(5, "Связь", rub(900)), Triple(10, "Коммуналка", rub(6_200)), Triple(24, "Интернет", rub(700)))
-    val goal = Triple("Цель «Отпуск»", rub(7_000), YearMonth(2027, 6))
-    val reserveStart: Kop = rub(10_700)
-    val first = YearMonth(2026, 11)
     val today = Date(2026, 11, 18)
+    val vacation = Vacation(Date(2026, 11, 23), Date(2026, 11, 29))
+    val job = Job(
+        "job", "Основная работа",
+        listOf(JobTerms(from = Date(2026, 3, 1), salary = rub(50_000), bonuses = listOf(Bonus("Ежемесячная", 2000)), districtBp = 2000, northBp = 1600)),
+        listOf(vacation), earnings12 = rub(979_200),
+    )
+    val loans = listOf(Loan("Кредитка", rub(118_400), 2790, rub(2_600)), Loan("Потребкредит", rub(266_900), 1490, rub(18_600)))
+    val goal = Goal("vac", "Цель «Отпуск»", rub(7_000), YearMonth(2027, 6), account = "Вклад")
 
-    val payroll = Payroll(cal, terms)
+    private fun op(n: Int, d: Int, a: Long, cat: String, note: String, acc: String = "Карта") = Op("d$n", Date(2026, 11, d), -rub(a), acc, cat, note, inBalance = true)
 
-    fun months(n: Int = 24): List<YearMonth> = generateSequence(first) { it.next() }.take(n).toList()
-
-    fun slip(ym: YearMonth) = payroll.month(ym, listOf(vacation))
-    val vacationPay: VacationPay by lazy { payroll.vacationPay(vacation, earnings12) }
-
-    /** Все поступления: аванс, зарплата за прошлый месяц, отпускные, подработка. */
-    fun incomes(ym: YearMonth): List<Flow> {
-        val out = ArrayList<Flow>()
-        for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
-            val p = slip(x)
-            if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}", p.salaryNet, Flow.Kind.INCOME)
-            if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}", p.advanceNet, Flow.Kind.INCOME)
-        }
-        if (vacationPay.date.ym == ym) out += Flow(vacationPay.date, "Отпускные", vacationPay.net, Flow.Kind.INCOME)
-        out += Flow(ym.day(27), "Подработка", side, Flow.Kind.INCOME)
-        return out.sortedBy { it.date }
-    }
-
-    val loanMonths: List<LoanMonth> by lazy { payoff(loans, prepay, months()) }
-
-    fun fixed(ym: YearMonth): List<Flow> {
-        val lm = loanMonths.first { it.ym == ym }
-        val out = ArrayList<Flow>()
-        bills.forEach { (d, t, a) -> out += Flow(ym.day(d), t, a, Flow.Kind.PAYMENT) }
-        out += Flow(NpdIncome(ym.prev().day(27), side).taxDate(cal), "Налог НПД", NpdIncome(ym.prev().day(27), side).tax, Flow.Kind.PAYMENT)
-        if (lm.payments > 0) out += Flow(ym.day(26), "Кредиты по графику", lm.payments, Flow.Kind.LOAN)
-        if (lm.prepay > 0) out += Flow(ym.day(20), "Досрочно", lm.prepay, Flow.Kind.PREPAY)
-        if (ym <= goal.third) out += Flow(ym.day(10), goal.first, goal.second, Flow.Kind.GOAL)
-        return out.sortedBy { it.date }
-    }
-
-    val plan: List<PlanMonth> by lazy {
-        staircase(months().map { ym -> Triple(ym, incomes(ym).sumOf { it.amount }, fixed(ym).sumOf { it.amount }) }, reserveStart)
-    }
-
-    fun now(): Now {
-        val ym = today.ym
-        val month = plan.first { it.ym == ym }
-        val paydays = incomes(ym).filter { it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") }.map { it.date }
-        val parts = splitMonth(ym, paydays, month.life)
-        val spent = listOf(rub(13_500), rub(10_100), 0L)
-        val accounts = listOf(
+    val profile = Profile(
+        demo = true,
+        startMonth = YearMonth(2026, 11),
+        reserveStart = rub(10_700),
+        jobs = listOf(job),
+        side = listOf(SideIncome("side", "Подработка", rub(26_042), 27)),
+        bills = listOf(Bill("b1", "Связь", rub(900), 5), Bill("b2", "Коммуналка", rub(6_200), 10), Bill("b3", "Интернет", rub(700), 24)),
+        loans = loans,
+        prepay = rub(15_000),
+        goals = listOf(goal),
+        accounts = listOf(
             Account("Карта", Account.Kind.OWN, rub(31_900)),
             Account("Наличные", Account.Kind.OWN, rub(3_000)),
             Account("Вклад", Account.Kind.SAVINGS, rub(40_120)),
             Account("Подушка", Account.Kind.SAVINGS, rub(25_000)),
             Account("Кредитка", Account.Kind.CARD, -rub(118_400), limit = rub(150_000)),
-        )
-        return Now(today, month, parts, spent, accounts, (incomes(ym) + fixed(ym)).sortedBy { it.date })
-    }
+        ),
+        balancesAt = today,
+        ops = listOf(
+            op(1, 2, 4_200, "Продукты", "Продукты"), op(2, 3, 1_300, "Кафе", "Кафе"), op(3, 5, 2_000, "Транспорт", "Транспорт"),
+            op(4, 7, 3_800, "Продукты", "Продукты"), op(5, 8, 1_200, "Аптека", "Аптека"), op(6, 9, 1_000, "Одежда", "Носки и шапка"),
+            op(7, 12, 1_980, "Продукты", "Продукты"), op(8, 13, 600, "Такси", "Такси"), op(9, 14, 2_100, "Продукты", "Продукты"),
+            op(10, 15, 980, "Кафе", "Кафе"), op(11, 16, 600, "Бытовое", "Бытовое"), op(12, 17, 640, "Аптека", "Аптека"),
+            op(13, 18, 860, "Кафе", "Обед"), op(14, 18, 2_340, "Продукты", "Продукты", "Наличные"),
+        ),
+    )
 
-    private val NAMES = listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
-    fun monthName(ym: YearMonth) = NAMES[ym.m - 1]
+    val engine = Engine(profile, cal)
+
+    // Те же точки входа, что проверяют тесты.
+    val payroll = Payroll(cal, job.terms.first())
+    fun slip(ym: YearMonth) = engine.slip(job, ym)
+    val vacationPay: VacationPay get() = engine.vacationPays(job).first()
+    val loanMonths: List<LoanMonth> get() = engine.loanMonths
+    val plan: List<PlanMonth> get() = engine.plan
+    val prepay: Kop get() = profile.prepay
+    fun incomes(ym: YearMonth) = engine.incomes(ym)
+    fun fixed(ym: YearMonth) = engine.fixed(ym)
+    fun now(): Now = engine.now(today)
 }
