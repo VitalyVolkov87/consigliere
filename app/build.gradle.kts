@@ -43,7 +43,7 @@ android {
         targetSdk = 35
         val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionCode = run
-        versionName = "0.1.$run"
+        versionName = "0.2.$run"
     }
 
     // Ключ WolfpaW приходит из секретов GitHub; без него выпускная сборка остаётся неподписанной.
