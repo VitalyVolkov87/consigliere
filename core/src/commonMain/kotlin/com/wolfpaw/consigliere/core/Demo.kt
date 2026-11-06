@@ -20,12 +20,23 @@ data class Now(
     val accounts: List<Account>,
     val flows: List<Flow>,
     val ops: List<Op> = emptyList(),
+    /** Переносы из закрытых частей этого месяца (FIN-OVERSPEND). */
+    val moved: List<Shift> = emptyList(),
+    /** Пришло в этот месяц из прошлых: минус — перерасход, плюс — экономия. */
+    val incoming: Kop = 0,
+    /** Поправки денег на жизнь будущих месяцев. */
+    val lifeAdj: Map<YearMonth, Kop> = emptyMap(),
 ) {
     val spentMonth: Kop get() = spent.sum()
-    val monthLeft: Kop get() = month.life - spentMonth
     val partIndex: Int get() = parts.indexOfFirst { it.contains(today) }.let { if (it < 0) parts.lastIndex else it }
-    /** Осталось в части: выделено − потрачено, с переносом итога прошедших частей в текущую. */
-    fun partLeft(i: Int): Kop = parts[i].allotted - spent[i] + if (i == partIndex) (0 until i).sumOf { parts[it].allotted - spent[it] } else 0L
+    /** Часть закрыта: её остаток или перерасход уже перенесён. */
+    fun closed(i: Int): Boolean = parts[i].end < today
+    /** Осталось в части: выделено (с переносами) − потрачено. */
+    fun partLeft(i: Int): Kop = parts[i].allotted - spent[i]
+    /** Осталось на жизнь до конца месяца: открытые части. */
+    val monthLeft: Kop get() = parts.indices.filterNot { closed(it) }.sumOf { partLeft(it) }
+    /** Деньги на жизнь месяца с учётом пришедшего из прошлых. */
+    val monthLife: Kop get() = month.life + incoming
     val ownMoney: Kop get() = accounts.filter { it.kind == Account.Kind.OWN }.sumOf { it.balance }
     val savings: Kop get() = accounts.filter { it.kind == Account.Kind.SAVINGS }.sumOf { it.balance }
     val freeCredit: Kop get() = accounts.sumOf { it.freeCredit }

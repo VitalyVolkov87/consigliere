@@ -191,3 +191,29 @@ class MidMonthStartTest {
         assertEquals(now.month.life, now.parts.sumOf { it.allotted })
     }
 }
+
+class RolloverTest {
+    private fun withSpend(amount: Long) = Demo.profile.copy(ops = Demo.profile.ops + Op("x", Date(2026, 11, 5), -rub(amount), "Карта", "Кафе"))
+
+    @Test fun smallOverspendOfClosedPartTakenFromNext() {
+        val now = Engine(withSpend(4_000)).now(Demo.today)
+        assertEquals(rub(18_500), now.parts[1].allotted)
+        assertEquals(rub(8_400), now.partLeft(1))
+        assertTrue(now.lifeAdj.isEmpty())
+    }
+
+    @Test fun bigOverspendSpreadToNarrowMonth() {
+        val now = Engine(withSpend(8_000)).now(Demo.today)
+        assertEquals(listOf(-rub(1_446), -rub(578), -rub(2_988), -rub(2_988)), now.moved.map { it.delta })
+        assertEquals(rub(10_954), now.partLeft(1))
+        assertEquals(mapOf(YearMonth(2026, 12) to -rub(2_988), YearMonth(2027, 1) to -rub(2_988)), now.lifeAdj)
+    }
+
+    @Test fun nextMonthGetsSavings() {
+        val now = Engine(Demo.profile).now(Date(2026, 12, 5))
+        assertEquals(YearMonth(2026, 12), now.month.ym)
+        // В ноябре не потрачено 12 400 во второй части и 9 000 в третьей — всё переходит вперёд.
+        assertEquals(rub(21_400), now.incoming + now.lifeAdj.values.sum())
+        assertEquals(now.monthLife, now.parts.sumOf { it.allotted })
+    }
+}

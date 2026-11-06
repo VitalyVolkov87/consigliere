@@ -60,8 +60,8 @@ fun App(model: AppModel) {
         if (profile.demo) DemoBanner { sheet = "setup" }
         Box(Modifier.weight(1f)) {
             when (tab) {
-                Tab.NOW -> NowScreen(now, onAdd = { sheet = "add" }, onData = { sheet = "data" })
-                Tab.PLAN -> PlanScreen(engine.plan)
+                Tab.NOW -> NowScreen(now, onAdd = { sheet = "add" }, onData = { sheet = "data" }, onAccounts = { sheet = "accounts" }, onOp = { sheet = "op:$it" })
+                Tab.PLAN -> PlanScreen(engine.plan, now.lifeAdj)
                 Tab.GOALS -> GoalsScreen(now, profile, engine)
             }
         }
@@ -74,7 +74,15 @@ fun App(model: AppModel) {
         }
     }
         when (sheet) {
-            "add" -> AddSheet(now, onClose = { sheet = null }) { amount, acc, cat, note -> model.addSpend(amount, acc, cat, note); sheet = null }
+            "accounts" -> AccountsSheet(now, onClose = { sheet = null }) { model.reconcile(it, now); sheet = null }
+            "add" -> AddSheet(now, onClose = { sheet = null }) { amount, acc, cat, note, income ->
+                if (income) model.addIncome(amount, acc, note) else model.addSpend(amount, acc, cat, note); sheet = null }
+            null -> {}
+            else -> if (sheet!!.startsWith("op:")) profile.ops.firstOrNull { it.id == sheet!!.removePrefix("op:") }?.let { op ->
+                OpSheet(op, onClose = { sheet = null }) { model.deleteOp(op.id); sheet = null }
+            }
+        }
+        when (sheet) {
             "data" -> DataSheet(profile, onClose = { sheet = null }, onSetup = { sheet = "setup" }, onReset = { model.resetToDemo(); sheet = null })
         }
     }
@@ -103,7 +111,7 @@ internal fun Muted(s: String, size: Int = 13, modifier: Modifier = Modifier) = T
 // ---------- Сейчас ----------
 
 @Composable
-fun NowScreen(now: Now, onAdd: () -> Unit, onData: () -> Unit) {
+fun NowScreen(now: Now, onAdd: () -> Unit, onData: () -> Unit, onAccounts: () -> Unit, onOp: (String) -> Unit) {
     var part by remember { mutableStateOf<Int?>(null) }   // null — весь месяц
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -123,10 +131,10 @@ fun NowScreen(now: Now, onAdd: () -> Unit, onData: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            if (part == null) PartsList(now) { part = it } else PartFeed(now, part!!)
+            if (part == null) PartsList(now) { part = it } else PartFeed(now, part!!, onOp)
             Spacer(Modifier.height(12.dp))
         }
-        AccountsStrip(now)
+        AccountsStrip(now, onAccounts)
     }
 }
 
@@ -143,7 +151,7 @@ private fun MonthStrip(now: Now, sel: Int?, onPick: (Int?) -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 now.parts.forEachIndexed { i, p ->
                     val past = i < now.partIndex
-                    val left = if (past) p.allotted - now.spent[i] else now.partLeft(i)
+                    val left = now.partLeft(i)
                     Column(Modifier.weight(p.days.toFloat()).clip(RoundedCornerShape(12.dp))
                         .background(if (sel == i) C.selected else C.surface)
                         .border(2.dp, if (sel == i) C.accent else C.line, RoundedCornerShape(12.dp))
@@ -185,15 +193,29 @@ private fun Bar(fraction: Float, over: Boolean = false) {
 private fun MonthTop(now: Now) {
     val m = now.month
     Money(now.monthLeft, 40, C.text, true)
-    Muted("осталось на жизнь в ${PREP[m.ym.m - 1]} из ${fmtRub(m.life)}", 14)
+    Muted("осталось на жизнь в ${PREP[m.ym.m - 1]} из ${fmtRub(now.monthLife)}", 14)
     Spacer(Modifier.height(8.dp))
-    Bar(now.spentMonth.toFloat() / m.life)
+    Bar(now.spentMonth.toFloat() / maxOf(1L, now.monthLife))
     Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Muted("потрачено ${fmtRub(now.spentMonth)}", modifier = Modifier.weight(1f))
         Muted(now.parts.drop(now.partIndex).mapIndexed { k, p -> (if (k == 0) "до ${p.end.d}-го — " else "с ${p.start.d}-го — ") + fmtRub(now.partLeft(now.partIndex + k)) }.joinToString(" · "))
     }
     Spacer(Modifier.height(6.dp))
+    MovedNote(now)
     Muted("✓ Все платежи месяца уже вычтены · резерв на следующие месяцы — ${fmtRub(m.reserveEnd)}", 12)
+}
+
+/** Что перенесено: из прошлых месяцев и из закрытых частей этого месяца (FIN-OVERSPEND). */
+@Composable
+private fun MovedNote(now: Now) {
+    if (now.incoming != 0L) Muted((if (now.incoming < 0) "Учтён перерасход прошлого месяца: " else "Добавлена экономия прошлого месяца: ") + fmtRub(now.incoming), 12)
+    now.moved.groupBy { it.label == "part" }.forEach { (inMonth, list) ->
+        val total = list.sumOf { it.delta }
+        val word = if (total < 0) "перерасход" else "сэкономленное"
+        val where = if (inMonth) "из части ${list.joinToString { "${it.start.d}–${dayMonth(it.end)}" }}"
+            else "по месяцам до ${monthTitle(list.last().start.ym).lowercase()}"
+        Muted("Закрытые части: $word ${fmtRub(kotlin.math.abs(total))} ₽ — $where", 12)
+    }
 }
 
 @Composable
@@ -230,14 +252,14 @@ private fun PartsList(now: Now, onPick: (Int) -> Unit) {
 }
 
 @Composable
-private fun PartFeed(now: Now, i: Int) {
+private fun PartFeed(now: Now, i: Int, onOp: (String) -> Unit) {
     val p = now.parts[i]
-    val items = now.flows.filter { p.contains(it.date) }.map { it.date to it } +
-        now.ops.filter { p.contains(it.date) }.map { it.date to Flow(it.date, it.note.ifBlank { it.category }, -it.amount, if (it.amount < 0) Flow.Kind.SPEND else Flow.Kind.INCOME) }
+    val items = now.flows.filter { p.contains(it.date) }.map { Triple(it.date, it, null as String?) } +
+        now.ops.filter { p.contains(it.date) }.map { Triple(it.date, Flow(it.date, it.note.ifBlank { it.category }, it.amount, if (it.amount < 0) Flow.Kind.SPEND else Flow.Kind.INCOME), it.id) }
     var day: Date? = null
-    items.sortedBy { it.first }.forEach { (d, f) ->
+    items.sortedBy { it.first }.forEach { (d, f, id) ->
         if (d != day) { day = d; Text(dayMonth(d).uppercase() + if (d == now.today) " · СЕГОДНЯ" else "", color = if (d == now.today) C.accent else C.muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
-        FlowRow(f, planned = d > now.today && f.kind != Flow.Kind.SPEND)
+        Box(if (id != null) Modifier.clickable { onOp(id) } else Modifier) { FlowRow(f, planned = d > now.today && id == null) }
     }
 }
 
@@ -254,8 +276,8 @@ private fun FlowRow(f: Flow, planned: Boolean = false) {
 }
 
 @Composable
-private fun AccountsStrip(now: Now) {
-    Column(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 16.dp, vertical = 8.dp)) {
+private fun AccountsStrip(now: Now, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().background(C.surface).clickable { onClick() }.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Muted("Можно расплатиться сейчас ", 13); Money(now.canPayNow, 17, C.text, true)
         }
@@ -267,7 +289,7 @@ private fun AccountsStrip(now: Now) {
 // ---------- План ----------
 
 @Composable
-fun PlanScreen(plan: List<PlanMonth>) {
+fun PlanScreen(plan: List<PlanMonth>, adj: Map<YearMonth, Kop> = emptyMap()) {
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Text("План", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(12.dp)) {
@@ -284,11 +306,13 @@ fun PlanScreen(plan: List<PlanMonth>) {
                         Text(monthShort(m.ym), color = C.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(0.8f))
                         Cell(fmtRub(m.income), C.green); Cell(fmtRub(m.fixed), C.text)
                         Cell((if (m.reserveDelta > 0) "+" else "") + fmtRub(m.reserveDelta), if (m.reserveDelta >= 0) C.accent else Color(0xFFF2913F))
-                        Cell(fmtRub(m.life), C.green, true)
+                        val a = adj[m.ym] ?: 0L
+                        Cell(fmtRub(m.life + a) + if (a != 0L) "*" else "", if (a < 0) Color(0xFFF2913F) else C.green, true)
                     }
                 }
             }
         }
+        if (adj.isNotEmpty()) Muted("* с переносом перерасхода или экономии прошлых частей: " + adj.entries.sortedBy { it.key }.joinToString { "${monthShort(it.key)} ${if (it.value > 0) "+" else ""}${fmtRub(it.value)}" }, 12, Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(8.dp))
     }
 }

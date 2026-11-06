@@ -75,17 +75,23 @@ fun parseRub(s: String): Kop? {
 
 /** Трата: минимум — сумма и счёт; категория и подпись по желанию. */
 @Composable
-fun AddSheet(now: Now, onClose: () -> Unit, onSave: (Kop, String, String, String) -> Unit) {
+fun AddSheet(now: Now, onClose: () -> Unit, onSave: (Kop, String, String, String, Boolean) -> Unit) {
     var text by remember { mutableStateOf("") }
-    val payable = now.accounts.filter { it.kind != Account.Kind.SAVINGS }
+    var income by remember { mutableStateOf(false) }
+    val payable = now.accounts.filter { if (income) it.kind != Account.Kind.CARD else it.kind != Account.Kind.SAVINGS }
     var acc by remember { mutableStateOf(payable.firstOrNull()?.name ?: "") }
+    if (payable.none { it.name == acc }) acc = payable.firstOrNull()?.name ?: ""
     var cat by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     val amount = parseRub(text) ?: 0
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BottomSheet(onClose) {
-        Text("Трата", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip("Трата", !income, Modifier.weight(1f)) { income = false }
+            Chip("Доход", income, Modifier.weight(1f)) { income = true }
+        }
+        if (income) Muted("Доход вне расчёта: подарок, возврат, продажа. Зарплату и подработку из плана записывать не нужно — они уже учтены.", 12)
         Muted("Сумма")
         Row(Modifier.fillMaxWidth().border(0.dp, Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(
@@ -97,18 +103,20 @@ fun AddSheet(now: Now, onClose: () -> Unit, onSave: (Kop, String, String, String
             Text("₽", color = C.muted, fontSize = 26.sp)
         }
         Box(Modifier.fillMaxWidth().height(2.dp).background(C.accent))
-        Muted("С какого счёта")
+        Muted(if (income) "На какой счёт" else "С какого счёта")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { payable.forEach { a -> Chip(a.name, acc == a.name, Modifier.weight(1f)) { acc = a.name } } }
-        Muted("Категория · можно не выбирать")
-        CATEGORIES.chunked(4).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { c -> Chip(c, cat == c, Modifier.weight(1f)) { cat = if (cat == c) "" else c } } }
+        if (!income) {
+            Muted("Категория · можно не выбирать")
+            CATEGORIES.chunked(4).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { c -> Chip(c, cat == c, Modifier.weight(1f)) { cat = if (cat == c) "" else c } } }
+            }
         }
         Muted("Подпись · можно не писать")
         BasicTextField(note, { note = it }, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.bg).padding(12.dp),
             textStyle = TextStyle(color = C.text, fontSize = 15.sp), singleLine = true, cursorBrush = SolidColor(C.accent))
         val i = now.partIndex
-        if (amount > 0 && i >= 0) Muted("После записи до ${dayMonth(now.parts[i].end)} останется ${fmtRub(now.partLeft(i) - amount)} ₽", 13, Modifier.align(Alignment.CenterHorizontally))
-        BigButton(if (amount > 0) "Записать ${fmtRub(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty()) { onSave(amount, acc, cat.ifEmpty { "Без категории" }, note) }
+        if (amount > 0 && i >= 0 && !income) Muted("После записи до ${dayMonth(now.parts[i].end)} останется ${fmtRub(now.partLeft(i) - amount)} ₽", 13, Modifier.align(Alignment.CenterHorizontally))
+        BigButton(if (amount > 0) "Записать ${fmtRub(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty()) { onSave(amount, acc, cat.ifEmpty { "Без категории" }, note, income) }
     }
 }
 
@@ -136,5 +144,46 @@ fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onRese
             Text(if (sure) "Точно? Ваши данные удалятся. Нажмите ещё раз" else "Открыть учебный пример вместо своих данных",
                 color = if (sure) C.red else C.amber, fontSize = 14.sp, modifier = Modifier.clickable { if (sure) onReset() else sure = true }.padding(vertical = 6.dp))
         }
+    }
+}
+
+/** На счетах: свои, накопления, кредитки; кнопка «Сверить остатки». */
+@Composable
+fun AccountsSheet(now: Now, onClose: () -> Unit, onReconcile: (Map<String, Kop>) -> Unit) {
+    val values = remember { mutableStateMapOf<String, String>() }
+    BottomSheet(onClose) {
+        Text("На счетах", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        Muted("Можно расплатиться сейчас: ${fmtRub(now.canPayNow)} = свои ${fmtRub(now.ownMoney)} + свободно на кредитке ${fmtRub(now.freeCredit)}. Накопления сюда не входят.", 13)
+        Muted("СВЕРИТЬ ОСТАТКИ: введите, сколько сейчас на счёте. Серым — расчёт.", 12)
+        now.accounts.forEach { a ->
+            val shown = if (a.kind == Account.Kind.CARD) -a.balance else a.balance
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.bg).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a.name, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Muted(when (a.kind) { Account.Kind.OWN -> "свои деньги"; Account.Kind.SAVINGS -> "накопления"; Account.Kind.CARD -> "долг · лимит ${fmtRub(a.limit)}" } + " · расчёт ${fmtRub(shown)}", 12)
+                }
+                BasicTextField(values[a.name] ?: "", { values[a.name] = it }, Modifier.width(110.dp), singleLine = true, cursorBrush = SolidColor(C.accent),
+                    textStyle = TextStyle(color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.End),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    decorationBox = { inner -> Box(contentAlignment = Alignment.CenterEnd) { if ((values[a.name] ?: "").isEmpty()) Text(fmtRub(shown), color = C.faint, fontSize = 20.sp, fontWeight = FontWeight.Bold); inner() } })
+            }
+        }
+        val parsed = values.mapNotNull { (k, v) -> parseRub(v)?.let { val a = now.accounts.first { it.name == k }; k to (if (a.kind == Account.Kind.CARD) -it else it) } }.toMap()
+        Muted("Разница по своим счетам запишется тратой «Без категории» в текущей части или доходом. Каждую строку потом можно поправить.", 12)
+        BigButton("Сохранить остатки", parsed.isNotEmpty()) { onReconcile(parsed) }
+    }
+}
+
+/** Запись операции: что, когда, откуда; удаление — двумя нажатиями. */
+@Composable
+fun OpSheet(op: Op, onClose: () -> Unit, onDelete: () -> Unit) {
+    var armed by remember { mutableStateOf(false) }
+    BottomSheet(onClose) {
+        Text(if (op.amount < 0) "Трата" else "Доход", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        Text((if (op.amount < 0) "−" else "+") + fmtRub(kotlin.math.abs(op.amount)) + " ₽", color = if (op.amount < 0) C.text else C.green, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+        Muted("${dayMonth(op.date)} · ${op.account} · ${op.category}", 14)
+        if (op.note.isNotBlank() && op.note != op.category) Muted(op.note, 14)
+        if (op.inBalance) Muted("Эта запись уже была учтена в остатках счетов, которые вы ввели.", 12)
+        BigButton(if (armed) "Нажмите ещё раз — удалить" else "Удалить запись", true) { if (armed) onDelete() else armed = true }
     }
 }

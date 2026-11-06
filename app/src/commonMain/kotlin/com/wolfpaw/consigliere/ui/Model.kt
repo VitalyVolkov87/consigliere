@@ -54,6 +54,23 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         save(profile.copy(ops = profile.ops + Op(newId(), date, amount, account, "Доход", note.ifBlank { "Доход" })))
     }
 
+    /**
+     * Сверка остатков (FIN-RECONCILE, первая версия): разница со своим счётом — трата «Без категории»
+     * в текущей части (если денег меньше) или доход (если больше). Накопления и кредитки — без влияния на жизнь.
+     */
+    fun reconcile(actual: Map<String, Kop>, now: Now) {
+        val adds = ArrayList<Op>()
+        for ((name, value) in actual) {
+            val calc = now.accounts.firstOrNull { it.name == name }?.balance ?: continue
+            val diff = value - calc
+            if (diff == 0L) continue
+            val own = now.accounts.first { it.name == name }.kind == Account.Kind.OWN
+            val cat = if (!own) "Сверка" else if (diff < 0) "Без категории" else "Доход"
+            adds += Op(newId(), today, diff, name, cat, "Разница при сверке")
+        }
+        save(profile.copy(ops = profile.ops + adds))
+    }
+
     fun deleteOp(id: String) = save(profile.copy(ops = profile.ops.filterNot { it.id == id }))
 
     fun resetToDemo() = save(Demo.profile)

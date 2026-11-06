@@ -99,16 +99,46 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     fun paydays(ym: YearMonth): List<Date> = incomes(ym).filter { it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") }.map { it.date }
 
+    /**
+     * Текущее положение на [today]. Месяцы проходятся с начала плана: каждая закончившаяся часть закрывается,
+     * её перерасход или экономия переносится по FIN-OVERSPEND — в следующую часть (небольшой) или по дням
+     * до конца узкого месяца (крупный, последний в месяце, экономия). Переносы в будущие месяцы — в [Now.lifeAdj].
+     */
     fun now(today: Date): Now {
-        val month = plan.firstOrNull { it.ym == today.ym } ?: plan.first()
-        val from = profile.planFrom?.takeIf { it.ym == month.ym } ?: month.ym.first
-        val parts = splitMonth(month.ym, paydays(month.ym), month.life, from)
-        val spends = profile.ops.filter { it.amount < 0 && it.date >= from }
-        val spent = parts.map { p -> -spends.filter { p.contains(it.date) }.sumOf { it.amount } }
+        val savingsNames = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
+        val spends = profile.ops.filter { it.amount < 0 && it.account !in savingsNames && it.category != "Сверка" }
+        val adj = HashMap<YearMonth, Kop>()
         val accounts = profile.accounts.map { a ->
             a.copy(balance = a.balance + profile.ops.filter { it.account == a.name && !it.inBalance }.sumOf { it.amount })
         }
-        return Now(today, month, parts, spent, accounts, (incomes(month.ym) + fixed(month.ym)).sortedBy { it.date }, profile.ops.filter { it.date.ym == month.ym })
+        val target = if (plan.any { it.ym == today.ym }) today.ym else plan.first().ym
+        for (pm in plan) {
+            if (pm.ym > target) break
+            val from = profile.planFrom?.takeIf { it.ym == pm.ym } ?: pm.ym.first
+            val incoming = adj[pm.ym] ?: 0L
+            val parts = splitMonth(pm.ym, paydays(pm.ym), pm.life + incoming, from).toMutableList()
+            val spent = parts.map { p -> -spends.filter { it.date >= from && p.contains(it.date) }.sumOf { it.amount } }
+            val narrowEnd = maxOf(narrowMonth(plan, pm.ym) ?: pm.ym, pm.ym.next())
+            val future = plan.filter { it.ym > pm.ym }.map { it.ym to it.life }
+            val moved = ArrayList<Shift>()
+            for (i in parts.indices) {
+                if (parts[i].end >= today) break
+                val diff = spent[i] - parts[i].allotted
+                if (diff == 0L) continue
+                for (sh in overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp)) {
+                    moved += sh
+                    if (sh.label == "part") {
+                        val k = parts.indexOfFirst { it.start == sh.start }
+                        parts[k] = parts[k].copy(allotted = parts[k].allotted + sh.delta)
+                    } else adj[sh.start.ym] = (adj[sh.start.ym] ?: 0L) + sh.delta
+                }
+            }
+            if (pm.ym == target) {
+                return Now(today, pm, parts, spent, accounts, (incomes(pm.ym) + fixed(pm.ym)).sortedBy { it.date },
+                    profile.ops.filter { it.date.ym == pm.ym }, moved, incoming, adj.filterKeys { it > pm.ym })
+            }
+        }
+        error("нет месяца плана")
     }
 
     companion object {
