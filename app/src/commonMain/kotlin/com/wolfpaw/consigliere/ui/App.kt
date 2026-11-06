@@ -64,7 +64,7 @@ fun App(model: AppModel) {
         if (profile.demo) DemoBanner { sheet = "setup" }
         Box(Modifier.weight(1f)) {
             when (tab) {
-                Tab.NOW -> NowScreen(now, onAdd = { sheet = "add" }, onData = { sheet = "data" }, onAccounts = { sheet = "accounts" }, onOp = { sheet = "op:$it" })
+                Tab.NOW -> NowScreen(now, tip = TIPS.firstOrNull { it.first !in profile.tipsSeen }, onTip = { model.tipSeen(it) }, onAdd = { sheet = "add" }, onData = { sheet = "data" }, onAccounts = { sheet = "accounts" }, onOp = { sheet = "op:$it" })
                 Tab.PLAN -> PlanScreen(engine.plan, now.lifeAdj)
                 Tab.GOALS -> GoalsScreen(now, profile, engine) { sheet = "goal:" + (it ?: "") }
             }
@@ -94,6 +94,27 @@ fun App(model: AppModel) {
     }
 }
 
+/** «Советы консильери»: по одному, пока не нажали «Понятно». */
+val TIPS = listOf(
+    "parts" to "Месяц поделён по дням выплат. Нажмите на часть — увидите траты по дням и сколько можно тратить до следующей выплаты.",
+    "add" to "Записывайте траты кнопкой «+ Операция». Зарплату и платежи из плана записывать не нужно — они учтены сами.",
+    "accounts" to "Раз в неделю нажмите на строку счетов внизу и сверьте остатки с банком — так план не разойдётся с жизнью.",
+    "plan" to "Во вкладке «План» — деньги на жизнь по месяцам. Узкий месяц с самой маленькой суммой задаёт ступеньку.",
+)
+
+@Composable
+fun Advice(text: String, onOk: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.surface).border(1.dp, C.line, RoundedCornerShape(16.dp)).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HatIcon(C.amber, 18); Spacer(Modifier.width(8.dp))
+            Text("Совет консильери", color = C.amber, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(text, color = C.text, fontSize = 14.sp)
+        Text("Понятно", color = C.accent, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.align(Alignment.End).clickable { onOk() }.padding(top = 6.dp))
+    }
+}
+
 @Composable
 private fun DemoBanner(onStart: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(C.bannerBg).padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -117,7 +138,7 @@ internal fun Muted(s: String, size: Int = 13, modifier: Modifier = Modifier) = T
 // ---------- Сейчас ----------
 
 @Composable
-fun NowScreen(now: Now, onAdd: () -> Unit, onData: () -> Unit, onAccounts: () -> Unit, onOp: (String) -> Unit) {
+fun NowScreen(now: Now, tip: Pair<String, String>? = null, onTip: (String) -> Unit = {}, onAdd: () -> Unit, onData: () -> Unit, onAccounts: () -> Unit, onOp: (String) -> Unit) {
     var part by remember { mutableStateOf<Int?>(null) }   // null — весь месяц
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -125,6 +146,7 @@ fun NowScreen(now: Now, onAdd: () -> Unit, onData: () -> Unit, onAccounts: () ->
                 Text(monthTitle(now.month.ym), color = C.text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 Box(Modifier.clip(RoundedCornerShape(20.dp)).background(C.raised).clickable { onData() }.padding(horizontal = 14.dp, vertical = 9.dp)) { Text("Мои данные", color = C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             }
+            if (tip != null) { Advice(tip.second) { onTip(tip.first) }; Spacer(Modifier.height(10.dp)) }
             MonthStrip(now, part) { part = it }
             Spacer(Modifier.height(12.dp))
             if (part == null) MonthTop(now) else PartTop(now, part!!)

@@ -74,6 +74,8 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun saveGoal(g: Goal) = save(profile.copy(goals = if (profile.goals.any { it.id == g.id }) profile.goals.map { if (it.id == g.id) g else it } else profile.goals + g))
     fun deleteGoal(id: String) = save(profile.copy(goals = profile.goals.filterNot { it.id == id }))
 
+    fun tipSeen(id: String) = save(profile.copy(tipsSeen = profile.tipsSeen + id))
+
     fun deleteOp(id: String) = save(profile.copy(ops = profile.ops.filterNot { it.id == id }))
 
     fun resetToDemo() = save(Demo.profile)
