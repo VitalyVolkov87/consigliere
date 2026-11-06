@@ -247,3 +247,56 @@ class EditsTest {
         assertEquals(withLoan, Codec.decode(Codec.encode(withLoan)))
     }
 }
+
+class HistoryTest {
+    private val w = SyntheticWorld
+    private val opening = Moment(w.today, 18 * 60)
+    private val budget = Budget(
+        id = "main", name = "Личный", profile = w.profile, opening = opening, openingBalances = w.situation.balances,
+        facts = listOf(
+            Spending("s1", Moment(Date.of(2026, 11, 20), 12 * 60), w.rub(3_000), "card", "Продукты"),
+            Receipt("r1", Moment(Date.of(2026, 12, 3), 10 * 60), w.rub(7_000), "card", "Подработка"),
+            Transfer("t1", Moment(Date.of(2026, 12, 12), 9 * 60), w.rub(4_000), "card", "deposit"),
+            Spending("s2", Moment(Date.of(2026, 12, 14), 19 * 60), w.rub(2_500), "card", "Кафе"),
+            Snapshot("snap", Moment(Date.of(2026, 12, 27), 20 * 60), mapOf("card" to w.rub(9_000), "piggy" to w.rub(40_000))),
+        ),
+    )
+    private val now = Moment(Date.of(2027, 1, 15), 12 * 60)
+    private val o = Engine(budget).compute(now)
+
+    @Test
+    fun pastPeriodsChainFromOpeningToToday() {
+        val h = o.history
+        assertEquals(Periods.containing(w.today, w.profile.periodPolicy), h.first().period)
+        assertEquals(o.current.start.minusDays(1), h.last().period.end)
+        assertTrue(h.all { it.isPast })
+        val ledger = Ledger(w.profile, opening, w.situation.balances, budget.facts)
+        assertEquals(ledger.stateAt(opening).budgetCash(w.profile), h.first().start)
+        assertEquals(ledger.stateAt(Moment(h.last().period.end, 24 * 60 - 1)).budgetCash(w.profile), h.last().end)
+        h.zipWithNext().forEach { (a, b) -> assertEquals(a.end, b.start) }
+    }
+
+    @Test
+    fun everyPastRowAddsUp() {
+        for (r in o.history) {
+            val flows = r.income - r.loanPayments - r.bills - r.prepay - r.planned - r.savings - r.living
+            assertEquals(r.end, r.start + flows, "период ${r.period}")
+        }
+        // Перевод на вклад 12 декабря — в накоплениях своего периода; траты — в «на жизнь».
+        val dec10 = o.history.first { Date.of(2026, 12, 12) in it.period }
+        assertTrue(dec10.savings >= w.rub(4_000))
+        assertTrue(dec10.living >= w.rub(2_500))
+    }
+
+    @Test
+    fun tableShowsPastAndFutureInOneLine() {
+        val view = PlanView(o.plan, o.profile, o.history)
+        val months = view.months()
+        assertEquals(YearMonth(2026, 11), months.first().from.yearMonth)
+        assertTrue(months.first().isPast)
+        val current = months.first { it.isCurrent }
+        assertTrue(!current.isPast)
+        // Текущий месяц начинается с прошедшего периода этого месяца.
+        assertEquals(o.history.first { it.period.month == o.current.month }.start, current.start)
+    }
+}

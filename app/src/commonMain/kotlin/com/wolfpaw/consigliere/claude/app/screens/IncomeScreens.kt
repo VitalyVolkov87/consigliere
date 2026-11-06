@@ -99,7 +99,7 @@ fun IncomesScreen(model: AppModel, o: Overview) {
                     if (p.salaries.isEmpty()) Muted("Зарплата по окладу считается сама: аванс и вторая часть, районный коэффициент и северные, НДФЛ по прогрессивной шкале, отпускные и больничные.")
                     p.salaries.forEachIndexed { i, s ->
                         if (i > 0) Separator()
-                        val net = Salary.typicalNet(s, p.calendar, today.yearMonth, p.tax)
+                        val net = runCatching { Salary.typicalNet(s, p.calendar, today.yearMonth, p.tax) }.getOrDefault(Money.zero())
                         NavRow(s.name, "${s.schedule.title} · оклад ${Salary.okladAt(s, today.yearMonth).rub()} · на руки ≈ ${net.rub()} в месяц", Icons.Work) {
                             model.nav.push(Route.SalaryEdit(s.id))
                         }

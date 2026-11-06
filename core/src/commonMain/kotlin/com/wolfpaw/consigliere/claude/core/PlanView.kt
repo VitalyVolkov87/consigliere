@@ -34,6 +34,8 @@ data class PlanRow(
     /** Досрочка по кредитам внутри строки: название и сумма. */
     val prepayTo: List<Pair<String, Money>>,
     val livingManual: Boolean,
+    /** Вся строка в прошлом — из учёта. */
+    val isPast: Boolean = false,
 ) {
     val payments: Money get() = loanPayments + bills
     /** Резерв: «+» — откладываем из толстого месяца, «−» — берём в тонкий. */
@@ -44,7 +46,10 @@ data class PlanRow(
 data class Milestone(val date: Date, val loanName: String? = null, val level: Money? = null)
 
 /** Представления плана на разные горизонты: годы, месяцы, периоды. Все суммы — из одного [Plan]. */
-class PlanView(private val plan: Plan, private val profile: Profile) {
+class PlanView(private val plan: Plan, private val profile: Profile, history: List<PlanPeriod> = emptyList()) {
+    /** Прошедшие периоды из учёта и план с текущего периода — одна лента. */
+    private val all = history + plan.periods
+
     private val names = profile.loans.associate { it.id to it.name }
 
     private fun row(level: RowLevel, key: String, rows: List<PlanPeriod>): PlanRow {
@@ -64,17 +69,18 @@ class PlanView(private val plan: Plan, private val profile: Profile) {
             prepayTo = rows.flatMap { it.events }.filter { it.kind == EventKind.PREPAY }.groupBy { it.loanId }
                 .map { (id, evs) -> (names[id] ?: id ?: "") to Money(evs.sumOf { it.amount.minor }) }.sortedByDescending { it.second },
             livingManual = rows.any { it.livingManual },
+            isPast = rows.all { it.isPast },
         )
     }
 
-    fun years(): List<PlanRow> = plan.periods.groupBy { it.period.start.year }.map { (y, rows) -> row(RowLevel.YEAR, "$y", rows) }
+    fun years(): List<PlanRow> = all.groupBy { it.period.start.year }.map { (y, rows) -> row(RowLevel.YEAR, "$y", rows) }
 
-    fun months(year: Int? = null): List<PlanRow> = plan.periods
+    fun months(year: Int? = null): List<PlanRow> = all
         .filter { year == null || it.period.start.year == year }
         .groupBy { it.period.month }
         .map { (m, rows) -> row(RowLevel.MONTH, m.toString(), rows) }
 
-    fun periods(month: YearMonth): List<PlanRow> = plan.periods
+    fun periods(month: YearMonth): List<PlanRow> = all
         .filter { it.period.month == month }
         .map { row(RowLevel.PERIOD, it.period.start.toString(), listOf(it)) }
 

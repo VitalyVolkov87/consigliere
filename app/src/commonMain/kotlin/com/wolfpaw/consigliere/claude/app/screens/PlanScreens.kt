@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -135,7 +136,7 @@ private val YearMonth.rowLabel: String get() = "${shortName()} ${year % 100}"
 @Composable
 private fun PlanTable(model: AppModel, o: Overview, compact: Boolean) {
     val nav = model.nav
-    val view = remember(o) { PlanView(o.plan, o.profile) }
+    val view = remember(o) { PlanView(o.plan, o.profile, o.history) }
     val byYears = nav.tableByYears
     val months = remember(o) { view.months() }
     val years = remember(o) { view.years() }
@@ -162,7 +163,15 @@ private fun PlanTable(model: AppModel, o: Overview, compact: Boolean) {
             }
             stickyHeader { TableRow(hs, visible, null, compact, header = true) }
             if (!byYears) {
-                for (m in months) {
+                val past = months.filter { it.isPast }
+                if (past.isNotEmpty()) item("past") {
+                    Text(
+                        if (nav.showPast) "▾ Скрыть прошлые месяцы" else "▸ Прошлые месяцы (${past.size})",
+                        Modifier.fillMaxWidth().clickable { nav.showPast = !nav.showPast }.padding(horizontal = 8.dp, vertical = if (compact) 4.dp else 8.dp),
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                for (m in (if (nav.showPast) past else emptyList()) + months.filter { !it.isPast }) {
                     val ym = m.from.yearMonth
                     val key = ym.toString()
                     val open = key in nav.expanded
@@ -205,7 +214,7 @@ private fun PlanTable(model: AppModel, o: Overview, compact: Boolean) {
                 Muted(
                     "Нажмите на месяц — вверху его сводка, в таблице раскроются периоды между выплатами. Нажмите на период — сводка периода и кнопка «Операции». " +
                         "Резерв ± — сколько откладываем из толстого месяца (+) или берём из отложенного в тонкий (−). Пустые колонки скрыты. " +
-                        "Положите телефон боком — останется только таблица.",
+                        "Прошлые месяцы — по учёту: записям и вводу остатков. Положите телефон боком — останется только таблица.",
                     Modifier.padding(12.dp), size = 12,
                 )
             }
@@ -226,6 +235,7 @@ private fun TableRow(
     current: Boolean = false,
     selected: Boolean = false,
     onInfo: () -> Unit = {},
+    past: Boolean = row?.isPast == true,
     onClick: (() -> Unit)? = null,
 ) {
     val primary = MaterialTheme.colorScheme.primary
@@ -238,7 +248,7 @@ private fun TableRow(
     }
     val textSize = if (compact) 12.sp else 13.sp
     val cellWidth = if (compact) 78.dp else 84.dp
-    Column {
+    Column(if (past) Modifier.alpha(0.6f) else Modifier) {
         Row(
             Modifier.fillMaxWidth().background(bg).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(vertical = if (header) 4.dp else if (compact) 5.dp else 8.dp),
@@ -364,7 +374,12 @@ private fun DetailPane(model: AppModel, o: Overview, r: PlanRow) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(rowTitle(r), Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
             if (r.level == RowLevel.PERIOD) {
-                Pill("Операции", MaterialTheme.colorScheme.primary) { nav.push(Route.PeriodDetail(r.from)) }
+                Pill("Операции", MaterialTheme.colorScheme.primary) {
+                    if (r.isPast) {
+                        nav.todayPeriod = r.from
+                        nav.tab = com.wolfpaw.consigliere.claude.app.Tab.TODAY
+                    } else nav.push(Route.PeriodDetail(r.from))
+                }
                 Spacer(Modifier.width(4.dp))
             }
             Icon(if (open) Icons.Up else Icons.Down, if (open) "Свернуть" else "Развернуть",
@@ -398,7 +413,7 @@ private fun DetailPane(model: AppModel, o: Overview, r: PlanRow) {
         val from = r.levelFrom
         val to = r.levelTo
         if (from != null && to != null && from != to) Muted("С этого времени на жизнь ${to.rub()} в месяц (было ${from.rub()}).", color = pal.live, size = 12)
-        if (r.minimum.minor < -100) Notice("Не хватит ${(-r.minimum).rub()} к ${r.minimumDate.dayMonth()}: платежи этих дней больше денег на счетах.", Tone.DANGER)
+        if (!r.isPast && r.minimum.minor < -100) Notice("Не хватит ${(-r.minimum).rub()} к ${r.minimumDate.dayMonth()}: платежи этих дней больше денег на счетах.", Tone.DANGER)
     }
 }
 
@@ -504,7 +519,7 @@ private fun NowSummary(o: Overview) {
 @Composable
 private fun PlanCharts(model: AppModel, o: Overview) {
     val view = remember(o) { PlanView(o.plan, o.profile) }
-    val months = remember(o) { view.months() }
+    val months = remember(o) { view.months().filter { !it.isPast } }
     var window by remember { mutableStateOf(0) }
     val shown = months.drop(window).take(12)
     val selected = model.nav.selectedMonth

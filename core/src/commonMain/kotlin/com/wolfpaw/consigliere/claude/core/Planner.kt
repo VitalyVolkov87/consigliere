@@ -75,6 +75,8 @@ data class PlanPeriod(
     /** Сумма на жизнь задана вручную. */
     val livingManual: Boolean,
     val events: List<PlanEvent>,
+    /** Прошедший период: строка собрана из учёта ([History]), а не из плана. */
+    val isPast: Boolean = false,
 ) {
     val payments: Money get() = loanPayments + bills
     val reserve: Money get() = end - start
