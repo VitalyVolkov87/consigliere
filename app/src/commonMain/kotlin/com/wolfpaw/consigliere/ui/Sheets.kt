@@ -193,3 +193,43 @@ fun OpSheet(op: Op, onClose: () -> Unit, onDelete: () -> Unit) {
         BigButton(if (armed) "Нажмите ещё раз — удалить" else "Удалить запись", true) { if (armed) onDelete() else armed = true }
     }
 }
+
+/** Цель: сколько откладывать в месяц, до какого месяца, на какой счёт. [g] == null — новая. */
+@Composable
+fun GoalSheet(g: Goal?, now: Now, onClose: () -> Unit, onDelete: (String) -> Unit, onSave: (Goal) -> Unit) {
+    var name by remember { mutableStateOf(g?.name ?: "") }
+    var monthly by remember { mutableStateOf(g?.monthly?.let { (it / 100).toString() } ?: "") }
+    var until by remember { mutableStateOf(g?.until?.let { "${it.m.toString().padStart(2, '0')}.${it.y}" } ?: "") }
+    val savingsAcc = now.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }
+    var acc by remember { mutableStateOf(g?.account ?: savingsAcc.firstOrNull()) }
+    var armed by remember { mutableStateOf(false) }
+    val untilYm = until.trim().split('.', '/').let { p ->
+        val m = p.getOrNull(0)?.toIntOrNull(); val y = p.getOrNull(1)?.toIntOrNull()?.let { if (it < 100) 2000 + it else it }
+        if (m != null && y != null && m in 1..12) YearMonth(y, m) else null
+    }
+    val amount = parseRub(monthly) ?: 0
+    BottomSheet(onClose) {
+        Text(if (g == null) "Новая цель" else "Цель", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+        Field("Название", name, number = false) { name = it }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field("Откладывать в месяц", monthly, suffix = "₽", modifier = Modifier.weight(1f)) { monthly = it }
+            Field("До (мм.гггг)", until, modifier = Modifier.weight(1f)) { until = it }
+        }
+        if (savingsAcc.isNotEmpty()) {
+            Muted("Куда откладывать")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip("никуда", acc == null, Modifier.weight(1f)) { acc = null }
+                savingsAcc.forEach { a -> Chip(a, acc == a, Modifier.weight(1f)) { acc = a } }
+            }
+        }
+        if (amount > 0 && untilYm != null) {
+            val months = generateSequence(now.month.ym) { it.next() }.takeWhile { it <= untilYm }.count()
+            Muted("К ${monthTitle(untilYm).lowercase()} наберётся ${fmtRub(amount * months)} ₽ — $months мес. по ${fmtRub(amount)}", 13)
+        }
+        BigButton(if (g == null) "Добавить цель" else "Сохранить", amount > 0 && untilYm != null) {
+            onSave(Goal(g?.id ?: "g${now.today.epochDay}-${kotlin.random.Random.nextInt(100000)}", name.ifBlank { "Цель" }, amount, untilYm!!, g?.day ?: 10, acc))
+        }
+        if (g != null) Text(if (armed) "Нажмите ещё раз — удалить цель" else "Удалить цель", color = if (armed) C.red else C.muted, fontSize = 14.sp,
+            modifier = Modifier.clickable { if (armed) onDelete(g.id) else armed = true }.padding(vertical = 6.dp))
+    }
+}

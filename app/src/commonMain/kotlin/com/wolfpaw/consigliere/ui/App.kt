@@ -66,7 +66,7 @@ fun App(model: AppModel) {
             when (tab) {
                 Tab.NOW -> NowScreen(now, onAdd = { sheet = "add" }, onData = { sheet = "data" }, onAccounts = { sheet = "accounts" }, onOp = { sheet = "op:$it" })
                 Tab.PLAN -> PlanScreen(engine.plan, now.lifeAdj)
-                Tab.GOALS -> GoalsScreen(now, profile, engine)
+                Tab.GOALS -> GoalsScreen(now, profile, engine) { sheet = "goal:" + (it ?: "") }
             }
         }
         Row(Modifier.fillMaxWidth().height(64.dp).background(C.surface)) {
@@ -82,7 +82,10 @@ fun App(model: AppModel) {
             "add" -> AddSheet(now, onClose = { sheet = null }) { amount, acc, cat, note, income ->
                 if (income) model.addIncome(amount, acc, note) else model.addSpend(amount, acc, cat, note); sheet = null }
             "data" -> DataSheet(profile, onClose = { sheet = null }, onSetup = { sheet = "setup" }, onEdit = { sheet = "edit" }, onReset = { model.resetToDemo(); sheet = null })
-            else -> {
+            else -> if (sheet?.startsWith("goal:") == true) {
+                val g = profile.goals.firstOrNull { it.id == sheet!!.removePrefix("goal:") }
+                GoalSheet(g, now, onClose = { sheet = null }, onDelete = { model.deleteGoal(it); sheet = null }) { model.saveGoal(it); sheet = null }
+            } else {
                 val opId = sheet?.takeIf { it.startsWith("op:") }?.removePrefix("op:")
                 val op = profile.ops.firstOrNull { it.id == opId }
                 if (op != null) OpSheet(op, onClose = { sheet = null }) { model.deleteOp(op.id); sheet = null }
@@ -341,7 +344,7 @@ private fun Staircase(plan: List<PlanMonth>) {
 // ---------- Цели ----------
 
 @Composable
-fun GoalsScreen(now: Now, profile: Profile, engine: Engine) {
+fun GoalsScreen(now: Now, profile: Profile, engine: Engine, onGoal: (String?) -> Unit = {}) {
     val lm = engine.loanMonths
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
         Text("Цели", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
@@ -370,11 +373,16 @@ fun GoalsScreen(now: Now, profile: Profile, engine: Engine) {
         }
         profile.goals.forEach { g ->
             Spacer(Modifier.height(10.dp))
-            Card {
-                Text(g.name, color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Muted("по ${fmtRub(g.monthly)} в месяц до ${monthShort(g.until)}" + (g.account?.let { " · $it" } ?: ""))
+            Box(Modifier.clickable { onGoal(g.id) }) {
+                Card {
+                    Text(g.name, color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Muted("по ${fmtRub(g.monthly)} в месяц до ${monthShort(g.until)}" + (g.account?.let { " · $it" } ?: ""))
+                }
             }
         }
+        Text("+ Цель", color = C.accent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.clickable { onGoal(null) }.padding(vertical = 14.dp))
+        Muted("Цель — это отложить определённую сумму каждый месяц. Она вычитается из денег на жизнь, как обязательный платёж.", 12)
+        Spacer(Modifier.height(12.dp))
     }
 }
 
