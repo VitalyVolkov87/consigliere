@@ -48,53 +48,6 @@ fun parseRub(s: String): Kop? {
 }
 
 @Composable
-fun PlanScreen(plan: List<PlanMonth>, adj: Map<YearMonth, Kop> = emptyMap(), onMonth: (Int) -> Unit = {}) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Text("План", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(12.dp)) {
-            Muted("На жизнь в месяц")
-            Staircase(plan.take(12))
-        }
-        Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(C.surface)) {
-            val cols = listOf("Месяц", "Доход", "Обязат. и цели", "Резерв ±", "Жизнь")
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { cols.forEachIndexed { i, c -> Text(c, color = C.muted, fontSize = 11.sp, modifier = Modifier.weight(if (i == 0) 0.8f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                plan.forEachIndexed { k, m ->
-                    Row(Modifier.fillMaxWidth().background(if (k == 0) C.selected else Color.Transparent).clickable { onMonth(k) }.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Text(monthShort(m.ym), color = C.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(0.8f))
-                        Cell(fmtRub(m.income), C.green); Cell(fmtRub(m.fixed), C.text)
-                        Cell((if (m.reserveDelta > 0) "+" else "") + fmtRub(m.reserveDelta), if (m.reserveDelta >= 0) C.accent else Color(0xFFF2913F))
-                        val a = adj[m.ym] ?: 0L
-                        Cell(fmtRub(m.life + a) + if (a != 0L) "*" else "", if (a < 0) Color(0xFFF2913F) else C.green, true)
-                    }
-                }
-            }
-        }
-        if (adj.isNotEmpty()) Muted("* с переносом перерасхода или экономии прошлых частей: " + adj.entries.sortedBy { it.key }.joinToString { "${monthShort(it.key)} ${if (it.value > 0) "+" else ""}${fmtRub(it.value)}" }, 12, Modifier.padding(top = 6.dp))
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun RowScope.Cell(s: String, c: Color, bold: Boolean = false) =
-    Text(s, color = c, fontSize = 14.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f), textAlign = TextAlign.End, maxLines = 1)
-
-@Composable
-private fun Staircase(plan: List<PlanMonth>) {
-    val max = plan.maxOf { it.life }.toFloat(); val min = plan.minOf { it.life }.toFloat() * 0.85f
-    Canvas(Modifier.fillMaxWidth().height(110.dp).padding(vertical = 8.dp)) {
-        val w = size.width / plan.size
-        fun y(v: Long) = size.height - (v - min) / (max - min) * size.height
-        plan.forEachIndexed { i, m ->
-            drawLine(C.green, Offset(i * w, y(m.life)), Offset((i + 1) * w, y(m.life)), 6f)
-            if (i > 0 && plan[i - 1].life != m.life) drawLine(C.green, Offset(i * w, y(plan[i - 1].life)), Offset(i * w, y(m.life)), 6f)
-        }
-    }
-    Row { Muted(monthShort(plan.first().ym), 11, Modifier.weight(1f)); Muted(monthShort(plan.last().ym), 11) }
-}
-
-@Composable
 fun GoalsScreen(now: Now, profile: Profile, engine: Engine, onGoal: (String?) -> Unit = {}) {
     val lm = engine.loanMonths
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {

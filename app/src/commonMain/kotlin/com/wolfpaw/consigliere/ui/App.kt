@@ -16,6 +16,7 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
     var monthShift by mutableStateOf(0)
     var sheet by mutableStateOf(sheet)
     var screen by mutableStateOf(screen)
+    var planSet by mutableStateOf(0)
 }
 
 @Composable
@@ -39,7 +40,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
             override fun flow(f: Flow) { ui.sheet = SheetReq("flow", flow = f) }
             override fun accounts() { ui.sheet = SheetReq("accounts") }
             override fun data() { ui.sheet = SheetReq("data") }
-            override fun howCalc(part: Int?) { ui.screen = "howcalc:${part ?: -1}" }
+            override fun howCalc(part: Int?) { ui.sheet = SheetReq("howcalc", id = "${part ?: -1}") }
             override fun choice(partStart: Date, mode: String?) { model.setChoice(partStart, mode) }
             override fun startOwn() { ui.screen = "setup" }
         }
@@ -47,17 +48,13 @@ private fun AppContent(model: AppModel, ui: UiState) {
     when (val s = ui.screen) {
         "setup" -> { SetupScreen(model.realToday, onCancel = { ui.screen = null }) { model.startOwn(it); ui.screen = null; ui.tab = 0 }; return }
         "edit" -> { SetupScreen(model.today, edit = profile, onCancel = { ui.screen = null }) { model.startOwn(it); ui.screen = null }; return }
-        else -> if (s != null && s.startsWith("howcalc:")) {
-            val k = engine.plan.indexOfFirst { it.ym == now.month.ym }.coerceAtLeast(0)
-            engine.plan.getOrNull(k)?.let { pm -> MonthSheet(pm, engine.incomes(pm.ym), engine.fixed(pm.ym), now.lifeAdj[pm.ym] ?: 0L) { ui.screen = null } }
-            return
-        }
+        else -> {}
     }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Box(Modifier.weight(1f)) {
             when (ui.tab) {
                 0 -> NowScreen(model, ui.part, { ui.part = it }, ui.monthShift, { ui.monthShift = it }, act)
-                1 -> PlanScreen(engine.plan, now.lifeAdj) { ui.sheet = SheetReq("month", id = "$it") }
+                1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }) { ui.tab = 2 }
                 else -> GoalsScreen(now, profile, engine) { ui.sheet = SheetReq("goal", id = it) }
             }
         }
@@ -68,13 +65,22 @@ private fun AppContent(model: AppModel, ui: UiState) {
     when {
         sh.kind.startsWith("add:") -> EntrySheet(model, now, sh.kind.removePrefix("add:"), sh.date, sh.account, close)
         sh.kind == "op" -> profile.ops.firstOrNull { it.id == sh.id }?.let { OpSheet(model, it, close) } ?: close()
-        sh.kind == "flow" -> sh.flow?.let { FlowSheet(model, it, close) { _ -> ui.sheet = null; ui.screen = "howcalc:-1" } }
+        sh.kind == "flow" -> sh.flow?.let { f ->
+            if (f.ref.startsWith("salary") || f.ref.startsWith("advance") || f.ref.startsWith("vacation")) SalarySheet(model, f, close) { ui.sheet = SheetReq("data") }
+            else FlowSheet(model, f, close) { ui.sheet = SheetReq("flow", flow = it) }
+        }
+        sh.kind == "howcalc" -> {
+            val shown = engine.now(model.today, model.today.ym.let { var y = it; repeat(kotlin.math.abs(ui.monthShift)) { y = if (ui.monthShift > 0) y.next() else y.prev() }; y })
+            val i = sh.id?.toIntOrNull() ?: -1
+            if (i in shown.parts.indices) HowCalcPart(engine, shown, i, close) { ui.part = null; ui.sheet = SheetReq("howcalc", id = "-1") }
+            else HowCalcMonth(engine, shown, close) { ui.tab = 1; ui.sheet = SheetReq("month", id = "${shown.month.ym}") }
+        }
         sh.kind == "accounts" -> AccountsSheet(model, now, close, onReconcile = { ui.sheet = SheetReq("reconcile") },
             onTransfer = { ui.sheet = SheetReq("add:transfer") }, onAdd = { ui.sheet = SheetReq("add:spend", account = it) })
         sh.kind == "reconcile" -> ReconcileSheet(model, now, close)
         sh.kind == "data" -> DataSheet(profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
             onReset = { model.resetToDemo(); ui.sheet = null })
-        sh.kind == "month" -> engine.plan.getOrNull(sh.id?.toIntOrNull() ?: 0)?.let { pm -> MonthSheet(pm, engine.incomes(pm.ym), engine.fixed(pm.ym), now.lifeAdj[pm.ym] ?: 0L, close) }
+        sh.kind == "month" -> MonthPlanSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, close) { ui.sheet = SheetReq("flow", flow = it) }
         sh.kind == "goal" -> GoalSheet(profile.goals.firstOrNull { it.id == sh.id }, now, close, onDelete = { model.deleteGoal(it); close() }) { model.saveGoal(it); close() }
     }
 }

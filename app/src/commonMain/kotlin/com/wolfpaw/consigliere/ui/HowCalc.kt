@@ -1,0 +1,175 @@
+package com.wolfpaw.consigliere.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.*
+
+/** «A − B = C» крупно (класс well). */
+@Composable
+private fun Equation(a: Kop, b: Kop, c: Kop) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.bg).padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        T(money(a), 22, 800, C.green); T("−", 22, 800, C.muted); T(money(b), 22, 800, C.spent); T("=", 22, 800, C.muted); T(money(c), 22, 800, if (c < 0) C.red else C.text)
+    }
+}
+
+/** «Как посчитано» для месяца (макет HowCalc). */
+@Composable
+fun HowCalcMonth(engine: Engine, now: Now, onClose: () -> Unit, onPlan: () -> Unit) {
+    val pm = now.month; val ym = pm.ym
+    val flows = engine.fixed(ym); val inc = engine.incomes(ym)
+    Sheet(onClose) {
+        Column { H1("Как посчитано"); Sub("${money(now.monthLeft)} ₽ осталось в ${PREP[ym.m - 1]}") }
+        Equation(now.monthLife, now.spentMonth, now.monthLeft)
+        Well(gap = 0) {
+            now.parts.forEachIndexed { i, p ->
+                val cur = i == now.partIndex && !now.isFuture && !now.isPast
+                Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Dot(if (now.closed(i)) C.faint else if (cur) C.accent else C.green)
+                    T("${partShort(p)} · ${days(p.days)}", 15, if (cur) 700 else 400, modifier = Modifier.weight(1f))
+                    T("${money(p.allotted)} − ${money(now.spent[i])}", 13, color = C.muted)
+                    T(money(if (now.closed(i)) 0 else now.partLeft(i)), 15, 700, modifier = Modifier.widthIn(min = 64.dp), align = TextAlign.End)
+                }
+            }
+        }
+        val perDay = if (pm.life > 0) divRound(pm.life, ym.days.toLong()) else 0
+        Sub("${money(pm.life)} делятся по дням: ${money(perDay)} ₽ в день. Сэкономили в периоде — остаток перейдёт в следующий, перерасходовали — вычтется из него." +
+            if (now.incoming != 0L) " Из прошлых месяцев: ${money(now.incoming, true)}." else "")
+        Lbl("ОТКУДА ${money(pm.life)} В ${PREP[ym.m - 1].uppercase()}")
+        val loans = flows.filter { it.kind == Flow.Kind.LOAN }.sumOf { it.amount }
+        val bills = flows.filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
+        val narrow = narrowMonth(engine.plan, ym)
+        val reserveFor = if (narrow != null && narrow > ym.next()) "${monthLow(ym.next())} – ${monthLow(narrow)}" else monthLow(ym.next())
+        val rows = buildList {
+            add(Triple("Резерв с ${GEN[ym.prev().m - 1]}", money(pm.reserveStart), C.violet))
+            add(Triple("Доходы за ${monthLow(ym)}", money(pm.income), C.green))
+            if (loans > 0) add(Triple("Кредиты: платежи по графику", money(-loans), C.text))
+            if (bills > 0) add(Triple("Обязательные платежи" + if (flows.any { it.ref.startsWith("npd:") }) " и налог НПД" else "", money(-bills), C.text))
+            flows.filter { it.kind == Flow.Kind.PREPAY }.forEach { add(Triple("Досрочно: ${it.title.substringAfter(": ")}", money(-it.amount), C.text)) }
+            flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple(it.title, money(-it.amount), C.text)) }
+            add(Triple("Резерв на $reserveFor — не трогать", money(-pm.reserveEnd), C.violet))
+            add(Triple("Остаётся на жизнь", money(pm.life), C.text))
+        }
+        Kv(rows.map { it.first to it.second }, total = true, colors = rows.mapIndexed { i, r -> i to r.third }.toMap())
+        Row { Btn2("Открыть ${monthLow(ym)} в плане", onClick = onPlan) }
+    }
+}
+
+/** «Как посчитано» для части месяца (макет HowCalcPeriod). */
+@Composable
+fun HowCalcPart(engine: Engine, now: Now, i: Int, onClose: () -> Unit, onMonth: () -> Unit) {
+    val p = now.parts[i]; val ym = now.month.ym
+    var open by remember { mutableStateOf(0) }
+    Sheet(onClose) {
+        Column { H1("Как посчитано"); Sub("${money(now.partLeft(i))} ₽ на ${partLong(p)}") }
+        Equation(p.allotted, now.spent[i], now.partLeft(i))
+        Column {
+            Expand("Выделено на период", money(p.allotted), C.green, open == 0) { open = if (open == 0) -1 else 0 }
+            if (open == 0) Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val base = splitMonth(ym, engine.paydays(ym), now.monthLife, now.parts.first().start)
+                val totalDays = now.parts.sumOf { it.days }
+                SubRow("На жизнь в ${PREP[ym.m - 1]}", money(now.monthLife))
+                SubRow("Этот период — ${p.days} из $totalDays дней", money(base.getOrNull(i)?.allotted ?: p.allotted))
+                val moved = p.allotted - (base.getOrNull(i)?.allotted ?: p.allotted)
+                if (i > 0) SubRow("Перенос из ${partLong(now.parts[i - 1])}", money(moved, true))
+            }
+            Divider()
+            Expand("Потрачено с ${dayMonth(p.start)}", money(now.spent[i]), C.spent, open == 1) { open = if (open == 1) -1 else 1 }
+            if (open == 1) Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                now.ops.filter { p.contains(it.date) && it.amount < 0 && it.category != "Перевод" && it.category != "Сверка" }.forEach { SubRow("${it.date.d} · ${it.note.ifBlank { it.category }}", money(-it.amount)) }
+            }
+            Divider()
+            val planned = now.ops.filter { p.contains(it.date) && it.date > now.today && it.amount < 0 }.sumOf { -it.amount }
+            Expand("Запланировано трат до ${p.end.d}-го", money(planned), C.faint, false) {}
+        }
+        val fixed = now.flows.filter { it.kind != Flow.Kind.INCOME && p.contains(it.date) }
+        if (fixed.isNotEmpty()) {
+            Lbl("УЖЕ ВЫЧТЕНО ИЗ ДЕНЕГ ПЕРИОДА — НЕ ТРОГАТЬ")
+            Kv(fixed.map { "${it.title}, ${dayMonth(it.date)}" to money(it.amount) })
+        }
+        Row { Btn2("Весь ${monthLow(ym)}", onClick = onMonth) }
+    }
+}
+
+@Composable
+private fun Expand(title: String, value: String, dot: Color, open: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(52.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Dot(dot); T(title, 15, modifier = Modifier.weight(1f)); T(value, 15, 700); Ic(if (open) "chevu" else "chevd", C.muted, 16)
+    }
+}
+
+@Composable
+private fun SubRow(k: String, v: String) {
+    Row(Modifier.fillMaxWidth()) { T(k, 14, modifier = Modifier.weight(1f)); T(v, 14, 700) }
+}
+
+/** Выплата по работе (макет OpSalary): сумма, дата, расчётный листок. */
+@Composable
+fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Unit) {
+    val engine = model.engine
+    val parts = f.ref.split(':')
+    val job = model.profile.jobs.firstOrNull { it.id == parts.getOrNull(1) } ?: model.profile.jobs.firstOrNull()
+    val main = model.profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "Карту"
+    Sheet(onClose) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(tint(C.green)), contentAlignment = Alignment.Center) { Ic(if (f.ref.startsWith("vacation")) "sun" else "bag", C.green, 22) }
+            Column { T(f.title, 18, 700); Sub("${job?.name ?: "Работа"} · рассчитана · на «$main»") }
+        }
+        T("${money(f.amount)} ₽", 40, 800, C.green)
+        DateField(f.date, model.today, false, {}) {}
+        if (job == null) { Btn("Закрыть", onClick = onClose); return@Sheet }
+        val t = job.termsAt(f.date)
+        if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник — в рабочий день до него.")
+        Well(gap = 6) {
+            when {
+                f.ref.startsWith("salary") -> {
+                    val ym = parts.getOrNull(2)?.split('-')?.let { YearMonth(it[0].toInt(), it[1].toInt()) } ?: f.date.ym.prev()
+                    val s = engine.slip(job, ym)
+                    Row { T("Расчётный листок", 15, 700, modifier = Modifier.weight(1f)); Sub("${monthLow(ym)}, ${s.workedDays} из ${s.normDays} дней") }
+                    val pct = { a: Kop, b: Kop -> if (b > 0) "${(a * 100 + b / 2) / b}%" else "" }
+                    Kv(buildList {
+                        add("Оклад за ${s.workedDays} рабочих ${plural(s.workedDays, "день", "дня", "дней")}" to money(s.base))
+                        if (s.bonus > 0) add("Премия ${(t.bonuses.firstOrNull()?.bp ?: 0) / 100}% от оклада" to money(s.bonus))
+                        if (s.district > 0) add("Районный коэффициент ${1 + t.districtBp / 10000},${(t.districtBp % 10000 / 100).toString().trimEnd('0').ifEmpty { "0" }}" to money(s.district))
+                        if (s.north > 0) add("Северная надбавка ${t.northBp / 100}%" to money(s.north))
+                    })
+                    Divider()
+                    Kv(listOf("Начислено" to money(s.gross)), total = false)
+                    Kv(buildList {
+                        add("НДФЛ ${pct(s.ndflMain, s.base + s.bonus)} с оклада и премии" to money(-s.ndflMain))
+                        if (s.ndflDistrict > 0) add("НДФЛ ${pct(s.ndflDistrict, s.district + s.north)} с районных и северных" to money(-s.ndflDistrict))
+                        add("Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet))
+                        add("К выплате" to money(s.salaryNet))
+                    }, total = true)
+                    Sub("С аванса ${money(s.advanceGross)} НДФЛ ${money(s.advanceNdfl)} уже удержан при выплате — он входит в ${money(s.ndfl)} за месяц и второй раз не вычитается.", size = 12)
+                }
+                f.ref.startsWith("advance") -> {
+                    val ym = parts.getOrNull(2)?.split('-')?.let { YearMonth(it[0].toInt(), it[1].toInt()) } ?: f.date.ym
+                    val s = engine.slip(job, ym)
+                    Row { T("Аванс", 15, 700, modifier = Modifier.weight(1f)); Sub("${monthLow(ym)}, дни 1–15") }
+                    Kv(listOf("Оклад и надбавки за 1–15 число" to money(s.advanceGross), "НДФЛ при выплате" to money(-s.advanceNdfl), "К выплате" to money(s.advanceNet)), total = true)
+                    Sub("Премия начисляется в зарплату за месяц, в аванс не входит.", size = 12)
+                }
+                else -> {
+                    val v = engine.vacationPays(job).firstOrNull { it.date == f.date }
+                    if (v != null) {
+                        T("Отпускные", 15, 700)
+                        Kv(listOf("Средний дневной заработок" to money(v.avgDaily), "× ${days(v.days)} отпуска" to money(v.gross), "НДФЛ" to money(-v.ndfl), "К выплате" to money(v.net)), total = true)
+                        Sub("Средний дневной = заработок за 12 месяцев ${money(job.earnings12)} / 12 / 29,3. Приходят за 3 дня до начала отпуска.", size = 12)
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Данные о работе", onClick = onWork); Btn2("Закрыть", onClick = onClose) }
+    }
+}

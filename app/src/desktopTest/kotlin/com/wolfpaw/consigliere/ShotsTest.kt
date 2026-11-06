@@ -11,7 +11,7 @@ import kotlin.test.Test
 
 /**
  * Снимки экранов для сравнения с макетами: 390×844 dp, плотность 2. Имена — как у макетов.
- * Запуск в CI: gradle :app:desktopTest; файлы — app/build/shots/*.png (выкладываются артефактом сборки).
+ * Запуск в CI: gradle :app:desktopTest; файлы — папка app/build/shots (выкладываются артефактом сборки).
  */
 class ShotsTest {
     private val out = File("build/shots").apply { mkdirs() }
@@ -51,8 +51,16 @@ class ShotsTest {
         val m = model(demo.copy(demo = false))
         val internet = m.engine.fixed(YearMonth(2026, 11)).first { it.title == "Интернет" }
         shot("OpDelete") { App(m, UiState(part = 1, sheet = SheetReq("flow", flow = internet))) }
+        shot("HowCalc") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("howcalc", id = "-1"))) }
+        shot("HowCalcPeriod") { App(model(demo.copy(demo = false)), UiState(part = 1, sheet = SheetReq("howcalc", id = "1"))) }
+        val sal = m.engine.incomes(YearMonth(2026, 11)).first { it.title.startsWith("Зарплата") }
+        shot("OpSalary") { App(m, UiState(part = 1, sheet = SheetReq("flow", flow = sal))) }
         shot("Reconcile1") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("reconcile"))) }
         shot("PlanLife") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
+        listOf("PlanAll" to 1, "PlanLoans" to 2, "PlanSave" to 3, "PlanCapital" to 4, "PlanIncome" to 5).forEach { (n, k) ->
+            shot(n) { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = k }) }
+        }
+        shot("Month") { App(model(demo.copy(demo = false)), UiState(tab = 1, sheet = SheetReq("month", id = "2026-11"))) }
         shot("Goals") { App(model(demo.copy(demo = false)), UiState(tab = 2)) }
     }
 }
