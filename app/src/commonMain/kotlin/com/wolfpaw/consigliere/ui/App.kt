@@ -17,6 +17,8 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
     var sheet by mutableStateOf(sheet)
     var screen by mutableStateOf(screen)
     var planSet by mutableStateOf(0)
+    var onbStep = 0
+    var onbPreset: Profile? = null
 }
 
 @Composable
@@ -46,8 +48,8 @@ private fun AppContent(model: AppModel, ui: UiState) {
         }
     }
     when (val s = ui.screen) {
-        "setup" -> { SetupScreen(model.realToday, onCancel = { ui.screen = null }) { model.startOwn(it); ui.screen = null; ui.tab = 0 }; return }
-        "edit" -> { SetupScreen(model.today, edit = profile, onCancel = { ui.screen = null }) { model.startOwn(it); ui.screen = null }; return }
+        "setup" -> { Onboarding(model, false, onCancel = { ui.screen = null }, startStep = ui.onbStep, preset = ui.onbPreset) { ui.screen = null; ui.tab = 0; ui.part = null }; return }
+        "edit" -> { Onboarding(model, true, onCancel = { ui.screen = null }, startStep = ui.onbStep) { ui.screen = null }; return }
         else -> {}
     }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {

@@ -55,6 +55,8 @@ class ShotsTest {
         shot("HowCalcPeriod") { App(model(demo.copy(demo = false)), UiState(part = 1, sheet = SheetReq("howcalc", id = "1"))) }
         val sal = m.engine.incomes(YearMonth(2026, 11)).first { it.title.startsWith("Зарплата") }
         shot("OpSalary") { App(m, UiState(part = 1, sheet = SheetReq("flow", flow = sal))) }
+        val onb = listOf("OnbIncomes", "Onb1", "Onb2", "Onb3", "Onb4", "Onb5", "OnbOther", "Onb6", "Onb7", "Onb8", "OnbDone")
+        onb.forEachIndexed { k, n -> shot(n) { App(model(), UiState(screen = "setup").also { it.onbStep = k; it.onbPreset = demo.copy(demo = false) }) } }
         shot("Reconcile1") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("reconcile"))) }
         shot("PlanLife") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
         listOf("PlanAll" to 1, "PlanLoans" to 2, "PlanSave" to 3, "PlanCapital" to 4, "PlanIncome" to 5).forEach { (n, k) ->
