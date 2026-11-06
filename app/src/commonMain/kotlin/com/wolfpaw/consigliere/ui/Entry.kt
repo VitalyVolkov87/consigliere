@@ -151,7 +151,7 @@ fun CatPicker(sel: String, onPick: (String) -> Unit, onBack: () -> Unit) {
 
 /** Поле даты (класс field) и календарь под ним. */
 @Composable
-fun DateField(date: Date, today: Date, open: Boolean, onToggle: () -> Unit, onPick: (Date) -> Unit, label: String = "Дата") {
+fun DateField(date: Date, today: Date, open: Boolean, onToggle: () -> Unit, label: String = "Дата", onPick: (Date) -> Unit) {
     Column {
         Lbl(label); Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(C.bg)
