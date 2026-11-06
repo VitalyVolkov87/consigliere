@@ -122,7 +122,7 @@ fun AddSheet(now: Now, onClose: () -> Unit, onSave: (Kop, String, String, String
 
 /** «Мои данные»: пока — что внутри и возврат к учебному примеру. Полные редакторы — следующим шагом. */
 @Composable
-fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onReset: () -> Unit) {
+fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onEdit: () -> Unit, onReset: () -> Unit) {
     BottomSheet(onClose) {
         Text("Мои данные", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
         Muted(if (profile.demo) "Сейчас открыт учебный пример — выдуманная семья." else "Ваши данные.")
@@ -138,7 +138,13 @@ fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onRese
             HatIcon(C.green, 20); Spacer(Modifier.width(8.dp))
             Text("Омерта. Приложение не передаёт данные с телефона", color = C.green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
-        BigButton(if (profile.demo) "Настроить мой план" else "Настроить заново", true, onSetup)
+        if (profile.demo) BigButton("Настроить мой план", true, onSetup)
+        else {
+            BigButton("Изменить доходы, платежи, кредиты", true, onEdit)
+            var again by remember { mutableStateOf(false) }
+            Text(if (again) "Записанные траты удалятся. Нажмите ещё раз" else "Настроить заново с сегодняшнего дня",
+                color = if (again) C.red else C.muted, fontSize = 14.sp, modifier = Modifier.clickable { if (again) onSetup() else again = true }.padding(vertical = 6.dp))
+        }
         if (!profile.demo) {
             var sure by remember { mutableStateOf(false) }
             Text(if (sure) "Точно? Ваши данные удалятся. Нажмите ещё раз" else "Открыть учебный пример вместо своих данных",

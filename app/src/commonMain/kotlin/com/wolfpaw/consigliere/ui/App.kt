@@ -55,6 +55,10 @@ fun App(model: AppModel) {
         SetupScreen(model.realToday, onCancel = { sheet = null }) { model.startOwn(it); sheet = null; tab = Tab.NOW }
         return
     }
+    if (sheet == "edit") {
+        SetupScreen(model.today, edit = profile, onCancel = { sheet = null }) { model.startOwn(it); sheet = null }
+        return
+    }
     Box(Modifier.fillMaxSize().background(C.bg)) {
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         if (profile.demo) DemoBanner { sheet = "setup" }
@@ -77,13 +81,12 @@ fun App(model: AppModel) {
             "accounts" -> AccountsSheet(now, onClose = { sheet = null }) { model.reconcile(it, now); sheet = null }
             "add" -> AddSheet(now, onClose = { sheet = null }) { amount, acc, cat, note, income ->
                 if (income) model.addIncome(amount, acc, note) else model.addSpend(amount, acc, cat, note); sheet = null }
-            null -> {}
-            else -> if (sheet!!.startsWith("op:")) profile.ops.firstOrNull { it.id == sheet!!.removePrefix("op:") }?.let { op ->
-                OpSheet(op, onClose = { sheet = null }) { model.deleteOp(op.id); sheet = null }
+            "data" -> DataSheet(profile, onClose = { sheet = null }, onSetup = { sheet = "setup" }, onEdit = { sheet = "edit" }, onReset = { model.resetToDemo(); sheet = null })
+            else -> {
+                val opId = sheet?.takeIf { it.startsWith("op:") }?.removePrefix("op:")
+                val op = profile.ops.firstOrNull { it.id == opId }
+                if (op != null) OpSheet(op, onClose = { sheet = null }) { model.deleteOp(op.id); sheet = null }
             }
-        }
-        when (sheet) {
-            "data" -> DataSheet(profile, onClose = { sheet = null }, onSetup = { sheet = "setup" }, onReset = { model.resetToDemo(); sheet = null })
         }
     }
 }

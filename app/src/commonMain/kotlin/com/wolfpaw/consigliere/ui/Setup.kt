@@ -40,30 +40,62 @@ fun Field(label: String, value: String, number: Boolean = true, suffix: String =
 private fun pctBp(s: String): Int = ((parseRub(s) ?: 0L)).toInt()      // «16» → 1600 bp, «27,9» → 2790 bp
 private fun day(s: String, def: Int) = s.trim().toIntOrNull()?.coerceIn(1, 31) ?: def
 
-private class Row3(var name: String = "", var a: String = "", var b: String = "", var c: String = "")
+/** «23.11.2026» или «23.11» (ближайшая такая дата не раньше [today] минус год). */
+internal fun parseDay(s: String, today: Date): Date? {
+    val p = s.trim().split('.', '/', '-').filter { it.isNotEmpty() }
+    if (p.size !in 2..3) return null
+    val d = p[0].toIntOrNull() ?: return null
+    val m = p[1].toIntOrNull()?.takeIf { it in 1..12 } ?: return null
+    val y = p.getOrNull(2)?.toIntOrNull()?.let { if (it < 100) 2000 + it else it } ?: today.y
+    if (d !in 1..Date.daysIn(y, m)) return null
+    return Date(y, m, d)
+}
+private fun dayText(d: Date) = "${d.d.toString().padStart(2, '0')}.${d.m.toString().padStart(2, '0')}.${d.y}"
+
+private class Row3(var name: String = "", var a: String = "", var b: String = "", var c: String = "", var extra: String = "")
+
+/** 1600 bp → «16», 2790 → «27,9». */
+private fun bpText(bp: Int): String = if (bp == 0) "" else if (bp % 100 == 0) "${bp / 100}" else "${bp / 100}," + (bp % 100).toString().padStart(2, '0').trimEnd('0')
+/** Копейки → «12345» или «12345,5». */
+private fun rubText(k: Kop): String = if (k == 0L) "" else if (k % 100 == 0L) "${k / 100}" else "${k / 100}," + (k % 100).toString().padStart(2, '0').trimEnd('0')
 
 /**
  * Первый запуск со своими данными. Разделы: Доходы · Платежи · Долги · Счета.
- * Каждый раздел можно пропустить; всё потом правится в «Моих данных».
+ * С [edit] — правка своих данных: те же разделы, кроме «Счетов» (остатки правятся сверкой);
+ * записанные операции, цели и счета сохраняются.
  */
 @Composable
-fun SetupScreen(today: Date, onCancel: () -> Unit, onDone: (Profile) -> Unit) {
+fun SetupScreen(today: Date, edit: Profile? = null, onCancel: () -> Unit, onDone: (Profile) -> Unit) {
     var step by remember { mutableStateOf(0) }
-    val sections = listOf("Доходы", "Платежи", "Долги", "Счета")
+    val sections = if (edit != null) listOf("Доходы", "Платежи", "Долги") else listOf("Доходы", "Платежи", "Долги", "Счета")
+    val last = sections.lastIndex
+    val job0 = edit?.jobs?.firstOrNull()
+    val t0 = job0?.termsAt(today)
+    val side0 = edit?.side?.firstOrNull()
     // Работа
-    var salary by remember { mutableStateOf("") }
-    var bonus by remember { mutableStateOf("") }
-    var district by remember { mutableStateOf("") }
-    var north by remember { mutableStateOf("") }
-    var advDay by remember { mutableStateOf("25") }
-    var salDay by remember { mutableStateOf("10") }
-    var sideAmt by remember { mutableStateOf("") }
-    var sideDay by remember { mutableStateOf("") }
-    var sideRate by remember { mutableStateOf(400) }
+    var salary by remember { mutableStateOf(t0?.let { rubText(it.salary) } ?: "") }
+    var bonus by remember { mutableStateOf(t0?.bonuses?.firstOrNull()?.let { bpText(it.bp) } ?: "") }
+    var district by remember { mutableStateOf(t0?.let { bpText(it.districtBp) } ?: "") }
+    var north by remember { mutableStateOf(t0?.let { bpText(it.northBp) } ?: "") }
+    var advDay by remember { mutableStateOf((t0?.advanceDay ?: 25).toString()) }
+    var salDay by remember { mutableStateOf((t0?.salaryDay ?: 10).toString()) }
+    val vac0 = job0?.vacations?.lastOrNull()
+    var vacStart by remember { mutableStateOf(vac0?.let { dayText(it.start) } ?: "") }
+    var vacEnd by remember { mutableStateOf(vac0?.let { dayText(it.end) } ?: "") }
+    var earn12 by remember { mutableStateOf(job0?.earnings12?.let { rubText(it) } ?: "") }
+    var sideAmt by remember { mutableStateOf(side0?.let { rubText(it.amount) } ?: "") }
+    var sideDay by remember { mutableStateOf(side0?.day?.toString() ?: "") }
+    var sideRate by remember { mutableStateOf(side0?.rateBp ?: 400) }
     // Платежи, кредиты, счета — списки строк
-    val bills = remember { mutableStateListOf(Row3(), Row3(), Row3()) }
-    val loans = remember { mutableStateListOf(Row3(), Row3()) }
-    var prepay by remember { mutableStateOf("") }
+    val bills = remember {
+        if (edit != null) (edit.bills.map { Row3(it.name, rubText(it.amount), it.day.toString(), extra = it.category) } + Row3()).toMutableStateList()
+        else mutableStateListOf(Row3(), Row3(), Row3())
+    }
+    val loans = remember {
+        if (edit != null) (edit.loans.map { Row3(it.name, rubText(it.balance), bpText(it.rateBp), rubText(it.payment)) } + Row3()).toMutableStateList()
+        else mutableStateListOf(Row3(), Row3())
+    }
+    var prepay by remember { mutableStateOf(edit?.let { rubText(it.prepay) } ?: "") }
     var card by remember { mutableStateOf("") }
     var cash by remember { mutableStateOf("") }
     var savings by remember { mutableStateOf("") }
@@ -84,7 +116,7 @@ fun SetupScreen(today: Date, onCancel: () -> Unit, onDone: (Profile) -> Unit) {
             key(tick) {}
             when (step) {
                 0 -> {
-                    Title("Основная работа", "Как в расчётном листке. Если работы по найму нет — оставьте оклад пустым.")
+                    Title("Основная работа", if (edit != null) "Новые условия начнут действовать с ${monthTitle(today.ym).lowercase()}; прошлые месяцы считаются по старым." else "Как в расчётном листке. Если работы по найму нет — оставьте оклад пустым.")
                     Field("Оклад в месяц, до налога", salary, suffix = "₽") { salary = it }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Field("Ежемесячная премия", bonus, suffix = "%", modifier = Modifier.weight(1f)) { bonus = it }
@@ -101,6 +133,13 @@ fun SetupScreen(today: Date, onCancel: () -> Unit, onDone: (Profile) -> Unit) {
                         Field("Зарплата, число след. месяца", salDay, modifier = Modifier.weight(1f)) { salDay = it }
                     }
                     Muted("Выплата в выходной придёт в рабочий день до него. НДФЛ — с аванса и с зарплаты, двумя базами, как в бухгалтерии.", 12)
+                    Title("Отпуск", "Если он уже запланирован. Отпускные придут за 3 дня до начала, зарплата месяца станет меньше.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Field("С (дд.мм.гггг)", vacStart, modifier = Modifier.weight(1f)) { vacStart = it }
+                        Field("По", vacEnd, modifier = Modifier.weight(1f)) { vacEnd = it }
+                    }
+                    Field("Заработок за 12 месяцев до отпуска", earn12, suffix = "₽") { earn12 = it }
+                    Muted("Из справки или расчётных листков. Если пусто — посчитаю как 12 месяцев по нынешнему окладу с премией и надбавками.", 12)
                     Title("Подработка", "Самозанятость. Если нет — оставьте пустым.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Field("Сумма в месяц", sideAmt, suffix = "₽", modifier = Modifier.weight(1f)) { sideAmt = it }
@@ -112,7 +151,7 @@ fun SetupScreen(today: Date, onCancel: () -> Unit, onDone: (Profile) -> Unit) {
                     }
                 }
                 1 -> {
-                    Title("Обязательные платежи", "Каждый месяц: коммуналка, связь, интернет, подписки. Кредиты — на следующем шаге.")
+                    Title("Обязательные платежи", "Каждый месяц: коммуналка, связь, интернет, подписки. Кредиты — на следующем шаге." + if (edit != null) " Чтобы убрать платёж, сотрите сумму." else "")
                     bills.forEachIndexed { i, r ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Field("Название", r.name, number = false, modifier = Modifier.weight(1.4f)) { r.name = it; tick++ }
@@ -153,24 +192,40 @@ fun SetupScreen(today: Date, onCancel: () -> Unit, onDone: (Profile) -> Unit) {
             Spacer(Modifier.height(4.dp))
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Muted("✓ Можно прерваться: всё правится потом в «Моих данных»", 12)
+            Muted(if (edit != null) "✓ Записанные траты, цели и счета не меняются" else "✓ Можно прерваться: всё правится потом в «Моих данных»", 12)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(16.dp)).background(C.raised).clickable { if (step == 0) onCancel() else step-- }, contentAlignment = Alignment.Center) {
                     Text(if (step == 0) "Отмена" else "Назад", color = C.text, fontWeight = FontWeight.SemiBold)
                 }
                 Box(Modifier.weight(2f)) {
-                    BigButton(if (step < 3) "Дальше" else "Готово") {
-                        if (step < 3) { step++; return@BigButton }
+                    BigButton(if (step < last) "Дальше" else if (edit != null) "Сохранить" else "Готово") {
+                        if (step < last) { step++; return@BigButton }
                         val ym = today.ym
                         val jobs = (parseRub(salary) ?: 0).takeIf { it > 0 }?.let { s ->
-                            listOf(Job("job1", "Основная работа", listOf(JobTerms(
+                            val terms = JobTerms(
                                 from = ym.first, salary = s, bonuses = pctBp(bonus).takeIf { it > 0 }?.let { listOf(Bonus("Ежемесячная", it)) } ?: emptyList(),
                                 districtBp = pctBp(district), northBp = pctBp(north), advanceDay = day(advDay, 25), salaryDay = day(salDay, 10),
-                            ))))
+                            )
+                            val vs = parseDay(vacStart, today); val ve = parseDay(vacEnd, today)
+                            val vac = if (vs != null && ve != null && ve >= vs) Vacation(vs, ve) else null
+                            val gross = Payroll(ProductionCalendar.russia(), terms).month(ym).gross
+                            val e12 = (parseRub(earn12) ?: 0).takeIf { it > 0 } ?: (gross * 12)
+                            val keepVac = job0?.vacations?.dropLast(1) ?: emptyList()
+                            if (job0 == null) listOf(Job("job1", "Основная работа", listOf(terms), listOfNotNull(vac), e12))
+                            else {
+                                val same = t0 != null && t0.salary == terms.salary && t0.districtBp == terms.districtBp && t0.northBp == terms.northBp &&
+                                    t0.advanceDay == terms.advanceDay && t0.salaryDay == terms.salaryDay && (t0.bonuses.firstOrNull()?.bp ?: 0) == (terms.bonuses.firstOrNull()?.bp ?: 0)
+                                val older = job0.terms.filter { it.from < ym.first }
+                                listOf(job0.copy(terms = if (same) job0.terms else older + terms, vacations = keepVac + listOfNotNull(vac), earnings12 = e12)) + (edit?.jobs?.drop(1) ?: emptyList())
+                            }
                         } ?: emptyList()
-                        val side = (parseRub(sideAmt) ?: 0).takeIf { it > 0 }?.let { listOf(SideIncome("side1", "Подработка", it, day(sideDay, 27), sideRate)) } ?: emptyList()
-                        val billList = bills.filter { (parseRub(it.a) ?: 0) > 0 }.mapIndexed { i, r -> Bill("b$i", r.name.ifBlank { "Платёж ${i + 1}" }, parseRub(r.a)!!, day(r.b, 10)) }
+                        val side = (parseRub(sideAmt) ?: 0).takeIf { it > 0 }?.let { listOf(SideIncome(side0?.id ?: "side1", side0?.name ?: "Подработка", it, day(sideDay, 27), sideRate)) + (edit?.side?.drop(1) ?: emptyList()) } ?: emptyList()
+                        val billList = bills.filter { (parseRub(it.a) ?: 0) > 0 }.mapIndexed { i, r -> Bill("b$i", r.name.ifBlank { "Платёж ${i + 1}" }, parseRub(r.a)!!, day(r.b, 10), r.extra.ifBlank { "Дом" }) }
                         val loanList = loans.filter { (parseRub(it.a) ?: 0) > 0 }.mapIndexed { i, r -> Loan(r.name.ifBlank { "Кредит ${i + 1}" }, parseRub(r.a)!!, pctBp(r.b), parseRub(r.c) ?: 0) }
+                        if (edit != null) {
+                            onDone(edit.copy(jobs = jobs, side = side, bills = billList, loans = loanList, prepay = parseRub(prepay) ?: 0))
+                            return@BigButton
+                        }
                         val accounts = buildList {
                             add(Account("Карта", Account.Kind.OWN, parseRub(card) ?: 0))
                             add(Account("Наличные", Account.Kind.OWN, parseRub(cash) ?: 0))
