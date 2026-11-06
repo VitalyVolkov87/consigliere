@@ -184,7 +184,7 @@ fun SetupScreen(today: Date, edit: Profile? = null, onCancel: () -> Unit, onDone
                     }
                     Field("Накопления (вклад, накопительный)", savings, suffix = "₽") { savings = it }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Field("Кредитка: долг", creditDebt, suffix = "₽", modifier = Modifier.weight(1f)) { creditDebt = it }
+                        Field("Кредитка: долг" + if (loans.any { (parseRub(it.a) ?: 0) > 0 && it.name.lowercase().let { n -> "кредитк" in n || "карт" in n } }) " (из кредитов)" else "", creditDebt, suffix = "₽", modifier = Modifier.weight(1f)) { creditDebt = it }
                         Field("Кредитка: лимит", creditLimit, suffix = "₽", modifier = Modifier.weight(1f)) { creditLimit = it }
                     }
                 }
@@ -230,7 +230,11 @@ fun SetupScreen(today: Date, edit: Profile? = null, onCancel: () -> Unit, onDone
                             add(Account("Карта", Account.Kind.OWN, parseRub(card) ?: 0))
                             add(Account("Наличные", Account.Kind.OWN, parseRub(cash) ?: 0))
                             (parseRub(savings) ?: 0).takeIf { it > 0 }?.let { add(Account("Накопления", Account.Kind.SAVINGS, it)) }
-                            (parseRub(creditLimit) ?: 0).takeIf { it > 0 }?.let { add(Account("Кредитка", Account.Kind.CARD, -(parseRub(creditDebt) ?: 0), it)) }
+                            (parseRub(creditLimit) ?: 0).takeIf { it > 0 }?.let { lim ->
+                                // Если кредитка есть и в кредитах — счёт связан с ней по названию, долг — оттуда.
+                                val linked = loanList.firstOrNull { l -> l.name.lowercase().let { "кредитк" in it || "карт" in it } }
+                                add(Account(linked?.name ?: "Кредитка", Account.Kind.CARD, -(linked?.balance ?: parseRub(creditDebt) ?: 0), lim))
+                            }
                         }
                         onDone(Profile(
                             demo = false, startMonth = ym, reserveStart = (parseRub(card) ?: 0) + (parseRub(cash) ?: 0), planFrom = today,

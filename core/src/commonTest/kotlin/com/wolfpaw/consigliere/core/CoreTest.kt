@@ -231,3 +231,14 @@ class BalancesTest {
         assertEquals(before.first { it.name == "Вклад" }.balance + goalIn, after.first { it.name == "Вклад" }.balance)
     }
 }
+
+class CardLoanTest {
+    @Test fun cardDebtFollowsLoanSchedule() {
+        val e = Engine(Demo.profile)
+        val dec = e.balances(Date(2026, 12, 26)).first { it.name == "Кредитка" }.balance
+        val nov = e.balances(Demo.today).first { it.name == "Кредитка" }.balance
+        // 25 ноября и 25 декабря — два платежа по графику (плюс досрочка): долг меньше.
+        assertEquals(-e.loanMonths.first { it.ym == YearMonth(2026, 12) }.balances[0], dec)
+        assertTrue(dec > nov)
+    }
+}

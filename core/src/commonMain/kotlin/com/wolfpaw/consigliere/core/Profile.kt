@@ -122,6 +122,17 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             }
             ym = ym.next()
         }
+        // Кредитка, которая есть и в кредитах: долг уменьшается платежами по графику (платёж 25-го).
+        profile.loans.forEachIndexed { i, l ->
+            val acc = profile.accounts.firstOrNull { it.kind == Account.Kind.CARD && it.name == l.name } ?: return@forEachIndexed
+            var before = l.balance; var after = l.balance
+            for (lm in loanMonths) {
+                val pay = lm.ym.day(25)
+                if (pay <= profile.balancesAt) before = lm.balances[i]
+                if (pay <= today) after = lm.balances[i] else break
+            }
+            add(acc.name, before - after)
+        }
         return profile.accounts.map { a -> a.copy(balance = a.balance + (delta[a.name] ?: 0L)) }
     }
 
