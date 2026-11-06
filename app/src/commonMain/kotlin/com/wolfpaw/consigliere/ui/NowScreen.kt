@@ -243,10 +243,11 @@ private fun PartsCard(now: Now, onPick: (Int?) -> Unit) {
                     T("${partLong(p)} · " + if (past) "прошёл" else if (cur) "сейчас" else "впереди", 15, if (cur) 700 else 400)
                     when {
                         past -> Sub(if (left >= 0) "уложились: ${money(now.spent[i])} из ${money(p.allotted)} · ${ops(nOps)}" else "перерасход ${money(-left)} · ${ops(nOps)}")
-                        cur -> Row {
-                            Sub("потрачено ${money(now.spent[i])} из ${money(p.allotted)} · " + if (left >= 0) "можно ещё " else "перерасход ")
-                            T(money(kotlin.math.abs(left)), 13, 700, if (left >= 0) C.text else C.red)
-                        }
+                        cur -> androidx.compose.foundation.text.BasicText(androidx.compose.ui.text.buildAnnotatedString {
+                            append("потрачено ${money(now.spent[i])} из ${money(p.allotted)} · " + if (left >= 0) "можно ещё " else "перерасход ")
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = if (left >= 0) C.text else C.red, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+                            append(money(kotlin.math.abs(left))); pop()
+                        }, style = androidx.compose.ui.text.TextStyle(color = C.muted, fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp), fontFamily = LocalInter.current, fontFeatureSettings = "tnum"))
                         else -> {
                             val inc = incomesIn(now, p).joinToString(", ") { f -> (if (f.title.startsWith("Аванс")) "аванс" else if (f.title.startsWith("Зарплата")) "зарплата" else if (f.title.startsWith("Отпускные")) "отпускные" else f.title.lowercase()) + " +" + money(f.amount) }
                             Sub("${money(p.allotted)} на жизнь" + if (inc.isNotEmpty()) " · $inc" else "")
@@ -304,7 +305,7 @@ private fun PartFeed(now: Now, profile: Profile, i: Int, act: NowActions) {
     val fold = if (p.contains(now.today)) days.filter { it.epochDay < now.today.epochDay - 1 } else emptyList()
     if (fold.isNotEmpty()) {
         val n = opsIn.count { it.date in fold } + flowsIn.count { it.date in fold }
-        val sum = opsIn.filter { it.date in fold }.sumOf { it.amount } + flowsIn.filter { it.date in fold }.sumOf { if (it.kind == Flow.Kind.INCOME) it.amount else -it.amount }
+        val sum = opsIn.filter { it.date in fold && it.category != "Перевод" }.sumOf { it.amount }
         Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(C.surface).clickable { open = !open }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Ic(if (open) "chevu" else "chevd", C.muted, 16)

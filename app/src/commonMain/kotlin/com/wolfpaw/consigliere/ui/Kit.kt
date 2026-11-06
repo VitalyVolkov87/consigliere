@@ -134,8 +134,8 @@ fun RowScope.Btn2(text: String, icon: String? = null, red: Boolean = false, bg: 
 }
 
 @Composable
-fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, icon: String? = null, iconColor: Color = C.muted, onClick: () -> Unit) {
-    Row(modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(if (on) C.primary else C.raised).clickable(onClick = onClick).padding(horizontal = 14.dp),
+fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, icon: String? = null, iconColor: Color = C.muted, pad: Int = 14, onClick: () -> Unit) {
+    Row(modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(if (on) C.primary else C.raised).clickable(onClick = onClick).padding(horizontal = pad.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
         if (icon != null) Ic(icon, if (on) Color.White else iconColor, 16)
         T(text, 14, if (on) 700 else 400, if (on) Color.White else C.text, lines = 1)
@@ -290,10 +290,26 @@ fun ColumnScope.Body(gap: Int = 10, content: @Composable ColumnScope.() -> Unit)
 // ---------- Листы и диалоги ----------
 
 @Composable
-fun Sheet(onClose: () -> Unit, gap: Int = 12, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(onClose: () -> Unit, gap: Int = 12, height: Int? = null, content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Color(0x9E030508)).clickable(remember { MutableInteractionSource() }, null, onClick = onClose))
-        Column(
+        // Лист заданной высоты (как в макетах): содержимое прокручивается, Spacer(weight) прижимает кнопку вниз.
+        if (height != null) Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = height.dp).fillMaxHeight()
+                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(C.surface)
+                .clickable(remember { MutableInteractionSource() }, null) {}
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).imePadding()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(C.line2))
+            Spacer(Modifier.height(gap.dp))
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val h = maxHeight
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Column(Modifier.fillMaxWidth().heightIn(min = h), verticalArrangement = Arrangement.spacedBy(gap.dp), content = content)
+                }
+            }
+        } else Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 800.dp)
                 .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(C.surface)
                 .clickable(remember { MutableInteractionSource() }, null) {}

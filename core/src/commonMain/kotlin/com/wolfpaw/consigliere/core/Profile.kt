@@ -7,9 +7,21 @@ data class Job(
     val terms: List<JobTerms>,
     val vacations: List<Vacation> = emptyList(),
     val earnings12: Kop = 0,
+    /** Режим: 5 — пятидневка, 6 — шестидневка, shift — сменный, watch — вахта. Считается пока по пятидневке. */
+    val mode: String = "5",
+    /** Удержания из зарплаты: профсоюз, алименты, исполнительный лист, заём. */
+    val withholds: List<Withhold> = emptyList(),
 ) {
     /** Условия, действующие на дату: последние с from ≤ даты. */
     fun termsAt(d: Date): JobTerms = terms.filter { it.from <= d }.maxByOrNull { it.from } ?: terms.minBy { it.from }
+}
+
+/**
+ * Удержание из зарплаты (FIN-WITHHOLD): [bp] — доля, [fixed] — сумма; [afterTax] — от суммы после НДФЛ (алименты, листы),
+ * иначе от начисленного (профсоюз). Удерживается из второй выплаты месяца.
+ */
+data class Withhold(val kind: String, val name: String, val bp: Int = 0, val fixed: Kop = 0, val afterTax: Boolean = false) {
+    fun of(p: Payslip): Kop = fixed + pct(if (afterTax) p.gross - p.ndfl else p.gross, bp)
 }
 
 /** Разовое досрочное погашение кредита [loan] (номер в списке) со счёта [account]. */
@@ -54,6 +66,8 @@ data class Profile(
     val overspendThresholdBp: Int = 2500,
     /** План начат с этого дня (первый запуск в середине месяца): резерв на начало = свои деньги в этот день. */
     val planFrom: Date? = null,
+    /** Первый запуск не закончен: номер шага; -1 — план готов. */
+    val setup: Int = -1,
     /** Как направлять досрочку: rate / small / free / custom (порядок списка). */
     val strategy: String = "custom",
     /** Подушка: на сколько месяцев расходов и на каком счёте; 0 — не настроена. */
@@ -90,7 +104,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val tag = if (two) " · ${job.name}" else ""
             for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
                 val p = slip(job, x)
-                if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}$tag", p.salaryNet, Flow.Kind.INCOME, "salary:${job.id}:$x")
+                if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}$tag", p.salaryNet - job.withholds.sumOf { it.of(p) }, Flow.Kind.INCOME, "salary:${job.id}:$x")
                 if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}$tag", p.advanceNet, Flow.Kind.INCOME, "advance:${job.id}:$x")
             }
             vacationPays(job).filter { it.date.ym == ym }.forEach { out += Flow(it.date, "Отпускные$tag", it.net, Flow.Kind.INCOME, "vacation:${job.id}") }

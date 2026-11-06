@@ -19,12 +19,31 @@ def circle(a):
     cx, cy, r = float(a['cx']), float(a['cy']), float(a['r'])
     return f'M{f(cx-r)} {f(cy)}a{f(r)} {f(r)} 0 1 0 {f(2*r)} 0a{f(r)} {f(r)} 0 1 0 {f(-2*r)} 0Z'
 
+def norm(d):
+    """Разворачивает сжатые флаги дуг («a3 3 0 016 0» → «a3 3 0 0 1 6 0»): PathParser их не понимает."""
+    toks = re.findall(r'[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)', d)
+    out = []; i = 0; cmd = None
+    while i < len(toks):
+        t = toks[i]
+        if t.isalpha(): cmd = t; out.append(t); i += 1; continue
+        if cmd in ('a', 'A'):
+            nums = []
+            while len(nums) < 7 and i < len(toks) and not toks[i].isalpha():
+                x = toks[i]
+                if len(nums) in (3, 4) and len(x) > 1 and x[0] in '01' and not x.startswith('0.'):
+                    nums.append(x[0]); toks[i] = x[1:]; continue
+                nums.append(x); i += 1
+            out += nums
+        else:
+            out.append(t); i += 1
+    return ' '.join(out)
+
 out = []
 for name, svg in lib.P.items():
     parts = []
     for tag, body in re.findall(r'<(\w+)([^>]*)/?>', svg):
         a = attrs(body)
-        if tag == 'path': parts.append(a['d'])
+        if tag == 'path': parts.append(norm(a['d']))
         elif tag == 'rect': parts.append(rect(a))
         elif tag == 'circle': parts.append(circle(a))
     out.append(f'    "{name}" to "{" ".join(parts)}",')

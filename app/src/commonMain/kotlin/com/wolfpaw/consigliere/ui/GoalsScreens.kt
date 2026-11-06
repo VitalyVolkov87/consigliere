@@ -33,16 +33,15 @@ class GoalsData(val engine: Engine, val now: Now) {
     val debtNow: Kop = p.loans.sumOf { it.balance } + now.accounts.filter { a -> a.kind == Account.Kind.CARD && p.loans.none { it.name == a.name } }.sumOf { -it.balance }
     val moneyNow: Kop = now.ownMoney + now.savings
     val allClosed: YearMonth? = engine.loanMonths.firstOrNull { it.balances.all { b -> b == 0L } }?.ym
-    val capitalPlus: YearMonth? = plan.months.firstOrNull { m -> plan.months.indexOf(m).let { true } && (m.reserveEnd + plan.savings(m.ym).values.sum() - plan.debt(m.ym).sum()) >= 0 }?.ym
+    val capitalPlus: YearMonth? = plan.months.firstOrNull { m -> (m.reserveEnd + plan.savings(m.ym).values.sum() - plan.debt(m.ym).sum()) >= 0 }?.ym
     fun balanceOf(acc: String?) = now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L
     fun goalHave(g: Goal) = if (g.account != null) balanceOf(g.account) else g.have
     /** Подушка: цель, начало (месяц после закрытия кредитов), взнос (освободившиеся платежи), когда наберётся. */
     data class Cushion(val target: Kop, val have: Kop, val start: YearMonth, val monthly: Kop, val done: YearMonth)
     val cushion: Cushion? = if (p.cushionMonths <= 0) null else {
         val start = (allClosed ?: now.month.ym).next()
-        val pm = engine.plan.firstOrNull { it.ym == start } ?: engine.plan.last()
-        val bills = engine.fixed(pm.ym).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
-        val target = ((pm.life + bills) * p.cushionMonths + 9_999) / 10_000 * 10_000
+        val bills = engine.fixed(now.month.ym).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
+        val target = ((now.month.life + bills) * p.cushionMonths + 9_999) / 10_000 * 10_000
         val have = balanceOf(p.cushionAccount)
         val monthly = maxOf(rub(1_000), p.loans.sumOf { it.payment } + p.prepay)
         var ym = start; var acc = have; while (acc < target) { acc += monthly; if (acc < target) ym = ym.next() }

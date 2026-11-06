@@ -8,7 +8,13 @@ data class Bonus(
     val guaranteed: Boolean = true,
     /** Начисляются ли на премию районный коэффициент и северная надбавка. */
     val withCoefficients: Boolean = true,
-)
+    /** Месяцы начисления (1–12); пусто — каждый месяц. Квартальная — 3, 6, 9, 12. */
+    val months: List<Int> = emptyList(),
+    /** База: true — оклад за отработанные дни, false — полный оклад. */
+    val onWorked: Boolean = true,
+) {
+    fun due(ym: YearMonth) = months.isEmpty() || ym.m in months
+}
 
 /** Условия одной работы по найму на дату [from] (история условий — список таких записей). */
 data class JobTerms(
@@ -24,6 +30,9 @@ data class JobTerms(
     val salaryDay: Int = 10,
     /** FIN-PAYDAY-SHIFT: выплата в выходной или праздник — в рабочий день до него. Настройка, по умолчанию да. */
     val shiftPayday: Boolean = true,
+    /** Аванс как доля оклада (bp) или фиксированная сумма; оба 0 — оплата дней 1–15. */
+    val advancePctBp: Int = 0,
+    val advanceFixed: Kop = 0,
 )
 
 /** Отпуск: календарные дни с [start] по [end] включительно. */
@@ -98,15 +107,20 @@ class Payroll(private val cal: ProductionCalendar, private val terms: JobTerms) 
         val w15 = worked(15)
 
         val base = divRound(t.salary * w, norm.toLong())
-        val bonusAll = t.bonuses.filter { it.guaranteed }
-        val bonus = bonusAll.sumOf { pct(base, it.bp) }
-        val coefBase = base + bonusAll.filter { it.withCoefficients }.sumOf { pct(base, it.bp) }
+        val bonusAll = t.bonuses.filter { it.guaranteed && it.due(ym) }
+        fun bonusOf(b: Bonus) = pct(if (b.onWorked) base else t.salary, b.bp)
+        val bonus = bonusAll.sumOf { bonusOf(it) }
+        val coefBase = base + bonusAll.filter { it.withCoefficients }.sumOf { bonusOf(it) }
         val district = pct(coefBase, t.districtBp)
         val north = pct(coefBase, t.northBp)
 
         // Аванс: оклад за отработанные дни 1–15 с районным и северной, без премии. НДФЛ — при выплате.
-        val advBase = divRound(t.salary * w15, norm.toLong())
-        val advDistrict = pct(advBase, t.districtBp) + pct(advBase, t.northBp)
+        val advBase = when {
+            t.advanceFixed > 0 -> t.advanceFixed
+            t.advancePctBp > 0 -> pct(t.salary, t.advancePctBp)
+            else -> divRound(t.salary * w15, norm.toLong())
+        }
+        val advDistrict = if (t.advanceFixed > 0 || t.advancePctBp > 0) 0L else pct(advBase, t.districtBp) + pct(advBase, t.northBp)
         val advNdfl = Ndfl.tax(ytdMain, advBase, Ndfl.MAIN) + Ndfl.tax(ytdDistrict, advDistrict, Ndfl.DISTRICT)
 
         val ndflMain = Ndfl.tax(ytdMain, base + bonus, Ndfl.MAIN)

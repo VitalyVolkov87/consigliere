@@ -76,7 +76,7 @@ object Demo {
         bills = listOf(Bill("b1", "Связь", rub(900), 5), Bill("b2", "Коммуналка", rub(6_200), 10), Bill("b3", "Интернет", rub(700), 24)),
         loans = loans,
         prepay = rub(15_000),
-        goals = listOf(goal), cushionMonths = 3, cushionAccount = "Подушка",
+        goals = listOf(goal), cushionMonths = 3, cushionAccount = "Подушка", strategy = "rate", reconciledAt = today,
         accounts = listOf(
             Account("Карта", Account.Kind.OWN, rub(31_900)),
             Account("Наличные", Account.Kind.OWN, rub(3_000)),

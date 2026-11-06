@@ -97,7 +97,7 @@ fun AccChips(label: String, accounts: List<Account>, sel: String?, onPick: (Stri
     Column {
         Lbl(label); Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            accounts.take(3).forEach { a -> val (ic, c) = accIcon(a); Chip(a.name, sel == a.name, Modifier.weight(1f), ic, c) { onPick(a.name) } }
+            accounts.take(3).forEach { a -> val (ic, c) = accIcon(a); Chip(a.name, sel == a.name, Modifier.weight(1f), ic, c, pad = 8) { onPick(a.name) } }
         }
     }
 }
@@ -204,7 +204,7 @@ fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: Str
     var calOpen by remember { mutableStateOf(false) }
     var allCats by remember { mutableStateOf(false) }
     val amount = parseRub(text.replace(" ", "")) ?: 0L
-    Sheet(onClose) {
+    Sheet(onClose, height = 760) {
         if (allCats) { var c by remember { mutableStateOf("") }; CatPicker(c, { c = it; allCats = false; pickedCat = it }) { allCats = false }; return@Sheet }
         EntryTiles(kind) { kind = it }
         when (kind) {

@@ -141,7 +141,7 @@ fun Staircase(d: PlanData, onMonth: (YearMonth) -> Unit) {
             fun xd(i: Int) = w * ((i + 0.5f) / ms.size)
             T("${money(lifes[0])}" + (if (firstNarrow >= 0) " до ${GEN[ms[firstNarrow].ym.m - 1]}" else ""), 11, modifier = Modifier.offset(y = 100.dp * (1f - (lifes[0] - min).toFloat() / (max - min) * 0.88f) - 22.dp))
             if (firstNarrow >= 0) T("узко: ${monthLow(ms[firstNarrow].ym)}", 10, color = C.orange, modifier = Modifier.offset(x = xd(firstNarrow) - 18.dp, y = 100.dp * (1f - (lifes[firstNarrow] - min).toFloat() / (max - min) * 0.88f) + 6.dp))
-            closed.lastOrNull()?.let { (i, n) -> T("закрыт: $n", 10, color = C.muted, modifier = Modifier.offset(x = (w * (i.toFloat() / ms.size) - 110.dp).coerceAtLeast(0.dp), y = 100.dp * (1f - (lifes[i] - min).toFloat() / (max - min) * 0.88f) - 18.dp)) }
+            closed.firstOrNull()?.let { (i, n) -> T("закрыт: $n", 10, color = C.muted, modifier = Modifier.offset(x = (w * (i.toFloat() / ms.size) - 104.dp).coerceAtLeast(0.dp), y = 100.dp * (1f - (lifes[i] - min).toFloat() / (max - min) * 0.88f) - 4.dp)) }
             if (lifes.last() != lifes.first()) T("${money(lifes.last())} · ${monthShort(ms.last().ym)}", 11, modifier = Modifier.offset(x = (w - 150.dp), y = 100.dp * (1f - (lifes.last() - min).toFloat() / (max - min) * 0.88f) - 18.dp))
             T(monthShort(ms.first().ym), 10, color = C.muted, modifier = Modifier.offset(y = 104.dp))
             Box(Modifier.fillMaxWidth().offset(y = 104.dp)) { T(monthShort(ms.last().ym), 10, color = C.muted, modifier = Modifier.align(Alignment.TopEnd)) }
@@ -264,7 +264,7 @@ private fun ColumnScope.MonthTable(d: PlanData, set: Int, open: YearMonth?, onOp
                 Row(Modifier.fillMaxWidth().height(40.dp).background(bg).clickable { if (set == 0) onOpen(pm.ym) else onMonth(pm.ym) }.padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(ws[0]), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         T(monthShort(pm.ym), 14, 700, lines = 1)
-                        if (set == 0 && pm.ym in d.narrow && pm.ym != d.plan.last().ym) Ic("flag", C.orange, 12)
+                        if (set == 0 && pm.ym == d.months.firstOrNull { it.ym in d.narrow }?.ym) Ic("flag", C.orange, 12)
                         if (set == 2 && loans.indices.any { d.closes(it) == pm.ym }) Ic("flag", C.green, 12)
                     }
                     when (set) {
@@ -375,11 +375,21 @@ fun MonthPlanSheet(engine: Engine, now: Now, ym0: YearMonth, onClose: () -> Unit
         Column {
             Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) { Th("Период", 1f, true); Th("Доход", 1f); Th("Обязат.\nи цели", 1f); Th("Жизнь", 1f); Th("Резерв ±", 1f) }
             var bal = pm.reserveStart; var thin: Pair<Date, Kop>? = null
+            // Текущий месяц — от свободных денег сегодня: свои деньги минус то, что ещё отложено на жизнь.
+            if (nowM != null) {
+                var b = now.ownMoney; var day = now.today.plusDays(1)
+                val perDay = now.parts.indices.filter { !now.closed(it) }.associate { now.parts[it] to maxOf(0L, now.partLeft(it)) / maxOf(1, (now.parts[it].end.epochDay - maxOf(now.today.epochDay, now.parts[it].start.epochDay - 1)).toInt()) }
+                while (day <= ym.last) {
+                    b += inc.filter { it.date == day }.sumOf { it.amount } - fix.filter { it.date == day }.sumOf { it.amount } - (perDay.entries.firstOrNull { it.key.contains(day) }?.value ?: 0)
+                    if (thin == null || b < thin!!.second) thin = day to b
+                    day = day.plusDays(1)
+                }
+            }
             parts.forEach { p ->
                 val i = inc.filter { p.contains(it.date) }.sumOf { it.amount }; val f = fix.filter { p.contains(it.date) }.sumOf { it.amount }; val r = i - f - p.allotted
                 // Самый тонкий день: остаток резерва по дням с жизнью поровну.
                 var day = p.start; var b = bal
-                while (day <= p.end) { b += inc.filter { it.date == day }.sumOf { it.amount } - fix.filter { it.date == day }.sumOf { it.amount } - p.allotted / p.days; if (thin == null || b < thin!!.second) thin = day to b; day = day.plusDays(1) }
+                while (nowM == null && day <= p.end) { b += inc.filter { it.date == day }.sumOf { it.amount } - fix.filter { it.date == day }.sumOf { it.amount } - p.allotted / p.days; if (thin == null || b < thin!!.second) thin = day to b; day = day.plusDays(1) }
                 bal += r
                 val cur = nowM != null && p.contains(now.today)
                 Row(Modifier.fillMaxWidth().height(40.dp).background(if (cur) C.selected else Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
@@ -392,7 +402,7 @@ fun MonthPlanSheet(engine: Engine, now: Now, ym0: YearMonth, onClose: () -> Unit
             }
             thin?.let { (day, b) ->
                 val next = inc.firstOrNull { it.date > day }
-                Note("Тоньше всего ${dayMonth(day)}: свободных денег останется ${money(b)} ₽." + (next?.let { " ${it.title.substringBefore(" за")} придёт ${it.date.d}-го." } ?: ""), if (b < 0) "warn" else "warn")
+                Note("Тоньше всего ${dayMonth(day)}: " + (if (nowM != null) "на своих счетах останется ${money(b)} ₽." else "свободных денег останется ${money(b)} ₽.") + (next?.let { " ${it.title.substringBefore(" за")} придёт ${it.date.d}-го." } ?: ""), if (b < 0) "warn" else "warn")
             }
         }
         Lbl("ДОХОДЫ ${GEN[ym.m - 1].uppercase()}")

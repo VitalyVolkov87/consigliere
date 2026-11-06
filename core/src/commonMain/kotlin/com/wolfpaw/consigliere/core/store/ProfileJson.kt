@@ -24,9 +24,13 @@ object ProfileJson {
                 "terms" to j.terms.map { t ->
                     obj("from" to d(t.from), "salary" to t.salary, "districtBp" to t.districtBp, "northBp" to t.northBp,
                         "advanceDay" to t.advanceDay, "salaryDay" to t.salaryDay, "shiftPayday" to t.shiftPayday,
-                        "bonuses" to t.bonuses.map { b -> obj("name" to b.name, "bp" to b.bp, "guaranteed" to b.guaranteed, "withCoefficients" to b.withCoefficients) })
+                        "advancePctBp" to t.advancePctBp, "advanceFixed" to t.advanceFixed,
+                        "bonuses" to t.bonuses.map { b -> obj("name" to b.name, "bp" to b.bp, "guaranteed" to b.guaranteed, "withCoefficients" to b.withCoefficients,
+                            "months" to b.months, "onWorked" to b.onWorked) })
                 },
-                "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) })
+                "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) },
+                "mode" to j.mode,
+                "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax) })
         },
         "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp,
             "from" to it.from?.let { ym(it) }, "until" to it.until?.let { ym(it) }, "amountMax" to it.amountMax) },
@@ -34,6 +38,7 @@ object ProfileJson {
             "from" to it.from?.let { ym(it) }, "until" to it.until?.let { ym(it) }) },
         "loans" to p.loans.map { obj("name" to it.name, "balance" to it.balance, "rateBp" to it.rateBp, "payment" to it.payment, "day" to it.day) },
         "strategy" to p.strategy,
+        "setup" to p.setup,
         "cushionMonths" to p.cushionMonths,
         "cushionAccount" to p.cushionAccount,
         "prepayOnce" to p.prepayOnce.map { obj("id" to it.id, "date" to d(it.date), "loan" to it.loan, "amount" to it.amount, "account" to it.account) },
@@ -62,11 +67,14 @@ object ProfileJson {
                 Job(j.string("id"), j.string("name"),
                     j.objs("terms").map { t ->
                         JobTerms(pd(t.string("from")), t.long("salary"),
-                            t.objs("bonuses").map { b -> Bonus(b.string("name"), b.int("bp"), b.bool("guaranteed", true), b.bool("withCoefficients", true)) },
-                            t.int("districtBp"), t.int("northBp"), t.int("advanceDay"), t.int("salaryDay"), t.bool("shiftPayday", true))
+                            t.objs("bonuses").map { b -> Bonus(b.string("name"), b.int("bp"), b.bool("guaranteed", true), b.bool("withCoefficients", true),
+                                b.array("months").mapNotNull { (it as? JsonNumber)?.value?.toInt() }, b.bool("onWorked", true)) },
+                            t.int("districtBp"), t.int("northBp"), t.int("advanceDay"), t.int("salaryDay"), t.bool("shiftPayday", true),
+                            t.longOrNull("advancePctBp")?.toInt() ?: 0, t.longOrNull("advanceFixed") ?: 0)
                     },
                     j.objs("vacations").map { Vacation(pd(it.string("start")), pd(it.string("end"))) },
-                    j.longOrNull("earnings12") ?: 0)
+                    j.longOrNull("earnings12") ?: 0, j.stringOrNull("mode") ?: "5",
+                    j.objs("withholds").map { w -> Withhold(w.string("kind"), w.string("name"), w.longOrNull("bp")?.toInt() ?: 0, w.longOrNull("fixed") ?: 0, w.bool("afterTax", false)) })
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },
@@ -74,6 +82,7 @@ object ProfileJson {
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }) },
             loans = o.objs("loans").map { Loan(it.string("name"), it.long("balance"), it.int("rateBp"), it.long("payment"), it.longOrNull("day")?.toInt() ?: 25) },
             strategy = o.stringOrNull("strategy") ?: "custom",
+            setup = o.longOrNull("setup")?.toInt() ?: -1,
             cushionMonths = o.longOrNull("cushionMonths")?.toInt() ?: 0,
             cushionAccount = o.stringOrNull("cushionAccount"),
             prepayOnce = o.objs("prepayOnce").map { OncePrepay(it.string("id"), pd(it.string("date")), it.int("loan"), it.long("amount"), it.stringOrNull("account")) },
