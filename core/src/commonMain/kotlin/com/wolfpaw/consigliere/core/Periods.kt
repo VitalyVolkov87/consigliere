@@ -41,9 +41,13 @@ data class Shift(val label: String, val start: Date, val end: Date, val delta: K
  *   узкого месяца [narrowEnd] включительно.
  * Сэкономленное и пришедшая негарантированная премия идут тем же путём с плюсом ([amount] < 0 — экономия).
  */
-fun overspend(parts: List<Part>, idx: Int, amount: Kop, futureMonths: List<Pair<YearMonth, Kop>>, narrowEnd: YearMonth, thresholdBp: Int = 2500): List<Shift> {
+fun overspend(parts: List<Part>, idx: Int, amount: Kop, futureMonths: List<Pair<YearMonth, Kop>>, narrowEnd: YearMonth, thresholdBp: Int = 2500, mode: String? = null): List<Shift> {
     val next = parts.getOrNull(idx + 1)
-    if (amount > 0 && next != null && amount * 10_000 <= next.allotted * thresholdBp) {
+    // Выбор пользователя: «next» — всё из следующей части, «spread» — по дням до узкого месяца,
+    // «reserve» — из резерва: по дням на все будущие месяцы плана.
+    if (mode == "next" && next != null) return listOf(Shift("part", next.start, next.end, -amount))
+    if (mode == "reserve") return overspend(parts, idx, amount, futureMonths, futureMonths.maxOfOrNull { it.first } ?: narrowEnd, thresholdBp, "spread")
+    if (mode == null && amount > 0 && next != null && amount * 10_000 <= next.allotted * thresholdBp) {
         return listOf(Shift("part", next.start, next.end, -amount))
     }
     // Крупный: по дням — оставшиеся части месяца и месяцы до узкого включительно.

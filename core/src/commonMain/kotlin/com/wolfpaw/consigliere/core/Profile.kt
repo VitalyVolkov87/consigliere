@@ -12,11 +12,20 @@ data class Job(
     fun termsAt(d: Date): JobTerms = terms.filter { it.from <= d }.maxByOrNull { it.from } ?: terms.minBy { it.from }
 }
 
+/** Разовое досрочное погашение кредита [loan] (номер в списке) со счёта [account]. */
+data class OncePrepay(val id: String, val date: Date, val loan: Int, val amount: Kop, val account: String? = null)
+
 /** Подработка на самозанятости (FIN-NPD). */
-data class SideIncome(val id: String, val name: String, val amount: Kop, val day: Int, val rateBp: Int = 400)
+data class SideIncome(val id: String, val name: String, val amount: Kop, val day: Int, val rateBp: Int = 400,
+                      val from: YearMonth? = null, val until: YearMonth? = null, val amountMax: Kop = 0) {
+    fun active(ym: YearMonth) = (from == null || ym >= from) && (until == null || ym <= until)
+}
 
 /** Обязательный платёж каждый месяц. */
-data class Bill(val id: String, val name: String, val amount: Kop, val day: Int, val category: String = "Дом")
+data class Bill(val id: String, val name: String, val amount: Kop, val day: Int, val category: String = "Дом",
+                val from: YearMonth? = null, val until: YearMonth? = null) {
+    fun active(ym: YearMonth) = (from == null || ym >= from) && (until == null || ym <= until)
+}
 
 /** Цель: сколько откладывать в месяц, до какого месяца и на какой счёт. */
 data class Goal(val id: String, val name: String, val monthly: Kop, val until: YearMonth, val day: Int = 10, val account: String? = null)
@@ -43,6 +52,14 @@ data class Profile(
     val overspendThresholdBp: Int = 2500,
     /** План начат с этого дня (первый запуск в середине месяца): резерв на начало = свои деньги в этот день. */
     val planFrom: Date? = null,
+    /** Разовые досрочные погашения: кредит по номеру в [loans], дата, сумма, счёт. */
+    val prepayOnce: List<OncePrepay> = emptyList(),
+    /** Разовые изменения плановых строк: ключ «ref@гггг-мм», значение — сумма (0 — пропустить в этом месяце). */
+    val overrides: Map<String, Kop> = emptyMap(),
+    /** Когда пользователь последний раз сверял остатки. */
+    val reconciledAt: Date? = null,
+    /** Как разнести перерасход части (ключ — начало части): next / spread / reserve. */
+    val choices: Map<Date, String> = emptyMap(),
     /** Какие «Советы консильери» уже прочитаны. */
     val tipsSeen: Set<String> = emptySet(),
 )
@@ -66,32 +83,47 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val tag = if (two) " · ${job.name}" else ""
             for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
                 val p = slip(job, x)
-                if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}$tag", p.salaryNet, Flow.Kind.INCOME)
-                if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}$tag", p.advanceNet, Flow.Kind.INCOME)
+                if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}$tag", p.salaryNet, Flow.Kind.INCOME, "salary:${job.id}:$x")
+                if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}$tag", p.advanceNet, Flow.Kind.INCOME, "advance:${job.id}:$x")
             }
-            vacationPays(job).filter { it.date.ym == ym }.forEach { out += Flow(it.date, "Отпускные$tag", it.net, Flow.Kind.INCOME) }
+            vacationPays(job).filter { it.date.ym == ym }.forEach { out += Flow(it.date, "Отпускные$tag", it.net, Flow.Kind.INCOME, "vacation:${job.id}") }
         }
-        profile.side.forEach { out += Flow(ym.day(it.day), it.name, it.amount, Flow.Kind.INCOME) }
+        profile.side.filter { it.active(ym) }.forEach { s -> sideAmount(s, ym).takeIf { it > 0 }?.let { out += Flow(ym.day(s.day), s.name, it, Flow.Kind.INCOME, "side:${s.id}") } }
         return out.filter(::inPlan).sortedBy { it.date }
     }
 
+    /** Плановая строка отмечена выполненной раньше срока (перевод «из плана»). */
+    fun done(f: Flow): Boolean = profile.overrides.containsKey("done:${f.ref}@${f.date.ym}")
+
+    /** Подработка в месяце: разовая правка или обычная сумма. */
+    fun sideAmount(s: SideIncome, ym: YearMonth): Kop = profile.overrides["side:${s.id}@$ym"] ?: s.amount
+
     private fun inPlan(f: Flow) = profile.planFrom == null || f.date > profile.planFrom
 
-    val loanMonths: List<LoanMonth> by lazy { payoff(profile.loans, profile.prepay, months) }
+    val loanMonths: List<LoanMonth> by lazy {
+        payoff(profile.loans, profile.prepay, months, profile.prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } })
+    }
 
     fun fixed(ym: YearMonth): List<Flow> {
         val out = ArrayList<Flow>()
-        profile.bills.forEach { out += Flow(ym.day(it.day), it.name, it.amount, Flow.Kind.PAYMENT) }
+        profile.bills.filter { it.active(ym) }.forEach { b ->
+            val amt = profile.overrides["bill:${b.id}@$ym"] ?: b.amount
+            if (amt > 0) out += Flow(ym.day(b.day), b.name, amt, Flow.Kind.PAYMENT, "bill:${b.id}")
+        }
         // Налог НПД за прошлый и позапрошлый месяц — по фактической дате платежа.
-        for (x in listOf(ym.prev().prev(), ym.prev())) profile.side.forEach {
-            val n = NpdIncome(x.day(it.day), it.amount, it.rateBp)
-            if (n.taxDate(cal).ym == ym) out += Flow(n.taxDate(cal), "Налог НПД · ${it.name}", n.tax, Flow.Kind.PAYMENT)
+        for (x in listOf(ym.prev().prev(), ym.prev())) profile.side.filter { it.active(x) }.forEach {
+            val n = NpdIncome(x.day(it.day), sideAmount(it, x), it.rateBp)
+            if (n.gross > 0 && n.taxDate(cal).ym == ym) out += Flow(n.taxDate(cal), "Налог НПД · ${it.name}", n.tax, Flow.Kind.PAYMENT, "npd:${it.id}")
         }
         loanMonths.firstOrNull { it.ym == ym }?.let { lm ->
-            if (lm.payments > 0) out += Flow(ym.day(25), "Кредиты по графику", lm.payments, Flow.Kind.LOAN)
-            if (lm.prepay > 0) out += Flow(ym.day(20), "Досрочно", lm.prepay, Flow.Kind.PREPAY)
+            profile.loans.forEachIndexed { i, l ->
+                lm.pays.getOrNull(i)?.takeIf { it > 0 }?.let { out += Flow(ym.day(l.day), "Платёж: ${l.name}", it, Flow.Kind.LOAN, "loan:$i") }
+                val once = profile.prepayOnce.filter { it.loan == i && it.date.ym == ym }
+                once.forEach { o -> out += Flow(o.date, "Досрочно: ${l.name}", o.amount, Flow.Kind.PREPAY, "once:${o.id}") }
+                lm.prepays.getOrNull(i)?.let { it - once.sumOf { o -> o.amount } }?.takeIf { it > 0 }?.let { out += Flow(ym.day(20), "Досрочно: ${l.name}", it, Flow.Kind.PREPAY, "prepay:$i") }
+            }
         }
-        profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL) }
+        profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL, "goal:${it.id}") }
         return out.filter(::inPlan).sortedBy { it.date }
     }
 
@@ -114,9 +146,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         var ym = profile.balancesAt.ym
         while (ym <= today.ym && ym <= months.last()) {
             if (ym >= profile.startMonth) {
-                (incomes(ym) + fixed(ym)).filter { it.date > profile.balancesAt && it.date <= today }.forEach { f ->
+                (incomes(ym) + fixed(ym)).filter { it.date > profile.balancesAt && (it.date <= today || done(it)) }.forEach { f ->
                     val sign = if (f.kind == Flow.Kind.INCOME) 1 else -1
-                    add(main, sign * f.amount)
+                    val from = if (f.ref.startsWith("once:")) profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main else main
+                    add(from, sign * f.amount)
                     if (f.kind == Flow.Kind.GOAL) add(profile.goals.firstOrNull { it.name == f.title }?.account, f.amount)
                 }
             }
@@ -127,7 +160,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val acc = profile.accounts.firstOrNull { it.kind == Account.Kind.CARD && it.name == l.name } ?: return@forEachIndexed
             var before = l.balance; var after = l.balance
             for (lm in loanMonths) {
-                val pay = lm.ym.day(25)
+                val pay = lm.ym.day(l.day)
                 if (pay <= profile.balancesAt) before = lm.balances[i]
                 if (pay <= today) after = lm.balances[i] else break
             }
@@ -141,12 +174,12 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      * её перерасход или экономия переносится по FIN-OVERSPEND — в следующую часть (небольшой) или по дням
      * до конца узкого месяца (крупный, последний в месяце, экономия). Переносы в будущие месяцы — в [Now.lifeAdj].
      */
-    fun now(today: Date): Now {
+    fun now(today: Date, view: YearMonth = today.ym): Now {
         val savingsNames = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
-        val spends = profile.ops.filter { it.amount < 0 && it.account !in savingsNames && it.category != "Сверка" }
+        val spends = profile.ops.filter { it.amount < 0 && it.account !in savingsNames && it.category != "Сверка" && it.category != "Перевод" }
         val adj = HashMap<YearMonth, Kop>()
         val accounts = balances(today)
-        val target = if (plan.any { it.ym == today.ym }) today.ym else plan.first().ym
+        val target = if (plan.any { it.ym == view }) view else plan.first().ym
         for (pm in plan) {
             if (pm.ym > target) break
             val from = profile.planFrom?.takeIf { it.ym == pm.ym } ?: pm.ym.first
@@ -160,7 +193,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 if (parts[i].end >= today) break
                 val diff = spent[i] - parts[i].allotted
                 if (diff == 0L) continue
-                for (sh in overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp)) {
+                for (sh in overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp, profile.choices[parts[i].start])) {
                     moved += sh
                     if (sh.label == "part") {
                         val k = parts.indexOfFirst { it.start == sh.start }
@@ -174,6 +207,16 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             }
         }
         error("нет месяца плана")
+    }
+
+    /** Куда разойдётся перерасход текущей части, если он так и останется (для карточки «Перерасход…»). */
+    fun preview(now: Now, mode: String? = null): List<Shift> {
+        val i = now.partIndex
+        val left = now.partLeft(i)
+        if (left >= 0) return emptyList()
+        val future = plan.filter { it.ym > now.month.ym }.map { it.ym to it.life }
+        val narrowEnd = maxOf(narrowMonth(plan, now.month.ym) ?: now.month.ym, now.month.ym.next())
+        return overspend(now.parts, i, -left, future, narrowEnd, profile.overspendThresholdBp, mode ?: profile.choices[now.parts[i].start])
     }
 
     companion object {

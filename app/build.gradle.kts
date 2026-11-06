@@ -11,6 +11,8 @@ kotlin {
     androidTarget {
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
     }
+    // Компьютерная цель — только для снимков экранов в CI (сравнение с макетами); в выпуск не входит.
+    jvm("desktop")
     listOf(iosArm64(), iosSimulatorArm64()).forEach { target ->
         target.binaries.framework {
             baseName = "Consigliere"
@@ -26,11 +28,22 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
+            implementation(compose.components.resources)
+        }
+        val desktopTest by getting {
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                implementation(kotlin("test"))
+            }
         }
         androidMain.dependencies {
             implementation("androidx.activity:activity-compose:1.10.1")
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "com.wolfpaw.consigliere.res"
 }
 
 android {

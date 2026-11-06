@@ -1,69 +1,40 @@
 package com.wolfpaw.consigliere.ui
 
+// Временный перенос старых экранов «План», «Цели», «Мои данные» на новый набор элементов.
+// Заменяются экранами по макетам по очереди.
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.*
 
-/** Нижний лист поверх экрана: затемнение закрывает его по нажатию. */
 @Composable
-fun BottomSheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color(0xA0030508)).clickable(remember { MutableInteractionSource() }, null) { onClose() })
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 760.dp)
-                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(C.surface)
-                .clickable(remember { MutableInteractionSource() }, null) {}
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(C.line))
-            content()
-        }
-    }
-}
+internal fun Muted(s: String, size: Int = 13, modifier: Modifier = Modifier) = T(s, size, color = C.muted, modifier = modifier)
 
 @Composable
-fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(20.dp)).background(if (on) C.primary else C.raised).clickable { onClick() }.padding(horizontal = 14.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = if (on) Color.White else C.text, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-    }
-}
+private fun Money(k: Kop, size: Int = 15, color: Color = C.text, bold: Boolean = false) = T(fmtRub(k), size, if (bold) 800 else 600, color, lines = 1)
 
 @Composable
-fun BigButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(if (enabled) C.primary else C.raised)
-        .clickable(enabled = enabled) { onClick() }, contentAlignment = Alignment.Center) {
-        Text(text, color = if (enabled) Color.White else C.faint, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-    }
-}
+fun BigButton(text: String, enabled: Boolean = true, onClick: () -> Unit) = Btn(text, enabled, onClick = onClick)
 
-val CATEGORIES = listOf("Продукты", "Кафе", "Транспорт", "Дом", "Здоровье", "Дети", "Одежда", "Подписки", "Связь", "Развлечения", "Подарки", "Другое")
+@Composable
+fun BottomSheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Sheet(onClose, content = content)
 
 /** Рубли из ввода: «1 250,50» → копейки. */
 fun parseRub(s: String): Kop? {
@@ -76,52 +47,99 @@ fun parseRub(s: String): Kop? {
     return r * 100 + k
 }
 
-/** Трата: минимум — сумма и счёт; категория и подпись по желанию. */
 @Composable
-fun AddSheet(now: Now, onClose: () -> Unit, onSave: (Kop, String, String, String, Boolean) -> Unit) {
-    var text by remember { mutableStateOf("") }
-    var income by remember { mutableStateOf(false) }
-    val payable = now.accounts.filter { if (income) it.kind != Account.Kind.CARD else it.kind != Account.Kind.SAVINGS }
-    var acc by remember { mutableStateOf(payable.firstOrNull()?.name ?: "") }
-    if (payable.none { it.name == acc }) acc = payable.firstOrNull()?.name ?: ""
-    var cat by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    val amount = parseRub(text) ?: 0
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    BottomSheet(onClose) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip("Трата", !income, Modifier.weight(1f)) { income = false }
-            Chip("Доход", income, Modifier.weight(1f)) { income = true }
+fun PlanScreen(plan: List<PlanMonth>, adj: Map<YearMonth, Kop> = emptyMap(), onMonth: (Int) -> Unit = {}) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Text("План", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(12.dp)) {
+            Muted("На жизнь в месяц")
+            Staircase(plan.take(12))
         }
-        if (income) Muted("Доход вне расчёта: подарок, возврат, продажа. Зарплату и подработку из плана записывать не нужно — они уже учтены.", 12)
-        Muted("Сумма")
-        Row(Modifier.fillMaxWidth().border(0.dp, Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(
-                text, { text = it.filter { c -> c.isDigit() || c == ',' || c == '.' || c == ' ' } },
-                Modifier.weight(1f).focusRequester(focus),
-                textStyle = TextStyle(color = C.text, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, cursorBrush = SolidColor(C.accent),
-            )
-            Text("₽", color = C.muted, fontSize = 26.sp)
-        }
-        Box(Modifier.fillMaxWidth().height(2.dp).background(C.accent))
-        Muted(if (income) "На какой счёт" else "С какого счёта")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { payable.forEach { a -> Chip(a.name, acc == a.name, Modifier.weight(1f)) { acc = a.name } } }
-        if (!income) {
-            Muted("Категория · можно не выбирать")
-            CATEGORIES.chunked(4).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { c -> Chip(c, cat == c, Modifier.weight(1f)) { cat = if (cat == c) "" else c } } }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(C.surface)) {
+            val cols = listOf("Месяц", "Доход", "Обязат. и цели", "Резерв ±", "Жизнь")
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { cols.forEachIndexed { i, c -> Text(c, color = C.muted, fontSize = 11.sp, modifier = Modifier.weight(if (i == 0) 0.8f else 1f), textAlign = if (i == 0) TextAlign.Start else TextAlign.End) } }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                plan.forEachIndexed { k, m ->
+                    Row(Modifier.fillMaxWidth().background(if (k == 0) C.selected else Color.Transparent).clickable { onMonth(k) }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(monthShort(m.ym), color = C.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(0.8f))
+                        Cell(fmtRub(m.income), C.green); Cell(fmtRub(m.fixed), C.text)
+                        Cell((if (m.reserveDelta > 0) "+" else "") + fmtRub(m.reserveDelta), if (m.reserveDelta >= 0) C.accent else Color(0xFFF2913F))
+                        val a = adj[m.ym] ?: 0L
+                        Cell(fmtRub(m.life + a) + if (a != 0L) "*" else "", if (a < 0) Color(0xFFF2913F) else C.green, true)
+                    }
+                }
             }
         }
-        Muted("Подпись · можно не писать")
-        BasicTextField(note, { note = it }, Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.bg).padding(12.dp),
-            textStyle = TextStyle(color = C.text, fontSize = 15.sp), singleLine = true, cursorBrush = SolidColor(C.accent))
-        val i = now.partIndex
-        if (amount > 0 && i >= 0 && !income) Muted("После записи до ${dayMonth(now.parts[i].end)} останется ${fmtRub(now.partLeft(i) - amount)} ₽", 13, Modifier.align(Alignment.CenterHorizontally))
-        BigButton(if (amount > 0) "Записать ${fmtRub(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty()) { onSave(amount, acc, cat.ifEmpty { "Без категории" }, note, income) }
+        if (adj.isNotEmpty()) Muted("* с переносом перерасхода или экономии прошлых частей: " + adj.entries.sortedBy { it.key }.joinToString { "${monthShort(it.key)} ${if (it.value > 0) "+" else ""}${fmtRub(it.value)}" }, 12, Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(8.dp))
     }
 }
+
+@Composable
+private fun RowScope.Cell(s: String, c: Color, bold: Boolean = false) =
+    Text(s, color = c, fontSize = 14.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f), textAlign = TextAlign.End, maxLines = 1)
+
+@Composable
+private fun Staircase(plan: List<PlanMonth>) {
+    val max = plan.maxOf { it.life }.toFloat(); val min = plan.minOf { it.life }.toFloat() * 0.85f
+    Canvas(Modifier.fillMaxWidth().height(110.dp).padding(vertical = 8.dp)) {
+        val w = size.width / plan.size
+        fun y(v: Long) = size.height - (v - min) / (max - min) * size.height
+        plan.forEachIndexed { i, m ->
+            drawLine(C.green, Offset(i * w, y(m.life)), Offset((i + 1) * w, y(m.life)), 6f)
+            if (i > 0 && plan[i - 1].life != m.life) drawLine(C.green, Offset(i * w, y(plan[i - 1].life)), Offset(i * w, y(m.life)), 6f)
+        }
+    }
+    Row { Muted(monthShort(plan.first().ym), 11, Modifier.weight(1f)); Muted(monthShort(plan.last().ym), 11) }
+}
+
+@Composable
+fun GoalsScreen(now: Now, profile: Profile, engine: Engine, onGoal: (String?) -> Unit = {}) {
+    val lm = engine.loanMonths
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+        Text("Цели", color = C.text, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 12.dp))
+        val debt = -now.accounts.filter { it.kind == Account.Kind.CARD }.sumOf { it.balance } + profile.loans.filter { l -> now.accounts.none { it.name == l.name } }.sumOf { it.balance }
+        val money = now.ownMoney + now.savings
+        Card {
+            Text("Капитал сейчас, ${dayMonth(now.today)}: ${fmtRub(money - debt)} ₽", color = C.text, fontWeight = FontWeight.Bold)
+            Muted("деньги ${fmtRub(money)} минус долги ${fmtRub(debt)}")
+        }
+        if (profile.loans.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Card {
+                Text("Погасить кредиты", color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Muted("досрочно ${fmtRub(profile.prepay)} в месяц · в порядке списка")
+                profile.loans.forEachIndexed { i, l ->
+                    val closed = lm.firstOrNull { it.balances[i] == 0L }?.ym
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${i + 1}. ${l.name} · ${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0')}%", color = C.text)
+                            Muted(if (closed != null) "закроется: ${monthShort(closed)}" else "дольше горизонта плана")
+                        }
+                        Money(l.balance, 15, if (i == 0) C.red else C.accent)
+                    }
+                }
+            }
+        }
+        profile.goals.forEach { g ->
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.clickable { onGoal(g.id) }) {
+                Card {
+                    Text(g.name, color = C.text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Muted("по ${fmtRub(g.monthly)} в месяц до ${monthShort(g.until)}" + (g.account?.let { " · $it" } ?: ""))
+                }
+            }
+        }
+        Text("+ Цель", color = C.accent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.clickable { onGoal(null) }.padding(vertical = 14.dp))
+        Muted("Цель — это отложить определённую сумму каждый месяц. Она вычитается из денег на жизнь, как обязательный платёж.", 12)
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun Card(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.surface).padding(14.dp), content = content)
 
 /** «Мои данные»: пока — что внутри и возврат к учебному примеру. Полные редакторы — следующим шагом. */
 @Composable
@@ -153,47 +171,6 @@ fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onEdit
             Text(if (sure) "Точно? Ваши данные удалятся. Нажмите ещё раз" else "Открыть учебный пример вместо своих данных",
                 color = if (sure) C.red else C.amber, fontSize = 14.sp, modifier = Modifier.clickable { if (sure) onReset() else sure = true }.padding(vertical = 6.dp))
         }
-    }
-}
-
-/** На счетах: свои, накопления, кредитки; кнопка «Сверить остатки». */
-@Composable
-fun AccountsSheet(now: Now, onClose: () -> Unit, onReconcile: (Map<String, Kop>) -> Unit) {
-    val values = remember { mutableStateMapOf<String, String>() }
-    BottomSheet(onClose) {
-        Text("На счетах", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-        Muted("Можно расплатиться сейчас: ${fmtRub(now.canPayNow)} = свои ${fmtRub(now.ownMoney)} + свободно на кредитке ${fmtRub(now.freeCredit)}. Накопления сюда не входят.", 13)
-        Muted("СВЕРИТЬ ОСТАТКИ: введите, сколько сейчас на счёте. Серым — расчёт.", 12)
-        now.accounts.forEach { a ->
-            val shown = if (a.kind == Account.Kind.CARD) -a.balance else a.balance
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.bg).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(a.name, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Muted(when (a.kind) { Account.Kind.OWN -> "свои деньги"; Account.Kind.SAVINGS -> "накопления"; Account.Kind.CARD -> "долг · лимит ${fmtRub(a.limit)}" } + " · расчёт ${fmtRub(shown)}", 12)
-                }
-                BasicTextField(values[a.name] ?: "", { values[a.name] = it }, Modifier.width(110.dp), singleLine = true, cursorBrush = SolidColor(C.accent),
-                    textStyle = TextStyle(color = C.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.End),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    decorationBox = { inner -> Box(contentAlignment = Alignment.CenterEnd) { if ((values[a.name] ?: "").isEmpty()) Text(fmtRub(shown), color = C.faint, fontSize = 20.sp, fontWeight = FontWeight.Bold); inner() } })
-            }
-        }
-        val parsed = values.mapNotNull { (k, v) -> parseRub(v)?.let { val a = now.accounts.first { it.name == k }; k to (if (a.kind == Account.Kind.CARD) -it else it) } }.toMap()
-        Muted("Разница по своим счетам запишется тратой «Без категории» в текущей части или доходом. Каждую строку потом можно поправить.", 12)
-        BigButton("Сохранить остатки", parsed.isNotEmpty()) { onReconcile(parsed) }
-    }
-}
-
-/** Запись операции: что, когда, откуда; удаление — двумя нажатиями. */
-@Composable
-fun OpSheet(op: Op, onClose: () -> Unit, onDelete: () -> Unit) {
-    var armed by remember { mutableStateOf(false) }
-    BottomSheet(onClose) {
-        Text(if (op.amount < 0) "Трата" else "Доход", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-        Text((if (op.amount < 0) "−" else "+") + fmtRub(kotlin.math.abs(op.amount)) + " ₽", color = if (op.amount < 0) C.text else C.green, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
-        Muted("${dayMonth(op.date)} · ${op.account} · ${op.category}", 14)
-        if (op.note.isNotBlank() && op.note != op.category) Muted(op.note, 14)
-        if (op.inBalance) Muted("Эта запись уже была учтена в остатках счетов, которые вы ввели.", 12)
-        BigButton(if (armed) "Нажмите ещё раз — удалить" else "Удалить запись", true) { if (armed) onDelete() else armed = true }
     }
 }
 

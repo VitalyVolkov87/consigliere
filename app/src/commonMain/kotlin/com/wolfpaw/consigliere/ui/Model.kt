@@ -22,8 +22,8 @@ fun systemToday(): Date {
     return Date(t.year, t.monthNumber, t.dayOfMonth)
 }
 
-class AppModel(private val storage: Storage?, private val clock: () -> Date = ::systemToday) {
-    var profile by mutableStateOf(load())
+class AppModel(private val storage: Storage?, private val clock: () -> Date = ::systemToday, initial: Profile? = null) {
+    var profile by mutableStateOf(initial ?: load())
         private set
 
     val today: Date get() = if (profile.demo) Demo.today else clock()
@@ -58,18 +58,43 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
      * Сверка остатков (FIN-RECONCILE, первая версия): разница со своим счётом — трата «Без категории»
      * в текущей части (если денег меньше) или доход (если больше). Накопления и кредитки — без влияния на жизнь.
      */
-    fun reconcile(actual: Map<String, Kop>, now: Now) {
+    fun reconcile(actual: Map<String, Kop>, now: Now, category: String? = null) {
         val adds = ArrayList<Op>()
         for ((name, value) in actual) {
             val calc = now.accounts.firstOrNull { it.name == name }?.balance ?: continue
             val diff = value - calc
             if (diff == 0L) continue
             val own = now.accounts.first { it.name == name }.kind == Account.Kind.OWN
-            val cat = if (!own) "Сверка" else if (diff < 0) "Без категории" else "Доход"
+            val cat = category ?: if (!own) "Сверка" else if (diff < 0) "Без категории" else "Доход"
             adds += Op(newId(), today, diff, name, cat, "Разница при сверке")
         }
-        save(profile.copy(ops = profile.ops + adds))
+        save(profile.copy(ops = profile.ops + adds, reconciledAt = today))
     }
+
+    /** Перевод между своими счетами: на деньги на жизнь не влияет. */
+    fun addTransfer(amount: Kop, from: String, to: String, date: Date = today, note: String = "") {
+        if (amount <= 0 || from == to) return
+        val t = note.ifBlank { "$from → $to" }
+        save(profile.copy(ops = profile.ops + Op(newId(), date, -amount, from, "Перевод", t) + Op(newId(), date, amount, to, "Перевод", t)))
+    }
+
+    fun addBill(b: Bill) = save(profile.copy(bills = profile.bills + b))
+    fun updateBill(b: Bill) = save(profile.copy(bills = profile.bills.map { if (it.id == b.id) b else it }))
+    fun addSide(x: SideIncome) = save(profile.copy(side = profile.side + x))
+    fun updateSide(x: SideIncome) = save(profile.copy(side = profile.side.map { if (it.id == x.id) x else it }))
+    /** Разовая правка плановой строки в месяце: null — убрать правку, 0 — пропустить. */
+    fun setOverride(key: String, amount: Kop?) = save(profile.copy(overrides = if (amount == null) profile.overrides - key else profile.overrides + (key to amount)))
+    /** Перевод «из плана»: строка плана считается выполненной сегодня. */
+    fun markDone(f: Flow) = setOverride("done:${f.ref}@${f.date.ym}", 1)
+    fun addPrepayOnce(loan: Int, amount: Kop, date: Date, account: String) =
+        save(profile.copy(prepayOnce = profile.prepayOnce + OncePrepay("p${date.epochDay}-${seq++}-${profile.prepayOnce.size}", date, loan, amount, account)))
+    fun newKey(prefix: String) = "$prefix${today.epochDay}-${profile.ops.size}-${seq++}"
+
+    fun updateOp(op: Op) = save(profile.copy(ops = profile.ops.map { if (it.id == op.id) op else it }))
+
+    /** Как разнести перерасход части, начинающейся [partStart]: next / spread / reserve; null — по правилу. */
+    fun setChoice(partStart: Date, mode: String?) =
+        save(profile.copy(choices = if (mode == null) profile.choices - partStart else profile.choices + (partStart to mode)))
 
     fun saveGoal(g: Goal) = save(profile.copy(goals = if (profile.goals.any { it.id == g.id }) profile.goals.map { if (it.id == g.id) g else it } else profile.goals + g))
     fun deleteGoal(id: String) = save(profile.copy(goals = profile.goals.filterNot { it.id == id }))

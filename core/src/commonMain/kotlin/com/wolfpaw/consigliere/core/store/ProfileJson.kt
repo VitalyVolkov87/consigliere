@@ -28,9 +28,13 @@ object ProfileJson {
                 },
                 "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) })
         },
-        "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp) },
-        "bills" to p.bills.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "category" to it.category) },
-        "loans" to p.loans.map { obj("name" to it.name, "balance" to it.balance, "rateBp" to it.rateBp, "payment" to it.payment) },
+        "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp,
+            "from" to it.from?.let { ym(it) }, "until" to it.until?.let { ym(it) }, "amountMax" to it.amountMax) },
+        "bills" to p.bills.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "category" to it.category,
+            "from" to it.from?.let { ym(it) }, "until" to it.until?.let { ym(it) }) },
+        "loans" to p.loans.map { obj("name" to it.name, "balance" to it.balance, "rateBp" to it.rateBp, "payment" to it.payment, "day" to it.day) },
+        "prepayOnce" to p.prepayOnce.map { obj("id" to it.id, "date" to d(it.date), "loan" to it.loan, "amount" to it.amount, "account" to it.account) },
+        "overrides" to p.overrides.entries.sortedBy { it.key }.map { obj("key" to it.key, "amount" to it.value) },
         "prepay" to p.prepay,
         "goals" to p.goals.map { obj("id" to it.id, "name" to it.name, "monthly" to it.monthly, "until" to ym(it.until), "day" to it.day, "account" to it.account) },
         "accounts" to p.accounts.map { obj("name" to it.name, "kind" to it.kind.name, "balance" to it.balance, "limit" to it.limit) },
@@ -39,6 +43,8 @@ object ProfileJson {
         "overspendThresholdBp" to p.overspendThresholdBp,
         "planFrom" to p.planFrom?.let { d(it) },
         "tipsSeen" to p.tipsSeen.sorted(),
+        "reconciledAt" to p.reconciledAt?.let { d(it) },
+        "choices" to p.choices.entries.sortedBy { it.key }.map { obj("part" to d(it.key), "mode" to it.value) },
     )
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
@@ -59,9 +65,13 @@ object ProfileJson {
                     j.objs("vacations").map { Vacation(pd(it.string("start")), pd(it.string("end"))) },
                     j.longOrNull("earnings12") ?: 0)
             },
-            side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp")) },
-            bills = o.objs("bills").map { Bill(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.stringOrNull("category") ?: "") },
-            loans = o.objs("loans").map { Loan(it.string("name"), it.long("balance"), it.int("rateBp"), it.long("payment")) },
+            side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
+                it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },
+            bills = o.objs("bills").map { Bill(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.stringOrNull("category") ?: "Дом",
+                it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }) },
+            loans = o.objs("loans").map { Loan(it.string("name"), it.long("balance"), it.int("rateBp"), it.long("payment"), it.longOrNull("day")?.toInt() ?: 25) },
+            prepayOnce = o.objs("prepayOnce").map { OncePrepay(it.string("id"), pd(it.string("date")), it.int("loan"), it.long("amount"), it.stringOrNull("account")) },
+            overrides = o.objs("overrides").associate { it.string("key") to it.long("amount") },
             prepay = o.longOrNull("prepay") ?: 0,
             goals = o.objs("goals").map { Goal(it.string("id"), it.string("name"), it.long("monthly"), pym(it.string("until")), it.int("day"), it.stringOrNull("account")) },
             accounts = o.objs("accounts").map { Account(it.string("name"), Account.Kind.valueOf(it.string("kind")), it.long("balance"), it.longOrNull("limit") ?: 0) },
@@ -69,6 +79,8 @@ object ProfileJson {
             ops = o.objs("ops").map { Op(it.string("id"), pd(it.string("date")), it.long("amount"), it.string("account"), it.stringOrNull("category") ?: "", it.stringOrNull("note") ?: "", it.bool("inBalance", false)) },
             overspendThresholdBp = o.longOrNull("overspendThresholdBp")?.toInt() ?: 2500,
             planFrom = o.stringOrNull("planFrom")?.let { pd(it) },
+            reconciledAt = o.stringOrNull("reconciledAt")?.let { pd(it) },
+            choices = o.objs("choices").associate { pd(it.string("part")) to it.string("mode") },
             tipsSeen = o.array("tipsSeen").mapNotNull { (it as? JsonString)?.value }.toSet(),
         )
     }

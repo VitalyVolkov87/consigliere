@@ -1,30 +1,36 @@
 package com.wolfpaw.consigliere.core
 
 /** Кредит или кредитная карта: остаток, годовая ставка, обязательный платёж. */
-data class Loan(val name: String, val balance: Kop, val rateBp: Int, val payment: Kop)
+data class Loan(val name: String, val balance: Kop, val rateBp: Int, val payment: Kop, val day: Int = 25)
 
-data class LoanMonth(val ym: YearMonth, val payments: Kop, val prepay: Kop, val balances: List<Kop>, val interest: Kop)
+/** Месяц погашения: всего и по каждому кредиту ([pays] — по графику, [prepays] — досрочно). */
+data class LoanMonth(val ym: YearMonth, val payments: Kop, val prepay: Kop, val balances: List<Kop>, val interest: Kop,
+                     val pays: List<Kop> = emptyList(), val prepays: List<Kop> = emptyList())
 
 /**
  * Погашение (FIN-PAYOFF): каждый месяц — проценты и обязательные платежи, затем досрочка [extra]
  * плюс платежи уже закрытых кредитов идут по порядку [loans] (порядок задаёт стратегия: «сначала дорогие» и т. п.).
  * Проценты — месячные от остатка на начало, с округлением до копейки.
  */
-fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>): List<LoanMonth> {
+fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<YearMonth, List<Pair<Int, Kop>>> = emptyMap()): List<LoanMonth> {
     val bal = loans.map { it.balance }.toLongArray()
     return months.map { ym ->
         var pays = 0L; var freed = 0L; var interest = 0L
+        val each = LongArray(loans.size); val eachPre = LongArray(loans.size)
         loans.forEachIndexed { i, l ->
             if (bal[i] == 0L) { freed += l.payment; return@forEachIndexed }
             val int = divRound(bal[i] * l.rateBp, 120_000)
             interest += int
             val need = bal[i] + int
             val pay = minOf(l.payment, need)
-            bal[i] = need - pay; pays += pay
+            bal[i] = need - pay; pays += pay; each[i] = pay
         }
-        var budget = extra + freed; var prep = 0L
-        for (i in loans.indices) { val x = minOf(budget, bal[i]); bal[i] -= x; budget -= x; prep += x }
-        LoanMonth(ym, pays, prep, bal.toList(), interest)
+        var prep = 0L
+        // Разовое погашение конкретного кредита (лист «Погасить»).
+        once[ym]?.forEach { (i, amt) -> if (i in loans.indices) { val x = minOf(amt, bal[i]); bal[i] -= x; prep += x; eachPre[i] += x } }
+        var budget = extra + freed
+        for (i in loans.indices) { val x = minOf(budget, bal[i]); bal[i] -= x; budget -= x; prep += x; eachPre[i] = x }
+        LoanMonth(ym, pays, prep, bal.toList(), interest, each.toList(), eachPre.toList())
     }
 }
 

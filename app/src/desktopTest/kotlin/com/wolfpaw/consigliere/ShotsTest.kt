@@ -1,0 +1,58 @@
+package com.wolfpaw.consigliere
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.unit.Density
+import com.wolfpaw.consigliere.core.*
+import com.wolfpaw.consigliere.ui.*
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.File
+import kotlin.test.Test
+
+/**
+ * Снимки экранов для сравнения с макетами: 390×844 dp, плотность 2. Имена — как у макетов.
+ * Запуск в CI: gradle :app:desktopTest; файлы — app/build/shots/*.png (выкладываются артефактом сборки).
+ */
+class ShotsTest {
+    private val out = File("build/shots").apply { mkdirs() }
+
+    private fun shot(name: String, content: @Composable () -> Unit) {
+        val scene = ImageComposeScene(780, 1688, Density(2f), content = content)
+        try {
+            scene.render(0)
+            scene.render(500_000_000)
+            val img = scene.render(1_000_000_000)
+            File(out, "$name.png").writeBytes(img.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        } catch (e: Throwable) {
+            File(out, "$name.error.txt").writeText(e.stackTraceToString())
+        } finally { scene.close() }
+    }
+
+    private fun model(p: Profile = Demo.profile) = AppModel(null, { Demo.today }, p)
+
+    private fun spend(p: Profile, id: String, amount: Long, cat: String, note: String, acc: String) =
+        p.copy(ops = p.ops + Op(id, Demo.today, -rub(amount), acc, cat, note))
+
+    @Test fun shots() {
+        val demo = Demo.profile
+        shot("Demo") { App(model(), UiState()) }
+        shot("Main") { App(model(demo.copy(demo = false)), UiState()) }
+        shot("MainPeriod") { App(model(demo.copy(demo = false)), UiState(part = 1)) }
+        val small = spend(demo.copy(demo = false), "x1", 13_700, "Одежда и обувь", "Зимняя куртка", "Кредитка")
+        shot("MainOverspend") { App(model(small), UiState(part = 1)) }
+        val big = spend(demo.copy(demo = false), "x2", 16_400, "Техника", "Телевизор", "Кредитка")
+        shot("MainOverspendBig") { App(model(big), UiState(part = 1)) }
+        shot("MainAccounts") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("accounts"))) }
+        shot("AddSpend") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("add:spend"))) }
+        shot("AddIncome") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("add:income"))) }
+        shot("AddTransfer") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("add:transfer"))) }
+        shot("Payoff") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("add:payoff"))) }
+        shot("OpRegular") { App(model(demo.copy(demo = false)), UiState(part = 1, sheet = SheetReq("op", id = demo.ops.last().id))) }
+        val m = model(demo.copy(demo = false))
+        val internet = m.engine.fixed(YearMonth(2026, 11)).first { it.title == "Интернет" }
+        shot("OpDelete") { App(m, UiState(part = 1, sheet = SheetReq("flow", flow = internet))) }
+        shot("Reconcile1") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("reconcile"))) }
+        shot("PlanLife") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
+        shot("Goals") { App(model(demo.copy(demo = false)), UiState(tab = 2)) }
+    }
+}

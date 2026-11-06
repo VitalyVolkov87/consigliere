@@ -40,6 +40,17 @@ jobs:
       - name: Тесты ядра (JVM)
         run: gradle :core:jvmTest --no-daemon --stacktrace
 
+      - name: Снимки экранов (сравнение с макетами)
+        run: gradle :app:desktopTest --no-daemon --stacktrace
+
+      - name: Выложить снимки
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: app/build/shots/
+          retention-days: 7
+
       - name: Ключ подписи
         run: |
           test -n "$KS_B64" || { echo "В секретах нет ключа подписи"; exit 1; }

@@ -7,7 +7,8 @@ data class Account(val name: String, val kind: Kind, val balance: Kop, val limit
 }
 
 /** Плановая или прошедшая денежная операция. */
-data class Flow(val date: Date, val title: String, val amount: Kop, val kind: Kind) {
+/** [ref] — откуда строка: bill:id, side:id, goal:id, loan:i, prepay:i, salary:job, advance:job, vacation:job, npd:id. */
+data class Flow(val date: Date, val title: String, val amount: Kop, val kind: Kind, val ref: String = "") {
     enum class Kind { INCOME, LOAN, PAYMENT, PREPAY, GOAL, SPEND }
 }
 
@@ -28,7 +29,10 @@ data class Now(
     val lifeAdj: Map<YearMonth, Kop> = emptyMap(),
 ) {
     val spentMonth: Kop get() = spent.sum()
-    val partIndex: Int get() = parts.indexOfFirst { it.contains(today) }.let { if (it < 0) parts.lastIndex else it }
+    val partIndex: Int get() = parts.indexOfFirst { it.contains(today) }.let { if (it >= 0) it else if (today < parts.first().start) 0 else parts.lastIndex }
+    /** Месяц уже прошёл / ещё не начался (просмотр стрелками). */
+    val isPast: Boolean get() = today > month.ym.last
+    val isFuture: Boolean get() = today < parts.first().start
     /** Часть закрыта: её остаток или перерасход уже перенесён. */
     fun closed(i: Int): Boolean = parts[i].end < today
     /** Осталось в части: выделено (с переносами) − потрачено. */
