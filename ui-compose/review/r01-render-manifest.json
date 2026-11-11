@@ -1,0 +1,1498 @@
+{
+  "format": "consigliere-native-review-v1",
+  "revision": "01",
+  "generatedAt": "2026-11-11T15:20:37.481911+00:00",
+  "renderer": "Paparazzi 1.3.5 / Android layoutlib / Kotlin Jetpack Compose",
+  "screens": [
+    {
+      "id": "1.01",
+      "title": "Обещание приложения",
+      "file": "renders/1.01.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "4bf67c1ff42e74da393dcfb68ff256f384c08daa3adf9f0c38a75192e2168c2e",
+      "status": "candidate"
+    },
+    {
+      "id": "1.02",
+      "title": "Расчёт зарплаты",
+      "file": "renders/1.02.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "3b96ccf434e83d7ca8b4a59a8964b2e597f44645867ffbb39df7a7740cf695df",
+      "status": "candidate"
+    },
+    {
+      "id": "1.03",
+      "title": "Ровная жизнь при неровных доходах",
+      "file": "renders/1.03.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "546ab3ce5d4346e608e710722336ff72dbcd24d7a9406907acd02f92e5592b1b",
+      "status": "candidate"
+    },
+    {
+      "id": "1.04",
+      "title": "Досрочное погашение",
+      "file": "renders/1.04.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "b1bebcdf700aa81c71fd5af122f205b8edadf4deb79bb084685ee2e347b40cb0",
+      "status": "candidate"
+    },
+    {
+      "id": "1.05",
+      "title": "Дорожная карта целей",
+      "file": "renders/1.05.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "2e2bb4b5538b3971e155dac39d0d8e44ed6817ae4d6fb0e28f4b1366cc4e6279",
+      "status": "candidate"
+    },
+    {
+      "id": "1.06",
+      "title": "Меньше ручного ввода",
+      "file": "renders/1.06.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "4eb7a9d5e451b58fd72a3de44b31b4af86acd47e83736fb6b3d650b8af9d9a7e",
+      "status": "candidate"
+    },
+    {
+      "id": "1.07",
+      "title": "Учебный месяц",
+      "file": "renders/1.07.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "d6fb81fc6d7c2478e4fb5acc5f9d04d9b1352ceca4c7cac77d0af2a5312d0d30",
+      "status": "candidate"
+    },
+    {
+      "id": "1.08",
+      "title": "Первая учебная подсказка",
+      "file": "renders/1.08.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "070c07c4473121b3ebf03346d7160409eb7376d9a239616f3e30cdec33a5c3e8",
+      "status": "candidate"
+    },
+    {
+      "id": "1.09",
+      "title": "Вторая учебная подсказка",
+      "file": "renders/1.09.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "69b0ead45afe362f91d927fe0145600fea9692a07160d909b1fd934fea90f048",
+      "status": "candidate"
+    },
+    {
+      "id": "1.10",
+      "title": "Выбор источников дохода",
+      "file": "renders/1.10.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "b1b667166f85e0b9313899dfe7feee9a270ddf67b65f9b5de3ca8b3fb29538dc",
+      "status": "candidate"
+    },
+    {
+      "id": "1.11",
+      "title": "График первой работы",
+      "file": "renders/1.11.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "f844c08ca739fa9953640bdd499f359b3aa5c5bf0e7f0f85714c4de40051bad7",
+      "status": "candidate"
+    },
+    {
+      "id": "1.12",
+      "title": "Оклад и надбавки",
+      "file": "renders/1.12.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "9418f7d469d94bcd318fb0506463f683ede3c98b5ac7c6e34aebee2ef7622c01",
+      "status": "candidate"
+    },
+    {
+      "id": "1.13",
+      "title": "Премии",
+      "file": "renders/1.13.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "45c703dd6b80c386285dfdb382280ecc62afb12ca93ddab8c6c189405797a7d5",
+      "status": "candidate"
+    },
+    {
+      "id": "1.14",
+      "title": "Дни выплат",
+      "file": "renders/1.14.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "ce6eb4478687b62348bcf087acde320c591c516c87661549e8bbe81489fd4302",
+      "status": "candidate"
+    },
+    {
+      "id": "1.15",
+      "title": "Предварительный листок",
+      "file": "renders/1.15.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "48a2b0a18e09c5e888846226103a639b0354cab7c1fd1663b0bdfd363eca55c5",
+      "status": "candidate"
+    },
+    {
+      "id": "1.16",
+      "title": "Разбор отличия",
+      "file": "renders/1.16.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "8f281fbdaa37afda9ac5c19568214ee9c64f94d230121a49a221f72de886deea",
+      "status": "candidate"
+    },
+    {
+      "id": "1.17",
+      "title": "Удержание из листка",
+      "file": "renders/1.17.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "269fc839d72a2bd8cd1c2c59ad37f2659c321db7dbbceea2bdb066ab340b100b",
+      "status": "candidate"
+    },
+    {
+      "id": "1.18",
+      "title": "Подработка самозанятого",
+      "file": "renders/1.18.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "f058bf30559a352d2962a91453f675b40b1142c92208858901f885aabc64227f",
+      "status": "candidate"
+    },
+    {
+      "id": "1.19",
+      "title": "Обязательные платежи",
+      "file": "renders/1.19.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "989a13fe0f0b0439892715d64d1af00d3ba15fa06a07a6581cb83957103f3eb1",
+      "status": "candidate"
+    },
+    {
+      "id": "1.20",
+      "title": "Кредиты и карта",
+      "file": "renders/1.20.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "148996aa4c39367c27f775e7e361460c84959565183f350bf2731a8da50222b8",
+      "status": "candidate"
+    },
+    {
+      "id": "1.21",
+      "title": "Начальные остатки",
+      "file": "renders/1.21.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "905e08722fd71fe8df47f16e757fc2f95954b9c04d80c2f0d3e18229436654d7",
+      "status": "candidate"
+    },
+    {
+      "id": "1.22",
+      "title": "Итог мастера",
+      "file": "renders/1.22.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "5ce1f127efe19e927818285607a0338eb97d2e1908ff117462deedc5bbec888b",
+      "status": "candidate"
+    },
+    {
+      "id": "2.01",
+      "title": "Месяц целиком",
+      "file": "renders/2.01.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "cc3ea4054f47d88e2e618bab5d71f7ac8103f0d58770c16fdb2f1e642043f05c",
+      "status": "candidate"
+    },
+    {
+      "id": "2.02",
+      "title": "Период до аванса",
+      "file": "renders/2.02.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "3a8d935d8ac54c1fbe41e431802c240eb786f267de0377e1cb052bfba841b0b7",
+      "status": "candidate"
+    },
+    {
+      "id": "2.03",
+      "title": "Развёрнутая лента",
+      "file": "renders/2.03.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "33c0e5333d51538e39ae28401e2e096796e972d63b0fd6e176903a089ce1ea62",
+      "status": "candidate"
+    },
+    {
+      "id": "2.04",
+      "title": "Расходы после новых покупок",
+      "file": "renders/2.04.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "99681143b2df19a551cdd27f75e4e4b1ae114fc6ac9e29deafa725226cc873f0",
+      "status": "candidate"
+    },
+    {
+      "id": "2.05",
+      "title": "Последствия кредитной покупки",
+      "file": "renders/2.05.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "b579960fd2d3379e80de403db7775aeeaa71bdfea16c724278a1395a4219988e",
+      "status": "candidate"
+    },
+    {
+      "id": "2.06",
+      "title": "Все счета",
+      "file": "renders/2.06.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "0b211c0e79dc373ba51b33065a19763ae8ff588ed62fa904f48e4f65a04ae09c",
+      "status": "candidate"
+    },
+    {
+      "id": "2.07",
+      "title": "Расшифровка месяца",
+      "file": "renders/2.07.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "8817fa964a8d5a04e4916a4ffc9695b235ba81dabc871df6d0536b83fecd4d31",
+      "status": "candidate"
+    },
+    {
+      "id": "2.08",
+      "title": "Расшифровка периода",
+      "file": "renders/2.08.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "2d40971dd0f37c1e38290a284a09d7de8881323272ddb574be109a1f34248d0b",
+      "status": "candidate"
+    },
+    {
+      "id": "2.09",
+      "title": "Быстрая запись еды",
+      "file": "renders/2.09.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "dac0f957d61fad1a3bbf8478e65167d86118149ddb9917edc3e74482a46a6916",
+      "status": "candidate"
+    },
+    {
+      "id": "2.10",
+      "title": "Полная форма траты",
+      "file": "renders/2.10.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "7b6181d2025b82e9ea615be11725ac15c4a6f1cd9342e68d905ae9ab575882ea",
+      "status": "candidate"
+    },
+    {
+      "id": "2.11",
+      "title": "Календарь траты",
+      "file": "renders/2.11.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "898e9f4104aceed0b3cc2b16ffc2e1107cb1cb1449fa07e0f89f63967b3f2961",
+      "status": "candidate"
+    },
+    {
+      "id": "2.12",
+      "title": "Трата рядом со сверкой",
+      "file": "renders/2.12.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "9c20dfb16a057b10ae12e8538c6191941c83577273b2e3fd6be8b6b8ec75ed40",
+      "status": "candidate"
+    },
+    {
+      "id": "2.13",
+      "title": "Доход с повтором",
+      "file": "renders/2.13.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "0f11751e985b4cfd2aae7b0b269fd8f5addaf1e3f5ec5f0ae7cf20f7dee275cc",
+      "status": "candidate"
+    },
+    {
+      "id": "2.14",
+      "title": "Диапазон дохода",
+      "file": "renders/2.14.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "f4e617982f26c0a8660e996bc353e16f9107892d15cf642d301f0e3f09fffe78",
+      "status": "candidate"
+    },
+    {
+      "id": "2.15",
+      "title": "Выбор источника",
+      "file": "renders/2.15.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "5f164a8b4351b67a86c66993b2ce6dff1624f463826fdf1ca30edd37469514fd",
+      "status": "candidate"
+    },
+    {
+      "id": "2.16",
+      "title": "Поступление, похожее на аванс",
+      "file": "renders/2.16.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "7bad10a2dab62ea5ca63d74d2f483aaa7ce93477222f94855cca9fa572d7bfc4",
+      "status": "candidate"
+    },
+    {
+      "id": "2.17",
+      "title": "Перевод, похожий на погашение",
+      "file": "renders/2.17.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "bbaa233abe9ee9c6ac8c904cd527e43ae7f7306d6a924bc58fb3eb987b020513",
+      "status": "candidate"
+    },
+    {
+      "id": "2.18",
+      "title": "Большой перевод во вклад или кредит",
+      "file": "renders/2.18.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "93fc8ac1dd82fd56856c92c63e6f0997948bb965571e9b5850996a698ba03ee2",
+      "status": "candidate"
+    },
+    {
+      "id": "2.19",
+      "title": "Редактирование повтора",
+      "file": "renders/2.19.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "a4622f62a3db902260373b0422bee4e2f16fd597e09075f89108614838108211",
+      "status": "candidate"
+    },
+    {
+      "id": "2.20",
+      "title": "Подтверждение удаления",
+      "file": "renders/2.20.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "d07de8bc4413c61634bdbc2e9442d00a4a84abfe26deddabeddd351cb8d61a7e",
+      "status": "candidate"
+    },
+    {
+      "id": "2.21",
+      "title": "Листок обычной зарплаты",
+      "file": "renders/2.21.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "67ae57c7acfedecf536dfe04938f3b6f1ae9a5d18a6ecf31343cbee1e03b5321",
+      "status": "candidate"
+    },
+    {
+      "id": "2.22",
+      "title": "Листок и переход к условиям",
+      "file": "renders/2.22.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "f60d6efa8966882d2a70fd359bf5ad95b9a14c47d0bdae6f1099e7f5f40d178e",
+      "status": "candidate"
+    },
+    {
+      "id": "2.23",
+      "title": "Ввод остатков для сверки",
+      "file": "renders/2.23.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "42b086925310fb0d7a6063f1d39287e72b6fb1222ad3a69d5c1f5e9c5e452252",
+      "status": "candidate"
+    },
+    {
+      "id": "2.24",
+      "title": "Совпавшие остатки",
+      "file": "renders/2.24.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "76e6bcf6dd4ae2f4825b2ac48526b61780e1dc9ae4ec9b52c407067f1613100b",
+      "status": "candidate"
+    },
+    {
+      "id": "2.25",
+      "title": "Поиск причин расхождения",
+      "file": "renders/2.25.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "11d9b34239de831ce468c6b6a19fe8e9666c4f9b4d6ef1f4841fa80867ec20b3",
+      "status": "candidate"
+    },
+    {
+      "id": "2.26",
+      "title": "Уточнение расходов после сверки",
+      "file": "renders/2.26.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "51c43d39ed6034f8ffc8b73c9ee3fa902ec3d163ec3e0d4d82ea9c66b5dc94c4",
+      "status": "candidate"
+    },
+    {
+      "id": "2.27",
+      "title": "Итог сверки",
+      "file": "renders/2.27.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "055870f811cfdbc92e4b9fa70e6b469373b50498b2103e6f33177caf1358360e",
+      "status": "candidate"
+    },
+    {
+      "id": "3.01",
+      "title": "Лесенка жизни",
+      "file": "renders/3.01.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "617e00fc941de4ddc46e709d5ae1b9300b5c64a15460c0fecdea271b15aa6828",
+      "status": "candidate"
+    },
+    {
+      "id": "3.02",
+      "title": "Выбор строки месяца",
+      "file": "renders/3.02.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "743535ba5b7f6a8fd8c60a4587bc26b7d668f726c0d15cf181d9e2f29822cf60",
+      "status": "candidate"
+    },
+    {
+      "id": "3.03",
+      "title": "Разбор ноябрьского месяца",
+      "file": "renders/3.03.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "944b94e1dad54cf0f2d43b8c25e2d6853e94208f874039fb807cc992b0b398db",
+      "status": "candidate"
+    },
+    {
+      "id": "3.04",
+      "title": "Набор «Все»",
+      "file": "renders/3.04.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "1f3afd018025ef41d991aadde2b9311249ecfe8c2e93797d0803694be36a7111",
+      "status": "candidate"
+    },
+    {
+      "id": "3.05",
+      "title": "Альбомная таблица",
+      "file": "renders/3.05.png",
+      "size": [
+        844,
+        390
+      ],
+      "sha256": "74bd4b6d85d384574e35f4091e1c92f6dc34d76c150f5621dc42d5743c20e3de",
+      "status": "candidate"
+    },
+    {
+      "id": "3.06",
+      "title": "Выбор наборов",
+      "file": "renders/3.06.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "a63bf233647bd08bfae6fd478c550472dbad061ef5b456e9662eb5c9cb6993ef",
+      "status": "candidate"
+    },
+    {
+      "id": "3.07",
+      "title": "График кредитов",
+      "file": "renders/3.07.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "e46df3e6f8810827b9feedce6d015596190b914a94d65deb196accb17d38f9e4",
+      "status": "candidate"
+    },
+    {
+      "id": "3.08",
+      "title": "График накоплений",
+      "file": "renders/3.08.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "f0a5d35e6b3bcb778c60d0f4c0cb907b441ebbee1073a2b5c987da6a8bf9b508",
+      "status": "candidate"
+    },
+    {
+      "id": "3.09",
+      "title": "График капитала",
+      "file": "renders/3.09.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "fa17988dc0cea659ca544771f05b3ebb6e92afc5da2e8afad9a89b56dfaf3f8a",
+      "status": "candidate"
+    },
+    {
+      "id": "3.10",
+      "title": "График доходов",
+      "file": "renders/3.10.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "c064aa2868fccdb20e3031c01444885a6dd820303cac0c624ac7af27511eb2f9",
+      "status": "candidate"
+    },
+    {
+      "id": "3.11",
+      "title": "План по годам",
+      "file": "renders/3.11.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "990d3d797381ac5cc66d28cc46f2b3399d5f4a470d6a646e386c5508114afb5d",
+      "status": "candidate"
+    },
+    {
+      "id": "3.12",
+      "title": "Дорога целей",
+      "file": "renders/3.12.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "1a18c5b04a2e0e8dbc5da0734c03fa0e8b62f44b1e09243d657f99778dd13ea9",
+      "status": "candidate"
+    },
+    {
+      "id": "3.13",
+      "title": "Раскрытая дорога",
+      "file": "renders/3.13.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "52ce8d8872a59129722609d5e86ed1e843aa720f4e811cb39069fc7bc43a2556",
+      "status": "candidate"
+    },
+    {
+      "id": "3.14",
+      "title": "Сравнение погашений",
+      "file": "renders/3.14.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "05d5d3672bf6919e93c9c487e7e51e9a7f4cce0c25ff5cfd06ece9eeb5d76f19",
+      "status": "candidate"
+    },
+    {
+      "id": "3.15",
+      "title": "Настройка досрочки",
+      "file": "renders/3.15.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "caa08c0a2d4e8aa5c6a8d631c25a573d9c381e3c614c4e02e0020b1d814415eb",
+      "status": "candidate"
+    },
+    {
+      "id": "3.16",
+      "title": "Свой порядок долгов",
+      "file": "renders/3.16.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "b5cbaeba3dae87df767396ec54308c0ab3f802fc573567c77c7e3a3a033fad29",
+      "status": "candidate"
+    },
+    {
+      "id": "3.17",
+      "title": "Кредитная карта",
+      "file": "renders/3.17.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "773f4a4134f8d3f3054bdeef0a1517e506a5b61e41dcc8dd1883fb88a2b32d4c",
+      "status": "candidate"
+    },
+    {
+      "id": "3.18",
+      "title": "Потребительский кредит",
+      "file": "renders/3.18.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "dfee696af473104f1dce850fceb700e80eed7e610c7eb93d04197b368b180abc",
+      "status": "candidate"
+    },
+    {
+      "id": "3.19",
+      "title": "Изменение условий кредита",
+      "file": "renders/3.19.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "c51d07a83d5040ab1d193ac53f9b21de158f257598ef303c5429bb0971974d6f",
+      "status": "candidate"
+    },
+    {
+      "id": "3.20",
+      "title": "Рефинансирование",
+      "file": "renders/3.20.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "77a9cc01d3407a4415f4e0013aae1ec539cda2943cb7ad241a4d5d099a9c1838",
+      "status": "candidate"
+    },
+    {
+      "id": "3.21",
+      "title": "Цель «Отпуск»",
+      "file": "renders/3.21.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "c4f4a3389aa9a677d7bbaf1f610145399f26c2f1e8b86a965cfd9af9a65364ea",
+      "status": "candidate"
+    },
+    {
+      "id": "3.22",
+      "title": "Создание своей цели",
+      "file": "renders/3.22.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "45b54a28341005185bc6fa714f06d340ae36298d4ba1527fa50b42a773f5bdab",
+      "status": "candidate"
+    },
+    {
+      "id": "3.23",
+      "title": "Подушка",
+      "file": "renders/3.23.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "cdac0d233f0208c0e677748d62d4a37eb9c749a48b6e6d30b9d5c1d7b177b61b",
+      "status": "candidate"
+    },
+    {
+      "id": "3.24",
+      "title": "Каталог инструментов",
+      "file": "renders/3.24.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "9ba01325c25a25ea256eff2792b9aebc65350ac7d93a1021015d99aea58b30ac",
+      "status": "candidate"
+    },
+    {
+      "id": "3.25",
+      "title": "Новый инструмент",
+      "file": "renders/3.25.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "a9a3868465b5c295f5129df96a9cb94abea0dae5b6cd9ae71a20d516af366676",
+      "status": "candidate"
+    },
+    {
+      "id": "3.26",
+      "title": "Сравнение инвестиционных сценариев",
+      "file": "renders/3.26.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "24e05be15dc49307cf82a358e4b99fe92601427083e0c5edf76bbd1684118cfb",
+      "status": "candidate"
+    },
+    {
+      "id": "3.27",
+      "title": "Сбалансированный сценарий",
+      "file": "renders/3.27.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "be1d40889b95c8df222bb0f4436282d98bd65b9da030d6488e035b503c39d0fb",
+      "status": "candidate"
+    },
+    {
+      "id": "4.01",
+      "title": "Главная «Моих данных»",
+      "file": "renders/4.01.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "922e94c0eecefdc1acee4243acb25b485d57002ceb106229fb2cb81ac838442a",
+      "status": "candidate"
+    },
+    {
+      "id": "4.02",
+      "title": "Доходы раскрыты",
+      "file": "renders/4.02.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "0ba513d92d9a4fb4743629507fa205566231582823d330301700e334baa8c270",
+      "status": "candidate"
+    },
+    {
+      "id": "4.03",
+      "title": "Добавление дохода",
+      "file": "renders/4.03.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "af88ee78154bed1f3c83dc654e505e56605c2312c75eaeb1559db26173021140",
+      "status": "candidate"
+    },
+    {
+      "id": "4.04",
+      "title": "Параметры работы",
+      "file": "renders/4.04.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "31f47b5311d7ba1b3fdec223ab629fd278f96abb1464ad3e3da3186d1c93c432",
+      "status": "candidate"
+    },
+    {
+      "id": "4.05",
+      "title": "Негарантированная премия",
+      "file": "renders/4.05.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "bd5395a0f0f14f47292ea81be2966d73686fa100065767f6228fbcd60312313e",
+      "status": "candidate"
+    },
+    {
+      "id": "4.06",
+      "title": "История условий",
+      "file": "renders/4.06.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "ea58f2cba54f860539f60e3863b3c6cb1145e6c03aa70608ade66b9e340bf8c5",
+      "status": "candidate"
+    },
+    {
+      "id": "4.07",
+      "title": "Дни выплат и отпуск",
+      "file": "renders/4.07.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "a8c144057a5554b730ed664a5824b6c8e9e7247feff191e5d465ee483112f4d5",
+      "status": "candidate"
+    },
+    {
+      "id": "4.08",
+      "title": "Сетка даты выплаты",
+      "file": "renders/4.08.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "638a88811ffe456186cd8938f84a7f55bcb6b120fb2240dda8aacc9605467c86",
+      "status": "candidate"
+    },
+    {
+      "id": "4.09",
+      "title": "Личный календарь",
+      "file": "renders/4.09.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "1b0120ec61149fd37a76a664e91821d0668a07cfa635cac477be041133439748",
+      "status": "candidate"
+    },
+    {
+      "id": "4.10",
+      "title": "Отметка рабочего дня",
+      "file": "renders/4.10.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "90e2aa16f0940c96861bbd2e1a11efc0fa712d1173594cabdc7e831b50a770f7",
+      "status": "candidate"
+    },
+    {
+      "id": "4.11",
+      "title": "Правка производственного дня",
+      "file": "renders/4.11.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "1f73141ab751e0acb2a730eaf8d9cf898e10cbc7bdf18c76fe2731ab447c0d6e",
+      "status": "candidate"
+    },
+    {
+      "id": "4.12",
+      "title": "Региональные праздники",
+      "file": "renders/4.12.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "2298bb5ed3ee1b76e363a17a9cb38ec0223ba906700ac8e769e4d5db88729e7f",
+      "status": "candidate"
+    },
+    {
+      "id": "4.13",
+      "title": "Расчёт отпускных",
+      "file": "renders/4.13.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "ade2c54e95994468510f711ba38c133aac852b7f86f78799956bac78c1b25692",
+      "status": "candidate"
+    },
+    {
+      "id": "4.14",
+      "title": "История выплат",
+      "file": "renders/4.14.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "77133a6f81badbd425a7ef75dfdaf593c12231818d8d87cde8ded7e830596897",
+      "status": "candidate"
+    },
+    {
+      "id": "4.15",
+      "title": "Самозанятость",
+      "file": "renders/4.15.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "4373434c247d01799e1aeb531503f9c014aae4bb27e3b07e7260704336016dda",
+      "status": "candidate"
+    },
+    {
+      "id": "4.16",
+      "title": "Пенсия",
+      "file": "renders/4.16.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "129e5fe298a24dfb207a182f3ee9f7e3bae8afc16e9e048686be1d4e03895e6b",
+      "status": "candidate"
+    },
+    {
+      "id": "4.17",
+      "title": "Виды удержаний",
+      "file": "renders/4.17.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "6791d11588307dbbb2466d08c3e394e7942b3224ff520311ef9079a9642408be",
+      "status": "candidate"
+    },
+    {
+      "id": "4.18",
+      "title": "Алименты",
+      "file": "renders/4.18.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "908d384c4b82a0e49f168d48da3addbc190251a11e64926a51e6b701604ab8c9",
+      "status": "candidate"
+    },
+    {
+      "id": "4.19",
+      "title": "Список счетов",
+      "file": "renders/4.19.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "93bd3a3d7e9dee53b66c3905ebe76c39f44959570b9dff8d65a75c10f4a7aa55",
+      "status": "candidate"
+    },
+    {
+      "id": "4.20",
+      "title": "Тип нового счёта",
+      "file": "renders/4.20.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "3fa1beb2c63724f2f218aab03785e78f14778f62fb8828986e1a133b84fa3c12",
+      "status": "candidate"
+    },
+    {
+      "id": "4.21",
+      "title": "Категории",
+      "file": "renders/4.21.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "99f15ec6dd4b042160119b16a47fd149b17c5abd53975853ae0df9d723f2b0c7",
+      "status": "candidate"
+    },
+    {
+      "id": "4.22",
+      "title": "Настройки",
+      "file": "renders/4.22.png",
+      "size": [
+        390,
+        844
+      ],
+      "sha256": "97aa1753dcaca8740a362a75d5fc3c018f73852bd99286add4bc2501c2135e14",
+      "status": "candidate"
+    }
+  ],
+  "sourceHashes": [
+    {
+      "file": "ui-compose/onboarding/src/main/AndroidManifest.xml",
+      "sha256": "343d5be1ac17cdd45d1a2f2ddc616c509290e655869125a9422a96d88aa66066"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.01.json",
+      "sha256": "9c64cdc89a822d6a67be090f19ca1e13edc141b0202e7ae3d55d5b331afe6376"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.02.json",
+      "sha256": "536924927bd61617402041cac61991479ffea8af52c05ac4e86f3dce029cd46d"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.03.json",
+      "sha256": "ea64c5a9cf2e6bbfa65227891ea0586de850e2c7fa92e52875fcb499f9160428"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.04.json",
+      "sha256": "5a969b57a4af4f9b1b93dd40332b906609492b25be461442842d9d1516b9a25d"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.05.json",
+      "sha256": "938b475dcfa354bcfe526a1822c1e2e17afda766d6c543b94ebd6551bafb034c"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.06.json",
+      "sha256": "a042c95bb3f3236a929698e0873bc679bfb5caab00761b5eb7c2d6055fb33fce"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.07.json",
+      "sha256": "f276d9af555bcd69d97a8595c431af016e07a68d8cb0e9e30e98ecb70deb2736"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.08.json",
+      "sha256": "4afe9e429f5a42d4a7e46dedcbc943951c57fe1e20495a9f0572a6ccd87603a8"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.09.json",
+      "sha256": "45de8c2aa0a2abec3a9c62af7721135156cd84f1a85ca9d329f5dca155163fa2"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.10.json",
+      "sha256": "bd0a7a39d36ad36b74d3211d3d0e972a3a0bea0738441ecf9abecdfb638eac7a"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.11.json",
+      "sha256": "a3b42a9ac5708802ddc7a068fb7a2458954d11e8380a65aad236d6332c4cc9d1"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.12.json",
+      "sha256": "0e56a0000ad5bb0f5fc2f0d6cedb048b338abda50492e625a03c8e718cef361b"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.13.json",
+      "sha256": "cec9c91c5c83574f9a8f50f9b0291b85ec954cb57d8205d3d4be77e219b24bf9"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.14.json",
+      "sha256": "c62ddb14cece036b639a4eedfac74de455a861e2d03a424d866008b056e134a5"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.15.json",
+      "sha256": "d51cd3927b7a9ff4ef3ec395db7a4198ec0c3d34c4c8b04092cb5dcd980f97e0"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.16.json",
+      "sha256": "699a1c37feec915700f4e11d314c4ac3dddce52941f1872ca9f6699afe195a95"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.17.json",
+      "sha256": "0ae795855d890f99542649fc8941f469edcb39e36148bb457637cd4e73ee92ce"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.18.json",
+      "sha256": "aa606eb2edc9da68dbee3e304ceca88db2ae7c5d57631794a501dec121cc2d06"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.19.json",
+      "sha256": "daf3df8d8debccc9162a4158ea60c97522cdcb73d975bb98cdcc6e9704b6a2e8"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.20.json",
+      "sha256": "2df164381ee3cd3c0f0f4242047577b2cdb6fda8c83e45d5d3bbe7fca0e46a22"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.21.json",
+      "sha256": "1d65646d9e3bc7f7dd217367fbd1cc02d3e6afd6a6ac114d844ab5ff392a88bf"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/1.22.json",
+      "sha256": "c9a0ab64764805aab2a7321c191c4f11765d0fe991c8bb7892dcaaac99780fad"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.01.json",
+      "sha256": "f7b533ac2972ac810aad7fd698a3018b18f33f8e96a68c5f161b67f91bdf0cc3"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.02.json",
+      "sha256": "d895d1a206ce68a1db532fc93d484e5934e6fa56cf46776ee2b08a6cfbcda038"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.03.json",
+      "sha256": "387fd43d6ae99fa3ab999f8d495069e85b64635587791f80fe62ea62077557ae"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.04.json",
+      "sha256": "b13a1cecb47a360145f3873d19260ce3de241c20148efd660d43697edc3f6d7b"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.05.json",
+      "sha256": "d9f6310cfafdd3844f6aa0e807cf402abce9cb63c2f63801dd177d03661ad2fa"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.06.json",
+      "sha256": "367888112fc5fbd4d252b65abad215272963ca7d8a343c0d6dc3744aaf5e5fa2"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.07.json",
+      "sha256": "19b3a8eac781b0264fc64f0f6cc8296aef622802d3b9041f750cd2b4a6e7624e"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.08.json",
+      "sha256": "46fcec27c241dd4a35e836782461bb86c80f5c8b5cf59d142370e60105ddfbe5"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.09.json",
+      "sha256": "9a3a39eb6770f4d24b09546230443ef973bb52547069f0e6a1a1b2ee7251aaf0"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.10.json",
+      "sha256": "34da1f1cc04787ac7f4b5602f9f0bf3a257e529c4adeb477518cf07a223085eb"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.11.json",
+      "sha256": "d460591ec771bdbc5894d7647a62d326e85430f94525f2674de70945196d413f"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.12.json",
+      "sha256": "bba08e0e58a03a9e48c514d59adb8d101fdf5aa7278a35e6d496101c4e39ccfa"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.13.json",
+      "sha256": "1f303c0bc1d3a9fc66a2aba6b4b1dfc27c22cc6fe79f774790c0f4a96941e105"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.14.json",
+      "sha256": "d8659485762f0657f9f6a3ad2d500d5812e2db8fbee9f36805366f3710694cf8"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.15.json",
+      "sha256": "b3c17b89c1e2b59a8df474c889bca28d88d902687699caf5215d698dfa9b9bca"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.16.json",
+      "sha256": "f3792a1026ab959d4b613b75bd2cba6c54a44470fd5214c94fbbb8c10853b2dc"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.17.json",
+      "sha256": "1b7bdc7c99a714b05c715d6b6f68d4537798f558551e4a9110f27761ef2b8629"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.18.json",
+      "sha256": "b78b5924e893538b1b521f1af6085e5afc1afaf914eb2348023f0c58eda82864"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.19.json",
+      "sha256": "2d6431fdca83e558f514aa184716970d2ca10daa40d26e24914f708f9d778350"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.20.json",
+      "sha256": "2b73140091faebc5609a00273a69edefbaf3a43a80a32f8a55b9ff2cd9ad557b"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.21.json",
+      "sha256": "35a436940ff8eef70424d4f8627ad27564e8f7c980a7c1afca7f9804e019a41f"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.22.json",
+      "sha256": "e8763efbe1c482fa5f52f7f2319ab569b0f359362521debbecc41897a6090f33"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.23.json",
+      "sha256": "a62a7386763e06caf9e8cecd8a1abe8ce64f47afafec1bf3f3653b932ad475d1"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.24.json",
+      "sha256": "a92ce871859a641b7b914fa3cde92f07db2500a41f2c914d2d868c5a39131d8a"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.25.json",
+      "sha256": "970e5bdb3048db9f40f79d4d4288cde8b89f34849bf231f9416d9c0e152d6ebe"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.26.json",
+      "sha256": "1fdb6ba98b7bdcc6e459cba1cb68c80849ef223cdd8dc9311735fab0758b47a4"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/2.27.json",
+      "sha256": "e529df899e24a6066f1a92609b823beb6f5fb46fbe70765b49ca9b0d0f312751"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.01.json",
+      "sha256": "49751ec92f4dec9da7ab6a91ae9ea2c52e8d9c170240df24cef8c61f13ecc834"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.02.json",
+      "sha256": "55ed570bead629cf4e03e5760c0cc3fe85201d8db52f99cb04e396723ecb490c"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.03.json",
+      "sha256": "6e901f7f1e5d88e6432287ea549c0cc68b643fd966d9be120549f506773277d5"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.04.json",
+      "sha256": "a390c0199a0a239df9ed1236dffea35bf36e1f6932ba6f8bd4febf187daccad9"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.05.json",
+      "sha256": "151f133d9c0f5311ca959f71b8ab64ac019952f5150fee7f0080b969cd12f508"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.06.json",
+      "sha256": "0f3f14bb976b36a78b57b42126b17a88954d7011781d75961b93f62b3a4412d1"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.07.json",
+      "sha256": "73f5561dd469c7d8ee7e841c4e6de14e5b41a75d3ae537256de0f2e6119cbe58"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.08.json",
+      "sha256": "feb64a6c65fff4e46de390570c0a9ae756eb27033ad6ab636bf3f6657e151b44"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.09.json",
+      "sha256": "50093c9634b40174a6efd6a4be2755b12be7e9c4709c8c32f7ac1f8c5cfe948e"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.10.json",
+      "sha256": "7bcd880ebef1633b950f3be47d322c92c65a35f28da6fb199d6ba0ca0d56be23"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.11.json",
+      "sha256": "246027e0df744611ec7be707c9c9e9a1e68f8b8e84f6e93a41ddf065c5d1f137"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.12.json",
+      "sha256": "bcb836a7a483ff821688246cdf6035151dc3d00267f0f012767cfdfb0aa0c6c6"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.13.json",
+      "sha256": "16beaad2906758ab5956d9c4dd51e4e3a5ef4efeac7552b5abd41c2edf13db2d"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.14.json",
+      "sha256": "6e6927d3cb746b2201cd66408c6f7205bea2d604be38e2340240627a32b6d14c"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.15.json",
+      "sha256": "17f2248109d442f9cad9a2fd43967ee5becd409159a4ff01be1e5807fec8f6f1"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.16.json",
+      "sha256": "7fc34de970ef9dcc075d6445dde952da259e525cf5570bd8423813121d96ea66"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.17.json",
+      "sha256": "00d884f2efbc7f0343afd363fe1d34a358f4db015548f7c9394be576d21c4b46"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.18.json",
+      "sha256": "bbcca75c83b5f342d5efb69d5bddf91e36c4554003f2e54df454e0849fe323ae"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.19.json",
+      "sha256": "8a5aac5e38f41e2e823e1cf23e0b7c03ce769c9c1589019d6d6585880fe329ec"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.20.json",
+      "sha256": "eb8b93fd0a1e5e850da27ad2e1fd2e15318fe2a3445a1a83ba1e79fa01241f62"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.21.json",
+      "sha256": "ddb5d869ef6b62406170eef8f4e9f465aa413442a3f10311661097660108cf1b"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.22.json",
+      "sha256": "5e2d423703fdfaedee21a31db02e3129d76e6b9ec1f2589f21d8ac9ae2f34911"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.23.json",
+      "sha256": "c6e741d081203d9b0e3dcc8aa2e769e56b22d5123920963504b16e0a15730a5f"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.24.json",
+      "sha256": "7f9dbf71910f50af038fb9967b3eaf60bc70c886b32c9dfbc10a9858bdef818b"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.25.json",
+      "sha256": "d277988a0d381b24ad1fff7d98c6628792d012458962f7178124a3700d0cf083"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.26.json",
+      "sha256": "2897eb8ecab7df1128cd8e425b8fdd18645be1a972975d87fe1e4b5d090f4fa6"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/3.27.json",
+      "sha256": "faaeb8ceb8c3532d2467e50fe350bb16f6297ccc0194ddc255cabcb1d991a041"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.01.json",
+      "sha256": "f8965e829db5dbebc6a336cd2fa2a8f6ca23fbf93d109ad216f230bb11e1fd64"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.02.json",
+      "sha256": "5061d5c9566bec944a61e080335cee8cfe83e17c992e83fb2a2fd1fcff2375ef"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.03.json",
+      "sha256": "4c42de057da58b9ae78e53a74d613dc5cdbdee9e7230d118a0cfe8a9b79e7d83"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.04.json",
+      "sha256": "666ba44c868802b8705485e081acf7ead152d6d14e4f471c530c675418f593b6"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.05.json",
+      "sha256": "f777f5665386410ca4fd351c241cba3e3b49dc0596bb1bd722715ff019c579f3"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.06.json",
+      "sha256": "20eb35bfed67b0ca0fa412b12e6eea89a744f1d1e94eae9d6c2fa9344e38e56b"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.07.json",
+      "sha256": "e3e04b0abcb7b8f0ebd2950482e8941985e474572ac2f194dafd61d35d96b07a"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.08.json",
+      "sha256": "a775cff90a7edebe7bc3459a5b89f4773e12673df6a6bb144f9e967dbd907a91"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.09.json",
+      "sha256": "25ecc34105cc7257462c0e1d9c0f0515090f012e8eb37b5a262705e3433999ef"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.10.json",
+      "sha256": "ebde1002723a1e89c43b2bccea72c07ab487428d2c5d4dc654a69107993827e5"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.11.json",
+      "sha256": "00ea44bd345221cda177c2bd56d05059741987117166eb5a2fa22a60087b638f"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.12.json",
+      "sha256": "2d8ba26f44941e49722b5a768ef705ad75b4e0e0204a9f3922d39155db6aa5b8"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.13.json",
+      "sha256": "3f9f234c5a79d1540e93c21bbba1015bd3c8ecbca9d86b8764e858c25c52ea69"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.14.json",
+      "sha256": "6fc31d8c86f8833bf2eeef3dea86beda41b44e21c23c5ee7dc73fbe6605c2789"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.15.json",
+      "sha256": "fa0ee3280c6e70e3c783aaa9815dd600997cdc60aa94c25846d4666ae967d720"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.16.json",
+      "sha256": "5871e5b47c1f4a140c86cb2b62f73fbb2b161d14a940b915342c39939442af37"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.17.json",
+      "sha256": "7a46023e870c25a6f272c565d0ef9913c13ff145ed1d42b5835cf39211425d9e"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.18.json",
+      "sha256": "a57d872f33cef5fdc6962467eb4de357f36ad89fea8ca141a4ae927c3458fbb4"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.19.json",
+      "sha256": "faf9d3e47a6b663cc0bb22136e2b61e3326c6d4fcdd9a3430c9aeae6d839974b"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.20.json",
+      "sha256": "1df1df4b89aa08e594233e33a51272c4ec11a5796f858e3a90b01551765b373f"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.21.json",
+      "sha256": "c925bc9c3a0a2058db3fc379237641b0591366a5910055c4f641ab907facd62f"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/assets/screens/4.22.json",
+      "sha256": "0b0483ed860950ee0433ff798fe4b5ae91d5d83865dc13eec277a906dc12077d"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/java/com/wolfpaw/consigliere/onboarding/CatalogScreens.kt",
+      "sha256": "4da721f00d47716d165721c7d4d52805998bce51da1f827bd6c9d3d12a1decef"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/java/com/wolfpaw/consigliere/onboarding/IntroTheme.kt",
+      "sha256": "fe14ba351ba15c923604e6e7860c511ec224c4b84468f6ebc1a8f0b38208adc1"
+    },
+    {
+      "file": "ui-compose/onboarding/src/main/java/com/wolfpaw/consigliere/onboarding/NativeScreen.kt",
+      "sha256": "0d4ba964242ad9e70f8ca4c15e188f7ff3c0c0593ec89e86a9f7930243e769d3"
+    }
+  ],
+  "status": "candidate-not-approved",
+  "scope": "98 UI states; demonstration data; financial engine is not connected"
+}
