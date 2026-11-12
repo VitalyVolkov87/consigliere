@@ -141,13 +141,20 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
      * Новый платёж или правка. Название и категория меняются у всего платежа; сумма и день — с текущего месяца,
      * прошлые месяцы остаются прежними (платёж делится на две записи).
      */
-    fun saveBill(old: Bill?, name: String, amount: Kop, day: Int, category: String) {
+    fun saveBill(old: Bill?, name: String, amount: Kop, day: Int, category: String, every: Int = 1, account: String? = null) {
         val ym = today.ym
-        if (old == null) { save(profile.copy(bills = profile.bills + Bill(newKey("b"), name, amount, day, category, from = null))); return }
-        val renamed = old.copy(name = name, category = category)
+        // Первый платёж редкого платежа — ближайший по дню: в этом месяце, если день ещё не прошёл, иначе в следующем.
+        val first = if (day >= today.d) ym else ym.next()
+        if (old == null) {
+            save(profile.copy(bills = profile.bills + Bill(newKey("b"), name, amount, day, category, from = if (every > 1) first else null, every = every, account = account)))
+            return
+        }
+        val renamed = old.copy(name = name, category = category, account = account)
         val started = old.from?.let { it >= ym } == true
-        val bills = if ((amount == old.amount && day == old.day) || started) profile.bills.map { if (it.id == old.id) renamed.copy(amount = amount, day = day) else it }
-        else profile.bills.map { if (it.id == old.id) renamed.copy(until = ym.prev()) else it } + renamed.copy(id = newKey("b"), amount = amount, day = day, from = ym)
+        val same = amount == old.amount && day == old.day && every == old.every
+        val bills = if (same || started) profile.bills.map { if (it.id == old.id) renamed.copy(amount = amount, day = day, every = every, from = if (every > 1) (old.from ?: first) else old.from) else it }
+        else profile.bills.map { if (it.id == old.id) renamed.copy(until = ym.prev()) else it } +
+            renamed.copy(id = newKey("b"), amount = amount, day = day, every = every, from = if (every > 1) first else ym)
         save(profile.copy(bills = bills))
     }
 

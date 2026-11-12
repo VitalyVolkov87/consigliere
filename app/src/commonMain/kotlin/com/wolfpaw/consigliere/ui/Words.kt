@@ -20,7 +20,7 @@ fun dayHeader(d: Date) = "${d.d} ${GEN[d.m - 1].uppercase()}, ${WD[d.dayOfWeek -
 /** «1–9», «10–24». */
 fun partShort(p: Part) = "${p.start.d}–${p.end.d}"
 /** «10–24 ноября». */
-fun partLong(p: Part) = if (p.start.m == p.end.m) "${p.start.d}–${p.end.d} ${GEN[p.end.m - 1]}" else "${dayMonth(p.start)} – ${dayMonth(p.end)}"
+fun partLong(p: Part) = if (p.start == p.end) dayMonth(p.start) else if (p.start.m == p.end.m) "${p.start.d}–${p.end.d} ${GEN[p.end.m - 1]}" else "${dayMonth(p.start)} – ${dayMonth(p.end)}"
 /** «сегодня», «вчера», «2 ноября». */
 fun relDay(d: Date, today: Date) = when (today.epochDay - d.epochDay) { 0L -> "сегодня"; 1L -> "вчера"; else -> dayMonth(d) }
 /** «операция», «операции», «операций». */

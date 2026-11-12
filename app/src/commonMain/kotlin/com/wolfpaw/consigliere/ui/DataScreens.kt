@@ -80,7 +80,7 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                         Ic(cat.icon, cat.color, 20)
                         Column(Modifier.weight(1f)) {
                             T(b.name, 15, 600, lines = 1)
-                            Sub("${b.day}-го · ${b.category}" + (b.from?.takeIf { it > today.ym }?.let { " · с ${monthShort(it)}" } ?: "") + (b.until?.let { " · последний ${monthShort(it)}" } ?: ""))
+                            Sub((if (b.every > 1) everyText(b.every).lowercase() + ", " else "") + "${b.day}-го · ${b.category}" + (b.account?.let { " · $it" } ?: "") + (b.from?.takeIf { it > today.ym }?.let { " · с ${monthShort(it)}" } ?: "") + (b.until?.let { " · последний ${monthShort(it)}" } ?: ""))
                         }
                         T(money(b.amount), 15, 700)
                     }
@@ -196,24 +196,30 @@ fun BillSheet(model: AppModel, bill: Bill?, onClose: () -> Unit) {
     var amount by remember { mutableStateOf(bill?.let { amountText(it.amount) } ?: "") }
     var day by remember { mutableStateOf(bill?.day?.toString() ?: "") }
     var cat by remember { mutableStateOf(bill?.category ?: "Коммуналка") }
+    var every by remember { mutableStateOf(bill?.every ?: 1) }
+    var account by remember { mutableStateOf(bill?.account) }
     var all by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
     val ended = bill?.until?.let { it < today.ym } == true
     Sheet(onClose) {
         if (all) { CatPicker(cat, { cat = it; all = false }) { all = false }; return@Sheet }
         H1(if (bill == null) "Новый платёж" else bill.name)
-        Sub(if (bill == null) "Платёж каждый месяц. Банк списывает его сам, подтверждать не нужно." else if (ended) "Закончился: последний платёж ${monthShort(bill.until!!)}" else "Каждый месяц ${bill.day}-го")
+        Sub(if (bill == null) "Регулярный платёж. Банк списывает его сам, подтверждать не нужно." else if (ended) "Закончился: последний платёж ${monthShort(bill.until!!)}" else everyText(bill.every) + " ${bill.day}-го")
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, "например, Коммуналка") }
         AmountInput(amount, { amount = it }, focus = false)
         Column { Lbl("День месяца"); Spacer(Modifier.height(6.dp)); TextIn(day, { day = it.filter(Char::isDigit).take(2) }, "1–31", number = true) }
+        Column { Lbl("Как часто"); Spacer(Modifier.height(6.dp)); Seg(listOf("Каждый месяц", "Раз в квартал", "Раз в год"), listOf(1, 3, 12).indexOf(every).coerceAtLeast(0)) { every = listOf(1, 3, 12)[it] } }
+        val payFrom = model.now().accounts.filter { it.kind != Account.Kind.SAVINGS }
+        if (payFrom.size > 1) AccChips("С какого счёта", payFrom, account ?: payFrom.first().name) { account = it }
         CatGrid(cat, { cat = it.ifEmpty { "Прочее" } }) { all = true }
         val amt = parseRub(amount.replace(" ", "")) ?: 0L
         val d = day.toIntOrNull()?.takeIf { it in 1..31 }
         val ok = name.isNotBlank() && amt > 0 && d != null
-        if (bill != null && (amt != bill.amount || d != bill.day) && ok)
+        if (bill != null && (amt != bill.amount || d != bill.day || every != bill.every) && ok)
             Note("Новая сумма и день будут с ${monthLow(today.ym)}${if (bill.from?.let { it >= today.ym } == true) "" else ", прошлые месяцы не изменятся"}.", "info")
         Btn(if (bill == null) "Добавить" else "Сохранить", ok) {
-            model.saveBill(bill, name.trim(), amt, d!!, cat)
+            val main = model.profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
+            model.saveBill(bill, name.trim(), amt, d!!, cat, every, account?.takeIf { it != main })
             onClose()
         }
         if (bill != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -308,3 +314,5 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
         }
     }
 }
+
+fun everyText(n: Int) = when (n) { 1 -> "Каждый месяц"; 3 -> "Раз в квартал"; 12 -> "Раз в год"; else -> "Раз в $n мес." }

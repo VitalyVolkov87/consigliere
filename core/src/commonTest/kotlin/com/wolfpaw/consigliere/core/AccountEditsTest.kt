@@ -45,3 +45,23 @@ class AccountEditsTest {
         assertEquals(q, back)
     }
 }
+
+class BillTest {
+    @Test fun quarterlyAndYearly() {
+        val q = Bill("q", "Страховка", rub(3_000), 15, from = YearMonth(2026, 11), every = 3)
+        assertTrue(q.active(YearMonth(2026, 11)) && q.active(YearMonth(2027, 2)) && q.active(YearMonth(2027, 5)))
+        assertFalse(q.active(YearMonth(2026, 12)) || q.active(YearMonth(2027, 1)) || q.active(YearMonth(2026, 10)))
+        val y = Bill("y", "Налог на машину", rub(4_000), 1, from = YearMonth(2026, 12), every = 12)
+        assertTrue(y.active(YearMonth(2027, 12)) && !y.active(YearMonth(2027, 11)))
+    }
+
+    @Test fun billFromOtherAccount() {
+        val p = Demo.profile.copy(bills = Demo.profile.bills + Bill("n", "Кружок", rub(1_000), 20, "Дети", account = "Наличные"))
+        val b = Engine(p).balances(Date(2026, 11, 21))
+        val base = Engine(Demo.profile).balances(Date(2026, 11, 21))
+        assertEquals(base.first { it.name == "Наличные" }.balance - rub(1_000), b.first { it.name == "Наличные" }.balance)
+        assertEquals(base.first { it.name == "Карта" }.balance, b.first { it.name == "Карта" }.balance)
+        val back = com.wolfpaw.consigliere.core.store.ProfileJson.read(com.wolfpaw.consigliere.core.store.ProfileJson.write(p.copy(bills = p.bills + Bill("q", "Q", 1, 1, from = YearMonth(2026, 11), every = 3))))
+        assertEquals(p.bills.size + 1, back.bills.size); assertEquals(3, back.bills.last().every); assertEquals("Наличные", back.bills.first { it.id == "n" }.account)
+    }
+}

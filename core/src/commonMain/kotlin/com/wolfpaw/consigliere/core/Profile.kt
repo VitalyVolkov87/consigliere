@@ -33,10 +33,18 @@ data class SideIncome(val id: String, val name: String, val amount: Kop, val day
     fun active(ym: YearMonth) = (from == null || ym >= from) && (until == null || ym <= until)
 }
 
-/** Обязательный платёж каждый месяц. */
+/**
+ * Обязательный платёж: каждый месяц или раз в [every] месяцев, считая от [from] (раз в квартал — 3, раз в год — 12).
+ * [account] — с какого счёта списывается; null — с основного своего счёта.
+ */
 data class Bill(val id: String, val name: String, val amount: Kop, val day: Int, val category: String = "Дом",
-                val from: YearMonth? = null, val until: YearMonth? = null) {
-    fun active(ym: YearMonth) = (from == null || ym >= from) && (until == null || ym <= until)
+                val from: YearMonth? = null, val until: YearMonth? = null, val every: Int = 1, val account: String? = null) {
+    fun active(ym: YearMonth): Boolean {
+        if ((from != null && ym < from) || (until != null && ym > until)) return false
+        if (every <= 1 || from == null) return true
+        val k = (ym.y - from.y) * 12 + (ym.m - from.m)
+        return k % every == 0
+    }
 }
 
 /** Цель: сколько откладывать в месяц, до какого месяца и на какой счёт. */
@@ -174,7 +182,11 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             if (ym >= profile.startMonth) {
                 (incomes(ym) + fixed(ym)).filter { it.date > profile.balancesAt && (it.date <= today || done(it)) }.forEach { f ->
                     val sign = if (f.kind == Flow.Kind.INCOME) 1 else -1
-                    val from = if (f.ref.startsWith("once:")) profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main else main
+                    val from = when {
+                        f.ref.startsWith("once:") -> profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main
+                        f.ref.startsWith("bill:") -> profile.bills.firstOrNull { "bill:${it.id}" == f.ref }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
+                        else -> main
+                    }
                     add(from, sign * f.amount)
                     if (f.kind == Flow.Kind.GOAL) add(profile.goals.firstOrNull { it.name == f.title }?.account, f.amount)
                 }

@@ -202,7 +202,8 @@ private fun MonthScale(now: Now, sel: Int?, live: Boolean, onPick: (Int?) -> Uni
             }
         }
         // Подписи одной строкой: выплаты по порядку, «сегодня» — в конце; ничего не налезает.
-        val parts = pays.map { (d, k) -> "$d $k" }
+        // Одинаковые выплаты вместе: «зарплата 10, 11, 30 · аванс 25, 28».
+        val parts = pays.groupBy { it.second }.map { (k, v) -> "$k " + v.joinToString(", ") { it.first.toString() } }
         androidx.compose.foundation.text.BasicText(androidx.compose.ui.text.buildAnnotatedString {
             parts.forEachIndexed { k, s ->
                 if (k > 0) append(" · ")
@@ -229,7 +230,11 @@ private fun BigSum(text: String, color: Color = C.text, onClick: () -> Unit) {
 private fun SpentBar(fraction: Float, left: String, right: String, over: Boolean = false) {
     Column(Modifier.padding(top = 8.dp)) {
         Bar(fraction, if (over) C.red else C.spent, 10)
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) { Sub(left, Modifier.weight(1f)); Sub(right) }
+        // Левая подпись короткая и не сжимается; правая переносится и не выдавливает левую.
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            T(left, 13, color = C.muted, lines = 1)
+            T(right, 13, color = C.muted, modifier = Modifier.weight(1f), align = TextAlign.End, lines = 2)
+        }
     }
 }
 
