@@ -48,8 +48,21 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     }
 
     private fun save(p: Profile) {
+        val old = profile
         profile = p
         storage?.write(ProfileJson.write(p))
+        change = runCatching { planChange(old, p) }.getOrNull()
+    }
+
+    /** Что изменилось в плане после последнего действия (пункт 14 плана): месяцы, где поменялись деньги на жизнь. */
+    var change by mutableStateOf<PlanChange?>(null)
+    fun dismissChange() { change = null }
+
+    private fun planChange(a: Profile, b: Profile): PlanChange? {
+        if (a.demo != b.demo || a.startMonth != b.startMonth) return null
+        val pa = Engine(a).plan.associateBy { it.ym }; val pb = Engine(b).plan
+        val rows = pb.mapNotNull { m -> pa[m.ym]?.let { o -> if (o.life != m.life) Triple(m.ym, o.life, m.life) else null } }
+        return if (rows.isEmpty()) null else PlanChange(rows)
     }
 
     private var seq = 0
@@ -134,6 +147,7 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     fun setThreshold(bp: Int) = save(profile.copy(overspendThresholdBp = bp))
     fun setHideSums(on: Boolean) = save(profile.copy(hideSums = on))
+    fun setRemind(on: Boolean) = save(profile.copy(remindReconcile = on))
 
     /**
      * Записи в таблицу для своей проверки (CSV, разделитель «;», открывается в Excel): дата, сумма, счёт, категория, название.
@@ -201,6 +215,9 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     /** Заменить данные копией. Прежние данные остаются в запасном файле хранилища до следующей записи. */
     fun restore(p: Profile) = save(p)
 }
+
+/** Деньги на жизнь по месяцам: было → стало. */
+data class PlanChange(val rows: List<Triple<YearMonth, Kop, Kop>>)
 
 sealed class BackupRead {
     data class Ok(val profile: Profile) : BackupRead()

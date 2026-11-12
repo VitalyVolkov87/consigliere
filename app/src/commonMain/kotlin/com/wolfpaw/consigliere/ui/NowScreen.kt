@@ -59,6 +59,7 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
     val canNext = engine.plan.last().ym > view
     Column(Modifier.fillMaxSize()) {
         if (profile.demo) DemoBanner(act::startOwn)
+        model.change?.let { ChangeBanner(it, model::dismissChange) }
         // Направление последнего перехода: от него зависит, откуда въезжает новый месяц.
         var dir by remember { mutableStateOf(0) }
         val go: (Int) -> Unit = { d -> if ((d < 0 && canPrev) || (d > 0 && canNext)) { dir = d; onPart(null); onMonth(monthShift + d) } }
@@ -494,4 +495,22 @@ fun AccountsStrip(now: Now, onClick: () -> Unit) {
 @Composable
 private fun Kvs(k: String, v: String, c: Color) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { T(k, 12, color = C.muted, lines = 1); T(v, 12, 700, c, lines = 1) }
+}
+
+/** «Что изменилось»: после правки — в каких месяцах и как поменялись деньги на жизнь. Закрывается крестиком. */
+@Composable
+private fun ChangeBanner(c: PlanChange, onClose: () -> Unit) {
+    var open by remember(c) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(C.selected).clickable { open = !open }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Ic("history", C.accent, 16)
+            val first = c.rows.first()
+            T("План изменился: ${monthLow(first.first)} ${money(first.second)} → ${money(first.third)}" + if (c.rows.size > 1) " и ещё ${c.rows.size - 1} мес." else "",
+                13, 600, C.soft, Modifier.weight(1f), lines = 1)
+            IBtn("x", 32, 14, C.muted, C.selected, onClick = onClose)
+        }
+        if (open) c.rows.take(12).forEach { (ym, a, b) ->
+            Row(Modifier.padding(start = 24.dp, top = 2.dp)) { T(monthShort(ym), 12, color = C.muted, modifier = Modifier.width(70.dp)); T("${money(a)} → ${money(b)}", 12, 600, if (b >= a) C.green else C.red) }
+        }
+    }
 }

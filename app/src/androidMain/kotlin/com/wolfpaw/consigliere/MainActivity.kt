@@ -1,6 +1,9 @@
 package com.wolfpaw.consigliere
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,6 +13,11 @@ import com.wolfpaw.consigliere.ui.App
 import com.wolfpaw.consigliere.ui.AppModel
 import com.wolfpaw.consigliere.ui.Backup
 import com.wolfpaw.consigliere.ui.FileStorage
+import com.wolfpaw.consigliere.ui.SheetReq
+import com.wolfpaw.consigliere.ui.UiState
+import com.wolfpaw.consigliere.sys.Reminders
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 
 class MainActivity : ComponentActivity() {
 
@@ -47,13 +55,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val model = holder?.takeIf { it.backup != null } ?: AppModel(FileStorage(filesDir), backup = Relay).also { holder = it }
         Relay.target = backup
-        setContent { App(model) }
+        val openReconcile = intent?.getStringExtra(Reminders.EXTRA) == "reconcile"
+        setContent {
+            val ui = remember { UiState(sheet = if (openReconcile && !model.profile.demo) SheetReq("reconcile") else null) }
+            val p = model.profile
+            // Напоминание о сверке переставляется после каждого изменения данных.
+            LaunchedEffect(p) {
+                Reminders.schedule(this@MainActivity, p, model.realToday)
+                if (p.remindReconcile && !p.demo && p.setup < 0 && Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !asked) {
+                    asked = true; askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            App(model, ui)
+        }
     }
+
+    private var asked = false
 
     /** Модель переживает пересоздание экрана, а выбор файла должен идти через текущий экран. */
     private object Relay : Backup {

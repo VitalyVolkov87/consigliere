@@ -56,6 +56,7 @@ object ProfileJson {
         "backupAt" to p.backupAt?.let { d(it) },
         "closedAccounts" to p.closedAccounts.map { acc(it) },
         "hideSums" to p.hideSums.takeIf { it },
+        "remindReconcile" to p.remindReconcile.takeIf { !it },
     )
 
     private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit)
@@ -107,6 +108,7 @@ object ProfileJson {
             backupAt = o.stringOrNull("backupAt")?.let { pd(it) },
             closedAccounts = o.objs("closedAccounts").map { acc(it) },
             hideSums = o.bool("hideSums", false),
+            remindReconcile = o.bool("remindReconcile", true),
         )
     }
 }

@@ -142,6 +142,16 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                 }
             }
 
+            CardBox(gap = 10) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        T("Напоминать о сверке", 15, 700)
+                        Sub("В последний день каждой части месяца, в 20:00.")
+                    }
+                    Toggle(p.remindReconcile) { model.setRemind(!p.remindReconcile) }
+                }
+            }
+
             Lbl("ОПЕРАЦИИ · ${p.ops.size}", Modifier.padding(top = 8.dp))
             CardBox(gap = 0, padV = 2, padH = 12) {
                 Li(52, onClick = { act.sheet(SheetReq("search")) }) {

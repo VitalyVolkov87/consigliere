@@ -97,6 +97,8 @@ data class Profile(
     val closedAccounts: List<Account> = emptyList(),
     /** Открывать приложение со скрытыми суммами. */
     val hideSums: Boolean = false,
+    /** Напоминать о сверке в конце каждой части месяца. */
+    val remindReconcile: Boolean = true,
 )
 
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */
