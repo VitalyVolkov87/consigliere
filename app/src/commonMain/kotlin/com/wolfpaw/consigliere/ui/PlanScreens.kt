@@ -89,7 +89,7 @@ fun PlanScreen(engine: Engine, now: Now, set: Int, onSet: (Int) -> Unit, onMonth
             // «Все» — первый набор и открывается по умолчанию (замечание 3.02); выбранный набор всегда виден целиком (3.10).
             val chips = rememberScrollState()
             val chipX = remember { mutableStateMapOf<Int, Int>() }
-            LaunchedEffect(set, chipX[set]) { chipX[set]?.let { chips.animateScrollTo(maxOf(0, it - 40)) } }
+            LaunchedEffect(set, chipX[set]) { chipX[set]?.let { chips.scrollTo(maxOf(0, it - 40)) } }
             Row(Modifier.horizontalScroll(chips), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PLAN_ORDER.forEach { i -> val s = PLAN_SETS[i]
                     Box(Modifier.height(36.dp).onGloballyPositioned { chipX[i] = it.positionInParent().x.toInt() }.clip(RoundedCornerShape(18.dp))

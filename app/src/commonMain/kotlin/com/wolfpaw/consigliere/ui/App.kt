@@ -41,7 +41,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
             override fun op(id: String) { ui.sheet = SheetReq("op", id = id) }
             override fun flow(f: Flow) { ui.sheet = SheetReq("flow", flow = f) }
             override fun accounts() { ui.sheet = SheetReq("accounts") }
-            override fun data() { ui.sheet = SheetReq("data") }
+            override fun data() { ui.screen = "data" }
             override fun howCalc(part: Int?) { ui.sheet = SheetReq("howcalc", id = "${part ?: -1}") }
             override fun choice(partStart: Date, mode: String?) { model.setChoice(partStart, mode) }
             override fun startOwn() { ui.screen = "setup" }
@@ -49,15 +49,25 @@ private fun AppContent(model: AppModel, ui: UiState) {
     }
     when (val s = ui.screen) {
         "setup" -> { Onboarding(model, false, onCancel = { ui.screen = null }, startStep = ui.onbStep, preset = ui.onbPreset) { ui.screen = null; ui.tab = 0; ui.part = null }; return }
-        "edit" -> { Onboarding(model, true, onCancel = { ui.screen = null }, startStep = ui.onbStep) { ui.screen = null }; return }
+        // Правка из «Моих данных» возвращает туда же.
+        "edit" -> { Onboarding(model, true, onCancel = { ui.screen = "data" }, startStep = ui.onbStep) { ui.screen = "data" }; return }
         else -> {}
     }
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+    val dataAct = remember(ui) {
+        object : DataActions {
+            override fun back() { ui.screen = null }
+            override fun editStep(step: Int) { ui.onbStep = step; ui.screen = "edit" }
+            override fun sheet(req: SheetReq) { ui.sheet = req }
+            override fun setupAgain() { ui.onbStep = 0; ui.onbPreset = null; ui.screen = "setup" }
+        }
+    }
+    if (ui.screen == "data") Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { DataScreen(model, now, dataAct) }
+    else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Box(Modifier.weight(1f)) {
             when (ui.tab) {
                 0 -> NowScreen(model, ui.part, { ui.part = it }, ui.monthShift, { ui.monthShift = it }, act)
                 1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }) { ui.sheet = SheetReq("strategy") }
-                else -> GoalsScreen(model, engine, now) { ui.sheet = it }
+                else -> GoalsScreen(model, engine, now) { if (it.kind == "data") ui.screen = "data" else ui.sheet = it }
             }
         }
         NavBar(ui.tab) { ui.tab = it; if (it == 0) { ui.part = null; ui.monthShift = 0 } }
@@ -89,5 +99,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "cushion" -> CushionSheet(model, engine, now, close)
         sh.kind == "capital" -> CapitalSheet(engine, now, close)
         sh.kind == "invest" -> InvestSheet(close)
+        sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
+        sh.kind == "account" -> AccountSheet(model, now, sh.account, close) { ui.sheet = SheetReq("reconcile") }
     }
 }

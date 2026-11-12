@@ -85,6 +85,8 @@ data class Profile(
     val tipsSeen: Set<String> = emptySet(),
     /** Когда последний раз сохранена резервная копия в файл. */
     val backupAt: Date? = null,
+    /** Закрытые счета: в расчёт не входят, записи по ним остаются в истории. */
+    val closedAccounts: List<Account> = emptyList(),
 )
 
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */

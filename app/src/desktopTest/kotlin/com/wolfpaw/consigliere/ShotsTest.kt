@@ -68,7 +68,12 @@ class ShotsTest {
         shot("Loan") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("loan", id = "1"))) }
         shot("GoalEdit") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal", id = "vac"))) }
         shot("GoalNew") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal"))) }
-        shot("Data") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("data"))) }
+        shot("Data") { App(model(demo.copy(demo = false)), UiState(screen = "data")) }
+        shot("DataDemo") { App(model(), UiState(screen = "data")) }
+        shot("DataBill") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("bill", id = demo.bills.first().id))) }
+        shot("DataBillNew") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("bill"))) }
+        shot("DataAccount") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("account", account = "Вклад"))) }
+        shot("DataAccountNew") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("account"))) }
         shot("PlanAllDefault") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
         shot("PlanIncomeChip") { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = 5 }) }
         shot("Cushion") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("cushion"))) }

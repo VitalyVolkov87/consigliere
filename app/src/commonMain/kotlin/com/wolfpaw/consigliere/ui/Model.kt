@@ -127,6 +127,35 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     val realToday: Date get() = clock()
 
+    // ---------- «Мои данные» ----------
+
+    fun setThreshold(bp: Int) = save(profile.copy(overspendThresholdBp = bp))
+
+    fun addAccount(a: Account) = save(AccountEdits.add(profile, a, today))
+    fun renameAccount(old: String, new: String) = save(AccountEdits.rename(profile, old, new))
+    fun setCardLimit(name: String, limit: Kop) = save(AccountEdits.setLimit(profile, name, limit))
+    fun closeAccount(name: String) = save(AccountEdits.close(profile, name))
+    fun reopenAccount(name: String) = save(AccountEdits.reopen(profile, name, today))
+
+    /**
+     * Новый платёж или правка. Название и категория меняются у всего платежа; сумма и день — с текущего месяца,
+     * прошлые месяцы остаются прежними (платёж делится на две записи).
+     */
+    fun saveBill(old: Bill?, name: String, amount: Kop, day: Int, category: String) {
+        val ym = today.ym
+        if (old == null) { save(profile.copy(bills = profile.bills + Bill(newKey("b"), name, amount, day, category, from = null))); return }
+        val renamed = old.copy(name = name, category = category)
+        val started = old.from?.let { it >= ym } == true
+        val bills = if ((amount == old.amount && day == old.day) || started) profile.bills.map { if (it.id == old.id) renamed.copy(amount = amount, day = day) else it }
+        else profile.bills.map { if (it.id == old.id) renamed.copy(until = ym.prev()) else it } + renamed.copy(id = newKey("b"), amount = amount, day = day, from = ym)
+        save(profile.copy(bills = bills))
+    }
+
+    /** Последний месяц платежа, если закончить сейчас: этот, если в этом месяце он уже прошёл, иначе прошлый. */
+    fun lastBillMonth(b: Bill): YearMonth = if (b.day <= today.d) today.ym else today.ym.prev()
+    fun endBill(b: Bill, last: YearMonth) = updateBill(b.copy(until = last))
+    fun restoreBill(b: Bill) = updateBill(b.copy(until = null))
+
     /** Сохранить копию всех данных в файл. Дата копии запоминается, только если файл действительно записан. */
     fun exportBackup(done: (Boolean) -> Unit = {}) {
         val b = backup ?: return done(false)

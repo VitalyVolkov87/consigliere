@@ -54,7 +54,11 @@ object ProfileJson {
         "reconciledAt" to p.reconciledAt?.let { d(it) },
         "choices" to p.choices.entries.sortedBy { it.key }.map { obj("part" to d(it.key), "mode" to it.value) },
         "backupAt" to p.backupAt?.let { d(it) },
+        "closedAccounts" to p.closedAccounts.map { acc(it) },
     )
+
+    private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit)
+    private fun acc(o: JsonObject) = Account(o.string("name"), Account.Kind.valueOf(o.string("kind")), o.long("balance"), o.longOrNull("limit") ?: 0)
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
 
@@ -99,6 +103,7 @@ object ProfileJson {
             choices = o.objs("choices").associate { pd(it.string("part")) to it.string("mode") },
             tipsSeen = o.array("tipsSeen").mapNotNull { (it as? JsonString)?.value }.toSet(),
             backupAt = o.stringOrNull("backupAt")?.let { pd(it) },
+            closedAccounts = o.objs("closedAccounts").map { acc(it) },
         )
     }
 }
