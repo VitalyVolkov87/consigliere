@@ -198,6 +198,22 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      * после [Profile.balancesAt] (доходы пришли, платежи ушли) — на первый свой счёт; взнос в цель — со своего
      * счёта на счёт цели. Если по факту иначе — поправит сверка.
      */
+    /**
+     * Как плановая строка меняет счета: доход — на основной свой счёт; платёж — с основного или со своего счёта платежа;
+     * разовая досрочка — с выбранного счёта; взнос в цель — с основного на счёт цели.
+     */
+    fun moves(f: Flow): List<Pair<String, Kop>> {
+        val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: return emptyList()
+        if (f.kind == Flow.Kind.INCOME) return listOf(main to f.amount)
+        val from = when {
+            f.ref.startsWith("once:") -> profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main
+            f.ref.startsWith("bill:") -> profile.bills.firstOrNull { "bill:${it.id}" == f.ref }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
+            else -> main
+        }
+        val to = if (f.kind == Flow.Kind.GOAL) profile.goals.firstOrNull { it.name == f.title }?.account else null
+        return listOfNotNull(from to -f.amount, to?.let { it to f.amount })
+    }
+
     fun balances(today: Date): List<Account> {
         val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
         val delta = HashMap<String, Kop>()
@@ -207,14 +223,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         while (ym <= today.ym && ym <= months.last()) {
             if (ym >= profile.startMonth) {
                 (incomes(ym) + fixed(ym)).filter { it.date > profile.balancesAt && (it.date <= today || done(it)) }.forEach { f ->
-                    val sign = if (f.kind == Flow.Kind.INCOME) 1 else -1
-                    val from = when {
-                        f.ref.startsWith("once:") -> profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main
-                        f.ref.startsWith("bill:") -> profile.bills.firstOrNull { "bill:${it.id}" == f.ref }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
-                        else -> main
-                    }
-                    add(from, sign * f.amount)
-                    if (f.kind == Flow.Kind.GOAL) add(profile.goals.firstOrNull { it.name == f.title }?.account, f.amount)
+                    moves(f).forEach { (acc, k) -> add(acc, k) }
                 }
             }
             ym = ym.next()

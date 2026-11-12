@@ -40,6 +40,8 @@ interface NowActions {
     fun howCalc(part: Int?)
     fun choice(partStart: Date, mode: String?)
     fun startOwn()
+    fun radar()
+    fun whatIf()
 }
 
 /**
@@ -89,10 +91,20 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
                     if (p == null) {
                         MonthTop(now) { act.howCalc(null) }
                         OverspendCard(now, engine, act)
+                        if (!now.isPast && !now.isFuture) {
+                            val risks = remember(profile) { Radar.risks(engine, today, profile.reconciledAt, profile.backupAt) }
+                            RadarCard(risks) { act.radar() }
+                        }
                         Fresh(now, profile, "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены")
                         FeedHead("${MONTHS[now.month.ym.m - 1]} по периодам") { act.add() }
                         PartsCard(now, onPart)
                         Upcoming(now, profile, act)
+                        if (!now.isPast) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.surface).clickable { act.whatIf() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Ic("bolt", C.accent, 18)
+                            Column(Modifier.weight(1f)) { T("Что будет, если…", 15, 700); Sub("купить или погасить досрочно: проверить до записи") }
+                            Ic("chev", C.faint, 16)
+                        }
                     } else {
                         PartTop(now, p) { act.howCalc(p) }
                         if (p == now.partIndex) OverspendCard(now, engine, act)

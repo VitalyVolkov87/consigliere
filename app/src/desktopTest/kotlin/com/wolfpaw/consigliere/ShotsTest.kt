@@ -75,6 +75,13 @@ class ShotsTest {
         shot("MainShortDecPart") { App(model(two), UiState(part = 3).also { it.monthShift = 1 }) }
         shot("MainShortDecOneDay") { App(model(two), UiState(part = 1).also { it.monthShift = 1 }) }
         shot("MainShortNov") { App(model(two), UiState()) }
+        val risky = demo.copy(demo = false, bills = demo.bills + Bill("big", "Ремонт", rub(40_000), 22, "Ремонт", from = YearMonth(2026, 11), until = YearMonth(2026, 11)) +
+            Bill("c", "Кружок", rub(5_000), 21, "Дети", from = YearMonth(2026, 11), until = YearMonth(2026, 11), account = "Наличные"))
+        shot("MainRadar") { App(model(risky), UiState()) }
+        shot("Radar") { App(model(risky), UiState(sheet = SheetReq("radar"))) }
+        shot("RadarCalm") { App(model(demo.copy(demo = false, backupAt = Demo.today)), UiState(sheet = SheetReq("radar"))) }
+        shot("WhatIfBuy") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("whatif", id = "16400:0"))) }
+        shot("WhatIfPrepay") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("whatif", id = "30000:1"))) }
         shot("Search") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("search"))) }
         shot("DataBillQuarter") { App(model(demo.copy(demo = false, bills = demo.bills + Bill("q", "Страховка", rub(3_000), 15, "Прочее", from = YearMonth(2026, 12), every = 3, account = "Наличные"))), UiState(screen = "data", sheet = SheetReq("bill", id = "q"))) }
         shot("Data") { App(model(demo.copy(demo = false)), UiState(screen = "data")) }

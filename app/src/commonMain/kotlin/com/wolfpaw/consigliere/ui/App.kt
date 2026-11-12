@@ -45,6 +45,8 @@ private fun AppContent(model: AppModel, ui: UiState) {
             override fun howCalc(part: Int?) { ui.sheet = SheetReq("howcalc", id = "${part ?: -1}") }
             override fun choice(partStart: Date, mode: String?) { model.setChoice(partStart, mode) }
             override fun startOwn() { ui.screen = "setup" }
+            override fun radar() { ui.sheet = SheetReq("radar") }
+            override fun whatIf() { ui.sheet = SheetReq("whatif") }
         }
     }
     when (val s = ui.screen) {
@@ -99,6 +101,12 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "cushion" -> CushionSheet(model, engine, now, close)
         sh.kind == "capital" -> CapitalSheet(engine, now, close)
         sh.kind == "invest" -> InvestSheet(close)
+        sh.kind == "whatif" -> WhatIfSheet(model, close, sh.id?.substringBefore(":"), sh.id?.substringAfter(":", "0")?.toIntOrNull() ?: 0)
+        sh.kind == "radar" -> RadarSheet(model, close) { k -> when (k) {
+            "move" -> ui.sheet = SheetReq("add:transfer")
+            "stale" -> ui.sheet = SheetReq("reconcile")
+            else -> { ui.sheet = null; ui.screen = "data" }
+        }; Unit }
         sh.kind == "search" -> SearchSheet(model, close) { ui.sheet = SheetReq("op", id = it) }
         sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
         sh.kind == "account" -> AccountSheet(model, now, sh.account, close) { ui.sheet = SheetReq("reconcile") }
