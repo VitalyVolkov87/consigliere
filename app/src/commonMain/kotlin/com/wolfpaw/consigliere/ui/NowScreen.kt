@@ -93,7 +93,8 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
                         OverspendCard(now, engine, act)
                         if (!now.isPast && !now.isFuture) {
                             val risks = remember(profile) { Radar.risks(engine, today, profile.reconciledAt, profile.backupAt) }
-                            RadarCard(risks) { act.radar() }
+                            // На «Сейчас» — только риски по деньгам; про сверку и копию — в листе радара.
+                            RadarCard(risks.filter { it.kind == "short" || it.kind == "move" || it.kind == "minus" }) { act.radar() }
                         }
                         Fresh(now, profile, "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены")
                         FeedHead("${MONTHS[now.month.ym.m - 1]} по частям") { act.add() }

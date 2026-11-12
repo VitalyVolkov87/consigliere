@@ -32,7 +32,7 @@ import com.wolfpaw.consigliere.core.*
 private fun startsWith(now: Now, p: Part): String? {
     val f = now.flows.firstOrNull { it.date == p.start && it.kind == Flow.Kind.INCOME && (it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") || it.title.startsWith("Отпускные")) }
         ?: return null
-    return when { f.title.startsWith("Аванс") -> "аванс"; f.title.startsWith("Отпускные") -> "отпускные"; else -> "зарплата" }
+    return when { f.title.startsWith("Аванс") -> "аванса"; f.title.startsWith("Отпускные") -> "отпускных"; else -> "зарплаты" }
 }
 
 private fun partFill(now: Now, i: Int): Float = (now.spent[i].toFloat() / maxOf(1L, now.parts[i].allotted)).coerceIn(0f, 1f)
@@ -192,7 +192,7 @@ fun PeriodHero(now: Now, i: Int, onInfo: () -> Unit) {
                 drawPath(tri, C.text)
             }
         }
-        Row(Modifier.fillMaxWidth()) {
+        if (p.days > 1) Row(Modifier.fillMaxWidth()) {
             Sub(dayMonth(p.start), size = 11)
             Spacer(Modifier.weight(1f))
             if (live) { T("сегодня ${now.today.d}", 11, 600, C.text); Spacer(Modifier.weight(1f)) }
