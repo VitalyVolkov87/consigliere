@@ -66,6 +66,8 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
             IBtn("back", color = if (canPrev) C.text else C.faint, onClick = { go(-1) })
             T(monthTitle(view), 17, 800, modifier = Modifier.weight(1f), align = TextAlign.Center, lines = 1)
             IBtn("chev", color = if (canNext) C.text else C.faint, onClick = { go(1) })
+            // Скрыть суммы на людях одним нажатием.
+            IBtn(if (Privacy.hidden) "eyeoff" else "eye", color = if (Privacy.hidden) C.accent else C.text, onClick = { Privacy.hidden = !Privacy.hidden })
             DataBtn(act::data)
         }
         // Месяцы листаются и стрелками, и сдвигом пальца влево-вправо.

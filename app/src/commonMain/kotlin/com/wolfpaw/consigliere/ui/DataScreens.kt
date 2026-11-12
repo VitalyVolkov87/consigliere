@@ -132,6 +132,28 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                 Seg(opts.map { "до ${it / 100}%" }, opts.indexOf(p.overspendThresholdBp).coerceAtLeast(0)) { model.setThreshold(opts[it]) }
             }
 
+            CardBox(gap = 10) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        T("Скрывать суммы при открытии", 15, 700)
+                        Sub("Вместо сумм точки, пока не нажмёте на глаз в заголовке «Сейчас».")
+                    }
+                    Toggle(p.hideSums) { model.setHideSums(!p.hideSums); Privacy.hidden = !p.hideSums }
+                }
+            }
+
+            Lbl("ОПЕРАЦИИ · ${p.ops.size}", Modifier.padding(top = 8.dp))
+            CardBox(gap = 0, padV = 2, padH = 12) {
+                Li(52, onClick = { act.sheet(SheetReq("search")) }) {
+                    Ic("search", C.accent, 20); Column(Modifier.weight(1f)) { T("Найти операцию", 15, 600); Sub("по названию, категории, счёту или сумме") }; Ic("chev", C.faint, 16)
+                }
+                var csv by remember { mutableStateOf<String?>(null) }
+                Li(52, divider = false, onClick = { model.exportCsv { ok -> csv = if (ok) "Таблица сохранена" else null } }) {
+                    Ic("table", C.accent, 20)
+                    Column(Modifier.weight(1f)) { T("Выгрузить в таблицу", 15, 600); Sub(csv ?: "все записи одним файлом CSV, открывается в Excel") }
+                }
+            }
+
             BackupBlock(model)
 
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -316,3 +338,31 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
 }
 
 fun everyText(n: Int) = when (n) { 1 -> "Каждый месяц"; 3 -> "Раз в квартал"; 12 -> "Раз в год"; else -> "Раз в $n мес." }
+
+/** Поиск по записанным операциям: название, категория, счёт или сумма. Итог по найденному считается сразу. */
+@Composable
+fun SearchSheet(model: AppModel, onClose: () -> Unit, onOp: (String) -> Unit) {
+    val p = model.profile
+    var q by remember { mutableStateOf("") }
+    Sheet(onClose, height = 760) {
+        H1("Найти операцию")
+        TextIn(q, { q = it }, "например, кафе, 860 или Наличные")
+        val s = q.trim().lowercase()
+        val digits = s.filter { it.isDigit() }
+        val found = p.ops.filter { o ->
+            s.isEmpty() || o.note.lowercase().contains(s) || o.category.lowercase().contains(s) || o.account.lowercase().contains(s) ||
+                (digits.isNotEmpty() && digits.length == s.replace(" ", "").length && (kotlin.math.abs(o.amount) / 100).toString().contains(digits))
+        }.sortedByDescending { it.date }
+        val spent = found.filter { it.amount < 0 && it.category != "Перевод" }.sumOf { -it.amount }
+        val got = found.filter { it.amount > 0 && it.category != "Перевод" }.sumOf { it.amount }
+        Sub("Найдено: ${found.size}" + (if (spent > 0) " · потрачено ${money(spent)} ₽" else "") + (if (got > 0) " · пришло ${money(got)} ₽" else ""))
+        Column {
+            var day: Date? = null
+            found.take(300).forEach { o ->
+                if (o.date != day) { day = o.date; DayHeader(dayHeader(o.date), plus = false) }
+                OpLine(o, p) { onOp(o.id) }
+            }
+            if (found.size > 300) Sub("Показаны последние 300. Уточните поиск.")
+        }
+    }
+}

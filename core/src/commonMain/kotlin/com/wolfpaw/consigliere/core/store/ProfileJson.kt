@@ -55,6 +55,7 @@ object ProfileJson {
         "choices" to p.choices.entries.sortedBy { it.key }.map { obj("part" to d(it.key), "mode" to it.value) },
         "backupAt" to p.backupAt?.let { d(it) },
         "closedAccounts" to p.closedAccounts.map { acc(it) },
+        "hideSums" to p.hideSums.takeIf { it },
     )
 
     private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit)
@@ -105,6 +106,7 @@ object ProfileJson {
             tipsSeen = o.array("tipsSeen").mapNotNull { (it as? JsonString)?.value }.toSet(),
             backupAt = o.stringOrNull("backupAt")?.let { pd(it) },
             closedAccounts = o.objs("closedAccounts").map { acc(it) },
+            hideSums = o.bool("hideSums", false),
         )
     }
 }

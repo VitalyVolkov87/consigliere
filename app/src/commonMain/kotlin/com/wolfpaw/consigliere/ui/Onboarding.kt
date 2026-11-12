@@ -54,7 +54,7 @@ class JobDraft(var name: String) {
         val t = terms(from)
         val same = keepTerms.lastOrNull()?.let { it.copy(from = t.from) == t } == true
         val gross = Payroll(ProductionCalendar.russia(), t).month(from.ym).gross
-        return Job(id, name, if (same) keepTerms else keepTerms.filter { it.from < from } + t, vacations, if (earnings12 > 0) earnings12 else gross * 12, mode, withholds.toList())
+        return Job(id, name, if (same) keepTerms else keepTerms.filter { it.from < from } + t, vacations, earnings12, mode, withholds.toList())
     }
     companion object {
         fun from(j: Job, today: Date) = JobDraft(j.name).apply {

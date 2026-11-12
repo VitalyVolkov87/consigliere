@@ -135,9 +135,9 @@ class Payroll(private val cal: ProductionCalendar, private val terms: JobTerms) 
     }
 
     /** [earnings12] — начислено за 12 месяцев до отпуска; средний дневной = earnings12 / 12 / 29,3. */
-    fun vacationPay(v: Vacation, earnings12: Kop, ytdMain: Kop = 0, daysBefore: Int = 3): VacationPay {
+    fun vacationPay(v: Vacation, earnings12: Kop, ytdMain: Kop = 0, daysBefore: Int = 3, avgDaily: Kop? = null): VacationPay {
         val days = (v.end.epochDay - v.start.epochDay + 1).toInt()
-        val avg = divRound(earnings12 * 10, 12L * 293)
+        val avg = avgDaily ?: divRound(earnings12 * 10, 12L * 293)
         val gross = avg * days
         val ndfl = Ndfl.tax(ytdMain, gross, Ndfl.MAIN)
         val date = if (terms.shiftPayday) cal.shiftBack(v.start.plusDays(-daysBefore.toLong())) else v.start.plusDays(-daysBefore.toLong())

@@ -75,6 +75,8 @@ class ShotsTest {
         shot("MainShortDecPart") { App(model(two), UiState(part = 3).also { it.monthShift = 1 }) }
         shot("MainShortDecOneDay") { App(model(two), UiState(part = 1).also { it.monthShift = 1 }) }
         shot("MainShortNov") { App(model(two), UiState()) }
+        shot("Search") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("search"))) }
+        shot("DataBillQuarter") { App(model(demo.copy(demo = false, bills = demo.bills + Bill("q", "Страховка", rub(3_000), 15, "Прочее", from = YearMonth(2026, 12), every = 3, account = "Наличные"))), UiState(screen = "data", sheet = SheetReq("bill", id = "q"))) }
         shot("Data") { App(model(demo.copy(demo = false)), UiState(screen = "data")) }
         shot("DataDemo") { App(model(), UiState(screen = "data")) }
         shot("DataBill") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("bill", id = demo.bills.first().id))) }

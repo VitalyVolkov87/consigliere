@@ -18,7 +18,10 @@ class MainActivity : ComponentActivity() {
     private var onSaved: ((Boolean) -> Unit)? = null
     private var onOpened: ((String?) -> Unit)? = null
 
-    private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+    private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? -> saved(uri) }
+    private val createCsv = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri: Uri? -> saved(uri) }
+
+    private fun saved(uri: Uri?) {
         val text = pendingText; val done = onSaved
         pendingText = null; onSaved = null
         val ok = uri != null && text != null && runCatching {
@@ -34,9 +37,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private val backup = object : Backup {
-        override fun save(fileName: String, text: String, done: (Boolean) -> Unit) {
+        override fun save(fileName: String, text: String, mime: String, done: (Boolean) -> Unit) {
             pendingText = text; onSaved = done
-            createDoc.launch(fileName)
+            if (mime == "text/csv") createCsv.launch(fileName) else createDoc.launch(fileName)
         }
         override fun open(done: (String?) -> Unit) {
             onOpened = done
@@ -55,7 +58,7 @@ class MainActivity : ComponentActivity() {
     /** Модель переживает пересоздание экрана, а выбор файла должен идти через текущий экран. */
     private object Relay : Backup {
         var target: Backup? = null
-        override fun save(fileName: String, text: String, done: (Boolean) -> Unit) { target?.save(fileName, text, done) ?: done(false) }
+        override fun save(fileName: String, text: String, mime: String, done: (Boolean) -> Unit) { target?.save(fileName, text, mime, done) ?: done(false) }
         override fun open(done: (String?) -> Unit) { target?.open(done) ?: done(null) }
     }
 

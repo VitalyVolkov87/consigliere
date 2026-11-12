@@ -95,6 +95,8 @@ data class Profile(
     val backupAt: Date? = null,
     /** Закрытые счета: в расчёт не входят, записи по ним остаются в истории. */
     val closedAccounts: List<Account> = emptyList(),
+    /** Открывать приложение со скрытыми суммами. */
+    val hideSums: Boolean = false,
 )
 
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */
@@ -107,7 +109,31 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     private val slips = HashMap<Pair<String, YearMonth>, Payslip>()
     fun slip(job: Job, ym: YearMonth): Payslip = slips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations) }
 
-    fun vacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12) }
+    fun vacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12, avgDaily = avgDaily(job, it)) }
+
+    /**
+     * Средний дневной заработок для отпускных (ст. 139 ТК, FIN-VACATION-PAY). Если заработок за 12 месяцев введён
+     * вручную — по нему. Иначе приложение берёт свои расчёты за 12 месяцев до месяца отпуска: начислено ÷
+     * (29,3 × полные месяцы + 29,3 ÷ дни месяца × отработанные календарные дни в месяцах с другими отпусками).
+     * Месяцы до первых введённых условий считаются по этим первым условиям.
+     */
+    fun avgDaily(job: Job, v: Vacation): Kop {
+        if (job.earnings12 > 0) return divRound(job.earnings12 * 10, 12L * 293)
+        val months = generateSequence(v.start.ym.prev()) { it.prev() }.take(12).toList()
+        var earned = 0L; var hundredths = 0L
+        for (m in months) {
+            earned += slip(job, m).gross
+            val off = m.dates().count { d -> job.vacations.any { it != v && it.contains(d) } }
+            hundredths += divRound(2930L * (m.days - off), m.days.toLong())
+        }
+        return if (hundredths == 0L) 0 else divRound(earned * 100, hundredths)
+    }
+
+    /** Начислено за 12 месяцев до отпуска по расчётам приложения (для показа в листе отпускных). */
+    fun earnings12(job: Job, v: Vacation): Kop {
+        if (job.earnings12 > 0) return job.earnings12
+        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { slip(job, it).gross }
+    }
 
     fun incomes(ym: YearMonth): List<Flow> {
         val out = ArrayList<Flow>()

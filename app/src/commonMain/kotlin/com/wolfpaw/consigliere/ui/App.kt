@@ -99,6 +99,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "cushion" -> CushionSheet(model, engine, now, close)
         sh.kind == "capital" -> CapitalSheet(engine, now, close)
         sh.kind == "invest" -> InvestSheet(close)
+        sh.kind == "search" -> SearchSheet(model, close) { ui.sheet = SheetReq("op", id = it) }
         sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
         sh.kind == "account" -> AccountSheet(model, now, sh.account, close) { ui.sheet = SheetReq("reconcile") }
     }

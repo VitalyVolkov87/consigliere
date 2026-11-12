@@ -21,7 +21,8 @@ interface Storage {
  * [save] — сохранить текст в новый файл; [open] — выбрать файл и прочитать его. null в ответе — человек передумал.
  */
 interface Backup {
-    fun save(fileName: String, text: String, done: (Boolean) -> Unit)
+    fun save(fileName: String, text: String, done: (Boolean) -> Unit) = save(fileName, text, "application/json", done)
+    fun save(fileName: String, text: String, mime: String, done: (Boolean) -> Unit)
     fun open(done: (String?) -> Unit)
 }
 
@@ -34,6 +35,8 @@ fun systemToday(): Date {
 class AppModel(private val storage: Storage?, private val clock: () -> Date = ::systemToday, initial: Profile? = null, val backup: Backup? = null) {
     var profile by mutableStateOf(initial ?: load())
         private set
+
+    init { if (profile.hideSums) Privacy.hidden = true }
 
     val today: Date get() = if (profile.demo) Demo.today else clock()
     val engine: Engine get() = Engine(profile)
@@ -130,6 +133,21 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     // ---------- «Мои данные» ----------
 
     fun setThreshold(bp: Int) = save(profile.copy(overspendThresholdBp = bp))
+    fun setHideSums(on: Boolean) = save(profile.copy(hideSums = on))
+
+    /**
+     * Записи в таблицу для своей проверки (CSV, разделитель «;», открывается в Excel): дата, сумма, счёт, категория, название.
+     * Файл сохраняет сам человек, как и копию.
+     */
+    fun exportCsv(done: (Boolean) -> Unit = {}) {
+        val b = backup ?: return done(false)
+        fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
+        val rows = profile.ops.sortedBy { it.date }.map { o ->
+            val a = kotlin.math.abs(o.amount)
+            listOf(o.date.toString(), (if (o.amount < 0) "-" else "") + "${a / 100},${(a % 100).toString().padStart(2, '0')}", q(o.account), q(o.category), q(o.note)).joinToString(";")
+        }
+        b.save("Консильери-операции-$realToday.csv", "\uFEFF" + (listOf("Дата;Сумма;Счёт;Категория;Название") + rows).joinToString("\r\n"), "text/csv", done)
+    }
 
     fun addAccount(a: Account) = save(AccountEdits.add(profile, a, today))
     fun renameAccount(old: String, new: String) = save(AccountEdits.rename(profile, old, new))
