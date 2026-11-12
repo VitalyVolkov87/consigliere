@@ -48,10 +48,10 @@ fun parseRub(s: String): Kop? {
 }
 
 @Composable
-fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onEdit: () -> Unit, onReset: () -> Unit) {
+fun DataSheet(model: AppModel, profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onEdit: () -> Unit, onReset: () -> Unit) {
     BottomSheet(onClose) {
         Text("Мои данные", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-        Muted(if (profile.demo) "Сейчас открыт учебный пример — выдуманная семья." else "Ваши данные.")
+        Muted(if (profile.demo) "Сейчас открыт учебный пример с выдуманными данными." else "Ваши данные.")
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.bg).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             profile.jobs.forEach { j -> val t = j.terms.maxBy { it.from }; Text("${j.name}: оклад ${fmtRub(t.salary)}, аванс ${t.advanceDay}-го, зарплата ${t.salaryDay}-го", color = C.text, fontSize = 14.sp) }
             profile.side.forEach { Text("${it.name}: ${fmtRub(it.amount)}, ${it.day}-го, налог ${it.rateBp / 100}%", color = C.text, fontSize = 14.sp) }
@@ -71,6 +71,7 @@ fun DataSheet(profile: Profile, onClose: () -> Unit, onSetup: () -> Unit, onEdit
             Text(if (again) "Записанные траты удалятся. Нажмите ещё раз" else "Настроить заново с сегодняшнего дня",
                 color = if (again) C.red else C.muted, fontSize = 14.sp, modifier = Modifier.clickable { if (again) onSetup() else again = true }.padding(vertical = 6.dp))
         }
+        BackupBlock(model)
         if (!profile.demo) {
             var sure by remember { mutableStateOf(false) }
             Text(if (sure) "Точно? Ваши данные удалятся. Нажмите ещё раз" else "Открыть учебный пример вместо своих данных",
@@ -93,7 +94,7 @@ fun MonthSheet(pm: PlanMonth, incomes: List<Flow>, fixed: List<Flow>, adj: Kop, 
     )
     BottomSheet(onClose) {
         Text(monthTitle(pm.ym), color = C.text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-        Muted("Резерв приходит на начало месяца и вместе с доходами идёт на платежи и жизнь. Что осталось — резерв следующего месяца.", 13)
+        Muted("Резерв приходит на начало месяца и вместе с доходами идёт на платежи и жизнь. Что осталось: резерв следующего месяца.", 13)
         val top = maxOf(pm.reserveStart + pm.income, pm.reserveStart, 1L)
         Canvas(Modifier.fillMaxWidth().height(170.dp)) {
             val n = steps.size; val gap = 14.dp.toPx(); val w = (size.width - gap * (n - 1)) / n
@@ -119,11 +120,60 @@ fun MonthSheet(pm: PlanMonth, incomes: List<Flow>, fixed: List<Flow>, adj: Kop, 
                 }
             }
         }
-        if (adj != 0L) Muted("По плану на жизнь ${fmtRub(life)}; с переносом ${if (adj < 0) "перерасхода" else "экономии"} прошлых частей — ${fmtRub(life + adj)}.", 12)
+        if (adj != 0L) Muted("По плану на жизнь ${fmtRub(life)}; с переносом ${if (adj < 0) "перерасхода" else "экономии"} прошлых частей: ${fmtRub(life + adj)}.", 12)
         Muted("ДОХОДЫ", 12)
         incomes.forEach { f -> Row(Modifier.fillMaxWidth()) { Text("${f.date.d} · ${f.title}", color = C.text, fontSize = 14.sp, modifier = Modifier.weight(1f)); Text("+" + fmtRub(f.amount), color = C.green, fontSize = 14.sp) } }
         Muted("ОБЯЗАТЕЛЬНОЕ И ЦЕЛИ", 12)
         fixed.forEach { f -> Row(Modifier.fillMaxWidth()) { Text("${f.date.d} · ${f.title}", color = C.text, fontSize = 14.sp, modifier = Modifier.weight(1f)); Text("−" + fmtRub(f.amount), color = C.text, fontSize = 14.sp) } }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+
+/**
+ * Резервная копия (экран 4.22, «надёжность копии»): файл сохраняет и хранит сам человек, например в «Загрузках» или у себя в облаке.
+ * Восстановление показывает, что внутри копии, и заменяет данные только после второго нажатия.
+ */
+@Composable
+fun BackupBlock(model: AppModel) {
+    val p = model.profile
+    var msg by remember { mutableStateOf<String?>(null) }
+    var found by remember { mutableStateOf<Profile?>(null) }
+    CardBox(gap = 8) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Ic("lock", C.accent, 20)
+            Column(Modifier.weight(1f)) {
+                T("Резервная копия", 16, 700)
+                val at = p.backupAt
+                val old = at == null || model.realToday.epochDay - at.epochDay > 30
+                Sub(if (at == null) "ещё не сохранялась" else "последняя: ${dayMonth(at)} ${at.y}", color = if (old) C.amber else C.muted)
+            }
+        }
+        Sub("Все данные одним файлом. Сохраните его туда, где не потеряется: в «Загрузки», на компьютер или в своё облако. По нему можно вернуть всё на новом телефоне.", size = 13)
+        if (model.backup == null) Note("На этом устройстве сохранение в файл пока недоступно.", "info")
+        else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn2("Сохранить копию", height = 42, size = 14) { model.exportBackup { ok -> msg = if (ok) "Копия сохранена" else null } }
+                Btn2("Восстановить", height = 42, size = 14) {
+                    model.readBackup { r -> when (r) {
+                        is BackupRead.Ok -> { found = r.profile; msg = null }
+                        is BackupRead.Fail -> { found = null; msg = r.reason }
+                        BackupRead.Cancel -> {}
+                    } }
+                }
+            }
+        }
+        msg?.let { Sub(it, color = if (it == "Копия сохранена") C.green else C.red) }
+        found?.let { f ->
+            InfoBox {
+                T("В копии" + (f.backupAt?.let { " от ${dayMonth(it)} ${it.y}" } ?: "") + ":", 14, 700)
+                Sub(listOf("работ: ${f.jobs.size}", "платежей: ${f.bills.size}", "кредитов: ${f.loans.size}", "счетов: ${f.accounts.size}", "операций: ${f.ops.size}").joinToString(" · "))
+                Sub("Текущие данные заменятся данными из копии.", color = C.amber)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn2("Заменить", height = 42, size = 14) { model.restore(f); found = null; msg = "Данные восстановлены из копии" }
+                Btn2("Отмена", height = 42, size = 14) { found = null }
+            }
+        }
     }
 }

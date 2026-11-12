@@ -100,7 +100,7 @@ fun GoalsScreen(model: AppModel, engine: Engine, now: Now, open: (SheetReq) -> U
             Lbl("ЕЩЁ НЕ НАСТРОЕНО")
             Todo("chart", "Вложения", "что вам доступно и какой риск готовы нести") { open(SheetReq("invest")) }
             if (d.p.cushionMonths == 0) Todo("shield", "Подушка", "запас на несколько месяцев жизни") { open(SheetReq("cushion")) }
-            Todo("plus", "Своя цель", "машина, ремонт, учёба — что угодно") { open(SheetReq("goal")) }
+            Todo("plus", "Своя цель", "машина, ремонт, учёба или что угодно") { open(SheetReq("goal")) }
         }
     }
 }
@@ -189,7 +189,7 @@ fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
     var prepay by remember { mutableStateOf(amountText(p.prepay)) }
     Sheet(onClose, gap = 10) {
         Column { H1("Как гасить кредиты"); Sub("в каком порядке направлять деньги сверх обычных платежей") }
-        listOf(Triple("rate", "Сначала дорогие", "досрочка идёт в кредит с самой высокой ставкой"), Triple("small", "Сначала маленькие", "закрываем самый маленький долг — быстрая победа"),
+        listOf(Triple("rate", "Сначала дорогие", "досрочка идёт в кредит с самой высокой ставкой"), Triple("small", "Сначала маленькие", "закрываем самый маленький долг, быстрая победа"),
             Triple("free", "Освободить платёж", "сначала тот, что быстрее снимет ежемесячный платёж"), Triple("custom", "Свой порядок", "вы сами расставляете кредиты")).forEachIndexed { k, (s, t, sub) ->
             val on = p.strategy == s
             val (end, int) = res[s]!!
@@ -216,12 +216,12 @@ fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
                 drawPath(path(none), C.muted, style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))))
                 drawPath(path(cur), C.accent, style = Stroke(3.dp.toPx()))
             }
-            Sub("пунктир — без досрочки: всё закрыто ${none.firstOrNull { m -> m.balances.all { it == 0L } }?.ym?.let { monthShort(it) } ?: "позже плана"}, проценты ${money(none.sumOf { it.interest })}", size = 12)
+            Sub("пунктир показывает график без досрочки, всё закрыто ${none.firstOrNull { m -> m.balances.all { it == 0L } }?.ym?.let { monthShort(it) } ?: "позже плана"}, проценты ${money(none.sumOf { it.interest })}", size = 12)
         }
         CardBox(gap = 8, padH = 12) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Ic("gear", C.accent, 18); T("Сколько направлять досрочно", 15, 700) }
             TextIn(prepay, { prepay = it }, "в месяц", number = true, suffix = "₽ в месяц")
-            Sub("Платёж закрытого кредита идёт в следующий — срок сокращается.", size = 12)
+            Sub("Платёж закрытого кредита идёт в следующий, срок сокращается.", size = 12)
             Row { Btn2("Сохранить", height = 42, size = 14) { model.setPrepay(parseRub(prepay.replace(" ", "")) ?: 0) } }
         }
     }
@@ -258,7 +258,7 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
             Sub("основной долг ${money(principal)} + проценты за ${days(dd)} ${money(accrued)}", size = 12)
         }
         Well(gap = 6) {
-            Row { Sub("Когда\nзакроется", Modifier.width(72.dp)); Sub("с досрочкой — ${end?.let { monthShort(it) } ?: "позже плана"} · по графику — ${endNo?.let { monthShort(it) } ?: "позже плана"}") }
+            Row { Sub("Когда\nзакроется", Modifier.width(72.dp)); Sub("с досрочкой ${end?.let { monthShort(it) } ?: "позже плана"} · по графику ${endNo?.let { monthShort(it) } ?: "позже плана"}") }
             Canvas(Modifier.fillMaxWidth().height(70.dp)) {
                 val W = size.width; val H = size.height - 6.dp.toPx(); val max = maxOf(1L, l.balance)
                 fun path(x: List<LoanMonth>) = Path().apply { x.forEachIndexed { k, m -> val px = k * W / (x.size - 1); val py = H - m.balances[i].toFloat() / max * (H - 6.dp.toPx()); if (k == 0) moveTo(px, py) else lineTo(px, py) } }
@@ -288,7 +288,7 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
             }
             Sub("Платёж включает досрочку этого месяца, если она идёт в этот кредит.", size = 12)
         } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Sub("Изменения ставки, платежа или рефинансирование — кнопка «Условия» вверху. Новые условия начнут действовать с выбранного месяца.", size = 13)
+            Sub("Изменения ставки, платежа или рефинансирование: кнопка «Условия» вверху. Новые условия начнут действовать с выбранного месяца.", size = 13)
             p.prepayOnce.filter { it.loan == i }.forEach { o -> Row { T("${dayMonth(o.date)} · разовая досрочка", 14, modifier = Modifier.weight(1f)); T(money(o.amount), 14, 700) } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Изменить условия") { edit = true }; Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
@@ -373,7 +373,7 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
         if (tgt > 0 && untilYm != null) Well(gap = 6) {
             Kv(listOf((if (acc != null) "Уже есть на «$acc»" else "Уже есть") to money(have), "Осталось отложить" to money(maxOf(0, tgt - have)),
                 "По ${money(monthly)} · $n ${plural(n, "раз", "раза", "раз")}, с ${GEN[start.m - 1]}" to "${g?.day ?: 10}-го числа"), total = true)
-        } else Sub("Укажите сумму и дату — посчитаю, сколько откладывать в месяц.", size = 13)
+        } else Sub("Укажите сумму и дату, и я посчитаю, сколько откладывать в месяц.", size = 13)
         Sub("Деньги цели не входят в сумму на жизнь: они вычитаются заранее, как платёж.", size = 13)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (g != null) Btn2("Удалить", "trash", red = true) { ask = true }
@@ -401,7 +401,7 @@ fun CushionSheet(model: AppModel, engine: Engine, now: Now, onClose: () -> Unit)
     var acc by remember { mutableStateOf(model.profile.cushionAccount ?: savings.firstOrNull()?.name) }
     Sheet(onClose, gap = 10) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Ic("shield", C.violet, 22); H1("Подушка") }
-        Sub("Запас на случай, если доход пропадёт: обязательные платежи и жизнь на несколько месяцев. Копить начнём, когда закроются кредиты — освободившиеся платежи пойдут сюда.", size = 14)
+        Sub("Запас на случай, если доход пропадёт: обязательные платежи и жизнь на несколько месяцев. Копить начнём, когда закроются кредиты, освободившиеся платежи пойдут сюда.", size = 14)
         Lbl("На сколько месяцев")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(3, 6, 12).forEach { m -> Chip("$m ${plural(m, "месяц", "месяца", "месяцев")}", months == m, Modifier.weight(1f)) { months = m } } }
         if (savings.isNotEmpty()) { Lbl("Где лежит"); Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { savings.forEach { a -> Chip(a.name, acc == a.name, Modifier.weight(1f), "shield", C.violet) { acc = a.name } } } }
@@ -420,7 +420,7 @@ fun CapitalSheet(engine: Engine, now: Now, onClose: () -> Unit) {
         Well { Kv(listOf("Свои деньги" to money(now.ownMoney), "Накопления" to money(now.savings), "Кредиты" to money(-d.p.loans.sumOf { it.balance }),
             "Кредитки вне кредитов" to money(-(d.debtNow - d.p.loans.sumOf { it.balance })), "Капитал" to money(d.moneyNow - d.debtNow)), total = true) }
         d.capitalPlus?.let { Note("По плану капитал станет положительным в ${PREP[it.m - 1]} ${it.y}.", "ok") }
-        Sub("По месяцам — «План» → «Капитал».", size = 13)
+        Sub("По месяцам: «План» → «Капитал».", size = 13)
         Btn("Закрыть", onClick = onClose)
     }
 }
@@ -430,12 +430,12 @@ fun CapitalSheet(engine: Engine, now: Now, onClose: () -> Unit) {
 fun InvestSheet(onClose: () -> Unit) {
     Sheet(onClose, gap = 10) {
         H1("Вложения")
-        Sub("Что вам доступно и какой риск готовы нести. Сначала — закрыть дорогие кредиты и собрать подушку: доходность вложений редко выше 20–28% по кредиткам.", size = 14)
+        Sub("Что вам доступно и какой риск готовы нести. Сначала закрыть дорогие кредиты и собрать подушку: доходность вложений редко выше 20–28% по кредиткам.", size = 14)
         listOf(Triple("safe", "Вклады и накопительные счета", "без риска, ставка известна заранее"), Triple("bank", "ОФЗ", "облигации государства: купон, низкий риск"),
             Triple("chart", "Фонды", "акции и облигации корзиной; риск выше, срок от 3 лет"), Triple("shield", "ИИС", "вычет до 52 000 ₽ в год при взносах")).forEach { (ic, t, s) ->
             Li(56) { Box(Modifier.size(36.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { Ic(ic, C.accent, 18) }; Column(Modifier.weight(1f)) { T(t, 15, 600); Sub(s) } }
         }
-        Note("Подробная настройка вложений — следующим шагом. Приложение не даёт инвестиционных рекомендаций.", "info")
+        Note("Подробная настройка вложений появится следующим шагом. Приложение не даёт инвестиционных рекомендаций.", "info")
         Btn("Понятно", onClick = onClose)
     }
 }

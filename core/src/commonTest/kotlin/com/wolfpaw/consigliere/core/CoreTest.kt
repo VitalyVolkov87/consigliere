@@ -172,6 +172,15 @@ class StoreTest {
         assertEquals(p, back)
     }
 
+    /** Резервная копия: всё, что меняет пользователь, переживает запись в файл и чтение обратно. */
+    @Test fun backupKeepsEverything() {
+        val p = Demo.profile.copy(demo = false, backupAt = Date(2026, 11, 13), reconciledAt = Date(2026, 11, 12),
+            choices = mapOf(Date(2026, 11, 1) to "next"), tipsSeen = setOf("a", "b"), overrides = mapOf("bill:x@2026-12" to 0L),
+            planFrom = Date(2026, 11, 3), setup = 4, strategy = "rate", cushionMonths = 3, cushionAccount = "Подушка")
+        val back = com.wolfpaw.consigliere.core.store.ProfileJson.read(com.wolfpaw.consigliere.core.store.ProfileJson.write(p))
+        assertEquals(p, back)
+    }
+
     @Test fun newSpendLowersBalanceAndPart() {
         val p = Demo.profile.copy(ops = Demo.profile.ops + Op("n1", Demo.today, -rub(500), "Карта", "Кафе"))
         val now = Engine(p).now(Demo.today)

@@ -16,13 +16,22 @@ interface Storage {
     fun keepCorrupt(text: String)
 }
 
+/**
+ * Резервная копия в файл, который человек сам выбирает (Омерта: приложение никуда не отправляет данные само).
+ * [save] — сохранить текст в новый файл; [open] — выбрать файл и прочитать его. null в ответе — человек передумал.
+ */
+interface Backup {
+    fun save(fileName: String, text: String, done: (Boolean) -> Unit)
+    fun open(done: (String?) -> Unit)
+}
+
 /** Сегодня по часам телефона. Учебный пример живёт в своём дне — 18 ноября 2026. */
 fun systemToday(): Date {
     val t = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
     return Date(t.year, t.monthNumber, t.dayOfMonth)
 }
 
-class AppModel(private val storage: Storage?, private val clock: () -> Date = ::systemToday, initial: Profile? = null) {
+class AppModel(private val storage: Storage?, private val clock: () -> Date = ::systemToday, initial: Profile? = null, val backup: Backup? = null) {
     var profile by mutableStateOf(initial ?: load())
         private set
 
@@ -117,4 +126,30 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun startOwn(p: Profile) = save(p)
 
     val realToday: Date get() = clock()
+
+    /** Сохранить копию всех данных в файл. Дата копии запоминается, только если файл действительно записан. */
+    fun exportBackup(done: (Boolean) -> Unit = {}) {
+        val b = backup ?: return done(false)
+        val day = realToday
+        val text = ProfileJson.write(profile.copy(backupAt = day))
+        b.save("Консильери-$day.json", text) { ok -> if (ok) save(profile.copy(backupAt = day)); done(ok) }
+    }
+
+    /** Прочитать копию из файла. Данные не меняются, пока человек не подтвердит [restore]. */
+    fun readBackup(done: (BackupRead) -> Unit) {
+        val b = backup ?: return done(BackupRead.Fail("На этом телефоне выбор файла пока недоступен"))
+        b.open { text ->
+            if (text == null) done(BackupRead.Cancel)
+            else done(try { BackupRead.Ok(ProfileJson.read(text)) } catch (e: Exception) { BackupRead.Fail("Это не копия Консильери или файл повреждён") })
+        }
+    }
+
+    /** Заменить данные копией. Прежние данные остаются в запасном файле хранилища до следующей записи. */
+    fun restore(p: Profile) = save(p)
+}
+
+sealed class BackupRead {
+    data class Ok(val profile: Profile) : BackupRead()
+    data class Fail(val reason: String) : BackupRead()
+    data object Cancel : BackupRead()
 }

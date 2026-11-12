@@ -47,7 +47,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit) {
     Sheet(onClose) {
         when (step) {
             0 -> {
-                Column { H1("Сверить остатки"); Sub("сколько денег сейчас — в приложении банка и в кошельке") }
+                Column { H1("Сверить остатки"); Sub("сколько денег сейчас: в приложении банка и в кошельке") }
                 listOf("СВОИ ДЕНЬГИ" to Account.Kind.OWN, "НАКОПЛЕНИЯ" to Account.Kind.SAVINGS, "КРЕДИТНЫЕ КАРТЫ · ДОЛГ" to Account.Kind.CARD).forEach { (label, kind) ->
                     val list = now.accounts.filter { it.kind == kind }
                     if (list.isEmpty()) return@forEach
@@ -82,12 +82,12 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit) {
                 Well(gap = 6) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("check", C.green, 16); Sub("Остатки сохранены. Разницу можно разобрать позже.") }
                     T("Свои деньги ${money(ownDiff, true)}", 16, 700)
-                    if (moved > 0) Sub("${minus!!.name} ${money(diff(minus), true)}, ${plus!!.name} ${money(diff(plus), true)} — смотрим вместе: деньги могли просто переехать.", size = 12)
+                    if (moved > 0) Sub("${minus!!.name} ${money(diff(minus), true)}, ${plus!!.name} ${money(diff(plus), true)}. Смотрим вместе: деньги могли просто переехать.", size = 12)
                 }
                 if (moved > 0) CardBox(gap = 8) {
                     T("${minus!!.name} ${money(diff(minus), true)}, ${plus!!.name} ${money(diff(plus), true)}", 15, 700)
                     Sub("Похоже, вы сняли наличные или перевели между своими счетами.", size = 14)
-                    Choice("Да, ${money(moved)} с «${minus.name}» на «${plus.name}» — записать перевод", withdraw) { withdraw = true }
+                    Choice("Да, ${money(moved)} с «${minus.name}» на «${plus.name}»: записать перевод", withdraw) { withdraw = true }
                     Choice("Нет, это разные истории", !withdraw) { withdraw = false }
                 }
                 val unexplained = ownDiff
@@ -96,7 +96,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit) {
                     Sub(if (unexplained < 0) "Куда отнести?" else "Откуда они?", size = 14)
                     if (unexplained < 0) {
                         Choice("Траты без категории в ${partLong(now.parts[now.partIndex])}", rest == "spend") { rest = "spend" }
-                        Choice("Взять из резерва — по всем месяцам плана", rest == "reserve") { rest = "reserve" }
+                        Choice("Взять из резерва: по всем месяцам плана", rest == "reserve") { rest = "reserve" }
                     } else {
                         Choice("Доход: вернули, подарили, кешбэк", rest == "spend") { rest = "spend" }
                     }
@@ -109,7 +109,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit) {
                     Column {
                         H1("Сверено")
                         val same = now.accounts.filter { values[it.name]?.isNotBlank() == true && diff(it) == 0L }.map { it.name }
-                        Sub(dayMonth(now.today) + if (same.isNotEmpty()) " · ${same.joinToString()} — совпали" else "")
+                        Sub(dayMonth(now.today) + if (same.isNotEmpty()) " · ${same.joinToString()}: совпали" else "")
                     }
                 }
                 Well(gap = 6) {

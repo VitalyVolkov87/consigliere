@@ -16,7 +16,7 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
     var monthShift by mutableStateOf(0)
     var sheet by mutableStateOf(sheet)
     var screen by mutableStateOf(screen)
-    var planSet by mutableStateOf(0)
+    var planSet by mutableStateOf(PLAN_DEFAULT)
     var onbStep = 0
     var onbPreset: Profile? = null
 }
@@ -80,7 +80,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "accounts" -> AccountsSheet(model, now, close, onReconcile = { ui.sheet = SheetReq("reconcile") },
             onTransfer = { ui.sheet = SheetReq("add:transfer") }, onAdd = { ui.sheet = SheetReq("add:spend", account = it) })
         sh.kind == "reconcile" -> ReconcileSheet(model, now, close)
-        sh.kind == "data" -> DataSheet(profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
+        sh.kind == "data" -> DataSheet(model, profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
             onReset = { model.resetToDemo(); ui.sheet = null })
         sh.kind == "month" -> MonthPlanSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, close) { ui.sheet = SheetReq("flow", flow = it) }
         sh.kind == "goal" -> GoalSheet2(model, now, profile.goals.firstOrNull { it.id == sh.id }, close)

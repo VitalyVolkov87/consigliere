@@ -54,7 +54,7 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
             DataBtn(act::data)
         }
         Body(gap = 8) {
-            PeriodStrip(now, engine, part, onPart)
+            PeriodStrip(now, part, onPart)
             val p = part?.takeIf { it in now.parts.indices }
             if (p == null) {
                 MonthTop(now) { act.howCalc(null) }
@@ -85,7 +85,7 @@ private fun DemoBanner(onStart: () -> Unit) {
             androidx.compose.foundation.text.BasicText(
                 androidx.compose.ui.text.buildAnnotatedString {
                     pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)); append("Учебный пример."); pop()
-                    append(" Нажимайте что угодно — это выдуманная семья.")
+                    append(" Нажимайте что угодно, все данные выдуманные.")
                 },
                 style = androidx.compose.ui.text.TextStyle(color = C.bannerText, fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp), fontFamily = LocalInter.current),
             )
@@ -94,61 +94,63 @@ private fun DemoBanner(onStart: () -> Unit) {
     }
 }
 
-/** Слева — весь месяц, справа — части между выплатами и линия месяца с выплатами и сегодняшним днём. */
+/**
+ * Переключатель «Месяц / части месяца» (замечания 1.07 и 2.01): без сумм в плитках, суммы — в списке частей ниже.
+ * Ширина части пропорциональна дням, но не уже 4 дней, чтобы короткая часть оставалась нажимаемой.
+ * Под каждой частью — выплата, с которой она начинается; у текущей части — отметка «сегодня».
+ */
 @Composable
-private fun PeriodStrip(now: Now, engine: Engine, sel: Int?, onPick: (Int?) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val monOn = sel == null
-        Column(Modifier.width(104.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(if (monOn) C.primary else C.selected)
-            .clickable { onPick(null) }.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
-            val fg = if (monOn) Color.White else C.soft
-            T("весь ${monthLow(now.month.ym)}", 11, color = fg.copy(alpha = .85f), lines = 1)
-            T(money(if (now.isPast) now.monthLife - now.spentMonth else now.monthLeft), 17, 700, fg, lines = 1)
-            T(if (now.isFuture) "на жизнь" else "осталось", 10, color = fg.copy(alpha = .75f))
+private fun PeriodStrip(now: Now, sel: Int?, onPick: (Int?) -> Unit) {
+    val payLabel = now.parts.map { p ->
+        val f = now.flows.firstOrNull { it.date == p.start && it.kind == Flow.Kind.INCOME && (it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") || it.title.startsWith("Отпускные")) }
+        when {
+            f == null -> ""
+            f.title.startsWith("Аванс") -> "аванс"
+            f.title.startsWith("Отпускные") -> "отпускные"
+            else -> "зарплата"
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                now.parts.forEachIndexed { i, p ->
-                    val on = sel == i
-                    val past = now.closed(i)
-                    val left = now.partLeft(i)
-                    val col = when { past -> C.muted; left < 0 -> C.red; else -> C.text }
-                    Column(Modifier.weight(p.days.toFloat()).clip(RoundedCornerShape(12.dp)).background(if (on) C.selected else C.surface)
-                        .border(2.dp, if (on) C.accent else C.line, RoundedCornerShape(12.dp)).clickable { onPick(i) }.padding(horizontal = 7.dp, vertical = 4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            T(partShort(p), 11, color = C.muted, lines = 1)
-                            if (past) Ic("check", C.green, 11, 3f)
+    }
+    val live = !now.isPast && !now.isFuture
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val monOn = sel == null
+            Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(if (monOn) C.primary else C.surface)
+                .border(1.dp, if (monOn) C.primary else C.line, RoundedCornerShape(10.dp)).clickable { onPick(null) }.padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center) { T("Месяц", 13, 700, if (monOn) Color.White else C.soft, lines = 1) }
+            now.parts.forEachIndexed { i, p ->
+                val on = sel == i
+                val past = now.closed(i)
+                val over = now.partLeft(i) < 0
+                val cur = live && i == now.partIndex
+                Box(Modifier.weight(maxOf(p.days, 4).toFloat()).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                    .background(if (on) C.selected else C.surface)
+                    .border(if (on) 2.dp else 1.dp, if (on) C.accent else C.line, RoundedCornerShape(10.dp)).clickable { onPick(i) }) {
+                    if (cur) {
+                        // Отметка «сегодня» внутри текущей части.
+                        val f = (now.today.epochDay - p.start.epochDay + 0.5f) / p.days
+                        Canvas(Modifier.fillMaxSize()) {
+                            val x = size.width * f
+                            drawRoundRect(C.accent, Offset(x - 1.5.dp.toPx(), size.height - 8.dp.toPx()), Size(3.dp.toPx(), 5.dp.toPx()), CornerRadius(1.5.dp.toPx()))
                         }
-                        T(money(if (past) maxOf(0L, left) else left), 14, 700, col, lines = 1)
+                    }
+                    Row(Modifier.align(Alignment.Center).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        if (past) Ic("check", C.green, 11, 3f)
+                        T(if (p.days == 1) "${p.start.d}" else partShort(p), 12, 600, when { over && !past -> C.red; past -> C.muted; else -> C.text }, lines = 1)
                     }
                 }
             }
-            Timeline(now)
         }
-    }
-}
-
-@Composable
-private fun Timeline(now: Now) {
-    val ym = now.month.ym
-    val pays = now.parts.drop(1).map { p ->
-        val f = now.flows.firstOrNull { it.date == p.start && it.kind == Flow.Kind.INCOME && (it.title.startsWith("Зарплата") || it.title.startsWith("Аванс")) }
-        p.start.d to (if (f?.title?.startsWith("Аванс") == true) "аванс" else "зарплата")
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(36.dp)) {
-        val w = maxWidth
-        fun x(d: Int) = w * ((d - 1f) / ym.days)
-        val td = when { now.isPast -> ym.days; now.isFuture -> 1; else -> now.today.d }
-        Canvas(Modifier.fillMaxSize()) {
-            val px = size.width; fun xp(d: Int) = px * (d - 1f) / ym.days
-            val y = 19.dp.toPx()
-            drawRoundRect(C.line, Offset(0f, y - 2.dp.toPx()), Size(px, 4.dp.toPx()), CornerRadius(2.dp.toPx()))
-            if (!now.isFuture) drawRoundRect(C.faint, Offset(0f, y - 2.dp.toPx()), Size(xp(td), 4.dp.toPx()), CornerRadius(2.dp.toPx()))
-            pays.forEach { (d, _) -> drawCircle(C.bg, 7.dp.toPx(), Offset(xp(d), y)); drawCircle(C.green, 5.dp.toPx(), Offset(xp(d), y)) }
-            if (!now.isPast && !now.isFuture) drawRoundRect(C.accent, Offset(xp(td) - 1.5.dp.toPx(), 13.dp.toPx()), Size(3.dp.toPx(), 12.dp.toPx()), CornerRadius(1.5.dp.toPx()))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Подписи под частями: та же сетка, что и у плиток.
+            Box(Modifier.width(IntrinsicSize.Min)) { T("Месяц", 13, 700, Color.Transparent, Modifier.padding(horizontal = 14.dp), lines = 1) }
+            now.parts.forEachIndexed { i, p ->
+                val cur = live && i == now.partIndex
+                val label = listOf(payLabel[i], if (cur) "сегодня ${now.today.d}" else "").filter { it.isNotEmpty() }.joinToString(" · ")
+                Box(Modifier.weight(maxOf(p.days, 4).toFloat())) {
+                    T(label, 10, 600, if (cur) C.accent else C.green, Modifier.padding(start = 4.dp), lines = 1)
+                }
+            }
         }
-        pays.forEach { (d, t) -> Box(Modifier.offset(x = x(d) - 40.dp, y = (-1).dp).width(80.dp)) { T("$t $d", 10, 600, C.green, Modifier.fillMaxWidth(), TextAlign.Center, 1) } }
-        if (!now.isPast && !now.isFuture) Box(Modifier.offset(x = x(td) - 30.dp, y = 23.dp).width(60.dp)) { T("сегодня", 10, 600, C.accent, Modifier.fillMaxWidth(), TextAlign.Center, 1) }
     }
 }
 
@@ -176,7 +178,7 @@ private fun MonthTop(now: Now, onClick: () -> Unit) {
             now.isFuture -> {
                 BigSum("${money(now.monthLife)} ₽", onClick = onClick)
                 Sub("будет на жизнь в ${PREP[m.m - 1]}", size = 14)
-                SpentBar(0f, "ещё не начался", now.parts.joinToString(" · ") { "${partShort(it)} — ${money(it.allotted)}" })
+                SpentBar(0f, "ещё не начался", now.parts.joinToString(" · ") { "${partShort(it)}: ${money(it.allotted)}" })
             }
             now.isPast -> {
                 val left = now.monthLife - now.spentMonth
@@ -188,7 +190,7 @@ private fun MonthTop(now: Now, onClick: () -> Unit) {
                 BigSum("${money(now.monthLeft)} ₽", if (now.monthLeft < 0) C.red else C.text, onClick)
                 Sub("осталось на жизнь в ${PREP[m.m - 1]} из ${money(now.monthLife)}", size = 14)
                 val right = now.parts.indices.filter { !now.closed(it) }.mapIndexed { k, i ->
-                    val p = now.parts[i]; (if (k == 0) "до ${p.end.d}-го — " else "с ${p.start.d}-го — ") + money(now.partLeft(i))
+                    val p = now.parts[i]; (if (k == 0) "до ${p.end.d}-го: " else "с ${p.start.d}-го: ") + money(now.partLeft(i))
                 }.joinToString(" · ")
                 SpentBar(now.spentMonth.toFloat() / maxOf(1L, now.monthLife), "потрачено ${money(now.spentMonth)}", right, now.monthLeft < 0)
             }
@@ -202,7 +204,7 @@ private fun PartTop(now: Now, i: Int, onClick: () -> Unit) {
     Column(Modifier.padding(horizontal = 4.dp).clickable(onClick = onClick)) {
         BigSum("${money(left)} ₽", if (left < 0) C.red else C.text, onClick)
         Sub(when {
-            now.closed(i) -> if (left >= 0) "сэкономлено с ${partLong(p)} — перенесено вперёд" else "перерасход ${partLong(p)} — перенесён"
+            now.closed(i) -> if (left >= 0) "сэкономлено с ${partLong(p)}, перенесено вперёд" else "перерасход ${partLong(p)}, перенесён"
             left < 0 -> "перерасход до ${dayMonth(p.end)}"
             else -> "можно потратить до ${dayMonth(p.end)}"
         }, size = 14)
@@ -318,7 +320,7 @@ private fun PartFeed(now: Now, profile: Profile, i: Int, act: NowActions) {
         days.filter { open || it !in fold }.forEach { d ->
             val future = d > now.today
             if (d == now.today) TodayLine("СЕГОДНЯ, ${d.d} ${GEN[d.m - 1].uppercase()}")
-            else DayHeader(dayHeader(d), onPlus = { act.add(date = d) })
+            else DayHeader(dayHeader(d), plus = false)
             Column(Modifier.then(if (future) Modifier else Modifier)) {
                 flowsIn.filter { it.date == d && it.kind == Flow.Kind.INCOME }.forEach { f -> FlowOp(f, profile, future) { act.flow(f) } }
                 opsIn.filter { it.date == d }.forEach { op -> OpLine(op, profile) { act.op(op.id) } }
@@ -345,7 +347,7 @@ private fun OverspendCard(now: Now, engine: Engine, act: NowActions) {
     val shifts = engine.preview(now)
     val small = shifts.size == 1 && shifts[0].label == "part"
     if (chosen != null) {
-        val where = when (chosen) { "next" -> "из ${next?.let { partLong(it) } ?: "следующей части"}"; "reserve" -> "из резерва — по всем месяцам плана"; else -> "по дням до ${GEN[shifts.last().start.m - 1]}" }
+        val where = when (chosen) { "next" -> "из ${next?.let { partLong(it) } ?: "следующей части"}"; "reserve" -> "из резерва: по всем месяцам плана"; else -> "по дням до ${GEN[shifts.last().start.m - 1]}" }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.redBg).clickable { act.choice(p.start, null) }.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Ic("info", C.red, 16); T("Перерасход ${money(over)} возьмётся $where", 13, color = C.redText, modifier = Modifier.weight(1f)); T("изменить", 13, 600, C.accent)
@@ -355,10 +357,10 @@ private fun OverspendCard(now: Now, engine: Engine, act: NowActions) {
     CardBox(bg = C.redBg, gap = 6) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Ic("info", C.red, 18)
-            T(if (small) "Перерасход небольшой — из следующей части" else "Перерасход крупный — разойдётся до ${GEN[shifts.lastOrNull()?.start?.m?.minus(1) ?: 0]}", 15, 700, modifier = Modifier.weight(1f))
+            T(if (small) "Перерасход небольшой: из следующей части" else "Перерасход крупный: разойдётся до ${GEN[shifts.lastOrNull()?.start?.m?.minus(1) ?: 0]}", 15, 700, modifier = Modifier.weight(1f))
         }
         if (small && next != null) {
-            T("Платежи не пострадают. ${money(over)} — меньше четверти следующей части, поэтому на ${partLong(next)} останется ${money(next.allotted - over)} вместо ${money(next.allotted)}.", 14, color = C.redText)
+            T("Платежи не пострадают. ${money(over)} меньше четверти следующей части, поэтому на ${partLong(next)} останется ${money(next.allotted - over)} вместо ${money(next.allotted)}.", 14, color = C.redText)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
                 Btn2("Так и оставить", bg = C.redBtn, height = 42, size = 14) { act.choice(p.start, "next") }
                 Btn2("Взять из резерва", bg = C.redBtn, height = 42, size = 14) { act.choice(p.start, "reserve") }

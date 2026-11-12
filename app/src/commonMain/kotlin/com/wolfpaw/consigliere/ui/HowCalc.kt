@@ -43,7 +43,7 @@ fun HowCalcMonth(engine: Engine, now: Now, onClose: () -> Unit, onPlan: () -> Un
             }
         }
         val perDay = if (pm.life > 0) divRound(pm.life, ym.days.toLong()) else 0
-        Sub("${money(pm.life)} делятся по дням: ${money(perDay)} ₽ в день. Сэкономили в периоде — остаток перейдёт в следующий, перерасходовали — вычтется из него." +
+        Sub("${money(pm.life)} делятся по дням: ${money(perDay)} ₽ в день. Сэкономленное в периоде перейдёт в следующий, перерасход вычтется из него." +
             if (now.incoming != 0L) " Из прошлых месяцев: ${money(now.incoming, true)}." else "")
         Lbl("ОТКУДА ${money(pm.life)} В ${PREP[ym.m - 1].uppercase()}")
         val loans = flows.filter { it.kind == Flow.Kind.LOAN }.sumOf { it.amount }
@@ -57,7 +57,7 @@ fun HowCalcMonth(engine: Engine, now: Now, onClose: () -> Unit, onPlan: () -> Un
             if (bills > 0) add(Triple("Обязательные платежи" + if (flows.any { it.ref.startsWith("npd:") }) " и налог НПД" else "", money(-bills), C.text))
             flows.filter { it.kind == Flow.Kind.PREPAY }.forEach { add(Triple("Досрочно: ${it.title.substringAfter(": ")}", money(-it.amount), C.text)) }
             flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple("Цель «${it.title}»", money(-it.amount), C.text)) }
-            add(Triple("Резерв на $reserveFor — не трогать", money(-pm.reserveEnd), C.violet))
+            add(Triple("Резерв на $reserveFor, не трогать", money(-pm.reserveEnd), C.violet))
             add(Triple("Остаётся на жизнь", money(pm.life), C.text))
         }
         Kv(rows.map { it.first to it.second }, total = true, colors = rows.mapIndexed { i, r -> i to r.third }.toMap())
@@ -79,7 +79,7 @@ fun HowCalcPart(engine: Engine, now: Now, i: Int, onClose: () -> Unit, onMonth: 
                 val base = splitMonth(ym, engine.paydays(ym), now.monthLife, now.parts.first().start)
                 val totalDays = now.parts.sumOf { it.days }
                 SubRow("На жизнь в ${PREP[ym.m - 1]}", money(now.monthLife))
-                SubRow("Этот период — ${p.days} из $totalDays дней", money(base.getOrNull(i)?.allotted ?: p.allotted))
+                SubRow("Этот период: ${p.days} из $totalDays дней", money(base.getOrNull(i)?.allotted ?: p.allotted))
                 val moved = p.allotted - (base.getOrNull(i)?.allotted ?: p.allotted)
                 if (i > 0) SubRow("Перенос из ${partLong(now.parts[i - 1])}", money(moved, true))
             }
@@ -94,7 +94,7 @@ fun HowCalcPart(engine: Engine, now: Now, i: Int, onClose: () -> Unit, onMonth: 
         }
         val fixed = now.flows.filter { it.kind != Flow.Kind.INCOME && p.contains(it.date) }
         if (fixed.isNotEmpty()) {
-            Lbl("УЖЕ ВЫЧТЕНО ИЗ ДЕНЕГ ПЕРИОДА — НЕ ТРОГАТЬ")
+            Lbl("УЖЕ ВЫЧТЕНО ИЗ ДЕНЕГ ПЕРИОДА, НЕ ТРОГАТЬ")
             Kv(fixed.map { "${it.title}, ${dayMonth(it.date)}" to money(it.amount) })
         }
         Row { Btn2("Весь ${monthLow(ym)}", onClick = onMonth) }
@@ -129,7 +129,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Uni
         DateField(f.date, model.today, false, {}) {}
         if (job == null) { Btn("Закрыть", onClick = onClose); return@Sheet }
         val t = job.termsAt(f.date)
-        if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник — в рабочий день до него.")
+        if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник, в рабочий день до него.")
         Well(gap = 6) {
             when {
                 f.ref.startsWith("salary") -> {
@@ -151,7 +151,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Uni
                         add("Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet))
                         add("К выплате" to money(s.salaryNet))
                     }, total = true)
-                    Sub("С аванса ${money(s.advanceGross)} НДФЛ ${money(s.advanceNdfl)} уже удержан при выплате — он входит в ${money(s.ndfl)} за месяц и второй раз не вычитается.", size = 12)
+                    Sub("С аванса ${money(s.advanceGross)} НДФЛ ${money(s.advanceNdfl)} уже удержан при выплате, он входит в ${money(s.ndfl)} за месяц и второй раз не вычитается.", size = 12)
                 }
                 f.ref.startsWith("advance") -> {
                     val ym = parts.getOrNull(2)?.split('-')?.let { YearMonth(it[0].toInt(), it[1].toInt()) } ?: f.date.ym

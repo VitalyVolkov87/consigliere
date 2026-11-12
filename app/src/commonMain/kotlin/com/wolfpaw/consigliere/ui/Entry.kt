@@ -236,7 +236,7 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(C.raised).clickable { more = true }.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Ic("cal", C.accent, 18)
-            Column(Modifier.weight(1f)) { T(dateLong(date, model.today) + (name.ifBlank { cat }.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""), 14, lines = 1); Sub("дата, название, повтор — если нужно") }
+            Column(Modifier.weight(1f)) { T(dateLong(date, model.today) + (name.ifBlank { cat }.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""), 14, lines = 1); Sub("дата, название, повтор, если нужно") }
             Ic("chevd", C.muted, 16)
         }
     } else {
@@ -249,7 +249,7 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
     val i = now.partIndex
     if (amount > 0 && !monthly && date.ym == now.month.ym && !now.isPast) {
         val pi = now.parts.indexOfFirst { it.contains(date) }.takeIf { it >= 0 } ?: i
-        T("После записи на ${monthLow(now.month.ym).let { PREP[now.month.ym.m - 1] }} останется ${money(now.monthLeft - amount)} ₽, до ${now.parts[pi].end.d}-го — ${money(now.partLeft(pi) - amount)} ₽",
+        T("После записи на ${monthLow(now.month.ym).let { PREP[now.month.ym.m - 1] }} останется ${money(now.monthLeft - amount)} ₽, до ${now.parts[pi].end.d}-го: ${money(now.partLeft(pi) - amount)} ₽",
             13, color = C.muted, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
     Btn(if (amount > 0) "Записать ${money(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty()) {
@@ -274,7 +274,7 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
     var maxText by remember { mutableStateOf("") }
     val side = p.side.firstOrNull { "side:${it.id}" == src }
     LaunchedEffect(src) { if (side != null && text.isEmpty()) onDate(date.ym.day(side.day)) }
-    AmountInput(text, onText, C.green, if (range) "Сумма — от" else "Сумма")
+    AmountInput(text, onText, C.green, if (range) "Сумма от" else "Сумма")
     if (range) Column { Lbl("до"); Spacer(Modifier.height(6.dp)); TextIn(maxText, { maxText = group(clean(it)) }, "наибольшая", true, suffix = "₽") }
     Column {
         Lbl("Откуда"); Spacer(Modifier.height(6.dp))
@@ -364,7 +364,7 @@ fun AccDrop(label: String, accs: List<Account>, sel: String, modifier: Modifier 
     var open by remember { mutableStateOf(false) }
     val a = accs.firstOrNull { it.name == sel }
     Column(modifier) {
-        Drop(label, if (a == null) "—" else if (a.kind == Account.Kind.CARD) a.name else "${a.name} · ${money(a.balance)}") { open = !open }
+        Drop(label, if (a == null) "не выбран" else if (a.kind == Account.Kind.CARD) a.name else "${a.name} · ${money(a.balance)}") { open = !open }
         if (open) Column(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(C.bg)) {
             accs.forEach { x -> Row(Modifier.fillMaxWidth().clickable { onPick(x.name); open = false }.padding(10.dp)) { T(x.name, 14, if (x.name == sel) 700 else 400) } }
         }
@@ -470,7 +470,7 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
         if (bill == null && side == null) {
             when {
                 f.ref.startsWith("salary:") || f.ref.startsWith("advance:") || f.ref.startsWith("vacation:") -> {
-                    Note("Сумма считается по окладу, премиям, надбавкам и НДФЛ. Если пришло другое — запишите доход с этой выплатой, и расчёт подстроится.", "info")
+                    Note("Сумма считается по окладу, премиям, надбавкам и НДФЛ. Если пришло другое, запишите доход с этой выплатой, и расчёт подстроится.", "info")
                     Row { Btn2("Как посчитано", "info") { onSalary(f) } }
                 }
                 f.kind == Flow.Kind.PREPAY || f.kind == Flow.Kind.LOAN -> Note("Сумма из графика погашения. Поменять досрочку можно в «Целях» → «Кредиты».", "info")

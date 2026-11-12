@@ -21,10 +21,16 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import com.wolfpaw.consigliere.core.*
 
 /** Наборы плана (макеты PlanLife, PlanAll, PlanLoans, PlanSave, PlanCapital, PlanIncome). */
 val PLAN_SETS = listOf("На жизнь", "Все", "Кредиты", "Накопления", "Капитал", "Доходы")
+
+/** Порядок наборов на экране: «Все» первым. Номера наборов в [PLAN_SETS] не меняются. */
+val PLAN_ORDER = listOf(1, 0, 2, 3, 4, 5)
+const val PLAN_DEFAULT = 1
 
 /** Тысячи для узких столбцов: «104», «6,9», «0». */
 fun thou(k: Kop): String { val r = k / 100; return when { r >= 10_000 -> "${(r + 500) / 1000}"; r > 0 -> "${r / 1000},${(r % 1000 + 50) / 100 % 10}"; else -> "0" } }
@@ -80,8 +86,14 @@ fun PlanScreen(engine: Engine, now: Now, set: Int, onSet: (Int) -> Unit, onMonth
             }
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PLAN_SETS.forEachIndexed { i, s -> Box(Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(if (i == set) C.primary else C.raised).clickable { onSet(i) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+            // «Все» — первый набор и открывается по умолчанию (замечание 3.02); выбранный набор всегда виден целиком (3.10).
+            val chips = rememberScrollState()
+            val chipX = remember { mutableStateMapOf<Int, Int>() }
+            LaunchedEffect(set, chipX[set]) { chipX[set]?.let { chips.animateScrollTo(maxOf(0, it - 40)) } }
+            Row(Modifier.horizontalScroll(chips), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PLAN_ORDER.forEach { i -> val s = PLAN_SETS[i]
+                    Box(Modifier.height(36.dp).onGloballyPositioned { chipX[i] = it.positionInParent().x.toInt() }.clip(RoundedCornerShape(18.dp))
+                        .background(if (i == set) C.primary else C.raised).clickable { onSet(i) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
                     T(s, 14, if (i == set) 700 else 400, if (i == set) Color.White else C.text) } }
             }
             if (years) { Staircase(d) { onMonth(it) }; YearsTable(d); return@Column }
@@ -189,7 +201,7 @@ private fun SavingsChart(d: PlanData) {
     val ms = d.months.take(12)
     val acc = d.now.accounts.filter { it.kind == Account.Kind.SAVINGS }
     ChartCard("Накопления на конец месяца, ₽") {
-        if (acc.isEmpty()) { Sub("Счетов накоплений нет — добавьте в «Моих данных»."); return@ChartCard }
+        if (acc.isEmpty()) { Sub("Счетов накоплений нет, добавьте в «Моих данных»."); return@ChartCard }
         LinesChart(acc.mapIndexed { i, a -> listOf(C.violet, C.accent, C.green)[i % 3] to ms.map { d.savings(it.ym)[a.name] ?: 0 } }, ms.map { monthShort(it.ym) })
         Legend(acc.mapIndexed { i, a -> listOf(C.violet, C.accent, C.green)[i % 3] to a.name })
     }
@@ -310,7 +322,7 @@ private fun ColumnScope.AllTable(d: PlanData, onMonth: (YearMonth) -> Unit) {
     val cols = listOf("Жизнь", "Резерв ±", "Резерв", "Доход", "Кредиты", "Досрочно", "Платежи", "Цели", "Долг", "Накопл.", "Капитал")
     Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
         Row(Modifier.fillMaxWidth().background(C.selected).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Ic("swap", C.accent, 16); T("Таблица листается вбок — ещё ${cols.size - 3} столбцов. Или поверните телефон.", 13, color = C.soft, modifier = Modifier.weight(1f)); Ic("rotate", C.accent, 16)
+            Ic("swap", C.accent, 16); T("Таблица листается вбок: ещё ${cols.size - 3} столбцов. Или поверните телефон.", 13, color = C.soft, modifier = Modifier.weight(1f)); Ic("rotate", C.accent, 16)
         }
         val h = rememberScrollState()
         Row(Modifier.fillMaxWidth()) {
@@ -447,6 +459,6 @@ private fun Waterfall(pm: PlanMonth, life: Kop, loans: Kop, bills: Kop, prepay: 
             Row(Modifier.fillMaxWidth()) { labels.forEach { (_, v) -> T(thou(v), 11, 700, modifier = Modifier.width(colW), align = TextAlign.Center, lines = 1) } }
         }
         Legend(listOf(C.violet to "резерв", C.green to "доход") + (if (left != null) listOf(C.green.copy(alpha = .45f) to "сэкономленное") else emptyList()))
-        Sub("Начало: резерв ${money(pm.reserveStart)} + доход ${money(pm.income)}. Конец: резерв ${money(pm.reserveEnd)} — его не трогать" + (if (left != null) "; сверху ляжет всё, что останется из ${money(left)} на жизнь." else "."), size = 12)
+        Sub("Начало: резерв ${money(pm.reserveStart)} + доход ${money(pm.income)}. Конец: резерв ${money(pm.reserveEnd)}, его не трогать" + (if (left != null) "; сверху ляжет всё, что останется из ${money(left)} на жизнь." else "."), size = 12)
     }
 }

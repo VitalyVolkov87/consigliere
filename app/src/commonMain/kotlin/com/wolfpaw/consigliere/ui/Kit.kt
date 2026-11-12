@@ -351,7 +351,8 @@ fun NavBar(active: Int, onPick: (Int) -> Unit) {
 
 /** «Мои данные» в шапке. */
 @Composable
-fun DataBtn(onClick: () -> Unit) = Pill("Мои данные", "user", height = 40, onClick = onClick)
+/** «Мои данные» — круглая кнопка с человеком в заголовке (замечание 1.07: вместо плашки с текстом). */
+fun DataBtn(onClick: () -> Unit) = IBtn("user", 40, 20, C.text, onClick = onClick)
 
 /** Деньги: «12 400», «−1 300», «+16 961». */
 fun money(k: Long, sign: Boolean = false): String = (if (sign && k > 0) "+" else "") + com.wolfpaw.consigliere.core.fmtRub(k)

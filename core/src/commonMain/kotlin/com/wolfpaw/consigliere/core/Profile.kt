@@ -83,6 +83,8 @@ data class Profile(
     val choices: Map<Date, String> = emptyMap(),
     /** Какие «Советы консильери» уже прочитаны. */
     val tipsSeen: Set<String> = emptySet(),
+    /** Когда последний раз сохранена резервная копия в файл. */
+    val backupAt: Date? = null,
 )
 
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */

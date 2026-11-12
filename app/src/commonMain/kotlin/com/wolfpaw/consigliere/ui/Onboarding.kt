@@ -189,7 +189,7 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("check", C.green, 16); Sub(if (edit) "Записанные траты, цели и счета не меняются" else "Можно вернуться назад и поправить; всё правится потом в «Моих данных»") }
             val label = when {
-                kind == "check" && sub == "" -> "Пропустить — проверю потом"
+                kind == "check" && sub == "" -> "Пропустить, проверю потом"
                 kind == "accounts" || (edit && kind == "loans") -> "Готово"
                 else -> "Дальше"
             }
@@ -222,7 +222,7 @@ private fun Option(title: String, sub: String, on: Boolean, icon: String? = null
 
 @Composable
 private fun StepIncomes(st: OnbState) {
-    StepHead("1 из 6", "Откуда приходят деньги?", "Отметьте всё, что есть. Мест работы может быть несколько — каждое посчитаем отдельно.")
+    StepHead("1 из 6", "Откуда приходят деньги?", "Отметьте всё, что есть. Мест работы может быть несколько, каждое посчитаем отдельно.")
     listOf(Triple("job", "Работа по найму", "основная и совместительство") to ("bag" to C.green), Triple("self", "Самозанятость", "подработка, заказы · налог 4% или 6%") to ("up" to C.green),
         Triple("gph", "Договор ГПХ", "оплата по актам") to ("book" to C.accent), Triple("pension", "Пенсия", "страховая, социальная") to ("shield" to C.violet),
         Triple("rent", "Сдаю жильё", "аренда") to ("home" to C.amber), Triple("other", "Другое", "") to ("more" to C.muted)).forEach { (t, ic) ->
@@ -260,12 +260,12 @@ private fun StepSalary(j: JobDraft, i: Int, n: Int) {
         Box(Modifier.width(110.dp)) { TextIn(j.north, { j.north = it }, "0", number = true, suffix = "%") }
         Pill("растёт по стажу", fg = C.accent)
     }
-    InfoBox { T("Не помните — возьмите расчётный листок: там есть все строки. На шаге 6 сверим расчёт с ним.", 13, color = C.soft) }
+    InfoBox { T("Не помните? Возьмите расчётный листок: там есть все строки. На шаге 6 сверим расчёт с ним.", 13, color = C.soft) }
 }
 
 @Composable
 private fun StepBonus(j: JobDraft, i: Int, n: Int) {
-    StepHead("Шаг 4 из 10 · ${jobLabel(i, n)}", "Премии", "Если премий нет — просто нажмите «Дальше».")
+    StepHead("Шаг 4 из 10 · ${jobLabel(i, n)}", "Премии", "Если премий нет, просто нажмите «Дальше».")
     @Composable fun line(t: String, s: String, on: Boolean, v: String, onV: (String) -> Unit, onT: () -> Unit) {
         Li(56) {
             Column(Modifier.weight(1f)) { T(t, 15, 700); Sub(s) }
@@ -281,7 +281,7 @@ private fun StepBonus(j: JobDraft, i: Int, n: Int) {
     if (j.annual) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(12, 1, 3).forEach { m -> Chip("в ${PREP[m - 1]}", j.annualMonth == m, Modifier.weight(1f)) { j.annualMonth = m } } }
     Lbl("Премию начисляют на")
     Seg(listOf("Оклад за отработанное", "Полный оклад"), if (j.onWorked) 0 else 1) { j.onWorked = it == 0 }
-    Sub("Премия не гарантирована? Отметьте — план будет считать без неё, а пришедшую добавит при сверке.", size = 13)
+    Sub("Премия не гарантирована? Отметьте: план будет считать без неё, а пришедшую добавит при сверке.", size = 13)
 }
 
 @Composable
@@ -292,11 +292,11 @@ private fun StepDates(j: JobDraft, i: Int, n: Int, today: Date) {
     if (openA) DayGrid(j.advDay) { j.advDay = it; openA = false }
     Drop("Зарплата", "${j.salDay} число следующего месяца") { openS = !openS }
     if (openS) DayGrid(j.salDay) { j.salDay = it; openS = false }
-    Lbl("Аванс — это")
+    Lbl("Как считается аванс")
     Seg(listOf("Оплата 1–15 числа", "% оклада", "Сумма"), j.advMode) { j.advMode = it }
     if (j.advMode > 0) TextIn(j.advValue, { j.advValue = it }, if (j.advMode == 1) "например 40" else "сумма до налога", number = true, suffix = if (j.advMode == 1) "%" else "₽")
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { T("Выходной или праздник — платить раньше", 15, 700); Sub("в ближайший рабочий день до него") }
+        Column(Modifier.weight(1f)) { T("Выходной или праздник: платить раньше", 15, 700); Sub("в ближайший рабочий день до него") }
         Toggle(j.shift) { j.shift = !j.shift }
     }
     val cal = ProductionCalendar.russia()
@@ -307,7 +307,7 @@ private fun StepDates(j: JobDraft, i: Int, n: Int, today: Date) {
     val dec = p.month(YearMonth(today.y, 12)).salaryDate
     Well(gap = 6) {
         Kv(listOfNotNull(nextAdv?.let { "Ближайший аванс" to "${it.d} ${SHORT[it.m - 1]}, ${WD_LOW[it.dayOfWeek - 1]}" }, nextSal?.let { "Ближайшая зарплата" to "${it.d} ${SHORT[it.m - 1]}, ${WD_LOW[it.dayOfWeek - 1]}" },
-            "Зарплата за декабрь" to "${dec.d} ${SHORT[dec.m - 1]}" + if (dec.ym.m == 12) " — праздники" else ""))
+            "Зарплата за декабрь" to "${dec.d} ${SHORT[dec.m - 1]}" + if (dec.ym.m == 12) ", праздники" else ""))
     }
 }
 
@@ -343,17 +343,17 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
                     if (s.north > 0) add("Северная ${t.northBp / 100}%" to money(s.north))
                 })
                 Divider()
-                Kv(listOf("Начислено" to money(s.gross), "НДФЛ — две базы" to money(-s.ndfl), "Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet)) +
+                Kv(listOf("Начислено" to money(s.gross), "НДФЛ (две базы)" to money(-s.ndfl), "Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet)) +
                     j.withholds.map { it.name to money(-it.of(s)) } + listOf("К выплате" to money(calc)), total = true)
             }
             Lbl("КАК ПРОВЕРИТЬ")
-            Option("Сверить с тем, что пришло на карту", "одна цифра — из приложения банка", false, "check", C.accent, right = { Ic("chev", C.faint, 16) }) { onSub("actual") }
-            Option("Сравнить с расчётным листком", "построчно — найдём, где расходится", false, "book", C.muted, right = { Ic("chev", C.faint, 16) }) { onSub("actual") }
+            Option("Сверить с тем, что пришло на карту", "одна цифра, из приложения банка", false, "check", C.accent, right = { Ic("chev", C.faint, 16) }) { onSub("actual") }
+            Option("Сравнить с расчётным листком", "построчно найдём, где расходится", false, "book", C.muted, right = { Ic("chev", C.faint, 16) }) { onSub("actual") }
         }
         "actual" -> {
             StepHead("${j.name} · 6 из 6", "Найдём, откуда разница", "Подберём правило, чтобы следующие выплаты сходились.")
             AmountInput(j.actual, { j.actual = it }, label = "Сколько пришло ${dayMonth(s.salaryDate)}")
-            Sub("по расчёту — ${money(calc)}")
+            Sub("по расчёту ${money(calc)}")
             val a = parseRub(j.actual.replace(" ", "")) ?: 0
             if (a > 0) {
                 val diff = a - calc
@@ -363,7 +363,7 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
                     Option("Удержания: профсоюз, алименты, заём", "", false, right = { Ic("chev", C.faint, 16) }) { onSub("withhold") }
                     Option("В ${PREP[ym.m - 1]} был больничный или отгул", "тогда в следующие месяцы сойдётся само", false, right = { Ic("chev", C.faint, 16) }) {}
                     Option("Премия считается иначе", "вернитесь на шаг «Премии»", false, right = { Ic("chev", C.faint, 16) }) {}
-                    Sub("Пока не разберёмся, план возьмёт расчётную сумму — поправим при сверке.", size = 13)
+                    Sub("Пока не разберёмся, план возьмёт расчётную сумму и поправится при сверке.", size = 13)
                 }
             }
         }
@@ -385,7 +385,7 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
                 }
             }
             val left = if (a > 0) a - (s.salaryNet - j.withholds.sumOf { it.of(s) }) else null
-            if (left == 0L) Note("Сошлось до рубля. С этой работы каждый месяц будет удерживаться так же — следующие выплаты уже с этим.", "ok")
+            if (left == 0L) Note("Сошлось до рубля. С этой работы каждый месяц будет удерживаться так же: следующие выплаты уже с этим.", "ok")
             else if (left != null) Note("Пока расходится на ${money(left, true)} ₽.", "warn")
         }
     }
@@ -394,7 +394,7 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
 @Composable
 private fun StepSide(s: SideDraft, i: Int, n: Int) {
     val (title, over) = when (s.kind) { "self" -> "Подработка" to "Самозанятость"; "gph" -> "Договор ГПХ" to "ГПХ"; "pension" -> "Пенсия" to "Пенсия"; "rent" -> "Аренда" to "Сдаю жильё"; else -> "Другой доход" to "Другое" }
-    StepHead("$over · ${i + 1} из $n", title, if (s.kind == "pension") "Сумма на руки и день прихода." else "Второй доход — как в договоре.")
+    StepHead("$over · ${i + 1} из $n", title, if (s.kind == "pension") "Сумма на руки и день прихода." else "Второй доход: как в договоре.")
     Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(s.name, { s.name = it }) }
     AmountInput(s.amount, { s.amount = it }, C.green, if (s.kind == "self" || s.kind == "gph") "Сколько платит заказчик" else "Сколько приходит", focus = false)
     if (s.kind == "self" || s.kind == "gph") Seg(listOf("Самозанятость · ${s.rate / 100}%", "Договор ГПХ"), if (s.gph) 1 else 0) { s.gph = it == 1 }
@@ -403,7 +403,7 @@ private fun StepSide(s: SideDraft, i: Int, n: Int) {
     Drop("Когда", "${s.day} число, каждый месяц") { open = !open }
     if (open) DayGrid(s.day) { s.day = it; open = false }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { T("Сумма бывает разной", 15, 700); Sub("тогда — от и до") }
+        Column(Modifier.weight(1f)) { T("Сумма бывает разной", 15, 700); Sub("тогда укажите от и до") }
         Toggle(s.varies) { s.varies = !s.varies }
     }
     if (s.varies) TextIn(s.max, { s.max = it }, "наибольшая сумма", number = true, suffix = "₽")
@@ -411,15 +411,15 @@ private fun StepSide(s: SideDraft, i: Int, n: Int) {
     if (a > 0) Well(gap = 6) {
         val gph = s.gph; val self = s.kind == "self" && !gph
         Kv(listOfNotNull("Придёт ${s.day}-го" to money(if (gph) a - pct(a, 1300) else a, true),
-            if (self) "Налог ${s.rate / 100}% — отдельный платёж 28-го следующего месяца" to money(-pct(a, s.rate)) else null,
+            if (self) "Налог ${s.rate / 100}%: отдельный платёж 28-го следующего месяца" to money(-pct(a, s.rate)) else null,
             if (gph) "НДФЛ 13% удержит заказчик" to money(-pct(a, 1300)) else null))
-        if (s.varies) Sub("План считает по меньшей сумме; пришло больше — разница разойдётся при сверке.", size = 12)
+        if (s.varies) Sub("План считает по меньшей сумме; если пришло больше, разница разойдётся при сверке.", size = 12)
     }
 }
 
 @Composable
 private fun StepBills(st: OnbState) {
-    StepHead("Шаг 8 из 10", "Обязательные платежи", "То, что платите каждый месяц. Кредиты — на следующем шаге.")
+    StepHead("Шаг 8 из 10", "Обязательные платежи", "То, что платите каждый месяц. Кредиты на следующем шаге.")
     var editing by remember { mutableStateOf<Int?>(null) }
     var name by remember { mutableStateOf("") }; var amt by remember { mutableStateOf("") }; var day by remember { mutableStateOf("10") }
     fun start(i: Int?, n: String = "") { editing = i ?: -1; val b = i?.let { st.bills[it] }; name = b?.name ?: n; amt = b?.let { amountText(it.amount) } ?: ""; day = "${b?.day ?: 10}" }
@@ -453,7 +453,7 @@ private fun StepBills(st: OnbState) {
 
 @Composable
 private fun StepLoans(st: OnbState) {
-    StepHead("Шаг 9 из 10", "Кредиты и кредитные карты", "Если кредитов нет — нажмите «Пропустить».")
+    StepHead("Шаг 9 из 10", "Кредиты и кредитные карты", "Если кредитов нет, нажмите «Пропустить».")
     var editing by remember { mutableStateOf<Int?>(null) }
     var name by remember { mutableStateOf("") }; var bal by remember { mutableStateOf("") }; var rate by remember { mutableStateOf("") }
     var pay by remember { mutableStateOf("") }; var day by remember { mutableStateOf("25") }; var card by remember { mutableStateOf(false) }; var limit by remember { mutableStateOf("") }
@@ -495,7 +495,7 @@ private fun StepLoans(st: OnbState) {
         }
     } else Row(Modifier.clickable { start(null) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 18); T("Добавить", 15, 600, C.accent) }
     if (st.loans.isNotEmpty()) Column { Lbl("Досрочно в месяц, сверх платежей"); Spacer(Modifier.height(6.dp)); TextIn(st.prepay, { st.prepay = it }, "0", true, suffix = "₽") }
-    InfoBox { T("Достаточно остатка долга, ставки и платежа — график посчитается сам. Можно взять цифры из приложения банка.", 13, color = C.soft) }
+    InfoBox { T("Достаточно остатка долга, ставки и платежа, график посчитается сам. Можно взять цифры из приложения банка.", 13, color = C.soft) }
 }
 
 @Composable
@@ -540,7 +540,7 @@ private fun OnbDone(p: Profile, today: Date, edit: Boolean, onOpen: () -> Unit) 
         Column(Modifier.padding(start = 14.dp)) {
             Sub("На жизнь в ${PREP[now.month.ym.m - 1]} осталось")
             T("${money(now.monthLeft)} ₽", 40, 800)
-            Sub(now.parts.indices.filter { !now.closed(it) }.mapIndexed { k, i -> val pp = now.parts[i]; (if (k == 0) "до ${pp.end.d}-го — " else "с ${pp.start.d}-го — ") + money(now.partLeft(i)) }.joinToString(" · ") + " · все платежи уже вычтены", size = 12)
+            Sub(now.parts.indices.filter { !now.closed(it) }.mapIndexed { k, i -> val pp = now.parts[i]; (if (k == 0) "до ${pp.end.d}-го: " else "с ${pp.start.d}-го: ") + money(now.partLeft(i)) }.joinToString(" · ") + " · все платежи уже вычтены", size = 12)
         }
         val next = now.flows.firstOrNull { it.kind == Flow.Kind.INCOME && it.date > today } ?: e.incomes(today.ym.next()).firstOrNull()
         val close = p.loans.indices.mapNotNull { i -> e.loanMonths.firstOrNull { it.balances[i] == 0L }?.ym?.let { p.loans[i].name to it } }.minByOrNull { it.second }
@@ -549,11 +549,11 @@ private fun OnbDone(p: Profile, today: Date, edit: Boolean, onOpen: () -> Unit) 
             @Composable fun kv(k: String, v: String) = Row { T(k, 15, modifier = Modifier.width(92.dp)); T(v, 15, 700, modifier = Modifier.weight(1f)) }
             next?.let { kv("Следующие деньги", "${dayMonth(it.date)}, ${it.title.substringBefore(" за").lowercase()} ${money(it.amount)}") }
             close?.let { (n, ym) -> kv("$n закроется", "${MONTHS[ym.m - 1].lowercase()} ${ym.y}") }
-            narrow?.takeIf { it != today.ym }?.let { kv("Тонкий месяц", "${monthLow(it)} — откладываем заранее") }
+            narrow?.takeIf { it != today.ym }?.let { kv("Тонкий месяц", "${monthLow(it)}: откладываем заранее") }
         }
-        Note("Премии и отпускные пока «≈»: проверим по первым выплатам. Сверьте остатки через неделю — план станет точнее.", "warn", "info")
+        Note("Премии и отпускные пока «≈»: проверим по первым выплатам. Сверьте остатки через неделю, план станет точнее.", "warn", "info")
         Sub("Цели, подушку и вложения можно настроить потом во вкладке «Цели».", size = 13)
         Spacer(Modifier.weight(1f))
-        Btn(if (edit) "Готово" else "Открыть — с подсказками", onClick = onOpen)
+        Btn(if (edit) "Готово" else "Открыть", onClick = onOpen)
     }
 }

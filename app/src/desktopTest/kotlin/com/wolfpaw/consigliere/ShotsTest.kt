@@ -58,7 +58,7 @@ class ShotsTest {
         val onb = listOf("OnbIncomes", "Onb1", "Onb2", "Onb3", "Onb4", "Onb5", "OnbOther", "Onb6", "Onb7", "Onb8", "OnbDone")
         onb.forEachIndexed { k, n -> shot(n) { App(model(), UiState(screen = "setup").also { it.onbStep = k; it.onbPreset = demo.copy(demo = false) }) } }
         shot("Reconcile1") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("reconcile"))) }
-        shot("PlanLife") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
+        shot("PlanLife") { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = 0 }) }
         listOf("PlanAll" to 1, "PlanLoans" to 2, "PlanSave" to 3, "PlanCapital" to 4, "PlanIncome" to 5).forEach { (n, k) ->
             shot(n) { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = k }) }
         }
@@ -68,6 +68,9 @@ class ShotsTest {
         shot("Loan") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("loan", id = "1"))) }
         shot("GoalEdit") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal", id = "vac"))) }
         shot("GoalNew") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal"))) }
+        shot("Data") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("data"))) }
+        shot("PlanAllDefault") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
+        shot("PlanIncomeChip") { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = 5 }) }
         shot("Cushion") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("cushion"))) }
     }
 }

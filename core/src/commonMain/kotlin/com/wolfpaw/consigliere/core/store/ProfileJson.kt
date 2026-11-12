@@ -53,6 +53,7 @@ object ProfileJson {
         "tipsSeen" to p.tipsSeen.sorted(),
         "reconciledAt" to p.reconciledAt?.let { d(it) },
         "choices" to p.choices.entries.sortedBy { it.key }.map { obj("part" to d(it.key), "mode" to it.value) },
+        "backupAt" to p.backupAt?.let { d(it) },
     )
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
@@ -97,6 +98,7 @@ object ProfileJson {
             reconciledAt = o.stringOrNull("reconciledAt")?.let { pd(it) },
             choices = o.objs("choices").associate { pd(it.string("part")) to it.string("mode") },
             tipsSeen = o.array("tipsSeen").mapNotNull { (it as? JsonString)?.value }.toSet(),
+            backupAt = o.stringOrNull("backupAt")?.let { pd(it) },
         )
     }
 }
