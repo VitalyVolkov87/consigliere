@@ -18,7 +18,7 @@ fun dayMonth(d: Date) = "${d.d} ${GEN[d.m - 1]}"
 /** «17 НОЯБРЯ, ВТ». */
 fun dayHeader(d: Date) = "${d.d} ${GEN[d.m - 1].uppercase()}, ${WD[d.dayOfWeek - 1]}"
 /** «1–9», «10–24». */
-fun partShort(p: Part) = "${p.start.d}–${p.end.d}"
+fun partShort(p: Part) = if (p.start == p.end) "${p.start.d}" else "${p.start.d}–${p.end.d}"
 /** «10–24 ноября». */
 fun partLong(p: Part) = if (p.start == p.end) dayMonth(p.start) else if (p.start.m == p.end.m) "${p.start.d}–${p.end.d} ${GEN[p.end.m - 1]}" else "${dayMonth(p.start)} – ${dayMonth(p.end)}"
 /** «сегодня», «вчера», «2 ноября». */

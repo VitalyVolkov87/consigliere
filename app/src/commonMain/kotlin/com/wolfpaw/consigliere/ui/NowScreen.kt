@@ -261,7 +261,7 @@ private fun MonthTop(now: Now, onClick: () -> Unit) {
             now.isFuture -> {
                 BigSum("${money(now.monthLife)} ₽", onClick = onClick)
                 Sub("будет на жизнь в ${PREP[m.m - 1]}", size = 14)
-                SpentBar(0f, "ещё не начался", now.parts.joinToString(" · ") { "${partShort(it)}: ${money(it.allotted)}" })
+                SpentBar(0f, "ещё не начался", if (now.parts.size > 3) "${now.parts.size} частей, суммы ниже" else now.parts.joinToString(" · ") { "${partShort(it)}: ${money(it.allotted)}" })
             }
             now.isPast -> {
                 val left = now.monthLife - now.spentMonth
