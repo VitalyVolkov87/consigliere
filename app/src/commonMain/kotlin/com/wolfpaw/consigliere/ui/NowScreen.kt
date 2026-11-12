@@ -1,6 +1,17 @@
 package com.wolfpaw.consigliere.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,30 +57,49 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
     val canNext = engine.plan.last().ym > view
     Column(Modifier.fillMaxSize()) {
         if (profile.demo) DemoBanner(act::startOwn)
+        // Направление последнего перехода: от него зависит, откуда въезжает новый месяц.
+        var dir by remember { mutableStateOf(0) }
+        val go: (Int) -> Unit = { d -> if ((d < 0 && canPrev) || (d > 0 && canNext)) { dir = d; onPart(null); onMonth(monthShift + d) } }
+        val goNow by rememberUpdatedState(go)
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IBtn("back", color = if (canPrev) C.text else C.faint, onClick = { if (canPrev) { onPart(null); onMonth(monthShift - 1) } })
+            IBtn("back", color = if (canPrev) C.text else C.faint, onClick = { go(-1) })
             T(monthTitle(view), 17, 800, modifier = Modifier.weight(1f), align = TextAlign.Center, lines = 1)
-            IBtn("chev", color = if (canNext) C.text else C.faint, onClick = { if (canNext) { onPart(null); onMonth(monthShift + 1) } })
+            IBtn("chev", color = if (canNext) C.text else C.faint, onClick = { go(1) })
             DataBtn(act::data)
         }
-        Body(gap = 8) {
-            PeriodStrip(now, part, onPart)
-            val p = part?.takeIf { it in now.parts.indices }
-            if (p == null) {
-                MonthTop(now) { act.howCalc(null) }
-                OverspendCard(now, engine, act)
-                Fresh(now, profile, "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены")
-                FeedHead("${MONTHS[now.month.ym.m - 1]} по периодам") { act.add() }
-                PartsCard(now, onPart)
-                Upcoming(now, profile, act)
-            } else {
-                PartTop(now, p) { act.howCalc(p) }
-                if (p == now.partIndex) OverspendCard(now, engine, act)
-                val fixedNames = now.flows.filter { it.kind != Flow.Kind.INCOME && now.parts[p].contains(it.date) && it.date > now.today }.map { it.title.lowercase() }.distinct()
-                Fresh(now, profile, if (fixedNames.isEmpty()) "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены" else fixedNames.take(2).joinToString(" и ") + " уже вычтены")
-                FeedHead("${partLong(now.parts[p])} по дням") { act.add() }
-                PartFeed(now, profile, p, act)
+        // Месяцы листаются и стрелками, и сдвигом пальца влево-вправо.
+        AnimatedContent(view, Modifier.weight(1f).pointerInput(Unit) {
+            var dx = 0f
+            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+                val limit = 72.dp.toPx()
+                if (dx > limit) goNow(-1) else if (dx < -limit) goNow(1)
+            }) { _, d -> dx += d }
+        }, transitionSpec = {
+            if (dir >= 0) slideInHorizontally { it } togetherWith slideOutHorizontally { -it }
+            else slideInHorizontally { -it } togetherWith slideOutHorizontally { it }
+        }, label = "month") { v ->
+            val now = remember(profile, v) { engine.now(today, v) }
+            Column(Modifier.fillMaxSize()) {
+                Body(gap = 8) {
+                    PeriodStrip(now, part, onPart)
+                    val p = part?.takeIf { it in now.parts.indices }
+                    if (p == null) {
+                        MonthTop(now) { act.howCalc(null) }
+                        OverspendCard(now, engine, act)
+                        Fresh(now, profile, "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены")
+                        FeedHead("${MONTHS[now.month.ym.m - 1]} по периодам") { act.add() }
+                        PartsCard(now, onPart)
+                        Upcoming(now, profile, act)
+                    } else {
+                        PartTop(now, p) { act.howCalc(p) }
+                        if (p == now.partIndex) OverspendCard(now, engine, act)
+                        val fixedNames = now.flows.filter { it.kind != Flow.Kind.INCOME && now.parts[p].contains(it.date) && it.date > now.today }.map { it.title.lowercase() }.distinct()
+                        Fresh(now, profile, if (fixedNames.isEmpty()) "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены" else fixedNames.take(2).joinToString(" и ") + " уже вычтены")
+                        FeedHead("${partLong(now.parts[p])} по дням") { act.add() }
+                        PartFeed(now, profile, p, act)
+                    }
+                }
             }
         }
         AccountsStrip(now, act::accounts)
@@ -95,62 +125,95 @@ private fun DemoBanner(onStart: () -> Unit) {
 }
 
 /**
- * Переключатель «Месяц / части месяца» (замечания 1.07 и 2.01): без сумм в плитках, суммы — в списке частей ниже.
- * Ширина части пропорциональна дням, но не уже 4 дней, чтобы короткая часть оставалась нажимаемой.
- * Под каждой частью — выплата, с которой она начинается; у текущей части — отметка «сегодня».
+ * Переключатель «Месяц / части месяца» (замечания 1.07, 2.01).
+ * Сверху — кнопки частей по содержимому: каждая читается целиком при любой длине части, при пяти и более
+ * частях ряд листается вбок, выбранная часть прокручивается в видимую область.
+ * Снизу — шкала месяца в настоящем масштабе: части, точки выплат, черта «сегодня»; нажатие на шкалу выбирает часть
+ * этого дня. Подписи выплат — одной строкой под шкалой, поэтому близкие выплаты (25 и 28) не налезают друг на друга.
  */
 @Composable
 private fun PeriodStrip(now: Now, sel: Int?, onPick: (Int?) -> Unit) {
-    val payLabel = now.parts.map { p ->
-        val f = now.flows.firstOrNull { it.date == p.start && it.kind == Flow.Kind.INCOME && (it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") || it.title.startsWith("Отпускные")) }
-        when {
-            f == null -> ""
-            f.title.startsWith("Аванс") -> "аванс"
-            f.title.startsWith("Отпускные") -> "отпускные"
-            else -> "зарплата"
-        }
-    }
     val live = !now.isPast && !now.isFuture
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val monOn = sel == null
-            Box(Modifier.fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(if (monOn) C.primary else C.surface)
-                .border(1.dp, if (monOn) C.primary else C.line, RoundedCornerShape(10.dp)).clickable { onPick(null) }.padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center) { T("Месяц", 13, 700, if (monOn) Color.White else C.soft, lines = 1) }
+    val chips = rememberScrollState()
+    val chipX = remember(now.month.ym) { mutableStateMapOf<Int, Int>() }
+    LaunchedEffect(sel, chipX[sel ?: -1]) { chipX[sel ?: -1]?.let { chips.scrollTo(maxOf(0, it - 60)) } }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(chips), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PartChip("Месяц", sel == null, month = true, modifier = Modifier.onGloballyPositioned { chipX[-1] = it.positionInParent().x.toInt() }) { onPick(null) }
             now.parts.forEachIndexed { i, p ->
-                val on = sel == i
-                val past = now.closed(i)
-                val over = now.partLeft(i) < 0
-                val cur = live && i == now.partIndex
-                Box(Modifier.weight(maxOf(p.days, 4).toFloat()).fillMaxHeight().clip(RoundedCornerShape(10.dp))
-                    .background(if (on) C.selected else C.surface)
-                    .border(if (on) 2.dp else 1.dp, if (on) C.accent else C.line, RoundedCornerShape(10.dp)).clickable { onPick(i) }) {
-                    if (cur) {
-                        // Отметка «сегодня» внутри текущей части.
-                        val f = (now.today.epochDay - p.start.epochDay + 0.5f) / p.days
-                        Canvas(Modifier.fillMaxSize()) {
-                            val x = size.width * f
-                            drawRoundRect(C.accent, Offset(x - 1.5.dp.toPx(), size.height - 8.dp.toPx()), Size(3.dp.toPx(), 5.dp.toPx()), CornerRadius(1.5.dp.toPx()))
-                        }
-                    }
-                    Row(Modifier.align(Alignment.Center).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        if (past) Ic("check", C.green, 11, 3f)
-                        T(if (p.days == 1) "${p.start.d}" else partShort(p), 12, 600, when { over && !past -> C.red; past -> C.muted; else -> C.text }, lines = 1)
-                    }
-                }
+                PartChip(if (p.days == 1) "${p.start.d}" else partShort(p), sel == i, past = now.closed(i), over = !now.closed(i) && now.partLeft(i) < 0,
+                    cur = live && i == now.partIndex, modifier = Modifier.onGloballyPositioned { chipX[i] = it.positionInParent().x.toInt() }) { onPick(i) }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Подписи под частями: та же сетка, что и у плиток.
-            Box(Modifier.width(IntrinsicSize.Min)) { T("Месяц", 13, 700, Color.Transparent, Modifier.padding(horizontal = 14.dp), lines = 1) }
+        MonthScale(now, sel, live, onPick)
+    }
+}
+
+@Composable
+private fun PartChip(text: String, on: Boolean, month: Boolean = false, past: Boolean = false, over: Boolean = false, cur: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val bg = when { on && month -> C.primary; on -> C.selected; else -> C.surface }
+    Row(modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(bg)
+        .border(if (on && !month) 2.dp else 1.dp, if (on) (if (month) C.primary else C.accent) else C.line, RoundedCornerShape(18.dp))
+        .clickable(onClick = onClick).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (past) Ic("check", C.green, 12, 3f)
+        if (cur) Dot(C.accent, 7)
+        T(text, 14, if (on) 700 else 500, when { on && month -> Color.White; over -> C.red; past -> C.muted; else -> C.text }, lines = 1)
+    }
+}
+
+@Composable
+private fun MonthScale(now: Now, sel: Int?, live: Boolean, onPick: (Int?) -> Unit) {
+    val ym = now.month.ym
+    val n = ym.days
+    // Выплаты, с которых начинаются части: зарплата, аванс, отпускные.
+    val pays = now.parts.drop(1).mapNotNull { p ->
+        val f = now.flows.firstOrNull { it.date == p.start && it.kind == Flow.Kind.INCOME && (it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") || it.title.startsWith("Отпускные")) }
+        val kind = when { f == null -> "выплата"; f.title.startsWith("Аванс") -> "аванс"; f.title.startsWith("Отпускные") -> "отпускные"; else -> "зарплата" }
+        p.start.d to kind
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(22.dp).pointerInput(now.parts) {
+            detectTapGestures { o ->
+                val day = (o.x / size.width * n).toInt().coerceIn(0, n - 1) + 1
+                val i = now.parts.indexOfFirst { it.start.d <= day && it.end.d >= day }
+                if (i >= 0) onPick(if (sel == i) null else i)
+            }
+        }) {
+            val w = size.width; val y = size.height / 2; val h = 8.dp.toPx(); val gap = 2.dp.toPx()
+            fun x(day0: Float) = w * day0 / n
             now.parts.forEachIndexed { i, p ->
-                val cur = live && i == now.partIndex
-                val label = listOf(payLabel[i], if (cur) "сегодня ${now.today.d}" else "").filter { it.isNotEmpty() }.joinToString(" · ")
-                Box(Modifier.weight(maxOf(p.days, 4).toFloat())) {
-                    T(label, 10, 600, if (cur) C.accent else C.green, Modifier.padding(start = 4.dp), lines = 1)
+                val x0 = x(p.start.d - 1f) + if (i > 0) gap / 2 else 0f
+                val x1 = x(p.end.d.toFloat()) - if (i < now.parts.lastIndex) gap / 2 else 0f
+                val c = when {
+                    sel == i -> C.accent
+                    now.closed(i) -> C.line2
+                    !now.closed(i) && now.partLeft(i) < 0 -> C.red.copy(alpha = .55f)
+                    live && i == now.partIndex -> C.spent.copy(alpha = .6f)
+                    else -> C.raised2
                 }
+                drawRoundRect(c, Offset(x0, y - h / 2), Size(maxOf(2f, x1 - x0), h), CornerRadius(h / 2))
+            }
+            pays.forEach { (d, _) ->
+                drawCircle(C.bg, 5.5.dp.toPx(), Offset(x(d - 1f), y)); drawCircle(C.green, 3.5.dp.toPx(), Offset(x(d - 1f), y))
+            }
+            if (live) {
+                val tx = x(now.today.d - 0.5f)
+                drawRoundRect(C.text, Offset(tx - 1.5.dp.toPx(), 0f), Size(3.dp.toPx(), size.height), CornerRadius(1.5.dp.toPx()))
             }
         }
+        // Подписи одной строкой: выплаты по порядку, «сегодня» — в конце; ничего не налезает.
+        val parts = pays.map { (d, k) -> "$d $k" }
+        androidx.compose.foundation.text.BasicText(androidx.compose.ui.text.buildAnnotatedString {
+            parts.forEachIndexed { k, s ->
+                if (k > 0) append(" · ")
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = C.green)); append(s); pop()
+            }
+            if (live) {
+                if (parts.isNotEmpty()) append(" · ")
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = C.text, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)); append("сегодня ${now.today.d}"); pop()
+            }
+        }, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            style = androidx.compose.ui.text.TextStyle(color = C.muted, fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp), fontFamily = LocalInter.current, fontFeatureSettings = "tnum"))
     }
 }
 

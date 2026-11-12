@@ -68,6 +68,13 @@ class ShotsTest {
         shot("Loan") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("loan", id = "1"))) }
         shot("GoalEdit") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal", id = "vac"))) }
         shot("GoalNew") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("goal"))) }
+        // Короткие части: вторая работа с авансом 28-го и зарплатой 11-го — в декабре пять частей, одна из них в один день.
+        val two = demo.copy(demo = false, jobs = demo.jobs + Job("j2", "Вторая работа",
+            listOf(JobTerms(from = Date(2026, 3, 1), salary = rub(30_000), advanceDay = 28, salaryDay = 11))))
+        shot("MainShortDec") { App(model(two), UiState().also { it.monthShift = 1 }) }
+        shot("MainShortDecPart") { App(model(two), UiState(part = 3).also { it.monthShift = 1 }) }
+        shot("MainShortDecOneDay") { App(model(two), UiState(part = 1).also { it.monthShift = 1 }) }
+        shot("MainShortNov") { App(model(two), UiState()) }
         shot("Data") { App(model(demo.copy(demo = false)), UiState(screen = "data")) }
         shot("DataDemo") { App(model(), UiState(screen = "data")) }
         shot("DataBill") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("bill", id = demo.bills.first().id))) }
