@@ -369,7 +369,7 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
                     Column { Lbl("Кредитный лимит"); Spacer(Modifier.height(6.dp)); TextIn(limit, { limit = it }, "0", number = true, suffix = "₽") }
                     CardTermsFields(graceDays, { graceDays = it }, statementDay, { statementDay = it },
                         minimum, { minimum = it }, rate, { rate = it })
-                    if (acc.graceDays > 0) Sub("Льгота: ${acc.graceDays} дн. · долг ${money(-acc.balance)}")
+                    if (acc.graceDays > 0) Sub("Льгота: ${acc.graceDays} дн.")
                     else Sub("Без льготного периода")
                 }
                 err?.let { Sub(it, color = C.red) }
