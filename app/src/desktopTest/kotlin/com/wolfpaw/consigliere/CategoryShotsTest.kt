@@ -20,8 +20,13 @@ import kotlin.test.assertTrue
 class CategoryShotsTest {
     private val out = File("build/shots").apply { mkdirs() }
 
-    private fun shot(name: String, content: @Composable () -> Unit) {
-        val scene = ImageComposeScene(780, 1688, Density(2f), content = content)
+    private fun shot(name: String, content: @Composable () -> Unit) = render(name, 1688, content)
+
+    /** Высокий снимок: виден весь список, включая скрытые внизу. */
+    private fun tall(name: String, content: @Composable () -> Unit) = render(name, 3600, content)
+
+    private fun render(name: String, h: Int, content: @Composable () -> Unit) {
+        val scene = ImageComposeScene(780, h, Density(2f), content = content)
         try {
             scene.render(0)
             scene.render(500_000_000)
@@ -40,7 +45,7 @@ class CategoryShotsTest {
     private fun model(p: Profile = own) = AppModel(null, { Demo.today }, p)
 
     @Test fun shots() {
-        shot("Categories") { App(model(), UiState(screen = "data", sheet = SheetReq("cats"))) }
+        tall("Categories") { App(model(), UiState(screen = "data", sheet = SheetReq("cats"))) }
         shot("CategoriesSearch", direct { CategoriesSheet(model(), {}, {}, {}, query0 = "о") })
         shot("DataCategories") { App(model(), UiState(screen = "data")) }
 
@@ -56,7 +61,7 @@ class CategoryShotsTest {
 
         // Скрытые: «Аптека» и «Такси» уходят из выбора, но остаются в списке скрытых и в старых записях.
         val hid = CategoryEdits.setHidden(CategoryEdits.setHidden(own, "Аптека", true), "Такси", true)
-        shot("CategoriesHidden") { App(model(hid), UiState(screen = "data", sheet = SheetReq("cats"))) }
+        tall("CategoriesHidden") { App(model(hid), UiState(screen = "data", sheet = SheetReq("cats"))) }
         shot("CategoryEditHidden") { App(model(hid), UiState(screen = "data", sheet = SheetReq("cat", id = "Аптека"))) }
         shot("CategoryPickHidden") { App(model(hid), UiState(sheet = SheetReq("add:spend"))) }
         shot("SearchHiddenOps") { App(model(hid), UiState(screen = "data", sheet = SheetReq("search"))) }
