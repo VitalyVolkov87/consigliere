@@ -21,6 +21,13 @@ data class Job(
     val seniorityMonths: Int? = null,
     /** Заработок за календарный год, введённый вручную (год → копейки); заменяет расчёт приложения для больничного. */
     val earningsByYear: Map<Int, Kop> = emptyMap(),
+    /**
+     * Доход этой работы с 1 января до начала учёта ([Profile.startMonth]) для НДФЛ по накопленной годовой базе (задача №27):
+     * основная база (оклад, премии, отпускные, пособия) и районная (районный коэффициент и северная надбавка). Нужен, если
+     * учёт начат в середине года; не берётся, если работа начата с начала учёта или позже ([startedAt]).
+     */
+    val yearBaseMain: Kop = 0,
+    val yearBaseDistrict: Kop = 0,
 ) {
     /** Условия, действующие на дату: последние с from ≤ даты. */
     fun termsAt(d: Date): JobTerms = com.wolfpaw.consigliere.core.termsAt(terms, d)
@@ -150,6 +157,9 @@ data class Profile(
     val cats: List<CatDef> = emptyList(),
 )
 
+/** Накопленные с 1 января базы работы (основная и районная) до и после выплат месяца: пояснение к НДФЛ. */
+data class NdflYear(val mainFrom: Kop, val mainTo: Kop, val districtFrom: Kop, val districtTo: Kop)
+
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */
 class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalendar.russia(), val horizon: Int = 24) {
 
@@ -157,10 +167,102 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.terms, job.startedAt)
 
-    private val slips = HashMap<Pair<String, YearMonth>, Payslip>()
-    fun slip(job: Job, ym: YearMonth): Payslip = slips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime) }
+    /** Листок без налога по годовой базе (налог с нуля): начислено и даты те же, что в [slip]. Нужен для сумм и дат и чтобы расчёт налога не ходил по кругу. */
+    private val rawSlips = HashMap<Pair<String, YearMonth>, Payslip>()
+    private fun rawSlip(job: Job, ym: YearMonth): Payslip =
+        rawSlips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime) }
 
-    fun vacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12, avgDaily = avgDaily(job, it)) }
+    /**
+     * Листок месяца с НДФЛ по накопленной годовой базе (FIN-NDFL-YEAR, задача №27). Аванс и вторая часть зарплаты — две выплаты
+     * в свои даты: каждая облагается с базы на день выплаты, зарплата за декабрь, выплаченная в январе, идёт в базу нового года.
+     */
+    fun slip(job: Job, ym: YearMonth): Payslip {
+        val s = rawSlip(job, ym)
+        val adv = yearTax(job, s.advanceDate.y).tax["adv:$ym"] ?: NO_TAX
+        val sal = yearTax(job, s.salaryDate.y).tax["sal:$ym"] ?: NO_TAX
+        return s.copy(ndflMain = adv.main + sal.main, ndflDistrict = adv.district + sal.district, advanceNdfl = adv.main + adv.district)
+    }
+
+    /**
+     * Накопленная с 1 января база работы до первой и после последней выплаты месяца [ym] (аванс и вторая часть зарплаты): для пояснения
+     * «как посчитан НДФЛ». Выплаты других видов между ними (отпускные) в базу входят.
+     */
+    fun ndflYear(job: Job, ym: YearMonth): NdflYear {
+        val s = rawSlip(job, ym)
+        val adv = yearTax(job, s.advanceDate.y).tax["adv:$ym"] ?: NO_TAX
+        val sal = yearTax(job, s.salaryDate.y).tax["sal:$ym"] ?: NO_TAX
+        val sameYear = s.advanceDate.y == s.salaryDate.y
+        return NdflYear(if (sameYear) adv.fromMain else sal.fromMain, sal.toMain, if (sameYear) adv.fromDistrict else sal.fromDistrict, sal.toDistrict)
+    }
+
+    /** Введённая база с начала года до начала учёта; работа, начатая с начала учёта или позже, её не имеет. */
+    private fun manualBase(job: Job): Pair<Kop, Kop> {
+        val s = job.startedAt
+        return if (s != null && s >= profile.startMonth.first) 0L to 0L else job.yearBaseMain to job.yearBaseDistrict
+    }
+
+    /** Выплата работы, входящая в годовую базу: [key] — какая, [main] и [district] — сколько в основную и районную базу, [order] — порядок в один день. */
+    private class BasePay(val key: String, val date: Date, val order: Int, val main: Kop, val district: Kop)
+
+    /** НДФЛ одной выплаты по основной и районной базе, и обе базы с начала года до выплаты и после неё. */
+    private class PayTax(val main: Kop, val district: Kop, val fromMain: Kop, val fromDistrict: Kop, val toMain: Kop, val toDistrict: Kop)
+    private val NO_TAX = PayTax(0, 0, 0, 0, 0, 0)
+
+    /** НДФЛ каждой выплаты года: ключ выплаты → налог и базы. */
+    private class YearTax(val job: Job, val tax: Map<String, PayTax>)
+
+    private val yearTaxes = HashMap<Pair<String, Int>, YearTax>()
+
+    private fun yearTax(job: Job, y: Int): YearTax = yearTaxes[job.id to y]?.takeIf { it.job == job } ?: buildYearTax(job, y).also { yearTaxes[job.id to y] = it }
+
+    /**
+     * Все выплаты работы в году [y] одним списком по дате выплаты (ст. 223 п. 2 НК): аванс, вторая часть зарплаты (за декабрь
+     * прошлого года она в январе), отпускные, часть больничного работодателя. В один день сначала зарплата, потом аванс,
+     * отпускные и больничный. Часть больничного от СФР в базу работы не входит.
+     * База растёт с 1 января с нуля; в год начала учёта ([Profile.startMonth]) она начинается с введённой ([Job.yearBaseMain],
+     * [Job.yearBaseDistrict]): это всё, что выплачено с 1 января до первого дня начала учёта. Для выплат до начала учёта база до
+     * выплаты = введённая минус все выплаты с этой по начало учёта.
+     * НДФЛ выплаты = налог с базы после неё минус налог с базы до неё, оба округлены до рубля ([Ndfl.tax]).
+     */
+    private fun buildYearTax(job: Job, y: Int): YearTax {
+        val pays = ArrayList<BasePay>()
+        var m = YearMonth(y - 1, 12)
+        while (m.y <= y) {
+            val s = rawSlip(job, m)
+            val advDistrict = s.advanceGross - s.advanceBase
+            if (s.advanceDate.y == y) pays += BasePay("adv:$m", s.advanceDate, 1, s.advanceBase, advDistrict)
+            if (s.salaryDate.y == y) pays += BasePay("sal:$m", s.salaryDate, 0, s.mainBase - s.advanceBase, s.districtBase - advDistrict)
+            m = m.next()
+        }
+        rawVacationPays(job).filter { it.date.y == y }.forEach { pays += BasePay("vac:${it.vacation.start}", it.date, 2, it.gross, 0) }
+        rawSickPays(job).filter { it.employerDate.y == y }.forEach { pays += BasePay("sick:${it.leave.start}", it.employerDate, 3, it.employerGross, 0) }
+        pays.sortWith(compareBy<BasePay>({ it.date }, { it.order }))
+
+        val startYear = y == profile.startMonth.y
+        val (manualMain, manualDistrict) = if (startYear) manualBase(job) else 0L to 0L
+        val before = if (startYear) pays.count { it.date < profile.startMonth.first } else 0
+        val tax = HashMap<String, PayTax>()
+        fun put(p: BasePay, main: Kop, district: Kop) {
+            tax[p.key] = PayTax(Ndfl.tax(main, p.main, Ndfl.MAIN), Ndfl.tax(district, p.district, Ndfl.DISTRICT), main, district, main + p.main, district + p.district)
+        }
+        // С начала учёта: от введённой базы вперёд.
+        var main = manualMain; var district = manualDistrict
+        for (i in before until pays.size) { put(pays[i], main, district); main += pays[i].main; district += pays[i].district }
+        // До начала учёта: от введённой базы назад.
+        main = manualMain; district = manualDistrict
+        for (i in before - 1 downTo 0) {
+            main = maxOf(0L, main - pays[i].main); district = maxOf(0L, district - pays[i].district)
+            put(pays[i], main, district)
+        }
+        return YearTax(job, tax)
+    }
+
+    private fun rawVacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12, avgDaily = avgDaily(job, it)) }
+
+    /** Отпускные с НДФЛ по накопленной годовой базе на день выплаты. */
+    fun vacationPays(job: Job): List<VacationPay> = rawVacationPays(job).map { p ->
+        yearTax(job, p.date.y).tax["vac:${p.vacation.start}"]?.let { p.copy(ndfl = it.main) } ?: p
+    }
 
     /** Откуда взят средний дневной заработок. */
     enum class AvgBasis { MANUAL, PERIOD, MONTH, SALARY }
@@ -208,7 +310,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     /** Начислено за месяц для среднего заработка: куски до повышения «для всех» умножены на коэффициент (п. 16). */
     private fun earnedFor(job: Job, m: YearMonth, v: Vacation): Kop {
-        val s = slip(job, m)
+        val s = rawSlip(job, m)
         if (job.terms.none { it.raiseForAll }) return s.gross
         val hist = job.terms.sortedBy { it.from }
         return s.pieces.sumOf { (t, g) -> raisedForAverage(hist, hist.indexOf(t), g, v.start) }
@@ -232,14 +334,14 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         else {
             val start = job.startedAt
             val ms = (1..12).map { YearMonth(y, it) }.filter { start == null || it.last >= start }
-            val earned = ms.sumOf { slip(job, it).gross } + vacationPays(job).filter { it.date.y == y }.sumOf { it.gross }
+            val earned = ms.sumOf { rawSlip(job, it).gross } + rawVacationPays(job).filter { it.date.y == y }.sumOf { it.gross }
             SickYear(y, earned, SickRules.limit(y), manual = false, months = ms.size)
         }
     }
 
     /** Ближайшая после [after] выплата работодателя: аванс или зарплата (с переносом на рабочий день). */
     fun employerPayday(job: Job, after: Date): Date {
-        val all = listOf(after.ym.prev(), after.ym, after.ym.next()).flatMap { x -> slip(job, x).let { listOf(it.advanceDate, it.salaryDate) } }
+        val all = listOf(after.ym.prev(), after.ym, after.ym.next()).flatMap { x -> rawSlip(job, x).let { listOf(it.advanceDate, it.salaryDate) } }
         return all.filter { it > after }.minOrNull() ?: after.plusDays(1)
     }
 
@@ -247,14 +349,22 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      * Пособие по больничному. Часть работодателя (первые 3 дня) приходит с ближайшей выплатой после закрытия больничного,
      * часть СФР — через 10 рабочих дней по производственному календарю после закрытия (переносится только вперёд).
      */
-    fun sickPay(job: Job, leave: SickLeave): SickPay {
+    private fun rawSickPay(job: Job, leave: SickLeave): SickPay {
         var sfr = leave.end
         var n = 0
         while (n < 10) { sfr = sfr.plusDays(1); if (cal.isWorkday(sfr)) n++ }
         return Sick.pay(leave, sickYears(job, leave), job.termsAt(leave.start).districtBp, job.seniorityMonths, employerPayday(job, leave.end), sfr)
     }
 
-    fun sickPays(job: Job): List<SickPay> = job.sick.map { sickPay(job, it) }
+    private fun rawSickPays(job: Job): List<SickPay> = job.sick.map { rawSickPay(job, it) }
+
+    /** Пособие: часть работодателя идёт в основную базу года (НДФЛ по накопленной базе на день выплаты), часть СФР — 13% с выплаты. */
+    fun sickPay(job: Job, leave: SickLeave): SickPay = withYearTax(job, rawSickPay(job, leave))
+
+    private fun withYearTax(job: Job, p: SickPay): SickPay =
+        yearTax(job, p.employerDate.y).tax["sick:${p.leave.start}"]?.let { p.copy(employerNdfl = it.main) } ?: p
+
+    fun sickPays(job: Job): List<SickPay> = rawSickPays(job).map { withYearTax(job, it) }
 
     /**
      * Выплаты работодателя, которые приходят в месяце [ym]: аванс, вторая выплата зарплаты, отпускные, больничные

@@ -179,7 +179,7 @@ object Sick {
      * Пособие за больничный [leave]. [years] — заработок за два календарных года перед годом болезни;
      * [districtBp] — районный коэффициент на день начала болезни (умножает только минимум); [seniorityMonths] — страховой стаж в месяцах (null — не указан);
      * [employerDate] и [sfrDate] — даты выплат (считает [Engine]). Районный коэффициент к самому пособию сверх среднего не применяется,
-     * северная надбавка — тоже. НДФЛ по основной шкале с каждой выплаты отдельно, в целых рублях.
+     * северная надбавка — тоже. НДФЛ: часть работодателя здесь с нулевой базы ([Engine] пересчитывает по накопленной), часть СФР — 13% с выплаты в целых рублях.
      */
     fun pay(leave: SickLeave, years: List<SickYear>, districtBp: Int, seniorityMonths: Int?, employerDate: Date, sfrDate: Date): SickPay {
         val avg = divRound(years.sumOf { it.counted }, SickRules.PERIOD_DAYS)
@@ -200,7 +200,7 @@ object Sick {
         val sfr = amounts.drop(employerDays).sum()
         return SickPay(
             leave, years, avg, min, base, pctBp, daily, employerDays, sfrDays,
-            employer, Ndfl.tax(0, employer, Ndfl.MAIN), employerDate, sfr, Ndfl.tax(0, sfr, Ndfl.MAIN), sfrDate, amounts.any { it < daily },
+            employer, Ndfl.tax(0, employer, Ndfl.MAIN), employerDate, sfr, Ndfl.sfr(sfr), sfrDate, amounts.any { it < daily },
         )
     }
 }

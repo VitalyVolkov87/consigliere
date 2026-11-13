@@ -42,6 +42,8 @@ class JobDraft(var name: String) {
     var id = "job"; var earnings12 = 0L; var keepTerms: List<JobTerms> = emptyList(); var vacations: List<Vacation> = emptyList()
     /** Условия, показанные в мастере, и дата начала работы: без правок история и «Работаю с» остаются как есть. */
     var baseTerms: JobTerms? = null; var startedAt: Date? = null
+    /** Работа, с которой начали правку: всё, чего мастер не показывает (больничные, стаж, база НДФЛ с начала года), остаётся как было. */
+    var original: Job? = null
 
     fun bp(s: String) = (parseRub(s.replace(" ", "")) ?: 0L).toInt()
     fun districtBp() = if (district >= 0) district else bp(districtOther)
@@ -60,11 +62,12 @@ class JobDraft(var name: String) {
         // Мастер не знает про признак «повышение для всех», поэтому при сравнении он не учитывается.
         val same = baseTerms?.let { it.copy(from = t.from, raiseForAll = false) == t } == true
         val gross = Payroll(ProductionCalendar.russia(), t).month(from.ym).gross
-        return Job(id, name, if (same) keepTerms else keepTerms.filter { it.from < from } + t + keepTerms.filter { it.from > from }, vacations, earnings12, mode, withholds.toList(), startedAt)
+        val terms = if (same) keepTerms else keepTerms.filter { it.from < from } + t + keepTerms.filter { it.from > from }
+        return (original ?: Job(id, name, terms)).copy(id = id, name = name, terms = terms, vacations = vacations, earnings12 = earnings12, mode = mode, withholds = withholds.toList(), startedAt = startedAt)
     }
     companion object {
         fun from(j: Job, today: Date) = JobDraft(j.name).apply {
-            val t = j.termsAt(today); id = j.id; earnings12 = j.earnings12; keepTerms = j.terms; vacations = j.vacations; mode = j.mode; baseTerms = t; startedAt = j.startedAt
+            val t = j.termsAt(today); id = j.id; earnings12 = j.earnings12; keepTerms = j.terms; vacations = j.vacations; mode = j.mode; baseTerms = t; startedAt = j.startedAt; original = j
             salary = amountText(t.salary); district = if (t.districtBp in listOf(0, 1500, 2000, 3000, 5000, 7000)) t.districtBp else -1
             districtOther = if (district < 0) bpText(t.districtBp) else ""; north = if (t.northBp > 0) bpText(t.northBp) else ""
             t.bonuses.forEach { b -> when { b.months.isEmpty() -> { monthly = true; monthlyPct = bpText(b.bp) }; b.months.size == 4 -> { quarterly = true; quarterlyPct = bpText(b.bp) }; else -> { annual = true; annualPct = bpText(b.bp); annualMonth = b.months.first() } }; onWorked = b.onWorked }

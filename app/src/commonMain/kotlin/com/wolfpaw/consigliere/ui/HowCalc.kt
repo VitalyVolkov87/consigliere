@@ -108,6 +108,14 @@ private fun Expand(title: String, value: String, dot: Color, open: Boolean, onCl
     }
 }
 
+/** Строка про накопленную базу и ставку: «Основная база с начала года: было …, стало …. Ставка 13%.» */
+private fun baseLine(name: String, from: Kop, to: Kop, scale: List<Pair<Kop, Int>>): String {
+    val rates = Ndfl.rates(from, to, scale)
+    val passed = Ndfl.crossed(from, to, scale)
+    return "$name с начала года: было ${money(from)}, стало ${money(to)}. " +
+        if (passed.isEmpty()) "Ставка ${fmtBp(rates.first())}." else "Порог ${money(passed.first())} пройден: ставки ${rates.joinToString(" и ") { fmtBp(it) }}."
+}
+
 @Composable
 private fun SubRow(k: String, v: String) {
     Row(Modifier.fillMaxWidth()) { T(k, 14, modifier = Modifier.weight(1f)); T(v, 14, 700) }
@@ -153,14 +161,20 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     // Из аванса удержание уже взято при его выплате: в плане аванс приходит меньше, чем «на руки» в этой таблице.
                     val heldAdv = engine.withholdOf(job, "advance:${job.id}:$ym", s.advanceDate)
                     val advHeld = heldAdv?.total ?: 0L
+                    val yr = engine.ndflYear(job, ym)
+                    val mainRates = Ndfl.rates(yr.mainFrom, yr.mainTo, Ndfl.MAIN)
+                    val districtRates = Ndfl.rates(yr.districtFrom, yr.districtTo, Ndfl.DISTRICT)
                     Kv(buildList {
-                        add("НДФЛ ${pct(s.ndflMain, s.base + s.bonus + s.overtime)}" to money(-s.ndflMain))
-                        if (s.ndflDistrict > 0) add("НДФЛ ${pct(s.ndflDistrict, s.district + s.north)}, районная база" to money(-s.ndflDistrict))
+                        // Если месяц прошёл порог, ставка не одна: проценты в названии не пишем, они в строке ниже.
+                        add((if (mainRates.size > 1) "НДФЛ" else "НДФЛ ${pct(s.ndflMain, s.base + s.bonus + s.overtime)}") to money(-s.ndflMain))
+                        if (s.ndflDistrict > 0) add((if (districtRates.size > 1) "НДФЛ, районная база" else "НДФЛ ${pct(s.ndflDistrict, s.district + s.north)}, районная база") to money(-s.ndflDistrict))
                         add((if (advHeld > 0) "Аванс ${dayMonth(s.advanceDate)} до удержаний" else "Аванс ${dayMonth(s.advanceDate)} на руки") to money(-s.advanceNet))
                         addAll(withholdRows(held))
                         add("К выплате" to money(held?.left ?: s.salaryNet))
                     }, total = true)
                     Sub("С аванса ${money(s.advanceGross)} НДФЛ ${money(s.advanceNdfl)} уже удержан при выплате, он входит в ${money(s.ndfl)} за месяц и второй раз не вычитается.", size = 12)
+                    Sub(baseLine("Основная база", yr.mainFrom, yr.mainTo, Ndfl.MAIN), size = 12)
+                    if (s.ndflDistrict > 0) Sub(baseLine("Районная база", yr.districtFrom, yr.districtTo, Ndfl.DISTRICT), size = 12)
                     if (advHeld > 0) Sub("Из аванса уже удержано ${money(advHeld)} (${heldAdv?.lines?.filter { it.taken > 0 }?.joinToString { it.withhold.name }}), здесь это второй раз не вычитается.", size = 12)
                     WithholdCutNote(held)
                     // Пособие по больничному приходит отдельными выплатами: здесь только ссылка на расчёт.

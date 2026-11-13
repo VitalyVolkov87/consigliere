@@ -177,6 +177,9 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     /** Индексация: оклад × (1 + [bp] / 10 000) с даты [from]. */
     fun indexJob(id: String, from: Date, bp: Int) = editJob(id) { it.indexedFrom(from, bp) }
 
+    /** Доход работы с 1 января до начала учёта: основная и районная база для НДФЛ по накопленной базе (задача №27). */
+    fun setYearBase(id: String, main: Kop, district: Kop) = editJob(id) { it.copy(yearBaseMain = main, yearBaseDistrict = district) }
+
     /** «Работаю с»: null — дата не указана. */
     fun setWorkStart(id: String, date: Date?) = editJob(id) { it.copy(startedAt = date) }
 

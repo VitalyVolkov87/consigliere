@@ -51,27 +51,55 @@ data class Vacation(val start: Date, val end: Date) {
 
 /**
  * НДФЛ (FIN-ADVANCE-NDFL, FIN-NDFL-YEAR).
- * Две базы с 2025 года: основная (оклад, премии, отпускные) — 13/15/18/20/22% по порогам 2,4/5/20/50 млн;
- * районная (районный коэффициент и северная надбавка) — 13% до 5 млн и 15% выше.
- * Налог считается с прироста базы с начала года и округляется до рубля.
+ * Две базы с 2025 года: основная (оклад, премии, отпускные, часть больничного работодателя) — 13/15/18/20/22% по порогам
+ * 2,4/5/20/50 млн; районная (районный коэффициент и северная надбавка) — 13% до 5 млн и 15% выше.
+ * НДФЛ выплаты = налог с накопленной базы после выплаты, округлённый до рубля, минус удержанное раньше с этой базы в этом году.
+ * Накопленную базу и порядок выплат ведёт [Engine].
  */
 object Ndfl {
     val MAIN = listOf(rub(2_400_000) to 1300, rub(5_000_000) to 1500, rub(20_000_000) to 1800, rub(50_000_000) to 2000, Long.MAX_VALUE to 2200)
     val DISTRICT = listOf(rub(5_000_000) to 1300, Long.MAX_VALUE to 1500)
+    /** Ставка НДФЛ с части больничного, которую платит СФР: отдельный налоговый агент, 13% с каждой выплаты. */
+    const val SFR_BP = 1300
 
-    /** Налог с суммы [amount], если с начала года по этой базе уже было [ytd]. */
-    fun tax(ytd: Kop, amount: Kop, scale: List<Pair<Kop, Int>>): Kop {
-        var rest = amount; var at = ytd; var t = 0L
+    /** Налог с накопленной базы [base] по шкале, в целых рублях (п. 6 ст. 52 НК: одно округление, без промежуточного до копейки). */
+    private fun cumulative(base: Kop, scale: List<Pair<Kop, Int>>): Kop {
+        var at = 0L; var t = 0L
         for ((hi, bp) in scale) {
-            if (rest <= 0) break
-            if (at < hi) {
-                val part = minOf(rest, hi - at)
-                t += part * bp
-                rest -= part; at += part
-            }
+            if (base <= at) break
+            val part = minOf(base, hi) - at
+            t += part * bp
+            at += part
         }
-        return toWholeRub(divRound(t, 10_000))
+        return divRound(t, 1_000_000) * 100
     }
+
+    /**
+     * НДФЛ выплаты [amount], если с начала года по этой базе уже накоплено [ytd]: налог с базы после выплаты, округлённый до рубля,
+     * минус налог с базы до неё (то есть минус удержанное раньше: каждая выплата удерживает ровно эту разницу).
+     */
+    fun tax(ytd: Kop, amount: Kop, scale: List<Pair<Kop, Int>>): Kop {
+        val before = maxOf(0L, ytd)
+        return cumulative(maxOf(0L, before + amount), scale) - cumulative(before, scale)
+    }
+
+    /** Ставки (bp), по которым облагается база от [from] до [to]: по одной на каждую затронутую ступень шкалы. */
+    fun rates(from: Kop, to: Kop, scale: List<Pair<Kop, Int>>): List<Int> {
+        val lo = maxOf(0L, from); val hi = maxOf(lo, to)
+        var at = 0L
+        val out = ArrayList<Int>()
+        for ((top, bp) in scale) {
+            if ((hi > at && lo < top) || (hi == lo && lo >= at && lo < top)) out += bp
+            at = top
+        }
+        return out
+    }
+
+    /** Пороги шкалы, которые база прошла между [from] и [to] (строго внутри): для пояснения «порог пройден». */
+    fun crossed(from: Kop, to: Kop, scale: List<Pair<Kop, Int>>): List<Kop> = scale.map { it.first }.filter { it < Long.MAX_VALUE && from < it && to > it }
+
+    /** НДФЛ с выплаты СФР: 13% в целых рублях, база работы не нужна. */
+    fun sfr(amount: Kop): Kop = toWholeRub(pct(amount, SFR_BP))
 
     /** Ставка выше 13% хотя бы по одной базе — значит, при нескольких работах будет доплата. */
     fun yearTax(main: Kop, district: Kop): Kop = tax(0, main, MAIN) + tax(0, district, DISTRICT)
@@ -100,9 +128,14 @@ data class Payslip(
     /** Оплата сверхурочных без районного и северных (они входят в [district] и [north]) и сами минуты. */
     val overtime: Kop = 0,
     val overtimeMinutes: Int = 0,
+    /** Часть аванса, которая идёт в основную базу (оклад); остальное — районная база. */
+    val advanceBase: Kop = 0,
 ) {
     val gross: Kop get() = base + bonus + overtime + district + north
     val ndfl: Kop get() = ndflMain + ndflDistrict
+    /** Что месяц добавляет к основной годовой базе (оклад, премии, сверхурочные) и к районной (районный коэффициент и северная надбавка). */
+    val mainBase: Kop get() = base + bonus + overtime
+    val districtBase: Kop get() = district + north
     val advanceNet: Kop get() = advanceGross - advanceNdfl
     /** Вторая выплата: начислено − весь НДФЛ месяца − аванс на руки. */
     val salaryNet: Kop get() = gross - ndfl - advanceNet
@@ -200,6 +233,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             advanceGross = advBase + advExtra, advanceNdfl = advNdfl,
             advanceDate = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday), salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
             pieces = pieces, sickDays = sickDays, unpaidDays = unpaidDays, overtime = overtimeSum, overtimeMinutes = overtimeMinutes,
+            advanceBase = advBase,
         )
     }
 

@@ -82,6 +82,19 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
             Sub("До 5 лет 60%, 5–8 лет 80%, от 8 лет 100%.", size = 12)
         }
 
+        // Доход с 1 января до начала учёта: от него зависит ставка НДФЛ (накопленная база, задача №27).
+        var yMain by remember(job.id) { mutableStateOf(if (job.yearBaseMain > 0) amountText(job.yearBaseMain) else "") }
+        var yDistrict by remember(job.id) { mutableStateOf(if (job.yearBaseDistrict > 0) amountText(job.yearBaseDistrict) else "") }
+        fun commitYearBase() = model.setYearBase(job.id, parseRub(yMain) ?: 0, parseRub(yDistrict) ?: 0)
+        val tracking = model.profile.startMonth.first
+        Well(gap = 6) {
+            T("Доход с 1 января до начала учёта", 15, 700)
+            Sub("Всё, что выплачено с 1 января до ${dayMonth(tracking)}: зарплата, отпускные, пособия. От этой суммы зависит ставка НДФЛ.")
+            AmountInput(yMain, { yMain = it; commitYearBase() }, label = "Основная база: оклад, премии, отпускные, пособия", focus = false)
+            AmountInput(yDistrict, { yDistrict = it; commitYearBase() }, label = "Районная база: районный коэффициент и северная надбавка", focus = false)
+            if (start != null && start >= tracking) Sub("Вы работаете с ${dateFull(start)}, это не раньше начала учёта: эти суммы не берутся.", size = 12)
+        }
+
         CardBox(gap = 0, padV = 2, padH = 12) {
             Li(56, divider = false, onClick = onCal) {
                 Ic("cal", C.accent, 20)
