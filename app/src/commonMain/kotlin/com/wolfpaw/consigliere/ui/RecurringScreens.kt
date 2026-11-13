@@ -112,7 +112,7 @@ fun repeatNote(st: RepeatState, first: Date, kind: RecKind): String = "Повт�
 fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, scope0: Int = 0, del0: Int = -2) {
     val p = model.profile
     val today = model.today
-    val cat = flowCat(f)
+    val cat = if (r.kind == RecKind.SPEND && r.category.isNotEmpty()) catOf(r.category, p.cats) else flowCat(f)
     val executed = model.engine.executed(f)
     val main = p.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: ""
     var text by remember { mutableStateOf(amountText(f.amount)) }

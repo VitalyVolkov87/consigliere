@@ -171,10 +171,10 @@ private fun Upcoming(now: Now, profile: Profile, act: NowActions) {
 /** Плановая строка: доход, платёж, досрочка, цель. */
 @Composable
 fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = false, onClick: (() -> Unit)? = null) {
-    val cat = flowCat(f)
+    val rule = Recurring.idOf(f.ref)?.let { id -> profile.recurring.firstOrNull { it.id == id } }
+    val cat = if (rule != null && rule.kind == RecKind.SPEND && rule.category.isNotEmpty()) catOf(rule.category, profile.cats) else flowCat(f)
     val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "Карта"
     val income = f.kind == Flow.Kind.INCOME
-    val rule = Recurring.idOf(f.ref)?.let { id -> profile.recurring.firstOrNull { it.id == id } }
     val sub = if (rule != null) recSub(rule, planned) else when (f.kind) {
         Flow.Kind.INCOME -> "по расчёту · $main"
         Flow.Kind.PREPAY -> "по плану · уже вычтено"
