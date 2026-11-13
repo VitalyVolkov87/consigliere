@@ -319,17 +319,26 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
                                      calOpen: Boolean, onCal: () -> Unit, acc0: String?, onClose: () -> Unit) {
     val accs = now.accounts
     var from by remember { mutableStateOf(acc0 ?: accs.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "") }
-    var to by remember { mutableStateOf(accs.firstOrNull { it.name != from && it.kind != Account.Kind.OWN }?.name ?: accs.firstOrNull { it.name != from }?.name ?: "") }
-    var match by remember { mutableStateOf<String?>(null) }
+    // Строки плана, которые этот перевод может закрыть. Платёж по кредитке с льготой — одна строка из обеих частей.
+    val all = now.flows.filter { (it.kind == Flow.Kind.PREPAY || it.kind == Flow.Kind.LOAN || it.kind == Flow.Kind.GOAL) && it.date >= model.today && !model.engine.done(it) }
+    val plan = all.filter { !CardLedger.isCard(it) } + all.filter { CardLedger.isCard(it) }.groupBy { CardLedger.eventRef(it.ref) }.values
+        .map { g -> g.first().copy(amount = g.sumOf { x -> x.amount }, ref = CardLedger.eventRef(g.first().ref)) }
+    // Перевод на карту с льготой по умолчанию закрывает её ближайший платёж из плана, а не меняет долг мимо плана.
+    fun cardMatch(to: String): String? {
+        val id = accs.firstOrNull { it.name == to }?.card?.id ?: return null
+        return plan.filter { CardLedger.isCard(it) && it.ref.split(':').getOrNull(1) == id }.minByOrNull { it.date }?.ref
+    }
+    var to by remember { mutableStateOf(accs.firstOrNull { it.name != from && it.card != null && cardMatch(it.name) != null }?.name
+        ?: accs.firstOrNull { it.name != from && it.kind != Account.Kind.OWN }?.name ?: accs.firstOrNull { it.name != from }?.name ?: "") }
+    var match by remember { mutableStateOf(cardMatch(to)) }
+    LaunchedEffect(match) { if (match != null && text.isBlank()) plan.firstOrNull { it.ref == match }?.let { onText(amountText(it.amount)) } }
     AmountInput(text, onText)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AccDrop("Откуда", accs, from, Modifier.weight(1f)) { from = it }
-        IBtn("swap", 40, 18, C.accent) { val t = from; from = to; to = t }
-        AccDrop("Куда", accs, to, Modifier.weight(1f)) { to = it }
+        IBtn("swap", 40, 18, C.accent) { val t = from; from = to; to = t; match = cardMatch(to) }
+        AccDrop("Куда", accs, to, Modifier.weight(1f)) { to = it; match = cardMatch(it) }
     }
     DateField(date, model.today, calOpen, onCal) { onDate(it); onCal() }
-    // Строки плана, которые этот перевод может закрыть.
-    val plan = now.flows.filter { (it.kind == Flow.Kind.PREPAY || it.kind == Flow.Kind.LOAN || it.kind == Flow.Kind.GOAL) && it.date >= model.today && !model.engine.done(it) }
     if (plan.isNotEmpty()) {
         Sub("Это что-то из плана?")
         Column {
@@ -354,7 +363,7 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
     }
 }
 
-private fun titleOf(f: Flow) = when (f.kind) {
+private fun titleOf(f: Flow) = if (CardLedger.isCard(f)) f.title else when (f.kind) {
     Flow.Kind.PREPAY -> "Досрочно в «${f.title.substringAfter(": ")}»"
     Flow.Kind.LOAN -> "Обязательный платёж «${f.title.substringAfter(": ")}»"
     Flow.Kind.GOAL -> "В цель «${f.title.removePrefix("Цель «").removeSuffix("»")}»"
@@ -475,6 +484,7 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
                     Note("Сумма считается по окладу, премиям, надбавкам и НДФЛ. Если пришло другое, запишите доход с этой выплатой, и расчёт подстроится.", "info")
                     Row { Btn2("Как посчитано", "info") { onSalary(f) } }
                 }
+                CardLedger.isCard(f) -> Note("Платёж по условиям кредитки. Условия и строки банка: «Цели» → кредитная карта. Если платёж не прошёл, ответьте на вопрос при сверке.", "info")
                 f.kind == Flow.Kind.PREPAY || f.kind == Flow.Kind.LOAN -> Note("Сумма из графика погашения. Поменять досрочку можно в «Целях» → «Кредиты».", "info")
                 f.kind == Flow.Kind.GOAL -> Note("Взнос в цель. Поменять сумму и срок можно в «Целях».", "info")
                 else -> Note("Налог считается сам по сумме подработки.", "info")

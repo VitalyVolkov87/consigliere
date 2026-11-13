@@ -42,7 +42,7 @@ object Radar {
             ym = ym.next()
         }
         val flows = generateSequence(today.ym) { it.next() }.takeWhile { it <= last.ym }
-            .flatMap { e.incomes(it) + e.fixed(it) }.filter { it.date > today && it.date <= last && !e.done(it) }.groupBy { it.date }
+            .flatMap { e.incomes(it) + e.fixed(it) + e.cardCash(it) }.filter { it.date > today && it.date <= last && !e.done(it) }.groupBy { it.date }
         val out = ArrayList<DayCash>()
         var d = today.plusDays(1)
         while (d <= last) {
@@ -82,6 +82,14 @@ object Radar {
             out += Risk("minus", pm.ym.last, -pm.reserveEnd, "В ${Engine.monthName(pm.ym)} не хватает плана",
                 "Доходов и резерва меньше, чем платежей и денег на жизнь, на ${fmtRub(-pm.reserveEnd)} ₽",
                 "Уменьшите досрочку или взносы в цели в этом месяце")
+        }
+        // 3б. Кредитки с льготой: ближайшее погашение, после которого начнутся проценты.
+        for ((name, run) in e.cards) {
+            val soon = run.flows.filter { it.date > today && it.date <= today.plusDays(10) && !it.ref.startsWith("cardmin") && !e.done(it) }
+            val date = soon.minOfOrNull { it.date } ?: continue
+            val sum = soon.filter { it.date == date }.sumOf { it.amount }
+            out += Risk("grace", date, sum, "Внести до ${fmtDay(date)}: ${fmtRub(sum)} ₽",
+                "Иначе на карте «$name» начнутся проценты", "Переведите ${fmtRub(sum)} ₽ на карту «$name» до ${fmtDay(date)}")
         }
         // 4–5. Давно не сверялись остатки, давно не было копии.
         val sinceRec = reconciledAt?.let { today.epochDay - it.epochDay } ?: Long.MAX_VALUE

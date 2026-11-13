@@ -1,7 +1,8 @@
 package com.wolfpaw.consigliere.core
 
 /** Деньги на счёте. Долг кредитки — отрицательный остаток с лимитом. */
-data class Account(val name: String, val kind: Kind, val balance: Kop, val limit: Kop = 0) {
+/** [card] — условия льготного периода кредитки (задача №1); null — обычный счёт или карта без расчёта льготы. */
+data class Account(val name: String, val kind: Kind, val balance: Kop, val limit: Kop = 0, val card: CardTerms? = null) {
     enum class Kind { OWN, SAVINGS, CARD }
     val freeCredit: Kop get() = if (kind == Kind.CARD) limit + balance else 0
 }

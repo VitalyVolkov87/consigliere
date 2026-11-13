@@ -97,6 +97,11 @@ fun GoalsScreen(model: AppModel, engine: Engine, now: Now, open: (SheetReq) -> U
                     }
                 }
             }
+            val graceCards = d.p.accounts.filter { it.kind == Account.Kind.CARD && it.card != null }
+            if (graceCards.isNotEmpty()) {
+                Lbl("КРЕДИТНЫЕ КАРТЫ")
+                graceCards.forEach { a -> CardGoalRow(engine, now, a) { open(SheetReq("card", account = a.name)) } }
+            }
             Lbl("ЕЩЁ НЕ НАСТРОЕНО")
             Todo("chart", "Вложения", "что вам доступно и какой риск готовы нести") { open(SheetReq("invest")) }
             if (d.p.cushionMonths == 0) Todo("shield", "Подушка", "запас на несколько месяцев жизни") { open(SheetReq("cushion")) }

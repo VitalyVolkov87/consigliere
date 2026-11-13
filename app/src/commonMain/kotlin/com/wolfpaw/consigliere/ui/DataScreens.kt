@@ -286,7 +286,7 @@ private fun kindOf(i: Int) = when (i) { 0, 1 -> Account.Kind.OWN; 2, 3 -> Accoun
  * поменять лимит кредитки, закрыть. Остаток меняется сверкой, а не здесь: так у каждого изменения есть дата.
  */
 @Composable
-fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, onReconcile: () -> Unit) {
+fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, onCard: (String) -> Unit = {}, onReconcile: () -> Unit) {
     val p = model.profile
     val acc = now.accounts.firstOrNull { it.name == name }
     val closed = p.closedAccounts.firstOrNull { it.name == name }
@@ -317,7 +317,7 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
                 Sub(when (kindOf(kind)) {
                     Account.Kind.OWN -> "Свои деньги для жизни: с них платите и на них приходит зарплата."
                     Account.Kind.SAVINGS -> "Накопления: на жизнь не идут, входят в капитал. На счёт можно положить цель или подушку."
-                    Account.Kind.CARD -> "Кредитная карта: свободный лимит виден отдельно от своих денег. Чтобы считать проценты и платежи, добавьте её и в кредиты."
+                    Account.Kind.CARD -> "Кредитная карта: свободный лимит виден отдельно от своих денег. Льготный период и проценты настраиваются в листе карты после добавления."
                 }, size = 13)
                 err?.let { Sub(it, color = C.red) }
                 val amt = parseRub(amount.replace(" ", "")) ?: 0L
@@ -346,6 +346,7 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
                     if (acc.kind == Account.Kind.CARD) parseRub(limit.replace(" ", ""))?.let { model.setCardLimit(title.trim(), it) }
                     onClose()
                 }
+                if (acc.kind == Account.Kind.CARD) Row { Btn2(if (acc.card != null) "Лист кредитки" else "Льготный период", "card") { onCard(acc.name) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Btn2("Сверить остаток", "check") { onReconcile() }
                     if (acc.balance == 0L) Btn2("Закрыть счёт", "x", red = true) { model.closeAccount(acc.name); onClose() }

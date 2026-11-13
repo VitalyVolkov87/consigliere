@@ -51,7 +51,7 @@ object ProfileJson {
         "overrides" to p.overrides.entries.sortedBy { it.key }.map { obj("key" to it.key, "amount" to it.value) },
         "prepay" to p.prepay,
         "goals" to p.goals.map { obj("id" to it.id, "name" to it.name, "monthly" to it.monthly, "until" to ym(it.until), "day" to it.day, "account" to it.account, "target" to it.target, "have" to it.have, "icon" to it.icon) },
-        "accounts" to p.accounts.map { obj("name" to it.name, "kind" to it.kind.name, "balance" to it.balance, "limit" to it.limit) },
+        "accounts" to p.accounts.map { acc(it) },
         "balancesAt" to d(p.balancesAt),
         "ops" to p.ops.map { obj("id" to it.id, "date" to d(it.date), "amount" to it.amount, "account" to it.account, "category" to it.category, "note" to it.note, "inBalance" to it.inBalance) },
         "overspendThresholdBp" to p.overspendThresholdBp,
@@ -69,8 +69,26 @@ object ProfileJson {
         "cats" to p.cats.takeIf { it.isNotEmpty() }?.map { obj("name" to it.name, "group" to it.group, "icon" to it.icon, "color" to it.color, "hidden" to it.hidden.takeIf { h -> h }, "base" to it.base) },
     )
 
-    private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit)
-    private fun acc(o: JsonObject) = Account(o.string("name"), Account.Kind.valueOf(o.string("kind")), o.long("balance"), o.longOrNull("limit") ?: 0)
+    private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit,
+        "card" to a.card?.let { c ->
+            // Значения по умолчанию не пишем: файл остаётся коротким, старые читаются так же.
+            obj("id" to c.id, "mode" to c.mode.name.takeIf { c.mode != GraceMode.MONTHS }, "grace" to c.grace.takeIf { it != 0 },
+                "statementDay" to c.statementDay.takeIf { it != 1 }, "rateBp" to c.rateBp.takeIf { it != 0 },
+                "minPctBp" to c.minPctBp.takeIf { it != 0 }, "minFixed" to c.minFixed.takeIf { it != 0L }, "minDay" to c.minDay.takeIf { it != 25 },
+                "linesAt" to c.linesAt?.let { d(it) },
+                "lines" to c.lines.takeIf { it.isNotEmpty() }?.map { l -> obj("min" to l.min.takeIf { it }, "amount" to l.amount, "until" to d(l.until)) },
+                "onMiss" to c.onMiss.name.takeIf { c.onMiss != MissPolicy.ALL_OPEN }, "missFine" to c.missFine.takeIf { it != 0L },
+                "missFineBp" to c.missFineBp.takeIf { it != 0 }, "penaltyBp" to c.penaltyBp.takeIf { it != 0 })
+        })
+    private fun acc(o: JsonObject) = Account(o.string("name"), Account.Kind.valueOf(o.string("kind")), o.long("balance"), o.longOrNull("limit") ?: 0,
+        o.objOrNull("card")?.let { c ->
+            CardTerms(c.string("id"), c.stringOrNull("mode")?.let { GraceMode.valueOf(it) } ?: GraceMode.MONTHS, c.longOrNull("grace")?.toInt() ?: 0,
+                c.longOrNull("statementDay")?.toInt() ?: 1, c.longOrNull("rateBp")?.toInt() ?: 0, c.longOrNull("minPctBp")?.toInt() ?: 0,
+                c.longOrNull("minFixed") ?: 0L, c.longOrNull("minDay")?.toInt() ?: 25, c.stringOrNull("linesAt")?.let { pd(it) },
+                c.array("lines").map { it as JsonObject }.map { l -> BankLine(l.bool("min", false), l.long("amount"), pd(l.string("until"))) },
+                c.stringOrNull("onMiss")?.let { MissPolicy.valueOf(it) } ?: MissPolicy.ALL_OPEN, c.longOrNull("missFine") ?: 0L, c.longOrNull("missFineBp")?.toInt() ?: 0,
+                c.longOrNull("penaltyBp")?.toInt() ?: 0)
+        })
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
 

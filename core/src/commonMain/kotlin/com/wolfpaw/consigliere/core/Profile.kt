@@ -250,12 +250,21 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     }
 
     /** Плановая строка отмечена выполненной раньше срока (перевод «из плана»). */
-    fun done(f: Flow): Boolean = profile.overrides.containsKey("done:${f.ref}@${f.date.ym}")
+    fun done(f: Flow): Boolean = profile.overrides.containsKey("done:${CardLedger.eventRef(f.ref)}@${f.date.ym}")
 
     /** Подработка в месяце: разовая правка или обычная сумма. */
     fun sideAmount(s: SideIncome, ym: YearMonth): Kop = profile.overrides["side:${s.id}@$ym"] ?: s.amount
 
     private fun inPlan(f: Flow) = profile.planFrom == null || f.date > profile.planFrom
+
+    /** Кредитки с льготным периодом: расчёт по дням до конца плана, по имени счёта. */
+    val cards: Map<String, CardRun> by lazy {
+        profile.accounts.filter { it.kind == Account.Kind.CARD && it.card != null }.associate { it.name to CardLedger.run(profile, it, months.last().last) }
+    }
+
+    /** Погашение покупок жизни по карте: деньги уходят в свою дату, но в план и в деньги на жизнь не входят (покупка уже потратила жизнь). */
+    fun cardCash(ym: YearMonth): List<Flow> =
+        cards.values.flatMap { r -> r.flows.filter { it.date.ym == ym && !CardLedger.inPlan(it) } }.filter(::inPlan).sortedBy { it.date }
 
     val loanMonths: List<LoanMonth> by lazy {
         payoff(profile.loans, profile.prepay, months, profile.prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } },
@@ -282,6 +291,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             }
         }
         profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL, "goal:${it.id}") }
+        // Кредитки с льготой: погашение групп из плана и минимальные платежи.
+        cards.values.forEach { r -> out += r.flows.filter { it.date.ym == ym && CardLedger.inPlan(it) } }
         return out.filter(::inPlan).sortedBy { it.date }
     }
 
@@ -303,6 +314,11 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     fun moves(f: Flow): List<Pair<String, Kop>> {
         val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: return emptyList()
         if (f.kind == Flow.Kind.INCOME) return listOf(main to f.amount)
+        // Погашение кредитки: со своего счёта на карту, долг уменьшается.
+        if (CardLedger.isCard(f)) {
+            val card = profile.accounts.firstOrNull { it.card?.id == f.ref.split(':').getOrNull(1) }?.name
+            return listOfNotNull(main to -f.amount, card?.let { it to f.amount })
+        }
         val from = when {
             f.ref.startsWith("once:") -> profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main
             f.ref.startsWith("bill:") -> profile.bills.firstOrNull { "bill:${it.id}" == f.ref }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
@@ -320,7 +336,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         var ym = profile.balancesAt.ym
         while (ym <= today.ym && ym <= months.last()) {
             if (ym >= profile.startMonth) {
-                (incomes(ym) + fixed(ym)).filter { it.date > profile.balancesAt && (it.date <= today || done(it)) }.forEach { f ->
+                (incomes(ym) + fixed(ym) + cardCash(ym)).filter { it.date > profile.balancesAt && (it.date <= today || done(it)) }.forEach { f ->
                     moves(f).forEach { (acc, k) -> add(acc, k) }
                 }
             }
@@ -328,7 +344,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         }
         // Кредитка, которая есть и в кредитах: долг уменьшается платежами по графику (платёж 25-го).
         profile.loans.forEachIndexed { i, l ->
-            val acc = profile.accounts.firstOrNull { it.kind == Account.Kind.CARD && it.name == l.name } ?: return@forEachIndexed
+            val acc = profile.accounts.firstOrNull { it.kind == Account.Kind.CARD && it.name == l.name && it.card == null } ?: return@forEachIndexed
             var before = l.balance; var after = l.balance
             for (lm in loanMonths) {
                 val pay = lm.ym.day(l.day)
@@ -337,6 +353,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             }
             add(acc.name, before - after)
         }
+        // Кредитка с льготой: проценты, начисленные после даты остатков, увеличивают долг.
+        cards.forEach { (name, r) -> add(name, -r.at(today).accrued) }
         return profile.accounts.map { a -> a.copy(balance = a.balance + (delta[a.name] ?: 0L)) }
     }
 
@@ -382,7 +400,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 carry(overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp, profile.choices[parts[i].start]))
             }
             if (pm.ym == target) {
-                return Now(today, pm, parts, spent, accounts, (incomes(pm.ym) + fixed(pm.ym)).sortedBy { it.date },
+                return Now(today, pm, parts, spent, accounts, (incomes(pm.ym) + fixed(pm.ym) + cardCash(pm.ym)).sortedBy { it.date },
                     profile.ops.filter { it.date.ym == pm.ym }, moved, incoming, adj.filterKeys { it > pm.ym })
             }
         }

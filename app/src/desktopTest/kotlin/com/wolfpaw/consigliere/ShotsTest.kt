@@ -180,5 +180,30 @@ class ShotsTest {
         val shortModel = model(demo.copy(demo = false, jobs = listOf(shortJob)))
         val shortFlow = shortModel.engine.incomes(YearMonth(2026, 11)).first { it.ref.startsWith("sick:") }
         shotTall("SickPayShort") { App(shortModel, UiState(sheet = SheetReq("flow", flow = shortFlow))) }
+        // Кредитка с льготным периодом (задача №1).
+        val cardTerms = CardTerms("c1", GraceMode.MONTHS, 4, 5, 2790, 500, rub(2_600), 25)
+        fun cardProfile(t: CardTerms, debt: Kop, ops: List<Op> = emptyList()): Profile {
+            val base = demo.copy(demo = false)
+            val p = base.copy(accounts = base.accounts.map { if (it.kind == Account.Kind.CARD) it.copy(balance = -debt) else it })
+            return AccountEdits.setCardTerms(p, "Кредитка", t).let { it.copy(ops = it.ops + ops) }
+        }
+        val graceCard = cardProfile(cardTerms, 0, listOf(Op("k1", Demo.today, -rub(4_200), "Кредитка", "Продукты", "Продукты"),
+            Op("k2", Demo.today, -rub(8_200), "Кредитка", "Техника", "Телевизор")))
+        val debtCard = cardProfile(cardTerms.copy(linesAt = Demo.today, lines = listOf(BankLine(false, rub(18_400), Date(2026, 11, 25)),
+            BankLine(true, rub(2_600), Date(2026, 11, 25)))), rub(118_400))
+        shot("CardGrace") { App(model(graceCard), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка"))) }
+        shot("CardNoGrace") { App(model(debtCard), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка"))) }
+        shotTall("CardNoGraceFull") { App(model(debtCard), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка"))) }
+        shot("CardLines") { App(model(debtCard), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка", id = "1"))) }
+        shot("CardTerms") { App(model(debtCard), UiState(tab = 2, sheet = SheetReq("cardterms", account = "Кредитка"))) }
+        shot("CardTermsNew") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("cardterms", account = "Кредитка"))) }
+        shot("GoalsCard") { App(model(debtCard), UiState(tab = 2)) }
+        shot("MainCardPay") { App(model(debtCard), UiState(part = 2)) }
+        shot("RadarCard") { App(model(debtCard.copy(backupAt = Demo.today)), UiState(sheet = SheetReq("radar"))) }
+        // Сверка 27 ноября: долг карты больше расчётного, в плане было погашение 18 400 от 25 ноября.
+        val askDay = Date(2026, 11, 27)
+        val calcDebt = -Engine(debtCard).balances(askDay).first { it.name == "Кредитка" }.balance
+        val asked = debtCard.copy(ops = debtCard.ops + Op("rec", askDay, -(rub(119_300) - calcDebt), "Кредитка", CardLedger.UNRECORDED, CardLedger.RECONCILE_NOTE))
+        shot("CardQuestion") { App(AppModel(null, { askDay }, asked), UiState(sheet = SheetReq("cardq"))) }
     }
 }
