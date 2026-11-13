@@ -1,6 +1,11 @@
 package com.wolfpaw.consigliere
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import com.wolfpaw.consigliere.core.*
@@ -26,6 +31,11 @@ class ShotsTest {
         } catch (e: Throwable) {
             File(out, "$name.error.txt").writeText(e.stackTraceToString())
         } finally { scene.close() }
+    }
+
+    /** Лист без навигации «Приложения»: для состояний, которые задаются параметрами листа. */
+    private fun direct(content: @Composable () -> Unit): @Composable () -> Unit = {
+        CompositionLocalProvider(LocalInter provides interFamily()) { Box(Modifier.fillMaxSize().background(C.bg)) { content() } }
     }
 
     private fun model(p: Profile = Demo.profile) = AppModel(null, { Demo.today }, p)
@@ -98,5 +108,23 @@ class ShotsTest {
         shot("PlanAllDefault") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
         shot("PlanIncomeChip") { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = 5 }) }
         shot("Cushion") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("cushion"))) }
+
+        // Задача №2: история условий работы, изменение с даты, индексация, «Работаю с».
+        val b15 = listOf(Bonus("Ежемесячная", 1500)); val b20 = listOf(Bonus("Ежемесячная", 2000))
+        val history = Demo.job.copy(terms = listOf(
+            JobTerms(Date(2024, 4, 15), rub(42_000), b15, 2000, 1600), JobTerms(Date(2025, 3, 1), rub(45_000), b15, 2000, 1600),
+            JobTerms(Date(2026, 1, 1), rub(45_000), b20, 2000, 1600), JobTerms(Date(2026, 3, 1), rub(50_000), b20, 2000, 1600),
+            JobTerms(Date(2027, 3, 1), rub(50_000), b20, 2000, 2000),
+        ), startedAt = Date(2024, 4, 15))
+        val worked = demo.copy(demo = false, jobs = listOf(history))
+        shot("Work") { App(model(worked), UiState(screen = "data", sheet = SheetReq("work", id = "job"))) }
+        shot("WorkNoStart") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("work", id = "job"))) }
+        shot("WorkHistory") { App(model(worked), UiState(screen = "data", sheet = SheetReq("workhist", id = "job"))) }
+        val indexedJob = history.indexedFrom(Date(2026, 12, 1), 500)
+        shot("WorkHistoryIndexed") { App(model(demo.copy(demo = false, jobs = listOf(indexedJob))), UiState(screen = "data", sheet = SheetReq("workhist", id = "job"))) }
+        shot("WorkChange") { App(model(worked), UiState(screen = "data", sheet = SheetReq("workchange", id = "job"))) }
+        shot("WorkChangeFilled", direct { WorkChangeSheet(model(worked), history, {}, date0 = Date(2026, 11, 15), salary0 = "60 000") })
+        shot("WorkIndex") { App(model(worked), UiState(screen = "data", sheet = SheetReq("workindex", id = "job"))) }
+        shot("WorkIndexFilled", direct { WorkIndexSheet(model(worked), history, {}, pct0 = "5") })
     }
 }

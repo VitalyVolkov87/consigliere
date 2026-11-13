@@ -1,0 +1,254 @@
+package com.wolfpaw.consigliere.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.*
+
+/**
+ * Работа в «Моих данных» (задача №2, макеты WorkPay и WorkHistory): текущие условия, «Работаю с»,
+ * изменение условий с даты, индексация и история. Прошлые записи не меняются: любая правка добавляет запись с даты.
+ */
+
+private fun dateFull(d: Date) = "${d.d} ${GEN[d.m - 1]} ${d.y}"
+private fun dateShort(d: Date) = "${d.d} ${SHORT[d.m - 1]} ${d.y}"
+private fun ruble(k: Kop) = if (Privacy.hidden) "•••" else fmtExact(k)
+private fun records(n: Int) = "$n ${plural(n, "запись", "записи", "записей")}"
+
+/** Процент из ввода в базисных пунктах: «5» → 500, «5,5» → 550; пусто → 0; мусор → null. */
+private fun bpOf(s: String): Int? = if (s.isBlank()) 0 else parseRub(s)?.toInt()
+/** Районный коэффициент из ввода: «1,2» → 2000, «1,15» → 1500, «1» или пусто → 0; меньше 1 → null. */
+private fun coefOf(s: String): Int? = if (s.isBlank()) 0 else parseRub(s)?.let { (it - 100) * 100 }?.toInt()?.takeIf { it >= 0 }
+private fun bpField(bp: Int) = if (bp > 0) fmtBp(bp).removeSuffix("%") else ""
+
+/** Лист работы: текущие условия, «Работаю с», кнопки изменения и ссылка на историю. */
+@Composable
+fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> Unit, onChange: () -> Unit, onIndex: () -> Unit, onAll: () -> Unit) {
+    val today = model.today
+    val t = job.termsAt(today)
+    var editStart by remember { mutableStateOf(false) }
+    var calOpen by remember { mutableStateOf(false) }
+    Sheet(onClose) {
+        H1(job.name)
+        Sub("Условия действуют с даты. Прошлые месяцы не меняются.")
+        Well(gap = 6) {
+            Kv(buildList {
+                add("Оклад · с ${dateFull(t.from)}" to ruble(t.salary))
+                add("Районный коэффициент" to fmtCoef(t.districtBp))
+                add("Северная надбавка" to (if (t.northBp > 0) fmtBp(t.northBp) else "нет"))
+                t.bonuses.forEach { add("Премия «${it.name}»" to (fmtBp(it.bp) + if (it.guaranteed) "" else " · без гарантии")) }
+                add("Аванс" to "${t.advanceDay}-го")
+                add("Зарплата" to "${t.salaryDay}-го")
+            })
+        }
+
+        val start = job.startedAt
+        if (start == null && !editStart) {
+            Well(gap = 6) {
+                T("Работаю с", 15, 700)
+                Sub("Не указано. Отпускные возьмут все 12 месяцев перед отпуском.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Указать дату", "cal", onClick = { editStart = true; calOpen = true }) }
+            }
+        } else {
+            DateField(start ?: today, today, calOpen, { calOpen = !calOpen }, "Работаю с", year = true) { model.setWorkStart(job.id, it); calOpen = false }
+            Sub(if (start != null) "${dateFull(start)}. Отпускные и средний заработок не берут месяцы до этой даты." else "Выберите день, с которого вы работаете.")
+            if (start != null) T("Убрать дату", 14, color = C.muted, modifier = Modifier.clickable { model.setWorkStart(job.id, null); editStart = false; calOpen = false }.padding(vertical = 6.dp))
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn2("Изменить с даты", "plus", onClick = onChange)
+            Btn2("Индексация", "up", onClick = onIndex)
+        }
+
+        val next = job.terms.filter { it.from > today }.minByOrNull { it.from }
+        CardBox(gap = 0, padV = 2, padH = 12) {
+            Li(56, divider = false, onClick = onHistory) {
+                Ic("history", C.accent, 20)
+                Column(Modifier.weight(1f)) {
+                    T("История условий", 15, 600)
+                    Sub(records(job.terms.size) + (next?.let { " · с ${dateShort(it.from)} будет изменение" } ?: ""))
+                }
+                Ic("chev", C.faint, 16)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Все настройки работы", "gear", onClick = onAll) }
+        Sub("Режим, дни выплат, удержания, отпуск.")
+    }
+}
+
+/** История условий: записи от новой к старой, у каждой что изменилось. Будущие помечены «будет». */
+@Composable
+fun WorkHistorySheet(model: AppModel, job: Job, onClose: () -> Unit, onChange: () -> Unit, onIndex: () -> Unit) {
+    val today = model.today
+    val list = job.terms.sortedBy { it.from }
+    Sheet(onClose) {
+        H1("История условий")
+        Sub("${job.name} · каждое изменение действует с даты")
+        CardBox(gap = 0, padV = 0, padH = 14) {
+            list.indices.reversed().forEach { i ->
+                val r = list[i]
+                val prev = list.getOrNull(i - 1)
+                val future = r.from > today
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    T(dateShort(r.from), 12, 700, C.soft, Modifier.width(76.dp).padding(top = 2.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (prev == null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                T(if (job.startedAt == r.from) "Приём на работу" else "Первые условия", 15, modifier = Modifier.weight(1f))
+                                if (future) Tag("будет", C.accent, C.selected)
+                            }
+                            T(termsSummary(r), 14, 700)
+                        } else {
+                            val changes = termsDiff(prev, r)
+                            if (changes.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Sub("Без изменений", Modifier.weight(1f))
+                                if (future) Tag("будет", C.accent, C.selected)
+                            }
+                            changes.forEachIndexed { k, c ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        T(c.title, 15, modifier = Modifier.weight(1f))
+                                        if (future && k == 0) Tag("будет", C.accent, C.selected)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (c.old != null) Sub("${c.old} →")
+                                        T(c.new, 15, 700)
+                                    }
+                                }
+                            }
+                        }
+                        if (prev != null && r.raiseForAll && r.salary > prev.salary) Sub("Повышение для всех сотрудников", size = 12)
+                    }
+                }
+                if (i > 0) Divider()
+            }
+        }
+        Lbl("ЧТО ДОБАВИТЬ")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn2("Изменить с даты", "plus", onClick = onChange)
+            Btn2("Индексация", "up", onClick = onIndex)
+        }
+        Sub("Прошлые записи не меняются: новая запись начинается с выбранной даты.")
+    }
+}
+
+/** Было и станет начислено за месяц даты изменения; если дата внутри месяца, месяц делится по дням. */
+@Composable
+private fun MonthEffect(model: AppModel, job: Job, changed: Job, date: Date) {
+    val ym = date.ym
+    val was = model.engine.slip(job, ym).gross
+    val now = Engine(model.profile.copy(jobs = model.profile.jobs.map { if (it.id == job.id) changed else it })).slip(changed, ym).gross
+    InfoBox {
+        T("Начислено за ${monthLow(ym)}", 14, 700)
+        Kv(listOf("Было" to ruble(was), "Станет" to ruble(now)))
+        Sub(if (date.d > 1) "Месяц делится по дням: до ${date.d - 1}-го по прежним условиям, с ${date.d}-го по новым." else "Весь месяц по новым условиям.", size = 12)
+    }
+}
+
+/** Общие подсказки к дате: прошлое, запись на эту дату, записи после неё. */
+@Composable
+private fun DateNotes(model: AppModel, job: Job, date: Date) {
+    if (date < model.today.ym.first) Note("Дата в прошлом: расчёт тех месяцев обновится. Записанные траты и сверки не меняются.")
+    if (job.terms.any { it.from == date }) Note("На эту дату запись уже есть, она заменится.", "info")
+    job.laterThan(date).minByOrNull { it.from }?.let { Note("Дальше уже есть запись с ${dateFull(it.from)}. Она останется со своими значениями.", "info") }
+}
+
+/**
+ * «Изменить с даты» (макет WorkPay, кнопка «Изменится с даты»): оклад, районный, северная, премии.
+ * Новая запись берёт условия, действовавшие на выбранную дату, и меняет только то, что вы изменили.
+ */
+@Composable
+fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date? = null, salary0: String? = null) {
+    val today = model.today
+    var date by remember { mutableStateOf(date0 ?: today) }
+    var calOpen by remember { mutableStateOf(false) }
+    // Основа формы — условия на выбранную дату; при смене даты поля заполняются заново.
+    val base = job.termsAt(date)
+    val preset = salary0 != null && date == date0
+    var salary by remember(date) { mutableStateOf(if (preset) salary0.orEmpty() else amountText(base.salary)) }
+    var coef by remember(date) { mutableStateOf(if (base.districtBp > 0) fmtCoef(base.districtBp) else "") }
+    var north by remember(date) { mutableStateOf(bpField(base.northBp)) }
+    val bonus = remember(date) { mutableStateListOf<String>().apply { base.bonuses.forEach { add(bpField(it.bp)) } } }
+    var forAll by remember { mutableStateOf(false) }
+
+    val newSalary = parseRub(salary) ?: 0L
+    val coefBp = coefOf(coef)
+    val northBp = bpOf(north)
+    val bonusBp = bonus.map { bpOf(it) }
+    val valid = newSalary > 0 && coefBp != null && northBp != null && bonusBp.all { it != null }
+    val raise = newSalary > base.salary
+    val changed = valid && (newSalary != base.salary || coefBp != base.districtBp || northBp != base.northBp ||
+        bonusBp.indices.any { bonusBp[it] != base.bonuses[it].bp })
+    val edit: (JobTerms) -> JobTerms = { t ->
+        t.copy(
+            salary = if (newSalary != base.salary) newSalary else t.salary,
+            districtBp = if (coefBp != null && coefBp != base.districtBp) coefBp else t.districtBp,
+            northBp = if (northBp != null && northBp != base.northBp) northBp else t.northBp,
+            bonuses = t.bonuses.map { b ->
+                val k = base.bonuses.indexOfFirst { it.name == b.name }
+                val nb = bonusBp.getOrNull(k)
+                if (k >= 0 && nb != null && nb != base.bonuses[k].bp) b.copy(bp = nb) else b
+            },
+            raiseForAll = if (raise) forAll else t.raiseForAll,
+        )
+    }
+
+    Sheet(onClose) {
+        H1("Изменить с даты")
+        Sub("${job.name}. Новая запись действует с выбранного дня, прошлое не меняется.")
+        DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты", year = true) { date = it; calOpen = false }
+        AmountInput(salary, { salary = it }, label = "Оклад в месяц", focus = false)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) { Lbl("Районный коэффициент"); Spacer(Modifier.height(6.dp)); TextIn(coef, { coef = it }, "1,2", number = true) }
+            Column(Modifier.weight(1f)) { Lbl("Северная надбавка"); Spacer(Modifier.height(6.dp)); TextIn(north, { north = it }, "0", number = true, suffix = "%") }
+        }
+        base.bonuses.forEachIndexed { i, b ->
+            Column { Lbl("Премия «${b.name}», % от оклада"); Spacer(Modifier.height(6.dp)); TextIn(bonus[i], { bonus[i] = it }, "0", number = true, suffix = "%") }
+        }
+        if (raise) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    T("Повышение для всех сотрудников", 15, 700)
+                    Sub("Если повысили оклад всей организации или подразделению, средний заработок для отпускных вырастет на коэффициент. Личное повышение не отмечайте.", size = 12)
+                }
+                Toggle(forAll) { forAll = !forAll }
+            }
+        }
+        DateNotes(model, job, date)
+        if (changed) MonthEffect(model, job, job.changedFrom(date, edit), date)
+        Spacer(Modifier.weight(1f))
+        Btn("Сохранить", changed) { model.changeJobFrom(job.id, date, edit); onClose() }
+    }
+}
+
+/** «Индексация»: процент и дата, новая запись с окладом × (1 + процент). */
+@Composable
+fun WorkIndexSheet(model: AppModel, job: Job, onClose: () -> Unit, pct0: String = "", date0: Date? = null) {
+    val today = model.today
+    var pctText by remember { mutableStateOf(pct0) }
+    var date by remember { mutableStateOf(date0 ?: today.ym.next().first) }
+    var calOpen by remember { mutableStateOf(false) }
+    val bp = bpOf(pctText)?.takeIf { it in 1..10_000 }
+    Sheet(onClose) {
+        H1("Индексация")
+        Sub("${job.name}. Оклад умножится на (1 + процент). Это новая запись с даты, прошлое не меняется.")
+        Sub("Индексация считается повышением для всех сотрудников: средний заработок для отпускных вырастет на коэффициент.", size = 12)
+        Column { Lbl("На сколько процентов"); Spacer(Modifier.height(6.dp)); TextIn(pctText, { pctText = it }, "например, 5", number = true, suffix = "%", active = true) }
+        DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты", year = true) { date = it; calOpen = false }
+        DateNotes(model, job, date)
+        if (bp != null) {
+            val indexed = job.indexedFrom(date, bp)
+            InfoBox {
+                T("Оклад с ${dateFull(date)}", 14, 700)
+                Kv(listOf("Сейчас" to ruble(job.termsAt(date).salary), "Станет, +${fmtBp(bp)}" to ruble(indexed.termsAt(date).salary)))
+            }
+            MonthEffect(model, job, indexed, date)
+        }
+        Spacer(Modifier.weight(1f))
+        Btn("Проиндексировать", bp != null) { bp?.let { model.indexJob(job.id, date, it); onClose() } }
+    }
+}

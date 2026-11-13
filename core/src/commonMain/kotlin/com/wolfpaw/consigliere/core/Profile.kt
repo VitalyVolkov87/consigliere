@@ -11,9 +11,11 @@ data class Job(
     val mode: String = "5",
     /** Удержания из зарплаты: профсоюз, алименты, исполнительный лист, заём. */
     val withholds: List<Withhold> = emptyList(),
+    /** Работаю с этой даты: оплата, отпускные и средний заработок не берут дни и месяцы до неё. null — не указано. */
+    val startedAt: Date? = null,
 ) {
     /** Условия, действующие на дату: последние с from ≤ даты. */
-    fun termsAt(d: Date): JobTerms = terms.filter { it.from <= d }.maxByOrNull { it.from } ?: terms.minBy { it.from }
+    fun termsAt(d: Date): JobTerms = com.wolfpaw.consigliere.core.termsAt(terms, d)
 }
 
 /**
@@ -106,35 +108,65 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     val months: List<YearMonth> = generateSequence(profile.startMonth) { it.next() }.take(horizon).toList()
 
-    private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.termsAt(ym.first))
+    private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.terms, job.startedAt)
 
     private val slips = HashMap<Pair<String, YearMonth>, Payslip>()
     fun slip(job: Job, ym: YearMonth): Payslip = slips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations) }
 
     fun vacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12, avgDaily = avgDaily(job, it)) }
 
+    /** Откуда взят средний дневной заработок. */
+    enum class AvgBasis { MANUAL, PERIOD, MONTH, SALARY }
+
     /**
-     * Средний дневной заработок для отпускных (ст. 139 ТК, FIN-VACATION-PAY). Если заработок за 12 месяцев введён
-     * вручную — по нему. Иначе приложение берёт свои расчёты за 12 месяцев до месяца отпуска: начислено ÷
-     * (29,3 × полные месяцы + 29,3 ÷ дни месяца × отработанные календарные дни в месяцах с другими отпусками).
-     * Месяцы до первых введённых условий считаются по этим первым условиям.
+     * Средний дневной заработок для отпускных (ст. 139 ТК, ПП № 922, FIN-VACATION-PAY). Порядок:
+     * 1. Заработок за 12 месяцев введён вручную — по нему.
+     * 2. Иначе свои расчёты за 12 месяцев до месяца отпуска: начислено ÷ (29,3 × полные месяцы + 29,3 ÷ дни месяца ×
+     *    отработанные календарные дни в месяцах с другими отпусками). Месяцы до первых введённых условий считаются
+     *    по первым условиям. Месяцы до начала работы ([Job.startedAt]) не берутся; в месяце начала считаются дни
+     *    с этой даты. Повышение «для всех» ([JobTerms.raiseForAll]) увеличивает начисленное до него (п. 16).
+     * 3. Нет заработка в расчётном периоде — по заработку за дни, отработанные в месяце начала отпуска до отпуска (п. 8).
+     * 4. И его нет — от оклада на начало отпуска с районным и северными: сумма ÷ 29,3 (п. 9). Средний не бывает 0.
      */
-    fun avgDaily(job: Job, v: Vacation): Kop {
-        if (job.earnings12 > 0) return divRound(job.earnings12 * 10, 12L * 293)
+    fun avgDaily(job: Job, v: Vacation): Kop = average(job, v).first
+
+    fun avgBasis(job: Job, v: Vacation): AvgBasis = average(job, v).second
+
+    private fun average(job: Job, v: Vacation): Pair<Kop, AvgBasis> {
+        if (job.earnings12 > 0) return divRound(job.earnings12 * 10, 12L * 293) to AvgBasis.MANUAL
         val months = generateSequence(v.start.ym.prev()) { it.prev() }.take(12).toList()
         var earned = 0L; var hundredths = 0L
+        val start = job.startedAt
         for (m in months) {
-            earned += slip(job, m).gross
-            val off = m.dates().count { d -> job.vacations.any { it != v && it.contains(d) } }
-            hundredths += divRound(2930L * (m.days - off), m.days.toLong())
+            if (start != null && m < start.ym) continue
+            earned += earnedFor(job, m, v)
+            val counted = m.dates().count { d -> (start == null || d >= start) && job.vacations.none { it != v && it.contains(d) } }
+            hundredths += divRound(2930L * counted, m.days.toLong())
         }
-        return if (hundredths == 0L) 0 else divRound(earned * 100, hundredths)
+        if (earned > 0 && hundredths > 0) return divRound(earned * 100, hundredths) to AvgBasis.PERIOD
+        // П. 8: дни месяца отпуска до его начала, отработанные на самом деле.
+        val m = v.start.ym
+        val worked = m.dates().count { d -> d < v.start && (start == null || d >= start) && job.vacations.none { it != v && it.contains(d) } }
+        val pay = Payroll(cal, job.terms, start, until = v.start).month(m, job.vacations).gross
+        if (pay > 0 && worked > 0) return divRound(pay * 100, divRound(2930L * worked, m.days.toLong())) to AvgBasis.MONTH
+        // П. 9: от оклада на начало отпуска.
+        val t = job.termsAt(v.start)
+        val monthly = t.salary + pct(t.salary, t.districtBp) + pct(t.salary, t.northBp)
+        return divRound(monthly * 10, 293L) to AvgBasis.SALARY
     }
 
-    /** Начислено за 12 месяцев до отпуска по расчётам приложения (для показа в листе отпускных). */
+    /** Начислено за месяц для среднего заработка: куски до повышения «для всех» умножены на коэффициент (п. 16). */
+    private fun earnedFor(job: Job, m: YearMonth, v: Vacation): Kop {
+        val s = slip(job, m)
+        if (job.terms.none { it.raiseForAll }) return s.gross
+        val hist = job.terms.sortedBy { it.from }
+        return s.pieces.sumOf { (t, g) -> raisedForAverage(hist, hist.indexOf(t), g, v.start) }
+    }
+
+    /** Начислено за 12 месяцев до отпуска по расчётам приложения, с коэффициентом повышения (для показа в листе отпускных). */
     fun earnings12(job: Job, v: Vacation): Kop {
         if (job.earnings12 > 0) return job.earnings12
-        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { slip(job, it).gross }
+        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { earnedFor(job, it, v) }
     }
 
     fun incomes(ym: YearMonth): List<Flow> {
@@ -142,7 +174,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         val two = profile.jobs.size > 1
         for (job in profile.jobs) {
             val tag = if (two) " · ${job.name}" else ""
+            val start = job.startedAt
             for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
+                if (start != null && x.last < start) continue
                 val p = slip(job, x)
                 if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}$tag", p.salaryNet - job.withholds.sumOf { it.of(p) }, Flow.Kind.INCOME, "salary:${job.id}:$x")
                 if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}$tag", p.advanceNet, Flow.Kind.INCOME, "advance:${job.id}:$x")

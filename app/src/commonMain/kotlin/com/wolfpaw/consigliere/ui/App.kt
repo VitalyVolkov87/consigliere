@@ -114,5 +114,19 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "search" -> SearchSheet(model, close) { ui.sheet = SheetReq("op", id = it) }
         sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
         sh.kind == "account" -> AccountSheet(model, now, sh.account, close) { ui.sheet = SheetReq("reconcile") }
+        sh.kind.startsWith("work") -> profile.jobs.firstOrNull { it.id == sh.id }?.let { j ->
+            val toWork = { ui.sheet = SheetReq("work", id = j.id) }
+            val toHistory = { ui.sheet = SheetReq("workhist", id = j.id) }
+            val toChange = { ui.sheet = SheetReq("workchange", id = j.id) }
+            val toIndex = { ui.sheet = SheetReq("workindex", id = j.id) }
+            when (sh.kind) {
+                "work" -> WorkSheet(model, j, close, onHistory = toHistory, onChange = toChange, onIndex = toIndex,
+                    onAll = { ui.sheet = null; ui.onbStep = jobStep(profile.jobs.indexOf(j)); ui.screen = "edit" })
+                "workhist" -> WorkHistorySheet(model, j, toWork, onChange = toChange, onIndex = toIndex)
+                "workchange" -> WorkChangeSheet(model, j, toWork)
+                "workindex" -> WorkIndexSheet(model, j, toWork)
+                else -> Unit
+            }
+        } ?: close()
     }
 }

@@ -24,12 +24,13 @@ object ProfileJson {
                 "terms" to j.terms.map { t ->
                     obj("from" to d(t.from), "salary" to t.salary, "districtBp" to t.districtBp, "northBp" to t.northBp,
                         "advanceDay" to t.advanceDay, "salaryDay" to t.salaryDay, "shiftPayday" to t.shiftPayday,
-                        "advancePctBp" to t.advancePctBp, "advanceFixed" to t.advanceFixed,
+                        "advancePctBp" to t.advancePctBp, "advanceFixed" to t.advanceFixed, "raiseForAll" to t.raiseForAll.takeIf { it },
                         "bonuses" to t.bonuses.map { b -> obj("name" to b.name, "bp" to b.bp, "guaranteed" to b.guaranteed, "withCoefficients" to b.withCoefficients,
                             "months" to b.months, "onWorked" to b.onWorked) })
                 },
                 "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) },
                 "mode" to j.mode,
+                "startedAt" to j.startedAt?.let { d(it) },
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax) })
         },
         "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp,
@@ -77,11 +78,12 @@ object ProfileJson {
                             t.objs("bonuses").map { b -> Bonus(b.string("name"), b.int("bp"), b.bool("guaranteed", true), b.bool("withCoefficients", true),
                                 b.array("months").mapNotNull { (it as? JsonNumber)?.value?.toInt() }, b.bool("onWorked", true)) },
                             t.int("districtBp"), t.int("northBp"), t.int("advanceDay"), t.int("salaryDay"), t.bool("shiftPayday", true),
-                            t.longOrNull("advancePctBp")?.toInt() ?: 0, t.longOrNull("advanceFixed") ?: 0)
+                            t.longOrNull("advancePctBp")?.toInt() ?: 0, t.longOrNull("advanceFixed") ?: 0, t.bool("raiseForAll", false))
                     },
                     j.objs("vacations").map { Vacation(pd(it.string("start")), pd(it.string("end"))) },
                     j.longOrNull("earnings12") ?: 0, j.stringOrNull("mode") ?: "5",
-                    j.objs("withholds").map { w -> Withhold(w.string("kind"), w.string("name"), w.longOrNull("bp")?.toInt() ?: 0, w.longOrNull("fixed") ?: 0, w.bool("afterTax", false)) })
+                    j.objs("withholds").map { w -> Withhold(w.string("kind"), w.string("name"), w.longOrNull("bp")?.toInt() ?: 0, w.longOrNull("fixed") ?: 0, w.bool("afterTax", false)) },
+                    j.stringOrNull("startedAt")?.let { pd(it) })
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },

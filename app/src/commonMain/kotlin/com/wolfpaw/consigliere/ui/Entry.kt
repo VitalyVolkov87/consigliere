@@ -151,13 +151,13 @@ fun CatPicker(sel: String, onPick: (String) -> Unit, onBack: () -> Unit) {
 
 /** Поле даты (класс field) и календарь под ним. */
 @Composable
-fun DateField(date: Date, today: Date, open: Boolean, onToggle: () -> Unit, label: String = "Дата", onPick: (Date) -> Unit) {
+fun DateField(date: Date, today: Date, open: Boolean, onToggle: () -> Unit, label: String = "Дата", year: Boolean = false, onPick: (Date) -> Unit) {
     Column {
         Lbl(label); Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(C.bg)
             .border(if (open) 2.dp else 1.dp, if (open) C.accent else C.line2, RoundedCornerShape(12.dp)).clickable(onClick = onToggle).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Ic("cal", C.accent, 18); T(dateLong(date, today), 15, modifier = Modifier.weight(1f), lines = 1); Ic(if (open) "chevu" else "chevd", C.muted, 16)
+            Ic("cal", C.accent, 18); T(dateLong(date, today) + if (year) " ${date.y}" else "", 15, modifier = Modifier.weight(1f), lines = 1); Ic(if (open) "chevu" else "chevd", C.muted, 16)
         }
         if (open) { Spacer(Modifier.height(8.dp)); CalendarGrid(date, today, onPick) }
     }

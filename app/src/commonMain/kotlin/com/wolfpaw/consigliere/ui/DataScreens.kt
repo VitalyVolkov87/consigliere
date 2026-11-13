@@ -19,7 +19,7 @@ interface DataActions {
 }
 
 /** Номер шага мастера в режиме правки (порядок шагов — как в [Onboarding]). */
-private fun jobStep(j: Int) = 1 + 5 * j
+internal fun jobStep(j: Int) = 1 + 5 * j
 private fun sideStep(p: Profile, s: Int) = 1 + 5 * p.jobs.size + s
 private fun loansStep(p: Profile) = 1 + 5 * p.jobs.size + p.side.size + 1
 
@@ -48,7 +48,7 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                 if (p.jobs.isEmpty() && p.side.isEmpty()) Li(52, false) { Sub("Доходов пока нет") }
                 p.jobs.forEachIndexed { j, job ->
                     val t = job.termsAt(today)
-                    Li(56, divider = j < p.jobs.lastIndex || p.side.isNotEmpty(), onClick = { act.editStep(jobStep(j)) }) {
+                    Li(56, divider = j < p.jobs.lastIndex || p.side.isNotEmpty(), onClick = { act.sheet(SheetReq("work", id = job.id)) }) {
                         Ic("bag", C.green, 20)
                         Column(Modifier.weight(1f)) {
                             T(job.name, 15, 600, lines = 1)

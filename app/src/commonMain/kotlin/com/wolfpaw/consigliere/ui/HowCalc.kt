@@ -135,13 +135,14 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Uni
                 f.ref.startsWith("salary") -> {
                     val ym = parts.getOrNull(2)?.split('-')?.let { YearMonth(it[0].toInt(), it[1].toInt()) } ?: f.date.ym.prev()
                     val s = engine.slip(job, ym)
+                    val ta = job.termsAt(ym.last)   // ставки месяца начисления, а не дня выплаты
                     Row { T("Расчётный листок", 15, 700, modifier = Modifier.weight(1f)); Sub("${monthLow(ym)}, ${s.workedDays} из ${s.normDays} дней") }
                     val pct = { a: Kop, b: Kop -> if (b > 0) "${(a * 100 + b / 2) / b}%" else "" }
                     Kv(buildList {
                         add("Оклад за ${s.workedDays} рабочих ${plural(s.workedDays, "день", "дня", "дней")}" to money(s.base))
-                        if (s.bonus > 0) add("Премия ${(t.bonuses.firstOrNull()?.bp ?: 0) / 100}% от оклада" to money(s.bonus))
-                        if (s.district > 0) add("Районный коэффициент ${1 + t.districtBp / 10000},${(t.districtBp % 10000 / 100).toString().trimEnd('0').ifEmpty { "0" }}" to money(s.district))
-                        if (s.north > 0) add("Северная надбавка ${t.northBp / 100}%" to money(s.north))
+                        if (s.bonus > 0) add("Премия ${(ta.bonuses.firstOrNull()?.bp ?: 0) / 100}% от оклада" to money(s.bonus))
+                        if (s.district > 0) add("Районный коэффициент ${1 + ta.districtBp / 10000},${(ta.districtBp % 10000 / 100).toString().trimEnd('0').ifEmpty { "0" }}" to money(s.district))
+                        if (s.north > 0) add("Северная надбавка ${ta.northBp / 100}%" to money(s.north))
                     })
                     Divider()
                     Kv(listOf("Начислено" to money(s.gross)), total = false)
@@ -165,7 +166,12 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Uni
                     if (v != null) {
                         T("Отпускные", 15, 700)
                         Kv(listOf("Средний дневной заработок" to money(v.avgDaily), "× ${days(v.days)} отпуска" to money(v.gross), "НДФЛ" to money(-v.ndfl), "К выплате" to money(v.net)), total = true)
-                        Sub("Средний дневной = начислено за 12 месяцев до отпуска ${money(engine.earnings12(job, v.vacation))} / 12 / 29,3" + (if (job.earnings12 > 0) " (введено вручную)" else " (по расчётам приложения; месяцы с другим отпуском — по отработанным дням)") + ". Приходят за 3 дня до начала отпуска.", size = 12)
+                        Sub(when (engine.avgBasis(job, v.vacation)) {
+                            Engine.AvgBasis.MANUAL -> "Средний дневной = начислено за 12 месяцев до отпуска ${money(engine.earnings12(job, v.vacation))} / 12 / 29,3 (введено вручную)"
+                            Engine.AvgBasis.PERIOD -> "Средний дневной = начислено за 12 месяцев до отпуска ${money(engine.earnings12(job, v.vacation))} / 12 / 29,3 (по расчётам приложения; месяцы с другим отпуском и до начала работы считаются по отработанным дням; повышение для всех увеличивает прежние месяцы)"
+                            Engine.AvgBasis.MONTH -> "Заработка за 12 месяцев нет: средний дневной считается по дням, отработанным в месяце отпуска до его начала"
+                            Engine.AvgBasis.SALARY -> "Заработка за 12 месяцев и до отпуска нет: средний дневной = оклад с районным и северными / 29,3"
+                        } + ". Приходят за 3 дня до начала отпуска.", size = 12)
                     }
                 }
             }
