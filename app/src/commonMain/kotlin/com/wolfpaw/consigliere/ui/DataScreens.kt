@@ -375,12 +375,12 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
                 err?.let { Sub(it, color = C.red) }
                 Btn("Сохранить", title.isNotBlank()) {
                     if (title.trim() != acc.name && !AccountEdits.nameFree(p, title, acc.name)) { err = "Счёт с таким названием уже есть"; return@Btn }
+                    val terms = if (acc.kind == Account.Kind.CARD) cardTerms() ?: return@Btn else emptyList()
+                    val lim = if (acc.kind == Account.Kind.CARD) parseRub(limit.replace(" ", "")) ?: run {
+                        err = "Проверьте лимит"; return@Btn
+                    } else 0L
                     model.renameAccount(acc.name, title.trim())
-                    if (acc.kind == Account.Kind.CARD) {
-                        val terms = cardTerms() ?: return@Btn
-                        val lim = parseRub(limit.replace(" ", "")) ?: run { err = "Проверьте лимит"; return@Btn }
-                        model.setCardTerms(title.trim(), lim, terms[0], terms[1], terms[2], terms[3])
-                    }
+                    if (acc.kind == Account.Kind.CARD) model.setCardTerms(title.trim(), lim, terms[0], terms[1], terms[2], terms[3])
                     onClose()
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
