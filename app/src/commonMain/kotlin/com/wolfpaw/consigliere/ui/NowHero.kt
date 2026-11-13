@@ -6,7 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,8 +24,7 @@ import com.wolfpaw.consigliere.core.*
 /*
  * Верх «Сейчас» (переделано после отзыва 13 ноября).
  * Месяц: одна карточка — сколько осталось и лента месяца, где каждая часть залита тем, что в ней уже потрачено.
- * Части — строками списка под карточкой: в строку помещается любая часть, даже в один день, и никакие подписи не налезают.
- * Часть открывается нажатием на строку или на её отрезок ленты, назад — «‹ Весь ноябрь».
+ * Выбор месяца или части — внутри карточки: нажатие раскрывает список, повторное сворачивает.
  */
 
 /** Что выплата в начале части: «с зарплаты», «с аванса». */
@@ -37,22 +36,97 @@ private fun startsWith(now: Now, p: Part): String? {
 
 private fun partFill(now: Now, i: Int): Float = (now.spent[i].toFloat() / maxOf(1L, now.parts[i].allotted)).coerceIn(0f, 1f)
 
+/**
+ * Верхняя карточка (предложение Виталия 13 ноября): показывает месяц или выбранную часть.
+ * Нажатие на карточку раскрывает внутри неё выбор «Весь месяц» и частей, повторное — сворачивает.
+ * Выбор строки переключает карточку и сворачивает список. «i» открывает «как посчитано».
+ */
 @Composable
-fun MonthHero(now: Now, onInfo: () -> Unit, onPart: (Int) -> Unit) {
+fun TopCard(now: Now, sel: Int?, onPick: (Int?) -> Unit, startOpen: Boolean = false, onInfo: () -> Unit) {
+    var open by remember(now.month.ym) { mutableStateOf(startOpen) }
     val m = now.month.ym
-    val left = when { now.isFuture -> now.monthLife; now.isPast -> now.monthLife - now.spentMonth; else -> now.monthLeft }
-    CardBox(radius = 24, padV = 16, padH = 16, gap = 4) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onInfo), verticalAlignment = Alignment.CenterVertically) {
-            T(when { now.isFuture -> "Будет на жизнь в ${PREP[m.m - 1]}"; now.isPast -> "Итог ${GEN[m.m - 1]}"; else -> "Осталось на жизнь в ${PREP[m.m - 1]}" }, 14, color = C.muted, modifier = Modifier.weight(1f))
-            Ic("info", C.accent, 18)
+    CardBox(radius = 24, padV = 16, padH = 16, gap = 4, onClick = { open = !open }) {
+        if (sel == null) {
+            val left = when { now.isFuture -> now.monthLife; now.isPast -> now.monthLife - now.spentMonth; else -> now.monthLeft }
+            Head(when { now.isFuture -> "Будет на жизнь в ${PREP[m.m - 1]}"; now.isPast -> "Итог ${GEN[m.m - 1]}"; else -> "Осталось на жизнь в ${PREP[m.m - 1]}" }, open, onInfo)
+            T("${money(left)} ₽", 42, 800, if (left < 0) C.red else C.text, spacing = (-0.02).em, lines = 1)
+            Sub(if (now.isFuture) "делится на ${now.parts.size} ${plural(now.parts.size, "часть", "части", "частей")} по дням"
+                else "из ${money(now.monthLife)} · потрачено ${money(now.spentMonth)}", size = 14)
+            Spacer(Modifier.height(10.dp))
+            MonthRibbon(now) { onPick(it); open = false }
+        } else {
+            val p = now.parts[sel]
+            val left = now.partLeft(sel)
+            Head(when {
+                now.closed(sel) -> if (left >= 0) "Сэкономлено в ${partLong(p)}" else "Перерасход в ${partLong(p)}"
+                left < 0 -> "Перерасход до ${dayMonth(p.end)}"
+                else -> "Можно потратить до ${dayMonth(p.end)}"
+            }, open, onInfo)
+            T("${money(kotlin.math.abs(left))} ₽", 42, 800, if (left < 0) C.red else C.text, spacing = (-0.02).em, lines = 1)
+            Sub("из ${money(p.allotted)} · потрачено ${money(now.spent[sel])}" + (startsWith(now, p)?.let { " · с $it" } ?: ""), size = 14)
+            Spacer(Modifier.height(10.dp))
+            PartRibbon(now, sel)
         }
-        T("${money(left)} ₽", 42, 800, if (left < 0) C.red else C.text, Modifier.clickable(onClick = onInfo), spacing = (-0.02).em, lines = 1)
-        Sub(when {
-            now.isFuture -> "делится на ${now.parts.size} ${plural(now.parts.size, "часть", "части", "частей")} по дням"
-            else -> "из ${money(now.monthLife)} · потрачено ${money(now.spentMonth)}"
-        }, size = 14)
-        Spacer(Modifier.height(10.dp))
-        MonthRibbon(now, onPart)
+        if (open) {
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
+            Choice(if (now.isPast) "Весь ${monthLow(m)}" else "Весь ${monthLow(m)}", "${money(now.monthLife)} на жизнь", sel == null, "cal", C.accent) { onPick(null); open = false }
+            now.parts.forEachIndexed { i, p ->
+                val past = now.closed(i); val over = now.partLeft(i) < 0
+                val cur = !now.isPast && !now.isFuture && i == now.partIndex
+                val (ic, col) = when { past && over -> "warn" to C.red; past -> "check" to C.green; cur -> "now" to C.accent; else -> "cal" to C.muted }
+                val sub = listOfNotNull(startsWith(now, p)?.let { "с $it" } ?: if (i == 0) "с начала месяца" else null, days(p.days)).joinToString(" · ")
+                val right = when { past -> if (over) money(now.partLeft(i)) else "уложились"; cur -> "осталось ${money(now.partLeft(i))}"; else -> money(p.allotted) }
+                Choice(partLong(p) + if (cur) " · сейчас" else "", sub, sel == i, ic, col, right, if (over) C.red else if (past) C.green else C.text) { onPick(i); open = false }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Head(title: String, open: Boolean, onInfo: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        T(title, 14, color = C.muted, lines = 1)
+        Ic(if (open) "chevu" else "chevd", C.muted, 14)
+        Spacer(Modifier.weight(1f))
+        Box(Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onInfo), contentAlignment = Alignment.Center) { Ic("info", C.accent, 18) }
+    }
+}
+
+@Composable
+private fun Choice(title: String, sub: String, on: Boolean, ic: String, col: Color, right: String? = null, rightColor: Color = C.text, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) C.selected else Color.Transparent).clickable(onClick = onClick)
+        .padding(horizontal = 8.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(30.dp).clip(CircleShape).background(tint(col)), contentAlignment = Alignment.Center) { Ic(ic, col, 15, 2.4f) }
+        Column(Modifier.weight(1f)) { T(title, 15, if (on) 700 else 600, lines = 1); Sub(sub, size = 12) }
+        right?.let { T(it, 14, 700, rightColor, lines = 1) }
+        if (on) Ic("check", C.accent, 16, 3f)
+    }
+}
+
+/** Лента дней части с заливкой потраченного и отметкой «сегодня». */
+@Composable
+private fun PartRibbon(now: Now, i: Int) {
+    val p = now.parts[i]
+    val left = now.partLeft(i)
+    val live = !now.isPast && !now.isFuture && i == now.partIndex
+    val fill = partFill(now, i)
+    Canvas(Modifier.fillMaxWidth().height(24.dp)) {
+        val y = 16.dp.toPx(); val h = 10.dp.toPx()
+        drawRoundRect(C.raised2, Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h / 2))
+        val c = when { left < 0 -> C.red; now.closed(i) -> C.green.copy(alpha = .75f); else -> C.accent }
+        if (fill > 0f) drawRoundRect(c, Offset(0f, y - h / 2), Size(maxOf(h, size.width * fill), h), CornerRadius(h / 2))
+        if (live) {
+            val tx = size.width * (now.today.epochDay - p.start.epochDay + 0.5f) / p.days
+            val tri = Path().apply { moveTo(tx - 6.dp.toPx(), 0f); lineTo(tx + 6.dp.toPx(), 0f); lineTo(tx, 7.dp.toPx()); close() }
+            drawPath(tri, C.text)
+        }
+    }
+    if (p.days > 1) Row(Modifier.fillMaxWidth()) {
+        Sub(dayMonth(p.start), size = 11)
+        Spacer(Modifier.weight(1f))
+        if (live) { T("сегодня ${now.today.d}", 11, 600, C.text); Spacer(Modifier.weight(1f)) }
+        Sub(dayMonth(p.end), size = 11)
     }
 }
 
@@ -110,93 +184,6 @@ private fun MonthRibbon(now: Now, onPart: (Int) -> Unit) {
                 }
                 T("${n}", 11, 600, C.faint, Modifier.align(Alignment.CenterEnd), lines = 1)
             }
-        }
-    }
-}
-
-/** Части месяца строками: состояние, с какой выплаты начинается, сколько осталось и полоска потраченного. */
-@Composable
-fun PeriodList(now: Now, onPick: (Int) -> Unit) {
-    val live = !now.isPast && !now.isFuture
-    CardBox(gap = 0, padV = 4, padH = 14, radius = 20) {
-        now.parts.forEachIndexed { i, p ->
-            val past = now.closed(i)
-            val cur = live && i == now.partIndex
-            val left = now.partLeft(i)
-            val over = left < 0
-            Column(Modifier.fillMaxWidth().clickable { onPick(i) }.padding(vertical = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val (ic, col) = when { past && over -> "warn" to C.red; past -> "check" to C.green; cur -> "now" to C.accent; else -> "cal" to C.muted }
-                    Box(Modifier.size(36.dp).clip(CircleShape).background(tint(col)), contentAlignment = Alignment.Center) { Ic(ic, col, 18, 2.4f) }
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            T(partLong(p), 15, if (cur) 700 else 600, lines = 1)
-                            if (cur) Tag("сейчас", C.accent, C.selected)
-                        }
-                        val from = startsWith(now, p)?.let { "с $it" } ?: if (i == 0) "с начала месяца" else null
-                        Sub(listOfNotNull(from, days(p.days)).joinToString(" · "), size = 12)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        when {
-                            past -> { T(if (over) money(left) else "уложились", 15, 700, if (over) C.red else C.green, lines = 1); Sub("${money(now.spent[i])} из ${money(p.allotted)}", size = 12) }
-                            cur -> { T(money(left), 17, 800, if (over) C.red else C.text, lines = 1); Sub("из ${money(p.allotted)}", size = 12) }
-                            else -> { T(money(p.allotted), 15, 700, C.soft, lines = 1); Sub("на жизнь", size = 12) }
-                        }
-                    }
-                }
-                if (past || cur) Box(Modifier.padding(start = 48.dp, top = 8.dp)) {
-                    Bar(partFill(now, i), if (over) C.red else if (past) C.green.copy(alpha = .75f) else C.accent, 4)
-                }
-            }
-            if (i < now.parts.lastIndex) Box(Modifier.fillMaxWidth().padding(start = 48.dp).height(1.dp).background(C.line))
-        }
-    }
-}
-
-/** Возврат из части к месяцу. */
-@Composable
-fun BackToMonth(ym: YearMonth, onClick: () -> Unit) {
-    Row(Modifier.clip(RoundedCornerShape(18.dp)).background(C.raised).clickable(onClick = onClick).padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Ic("back", C.text, 16); T("Весь ${monthLow(ym)}", 14, 600)
-    }
-}
-
-/** Часть месяца: сколько можно потратить до её конца и лента её дней. */
-@Composable
-fun PeriodHero(now: Now, i: Int, onInfo: () -> Unit) {
-    val p = now.parts[i]
-    val left = now.partLeft(i)
-    val live = !now.isPast && !now.isFuture && i == now.partIndex
-    CardBox(radius = 24, padV = 16, padH = 16, gap = 4, onClick = onInfo) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            T(when {
-                now.closed(i) -> if (left >= 0) "Сэкономлено в ${partLong(p)}" else "Перерасход в ${partLong(p)}"
-                left < 0 -> "Перерасход до ${dayMonth(p.end)}"
-                else -> "Можно потратить до ${dayMonth(p.end)}"
-            }, 14, color = C.muted, modifier = Modifier.weight(1f))
-            Ic("info", C.accent, 18)
-        }
-        T("${money(kotlin.math.abs(left))} ₽", 42, 800, if (left < 0) C.red else C.text, spacing = (-0.02).em, lines = 1)
-        Sub("из ${money(p.allotted)} · потрачено ${money(now.spent[i])}" + (startsWith(now, p)?.let { " · начинается с $it" } ?: ""), size = 14)
-        Spacer(Modifier.height(10.dp))
-        val fill = partFill(now, i)
-        Canvas(Modifier.fillMaxWidth().height(24.dp)) {
-            val y = 16.dp.toPx(); val h = 10.dp.toPx()
-            drawRoundRect(C.raised2, Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h / 2))
-            val c = when { left < 0 -> C.red; now.closed(i) -> C.green.copy(alpha = .75f); else -> C.accent }
-            if (fill > 0f) drawRoundRect(c, Offset(0f, y - h / 2), Size(maxOf(h, size.width * fill), h), CornerRadius(h / 2))
-            if (live) {
-                val tx = size.width * (now.today.epochDay - p.start.epochDay + 0.5f) / p.days
-                val tri = Path().apply { moveTo(tx - 6.dp.toPx(), 0f); lineTo(tx + 6.dp.toPx(), 0f); lineTo(tx, 7.dp.toPx()); close() }
-                drawPath(tri, C.text)
-            }
-        }
-        if (p.days > 1) Row(Modifier.fillMaxWidth()) {
-            Sub(dayMonth(p.start), size = 11)
-            Spacer(Modifier.weight(1f))
-            if (live) { T("сегодня ${now.today.d}", 11, 600, C.text); Spacer(Modifier.weight(1f)) }
-            Sub(dayMonth(p.end), size = 11)
         }
     }
 }

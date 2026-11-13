@@ -74,6 +74,9 @@ class ShotsTest {
         shot("MainShortDec") { App(model(two), UiState().also { it.monthShift = 1 }) }
         shot("MainShortDecPart") { App(model(two), UiState(part = 3).also { it.monthShift = 1 }) }
         shot("MainShortDecOneDay") { App(model(two), UiState(part = 1).also { it.monthShift = 1 }) }
+        shot("MainOpen") { App(model(demo.copy(demo = false, backupAt = Demo.today)), UiState().also { it.topOpen = true }) }
+        shot("MainPeriodOpen") { App(model(demo.copy(demo = false, backupAt = Demo.today)), UiState(part = 1).also { it.topOpen = true }) }
+        shot("MainShortDecOpen") { App(model(two), UiState().also { it.monthShift = 1; it.topOpen = true }) }
         shot("MainShortNov") { App(model(two), UiState()) }
         val risky = demo.copy(demo = false, bills = demo.bills + Bill("big", "Ремонт", rub(40_000), 22, "Ремонт", from = YearMonth(2026, 11), until = YearMonth(2026, 11)) +
             Bill("c", "Кружок", rub(5_000), 21, "Дети", from = YearMonth(2026, 11), until = YearMonth(2026, 11), account = "Наличные"))

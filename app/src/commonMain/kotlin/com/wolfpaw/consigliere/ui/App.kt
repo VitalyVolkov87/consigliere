@@ -17,6 +17,8 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
     var sheet by mutableStateOf(sheet)
     var screen by mutableStateOf(screen)
     var planSet by mutableStateOf(PLAN_DEFAULT)
+    /** Для снимков: верхняя карточка «Сейчас» открыта с выбором частей. */
+    var topOpen = false
     var onbStep = 0
     var onbPreset: Profile? = null
 }
@@ -67,7 +69,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
     else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Box(Modifier.weight(1f)) {
             when (ui.tab) {
-                0 -> NowScreen(model, ui.part, { ui.part = it }, ui.monthShift, { ui.monthShift = it }, act)
+                0 -> NowScreen(model, ui.part, { ui.part = it }, ui.monthShift, { ui.monthShift = it }, act, ui.topOpen)
                 1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }) { ui.sheet = SheetReq("strategy") }
                 else -> GoalsScreen(model, engine, now) { if (it.kind == "data") ui.screen = "data" else ui.sheet = it }
             }

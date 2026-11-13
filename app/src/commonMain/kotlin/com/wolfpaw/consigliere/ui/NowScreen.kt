@@ -49,7 +49,7 @@ interface NowActions {
  * [part] — выбранная часть месяца или null (весь месяц); [monthShift] — просмотр соседних месяцев стрелками.
  */
 @Composable
-fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: Int, onMonth: (Int) -> Unit, act: NowActions) {
+fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: Int, onMonth: (Int) -> Unit, act: NowActions, topOpen: Boolean = false) {
     val profile = model.profile
     val engine = remember(profile) { model.engine }
     val today = model.today
@@ -89,7 +89,7 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
                 Body(gap = 8) {
                     val p = part?.takeIf { it in now.parts.indices }
                     if (p == null) {
-                        MonthHero(now, { act.howCalc(null) }) { onPart(it) }
+                        TopCard(now, null, onPart, topOpen) { act.howCalc(null) }
                         OverspendCard(now, engine, act)
                         if (!now.isPast && !now.isFuture) {
                             val risks = remember(profile) { Radar.risks(engine, today, profile.reconciledAt, profile.backupAt) }
@@ -97,8 +97,6 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
                             RadarCard(risks.filter { it.kind == "short" || it.kind == "move" || it.kind == "minus" }) { act.radar() }
                         }
                         Fresh(now, profile, "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены")
-                        FeedHead("${MONTHS[now.month.ym.m - 1]} по частям") { act.add() }
-                        PeriodList(now) { onPart(it) }
                         Upcoming(now, profile, act)
                         if (!now.isPast) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.surface).clickable { act.whatIf() }
                             .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -106,9 +104,11 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
                             Column(Modifier.weight(1f)) { T("Что будет, если…", 15, 700); Sub("купить или погасить досрочно: проверить до записи") }
                             Ic("chev", C.faint, 16)
                         }
+                        // Месяц по дням: прошедшие части свёрнуты строкой, текущая и будущие — по дням.
+                        FeedHead("${MONTHS[now.month.ym.m - 1]} по дням") { act.add() }
+                        now.parts.indices.forEach { i -> PartFeed(now, profile, i, act, foldAll = now.closed(i)) }
                     } else {
-                        BackToMonth(now.month.ym) { onPart(null) }
-                        PeriodHero(now, p) { act.howCalc(p) }
+                        TopCard(now, p, onPart, topOpen) { act.howCalc(p) }
                         if (p == now.partIndex) OverspendCard(now, engine, act)
                         val fixedNames = now.flows.filter { it.kind != Flow.Kind.INCOME && now.parts[p].contains(it.date) && it.date > now.today }.map { it.title.lowercase() }.distinct()
                         Fresh(now, profile, if (fixedNames.isEmpty()) "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены" else fixedNames.take(2).joinToString(" и ") + " уже вычтены")
@@ -196,20 +196,20 @@ fun OpLine(op: Op, profile: Profile, onClick: () -> Unit) {
 
 /** Часть по дням: прошлые дни (до вчерашнего) свёрнуты, сегодня — синей чертой, будущие — бледнее. */
 @Composable
-private fun PartFeed(now: Now, profile: Profile, i: Int, act: NowActions) {
+private fun PartFeed(now: Now, profile: Profile, i: Int, act: NowActions, foldAll: Boolean = false) {
     val p = now.parts[i]
     var open by remember(p.start) { mutableStateOf(false) }
     val opsIn = now.ops.filter { p.contains(it.date) }
     val flowsIn = now.flows.filter { p.contains(it.date) }
     val days = (opsIn.map { it.date } + flowsIn.map { it.date } + listOfNotNull(now.today.takeIf { p.contains(it) })).distinct().sorted()
-    val fold = if (p.contains(now.today)) days.filter { it.epochDay < now.today.epochDay - 1 } else emptyList()
+    val fold = if (foldAll) days else if (p.contains(now.today)) days.filter { it.epochDay < now.today.epochDay - 1 } else emptyList()
     if (fold.isNotEmpty()) {
         val n = opsIn.count { it.date in fold } + flowsIn.count { it.date in fold }
         val sum = opsIn.filter { it.date in fold && it.category != "Перевод" }.sumOf { it.amount }
         Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(C.surface).clickable { open = !open }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Ic(if (open) "chevu" else "chevd", C.muted, 16)
-            val range = "${fold.first().d}–${dayMonth(fold.last())}"
+            val range = if (foldAll) partLong(p) else "${fold.first().d}–${dayMonth(fold.last())}"
             T(if (open) "Свернуть $range" else "$range · ${ops(n)}", 14, color = C.soft, modifier = Modifier.weight(1f), lines = 1)
             if (!open) T(money(sum, true), 14, 700)
         }
