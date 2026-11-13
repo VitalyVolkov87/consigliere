@@ -12,15 +12,16 @@ data class JobPay(val date: Date, val title: String, val ref: String, val gross:
 }
 
 /** Одно удержание в выплате: [wanted] — сколько положено по условиям, [taken] — сколько удержано после предела. */
-data class WithholdLine(val withhold: Withhold, val wanted: Kop, val taken: Kop) {
-    val cut: Kop get() = wanted - taken
+data class WithholdLine(val withhold: Withhold, val wanted: Kop, val taken: Kop, val carried: Kop = 0L) {
+    /** Не удержано из-за предела (с учётом долга прошлых выплат [carried]); уходит долгом на следующие выплаты. */
+    val cut: Kop get() = wanted + carried - taken
 }
 
 /**
  * Удержания из одной выплаты. [net] — сумма после НДФЛ, с которой считали. [limitBp] — применённый общий предел
  * в долях от [net] (2000, 5000 или 7000); 0 — удержаний с пределом нет.
  */
-data class WithholdResult(val net: Kop, val lines: List<WithholdLine>, val limitBp: Int) {
+data class WithholdResult(val net: Kop, val lines: List<WithholdLine>, val limitBp: Int, val debtAfter: Map<String, Kop> = emptyMap()) {
     val total: Kop get() = lines.sumOf { it.taken }
     /** Сколько не удержано из-за предела. */
     val cut: Kop get() = lines.sumOf { it.cut }
@@ -42,13 +43,19 @@ object Withholds {
      * 0 — по заявлению работника (профсоюз, своё): в предел не входит.
      */
     fun tier(w: Withhold): Int = when {
-        w.kind == "alimony" || (w.kind == "writ" && w.severe) -> 1
+        w.kind == "alimony" || w.kind == "alimonyAdult" || (w.kind == "writ" && w.severe) -> 1
         w.kind == "writ" -> 2
         w.kind == "loan" -> 3
         else -> 0
     }
 
-    private fun tierLimit(t: Int) = when (t) { 1 -> LIMIT_SPECIAL; 2 -> LIMIT_WRIT; else -> LIMIT_GENERAL }
+    /** Свой предел записи: алименты на детей и особые листы 70%, алименты совершеннолетним и листы 50%, заём 20%. */
+    fun limitBp(w: Withhold): Int = when {
+        w.kind == "alimony" || (w.kind == "writ" && w.severe) -> LIMIT_SPECIAL
+        w.kind == "alimonyAdult" || w.kind == "writ" -> LIMIT_WRIT
+        w.kind == "loan" -> LIMIT_GENERAL
+        else -> 0
+    }
 
     /** Сколько несовершеннолетних детей на дату [d]; без списка детей считается один ребёнок. */
     fun minors(w: Withhold, d: Date): Int = if (w.children.isEmpty()) 1 else w.children.count { it.minorOn(d) }
@@ -80,19 +87,31 @@ object Withholds {
      *    пропорционально суммам.
      * 3. Удержания по заявлению работника (профсоюз, своё) в предел не входят и берутся полностью, но не больше остатка выплаты.
      */
-    fun apply(all: List<Withhold>, date: Date, gross: Kop, ndfl: Kop, first: Boolean = true): WithholdResult {
+    fun apply(all: List<Withhold>, date: Date, gross: Kop, ndfl: Kop, first: Boolean = true): WithholdResult =
+        apply(all, date, gross, ndfl, { first }, emptyMap())
+
+    /**
+     * То же, но [firstFor] говорит для каждой записи, первая ли это выплата месяца, где она действует (твёрдая сумма),
+     * а [debts] — долг по записям (ключ [Withhold.key]) с прошлых выплат: он прибавляется к положенному и удерживается в пределе.
+     * В пределах считаются только записи с ненулевой суммой к удержанию.
+     */
+    fun apply(all: List<Withhold>, date: Date, gross: Kop, ndfl: Kop, firstFor: (Withhold) -> Boolean, debts: Map<String, Kop>): WithholdResult {
         val net = gross - ndfl
-        val act = all.filter { it.activeOn(date) }
-        val wants = act.map { wanted(it, date, gross, ndfl, first) }
-        val taken = wants.toMutableList()
+        val act = all.filter { !it.self && it.activeOn(date) }
         val tiers = act.map { tier(it) }
-        val capBp = when { 1 in tiers -> LIMIT_SPECIAL; 2 in tiers -> LIMIT_WRIT; 3 in tiers -> LIMIT_GENERAL; else -> 0 }
+        val now = act.map { wanted(it, date, gross, ndfl, firstFor(it)) }
+        val carried = act.indices.map { if (tiers[it] > 0) debts[act[it].key] ?: 0L else 0L }
+        val wants = act.indices.map { now[it] + carried[it] }
+        val taken = wants.toMutableList()
+        val live = act.indices.filter { tiers[it] > 0 && wants[it] > 0 }
+        val capBp = live.maxOfOrNull { limitBp(act[it]) } ?: 0
         val base = net.coerceAtLeast(0)
         var room = base * capBp / 10_000
         for (t in 1..3) {
-            val idx = act.indices.filter { tiers[it] == t }
+            val idx = live.filter { tiers[it] == t }
             if (idx.isEmpty()) continue
-            val allowed = minOf(base * tierLimit(t) / 10_000, room)
+            val groupBp = idx.maxOf { limitBp(act[it]) }
+            val allowed = minOf(base * groupBp / 10_000, room)
             val sum = idx.sumOf { wants[it] }
             if (sum <= allowed) room -= sum
             else {
@@ -106,7 +125,8 @@ object Withholds {
             taken[i] = minOf(wants[i], left.coerceAtLeast(0))
             left -= taken[i]
         }
-        return WithholdResult(net, act.indices.map { WithholdLine(act[it], wants[it], taken[it]) }, capBp)
+        val debtAfter = act.indices.filter { tiers[it] > 0 }.associate { act[it].key to wants[it] - taken[it] }
+        return WithholdResult(net, act.indices.map { WithholdLine(act[it], now[it], taken[it], carried[it]) }, capBp, debtAfter)
     }
 
     /** [total] делится по весам [weights] до копейки; остаток копеек получают самые большие дробные части (при равенстве — первые). */

@@ -38,7 +38,7 @@ object ProfileJson {
                 "earningsByYear" to j.earningsByYear.entries.sortedBy { it.key }.map { obj("year" to it.key, "amount" to it.value) }.takeIf { it.isNotEmpty() },
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax,
                     "id" to w.id.takeIf { it.isNotEmpty() }, "from" to w.from?.let { d(it) }, "until" to w.until?.let { d(it) },
-                    "payee" to w.payee.takeIf { it.isNotEmpty() }, "law" to w.law.takeIf { it }, "severe" to w.severe.takeIf { it },
+                    "payee" to w.payee.takeIf { it.isNotEmpty() }, "law" to w.law.takeIf { it }, "severe" to w.severe.takeIf { it }, "self" to w.self.takeIf { it }, "payDay" to w.payDay.takeIf { it > 0 }, "onSfr" to w.onSfr.takeIf { it },
                     "children" to w.children.map { c -> obj("name" to c.name, "birth" to d(c.birth)) }.takeIf { it.isNotEmpty() }) })
         },
         "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp,
@@ -120,7 +120,8 @@ object ProfileJson {
                     j.objs("withholds").map { w -> Withhold(w.string("kind"), w.string("name"), w.longOrNull("bp")?.toInt() ?: 0, w.longOrNull("fixed") ?: 0, w.bool("afterTax", false),
                         id = w.stringOrNull("id") ?: "", from = w.stringOrNull("from")?.let { pd(it) }, until = w.stringOrNull("until")?.let { pd(it) },
                         payee = w.stringOrNull("payee") ?: "", children = w.objs("children").map { c -> Child(c.string("name"), pd(c.string("birth"))) },
-                        law = w.bool("law", false), severe = w.bool("severe", false)) },
+                        law = w.bool("law", false), severe = w.bool("severe", false), self = w.bool("self", false),
+                        payDay = w.longOrNull("payDay")?.toInt() ?: 0, onSfr = w.bool("onSfr", false)) },
                     j.stringOrNull("startedAt")?.let { pd(it) },
                     sick = j.objs("sick").map { SickLeave(pd(it.string("start")), pd(it.string("end"))) },
                     unpaid = j.objs("unpaid").map { UnpaidLeave(pd(it.string("start")), pd(it.string("end"))) },

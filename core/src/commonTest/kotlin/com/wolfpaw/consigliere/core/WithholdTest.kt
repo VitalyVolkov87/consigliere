@@ -190,8 +190,7 @@ class WithholdTest {
     /**
      * Больничный 9–20 ноября, стаж 10 лет, заработок 979 200 за 2024 и 2025 (FIN-SICK): работодатель 3 дня 8 048,22, НДФЛ 1 046,
      * на руки 7 002,22; СФР 9 дней 24 144,66, НДФЛ 3 139, на руки 21 005,66.
-     * Алименты 1/4: с работодателя 700 222 / 4 = 175 055,5 → 175 056 коп, на руки 5 251,66; с СФР 2 100 566 / 4 = 525 141,5 → 525 142 коп,
-     * на руки 15 754,24.
+     * Алименты 1/4: с работодателя 700 222 / 4 = 175 055,5 → 175 056 коп, на руки 5 251,66.
      */
     @Test fun sickPayWithholds() {
         val job = job0.copy(sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 20))), seniorityMonths = 120,
@@ -202,7 +201,11 @@ class WithholdTest {
         assertEquals(525_166L, emp.amount)
         val sfr = e.flow(dec, "sick:job:2026-11-09:sfr")
         assertEquals(Date(2026, 12, 4), sfr.date)
-        assertEquals(1_575_424L, sfr.amount)
+        // По умолчанию часть СФР не удерживается: её платит фонд. 24 144,66 − 3 139 = 21 005,66.
+        assertEquals(2_100_566L, sfr.amount)
+        // С отметкой «удерживать и с СФР» — 1/4 = 525 142 коп, на руки 15 754,24.
+        val withSfr = engine(job.copy(withholds = listOf(alimony(kid1).copy(onSfr = true))))
+        assertEquals(1_575_424L, withSfr.flow(dec, "sick:job:2026-11-09:sfr").amount)
     }
 
     // ---------- «До даты» и «с даты» ----------
@@ -292,6 +295,7 @@ class WithholdTest {
             alimony(kid1, kid2, from = Date(2026, 12, 1), until = Date(2033, 9, 2)).copy(payee = "Анна"),
             Withhold("writ", "Лист", fixed = rub(5_000), afterTax = true, id = "w", severe = true),
             Withhold("union", "Профсоюз", bp = 100),
+            Withhold("alimonyAdult", "Алименты супруге", bp = 1000, afterTax = true, id = "s", self = true, payDay = 27, onSfr = true),
         )
         val p = Demo.profile.copy(demo = false, jobs = listOf(Demo.job.copy(withholds = ws)))
         assertEquals(p, ProfileJson.read(ProfileJson.write(p)))
@@ -307,5 +311,60 @@ class WithholdTest {
         assertFalse(text.contains("\"severe\""))
         assertEquals(old, ProfileJson.read(text).jobs[0].withholds[0])
         assertEquals("union:Профсоюзные взносы", old.key)
+    }
+
+    // ---------- Решения тим-лида: долг, первая выплата записи, очереди, «плачу сам» ----------
+
+    /**
+     * Лист 30 000 в месяц, предел 50%. 10 ноября (41 412): удержано 20 706, не удержано 9 294 — это долг по записи.
+     * 25 ноября (аванс 26 622): предел 13 311, положено 0 + долг 9 294 → удержано 9 294, на руки 17 328.
+     * 10 декабря (44 370): предел 22 185, положено 30 000 → удержано 22 185, долг 7 815.
+     */
+    @Test fun cutAmountBecomesDebt() {
+        val e = engine(job0.copy(withholds = listOf(Withhold("writ", "Лист", fixed = rub(30_000), afterTax = true, id = "w"))))
+        assertEquals(2_070_600L, e.flow(nov, "salary:job:2026-10").amount)
+        assertEquals(1_732_800L, e.flow(nov, "advance:job:2026-11").amount)
+        assertEquals(2_218_500L, e.flow(dec, "salary:job:2026-11").amount)
+    }
+
+    /** Твёрдая сумма выбирает первую выплату среди тех, где запись действует: лист 5 000 с 15 ноября — удержан 25 ноября, 10 ноября без удержания. */
+    @Test fun fixedTakenFromFirstActivePayment() {
+        val e = engine(job0.copy(withholds = listOf(Withhold("writ", "Лист", fixed = rub(5_000), afterTax = true, id = "w", from = Date(2026, 11, 15)))))
+        assertEquals(4_141_200L, e.flow(nov, "salary:job:2026-10").amount)
+        assertEquals(2_162_200L, e.flow(nov, "advance:job:2026-11").amount)
+    }
+
+    /**
+     * Алименты закончились (ребёнку 18), лист 30 000 и заём 10 000, база 41 412. Очереди считают только записи с суммой:
+     * общий предел 50% = 20 706, лист получает 20 706, заём 0.
+     */
+    @Test fun endedAlimonyDoesNotRaiseLimit() {
+        val r = apply(listOf(alimony(Child("Взрослый", Date(2000, 1, 1))), Withhold("writ", "Лист", fixed = rub(30_000), afterTax = true, id = "w"),
+            Withhold("loan", "Заём", fixed = rub(10_000), afterTax = true, id = "l")))
+        assertEquals(listOf(0L, 2_070_600L, 0L), r.lines.map { it.taken })
+        assertEquals(5000, r.limitBp)
+    }
+
+    /** Алименты совершеннолетним: первая очередь, предел 50%: 30 000 → 20 706. */
+    @Test fun adultAlimonyHalfLimit() {
+        val r = apply(listOf(Withhold("alimonyAdult", "Алименты супруге", fixed = rub(30_000), afterTax = true, id = "a")))
+        assertEquals(2_070_600L, r.total)
+        assertEquals(1, Withholds.tier(r.lines[0].withhold))
+        assertEquals(5000, r.limitBp)
+    }
+
+    /**
+     * «Плачу сам»: выплаты не уменьшаются (41 412 и 26 622), в плане обязательный платёж 27 ноября: 25% от 41 412 = 10 353
+     * плюс 25% от 26 622 = 6 655,50 → 17 008,50.
+     */
+    @Test fun selfPayIsPaymentNotWithholding() {
+        val w = Withhold("alimony", "Алименты", bp = 2500, afterTax = true, id = "s1", self = true, payDay = 27)
+        val e = engine(job0.copy(withholds = listOf(w)))
+        assertEquals(4_141_200L, e.flow(nov, "salary:job:2026-10").amount)
+        assertEquals(2_662_200L, e.flow(nov, "advance:job:2026-11").amount)
+        val pay = e.fixed(nov).first { it.ref == "wh:job:s1" }
+        assertEquals(Date(2026, 11, 27), pay.date)
+        assertEquals(1_700_850L, pay.amount)
+        assertEquals(Flow.Kind.PAYMENT, pay.kind)
     }
 }

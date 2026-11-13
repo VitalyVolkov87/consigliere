@@ -28,7 +28,8 @@ data class Job(
 
 /**
  * Удержание из выплат работы (FIN-WITHHOLD). [kind]: alimony — алименты на детей, writ — исполнительный лист,
- * loan — заём работодателю, union — профсоюз, other — своё (по заявлению работника).
+ * alimonyAdult — алименты совершеннолетним (супруг, родители, нетрудоспособный ребёнок), loan — заём работодателю,
+ * union — профсоюз, other — своё (по заявлению работника).
  * Размер: [law] — доля по закону от числа несовершеннолетних детей (1/4, 1/3, 1/2 по ст. 81 СК); иначе [bp] от базы плюс
  * [fixed] в месяц. База — выплата после НДФЛ; [afterTax] = false — старая запись «от начисленного».
  * [from] и [until] — удержание действует по дате выплаты с [from] по [until] включительно (null — без границы).
@@ -44,6 +45,11 @@ data class Withhold(
     val law: Boolean = false,
     /** Исполнительный лист о вреде здоровью, смерти кормильца, ущербе от преступления: первая очередь и предел 70%. */
     val severe: Boolean = false,
+    /** «Плачу сам»: выплата работы не уменьшается, вместо этого в плане обязательный платёж на день [payDay] каждого месяца. */
+    val self: Boolean = false,
+    val payDay: Int = 0,
+    /** Удерживать и с части больничного, которую платит СФР (по умолчанию нет: её платит фонд, не работодатель). */
+    val onSfr: Boolean = false,
 ) {
     /** Общий ключ строки: у старых записей без [id] — вид и название. */
     val key: String get() = id.ifEmpty { "$kind:$name" }
@@ -270,14 +276,44 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         return out
     }
 
+    private class Ledger { val results = HashMap<Pair<String, Date>, WithholdResult>(); var through: YearMonth? = null; val debts = HashMap<String, Kop>() }
+    private val ledgers = HashMap<String, Ledger>()
+
+    /** Первая по дате выплата месяца среди тех, где действует запись [w]: с неё удерживается твёрдая сумма в месяц. */
+    private fun isFirst(w: Withhold, pays: List<JobPay>, pay: JobPay): Boolean =
+        pays.filter { w.activeOn(it.date) && (!it.ref.endsWith(":sfr") || w.onSfr) }.minWithOrNull(compareBy<JobPay>({ it.date }, { it.ref })) == pay
+
+    private fun computeWithhold(job: Job, pay: JobPay, pays: List<JobPay>, debts: Map<String, Kop>): WithholdResult {
+        val list = job.withholds.filter { !it.self && (!pay.ref.endsWith(":sfr") || it.onSfr) }
+        return Withholds.apply(list, pay.date, pay.gross, pay.ndfl, { w -> isFirst(w, pays, pay) }, debts)
+    }
+
+    /** Выплаты работы по порядку с начала плана до месяца [ym]: недоудержанное из-за предела копится долгом по записи и уходит в следующие выплаты. */
+    private fun ledgerFor(job: Job, ym: YearMonth): Ledger {
+        val l = ledgers.getOrPut(job.id) { Ledger() }
+        var m = l.through?.next() ?: profile.startMonth
+        while (m <= ym) {
+            val pays = jobPayments(job, m).sortedWith(compareBy<JobPay>({ it.date }, { it.ref }))
+            for (pay in pays) {
+                val res = computeWithhold(job, pay, pays, l.debts)
+                l.results[pay.ref to pay.date] = res
+                l.debts.putAll(res.debtAfter)
+            }
+            l.through = m
+            m = m.next()
+        }
+        return l
+    }
+
     /**
      * Удержания из выплаты [pay] (FIN-WITHHOLD). [pays] — все выплаты работы в этом месяце: твёрдая сумма в месяц
-     * удерживается один раз, с первой по дате выплаты месяца; доли — с каждой выплаты.
+     * удерживается один раз, с первой по дате выплаты месяца, где запись действует; доли — с каждой выплаты.
+     * Недоудержанное из-за предела переходит долгом на следующие выплаты. Записи «плачу сам» не удерживаются.
      */
     fun withhold(job: Job, pay: JobPay, pays: List<JobPay> = jobPayments(job, pay.date.ym)): WithholdResult {
-        if (job.withholds.none { it.activeOn(pay.date) }) return WithholdResult(pay.net, emptyList(), 0)
-        val first = pays.minWithOrNull(compareBy<JobPay>({ it.date }, { it.ref })) == pay
-        return Withholds.apply(job.withholds, pay.date, pay.gross, pay.ndfl, first)
+        if (job.withholds.none { !it.self && it.activeOn(pay.date) }) return WithholdResult(pay.net, emptyList(), 0)
+        if (pay.date.ym >= profile.startMonth) ledgerFor(job, pay.date.ym).results[pay.ref to pay.date]?.let { return it }
+        return computeWithhold(job, pay, pays, emptyMap())
     }
 
     /** Удержания из выплаты работы с номером [ref] в день [date] (для листка выплаты); null — такой выплаты нет. */
@@ -343,6 +379,17 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL, "goal:${it.id}") }
         // Кредитки с льготой: погашение групп из плана и минимальные платежи.
         cards.values.forEach { r -> out += r.flows.filter { it.date.ym == ym && CardLedger.inPlan(it) } }
+        // Удержания «плачу сам»: платёж на выбранный день месяца той же суммой, что удержал бы работодатель (без предела), с выплат месяца.
+        for (job in profile.jobs) {
+            if (job.withholds.none { it.self }) continue
+            val pays = jobPayments(job, ym)
+            val tag = if (profile.jobs.size > 1) " · ${job.name}" else ""
+            for (w in job.withholds.filter { it.self }) {
+                val amt = pays.filter { w.activeOn(it.date) && (!it.ref.endsWith(":sfr") || w.onSfr) }
+                    .sumOf { pay -> Withholds.wanted(w, pay.date, pay.gross, pay.ndfl, isFirst(w, pays, pay)) }
+                if (amt > 0) out += Flow(ym.day(w.payDay.coerceIn(1, 31)), "${w.name}, плачу сам$tag", amt, Flow.Kind.PAYMENT, "wh:${job.id}:${w.key}")
+            }
+        }
         return out.filter(::inPlan).sortedBy { it.date }
     }
 

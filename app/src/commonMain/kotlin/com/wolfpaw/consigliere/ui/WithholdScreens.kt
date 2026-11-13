@@ -19,22 +19,23 @@ import com.wolfpaw.consigliere.core.*
 
 private fun whDate(d: Date) = "${d.d} ${GEN[d.m - 1]} ${d.y}"
 
-internal val WH_KINDS = listOf("alimony", "writ", "union", "loan", "other")
+internal val WH_KINDS = listOf("alimony", "alimonyAdult", "writ", "union", "loan", "other")
 
 internal fun whTitle(kind: String) = when (kind) {
-    "alimony" -> "Алименты"; "writ" -> "Исполнительный лист"; "union" -> "Профсоюзные взносы"; "loan" -> "Заём работодателю"; else -> "Своё удержание"
+    "alimony" -> "Алименты на детей"; "alimonyAdult" -> "Алименты совершеннолетним"; "writ" -> "Исполнительный лист"; "union" -> "Профсоюзные взносы"; "loan" -> "Заём работодателю"; else -> "Своё удержание"
 }
 
 private fun whHint(kind: String) = when (kind) {
     "alimony" -> "доля дохода или твёрдая сумма · до 70% выплаты"
+    "alimonyAdult" -> "супруг, родители, нетрудоспособный ребёнок · до 50%"
     "writ" -> "долги, кредиты, штрафы по решению суда · до 50%"
-    "union" -> "обычно 1% от выплаты после НДФЛ"
+    "union" -> "обычно 1% от начисленного"
     "loan" -> "возврат работодателю · до 20% за раз"
     else -> "ДМС, пенсионные взносы, питание, абонемент"
 }
 
-private fun whIcon(kind: String) = when (kind) { "alimony" -> "kid"; "writ" -> "bank"; "union" -> "user"; "loan" -> "swap"; else -> "heart" }
-private fun whColor(kind: String) = when (kind) { "alimony" -> C.amber; "writ" -> C.red; "union" -> C.accent; "loan" -> C.muted; else -> C.violet }
+private fun whIcon(kind: String) = when (kind) { "alimony" -> "kid"; "alimonyAdult" -> "user"; "writ" -> "bank"; "union" -> "user"; "loan" -> "swap"; else -> "heart" }
+private fun whColor(kind: String) = when (kind) { "alimony", "alimonyAdult" -> C.amber; "writ" -> C.red; "union" -> C.accent; "loan" -> C.muted; else -> C.violet }
 
 private fun shareText(a: Int, b: Int) = if (a == 0) "закончатся" else "$a/$b · ${(100 * a + b / 2) / b}%"
 private fun kidsWord(n: Int) = when (n) { 1 -> "один ребёнок"; 2 -> "двое детей"; 3 -> "трое детей"; else -> "$n ${plural(n, "ребёнок", "ребёнка", "детей")}" }
@@ -51,6 +52,7 @@ internal fun withholdSummary(w: Withhold, today: Date): String = buildList {
     val until = w.until
     if (from != null && from > today) add("с ${whDate(from)}")
     if (until != null) add(if (until < today) "закончилось ${whDate(until)}" else "до ${whDate(until)}")
+    if (w.self) add("плачу сам, ${w.payDay}-го")
 }.joinToString(" · ")
 
 /** Строка удержания работы: значок, название, размер и срок. */
@@ -113,7 +115,8 @@ fun WithholdsSheet(model: AppModel, onClose: () -> Unit, onOpen: (String, String
         InfoBox {
             Sub("Каждое удержание привязано к работе и считается от каждой выплаты после НДФЛ: аванса, зарплаты, отпускных, больничных. " +
                 "Пределы по ст. 138 ТК: обычно не больше 20% за раз, по исполнительным документам 50%, по алиментам на несовершеннолетних детей 70%. " +
-                "Если требований несколько, первыми удерживаются алименты. Профсоюз и своё удержание по вашему заявлению в предел не входят.", size = 14, color = C.text)
+                "Если требований несколько, первыми удерживаются алименты. Профсоюз считается от начисленного, он и своё удержание по вашему заявлению в предел не входят. " +
+                "Если платите сами, выплата не уменьшается, а в плане появляется платёж.", size = 14, color = C.text)
         }
     }
 }
@@ -121,13 +124,15 @@ fun WithholdsSheet(model: AppModel, onClose: () -> Unit, onOpen: (String, String
 // ---------- Форма удержания ----------
 
 private fun defaultName(kind: String) = when (kind) {
-    "alimony" -> "Алименты"; "writ" -> "Исполнительный лист"; "union" -> "Профсоюзные взносы"; "loan" -> "Заём работодателю"; else -> "Удержание"
+    "alimony" -> "Алименты"; "alimonyAdult" -> "Алименты совершеннолетним"; "writ" -> "Исполнительный лист"; "union" -> "Профсоюзные взносы"; "loan" -> "Заём работодателю"; else -> "Удержание"
 }
 
 private fun limitText(kind: String, severe: Boolean) = when {
     kind == "alimony" || (kind == "writ" && severe) -> "Предел по ст. 138 ТК: до 70% выплаты после НДФЛ. Удерживается в первую очередь."
+    kind == "alimonyAdult" -> "Предел по ст. 138 ТК: до 50% выплаты после НДФЛ. Удерживается в первую очередь."
     kind == "writ" -> "Предел по ст. 138 ТК: до 50% выплаты после НДФЛ."
     kind == "loan" -> "Предел по ст. 138 ТК: до 20% выплаты после НДФЛ за раз."
+    kind == "union" -> "Считается от начисленного с выплаты. По вашему заявлению: в предел не входит."
     else -> "Удерживается по вашему заявлению: в предел не входит."
 }
 
@@ -156,6 +161,12 @@ private fun withholdPreview(p: Profile, jobId: String, key: String?, w: Withhold
     val e = Engine(p.copy(jobs = p.jobs.map { if (it.id == jobId) changed else it }))
     var ym = from.ym
     for (step in 0 until 4) {
+        if (w.self) {
+            val flows = e.fixed(ym).filter { it.ref == "wh:$jobId:$id" && it.date >= from }
+            if (flows.isNotEmpty()) return ym to flows.map { PreviewRow("Платёж", it.date, it.amount, 0L) }
+            ym = ym.next()
+            continue
+        }
         val pays = e.jobPayments(changed, ym).sortedBy { it.date }
         val rows = pays.mapNotNull { pay ->
             val line = e.withhold(changed, pay, pays).lines.firstOrNull { it.withhold.key == id }
@@ -208,10 +219,10 @@ private fun KidEditor(index: Int, c: Child, today: Date, onChange: (Child) -> Un
 /**
  * Форма удержания (экран 4.18 для алиментов; для остальных видов те же блоки без детей).
  * [key] — ключ строки для правки или «new:вид» для новой. Правка и новая строка действуют с выбранной даты.
- * [open0] — какой ребёнок раскрыт сразу (для снимков).
+ * [open0] — какой ребёнок раскрыт сразу, [ask0] — сразу спросить «Закончить?» (для снимков).
  */
 @Composable
-fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Unit, open0: Int? = null) {
+fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Unit, open0: Int? = null, ask0: Boolean = false) {
     val p = model.profile
     val today = model.today
     val isNew = key.startsWith("new:")
@@ -247,10 +258,13 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
     var openKid by remember { mutableStateOf(open0) }
     var from by remember { mutableStateOf(today) }
     var fromOpen by remember { mutableStateOf(false) }
-    var hasUntil by remember { mutableStateOf(line?.until != null) }
-    var until by remember { mutableStateOf(line?.until ?: today.plusDays(365)) }
+    var hasUntil by remember { mutableStateOf(line?.until?.let { it >= today } == true) }
+    var until by remember { mutableStateOf(line?.until?.takeIf { it >= today } ?: today.plusDays(365)) }
     var untilOpen by remember { mutableStateOf(false) }
-    var ask by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf(ask0) }
+    var self by remember { mutableStateOf(line?.self ?: false) }
+    var payDayText by remember { mutableStateOf(line?.payDay?.takeIf { it > 0 }?.toString() ?: "27") }
+    var onSfr by remember { mutableStateOf(line?.onSfr ?: false) }
 
     val sem = opts[mode]
     val byLaw = sem == "Доля по закону"
@@ -258,11 +272,16 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
     val amt = parseRub(amount) ?: 0L
     val bp = pctBp(pctText) ?: 0
     val untilOk = !hasUntil || until >= from
-    val valid = name.isNotBlank() && (!isFixed || amt > 0) && (isFixed || byLaw || bp in 1..10_000) && (!byLaw || kids.isNotEmpty()) && untilOk
+    val canSelf = kind in listOf("alimony", "alimonyAdult", "writ", "loan")
+    val canSfr = kind in listOf("alimony", "alimonyAdult", "writ")
+    val payDay = payDayText.toIntOrNull()?.takeIf { it in 1..31 }
+    val isSelf = canSelf && self
+    val valid = (!isSelf || payDay != null) && name.isNotBlank() && (!isFixed || amt > 0) && (isFixed || byLaw || bp in 1..10_000) && (!byLaw || kids.isNotEmpty()) && untilOk
     val candidate = Withhold(
-        kind, name.trim().ifEmpty { defaultName(kind) }, bp = if (byLaw || isFixed) 0 else bp, fixed = if (isFixed) amt else 0L, afterTax = true,
-        id = line?.id ?: "", until = if (hasUntil) until else null, payee = if (kind == "alimony") payee.trim() else "",
+        kind, name.trim().ifEmpty { defaultName(kind) }, bp = if (byLaw || isFixed) 0 else bp, fixed = if (isFixed) amt else 0L, afterTax = kind != "union",
+        id = line?.id ?: "", until = if (hasUntil) until else null, payee = if (kind == "alimony" || kind == "alimonyAdult") payee.trim() else "",
         children = if (kind == "alimony") kids.toList() else emptyList(), law = byLaw, severe = kind == "writ" && severe,
+        self = isSelf, payDay = if (isSelf) payDay ?: 0 else 0, onSfr = canSfr && !isSelf && onSfr,
     )
     val preview = remember(candidate, from, jid, valid) { if (valid) withholdPreview(p, jid, line?.key, candidate, from) else null }
 
@@ -311,7 +330,7 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
             Column { Lbl(if (kind == "alimony") "Какая доля, %" else "Сколько процентов"); Spacer(Modifier.height(6.dp)); TextIn(pctText, { pctText = it }, "например, 25", number = true, suffix = "%") }
             Sub("От выплаты после НДФЛ, с каждой выплаты.", size = 12)
         }
-        if (kind == "alimony") Column { Lbl("Кому платить, имя"); Spacer(Modifier.height(6.dp)); TextIn(payee, { payee = it }, "по желанию") }
+        if (kind == "alimony" || kind == "alimonyAdult") Column { Lbl("Кому платить, имя"); Spacer(Modifier.height(6.dp)); TextIn(payee, { payee = it }, "по желанию") }
         if (kind == "writ") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -321,9 +340,27 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
                 Toggle(severe) { severe = !severe }
             }
         }
-        Sub(limitText(kind, kind == "writ" && severe), size = 13)
+        if (!isSelf) Sub(limitText(kind, kind == "writ" && severe), size = 13)
 
-        DateField(from, today, fromOpen, { fromOpen = !fromOpen }, if (isNew) "Удерживать с даты" else "Изменить с даты", year = true) { from = it; fromOpen = false }
+        if (canSelf) {
+            Lbl("КТО УДЕРЖИВАЕТ")
+            Seg(listOf("Работодатель", "Плачу сам"), if (self) 1 else 0) { self = it == 1 }
+            if (self) {
+                Column { Lbl("День платежа в месяце"); Spacer(Modifier.height(6.dp)); TextIn(payDayText, { payDayText = it.filter(Char::isDigit).take(2) }, "27", number = true, suffix = "-го") }
+                Sub("Выплата работы не уменьшается. Каждый месяц в плане будет платёж на эту сумму, считается с доходов работы после НДФЛ.", size = 12)
+            }
+        }
+        if (canSfr && !isSelf) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    T("Удерживать и с пособия СФР", 15, 700)
+                    Sub("Часть больничного, которую платит фонд. По умолчанию не удерживается.", size = 12)
+                }
+                Toggle(onSfr) { onSfr = !onSfr }
+            }
+        }
+
+        DateField(from, today, fromOpen, { fromOpen = !fromOpen }, if (isNew) "Удерживать с даты" else "Изменить с даты", year = true, min = today) { from = it; fromOpen = false }
         if (!isNew) Sub("Прошлые выплаты останутся как были, новое условие действует с этой даты.", size = 12)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
@@ -332,30 +369,34 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
             }
             Toggle(hasUntil) { hasUntil = !hasUntil }
         }
-        if (hasUntil) DateField(until, today, untilOpen, { untilOpen = !untilOpen }, "Последняя дата удержания", year = true) { until = it; untilOpen = false }
+        if (hasUntil) DateField(until, today, untilOpen, { untilOpen = !untilOpen }, "Последняя дата удержания", year = true, min = from) { until = it; untilOpen = false }
         if (!untilOk) Note("Дата окончания раньше даты начала.")
 
         preview?.let { (ym, rows) ->
             Well(gap = 6) {
                 T("В ${PREP[ym.m - 1]}", 15, 700)
                 Kv(rows.map { "${it.label} ${dayMonth(it.date)}" to money(-it.taken) } + listOf("Всего в ${PREP[ym.m - 1]}" to money(-rows.sumOf { it.taken })), total = true)
-                Sub("Удержанное уже вычтено из выплат в плане, отдельной траты нет.", size = 12)
+                Sub(if (isSelf) "Выплаты работы не меняются, это платёж в плане." else "Удержанное уже вычтено из выплат в плане, отдельной траты нет.", size = 12)
                 if (rows.any { it.cut > 0 }) Sub("В какой-то выплате удержано меньше положенного: мешает предел ст. 138 ТК.", size = 12, color = C.amber)
             }
         }
 
         Spacer(Modifier.weight(1f))
-        Btn(if (isNew) "Добавить удержание" else "Сохранить с этой даты", valid) {
-            if (isNew) model.addWithhold(jid, candidate.copy(from = from)) else model.changeWithholdFrom(jid, key, from, candidate)
-            onClose()
+        if (ask) InfoBox {
+            T("Закончить «${line?.name ?: ""}»?", 16, 700)
+            Sub("Последняя выплата с удержанием: до ${whDate(from.plusDays(-1))}. Прошлые выплаты не меняются.", size = 13)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn2("Да, закончить", red = true, bg = C.raised2) { model.endWithhold(jid, key, from.plusDays(-1)); ask = false; onClose() }
+                Btn2("Отмена") { ask = false }
+            }
         }
-        if (!isNew) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Закончить с этой даты", "x", red = true) { ask = true } }
-    }
-    if (ask) Dialog({ ask = false }) {
-        T("Закончить «${line?.name ?: ""}»?", 18, 700)
-        Sub("Последняя выплата с удержанием: до ${whDate(from.plusDays(-1))}. Прошлые выплаты не меняются.", size = 14)
-        Row { Btn2("Да, закончить", red = true, bg = C.raised2) { model.endWithhold(jid, key, from.plusDays(-1)); ask = false; onClose() } }
-        Row(Modifier.fillMaxWidth().height(44.dp).clickable { ask = false }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { T("Отмена", 15, 600) }
+        else {
+            Btn(if (isNew) "Добавить удержание" else "Сохранить с этой даты", valid) {
+                if (isNew) model.addWithhold(jid, candidate.copy(from = from)) else model.changeWithholdFrom(jid, key, from, candidate)
+                onClose()
+            }
+            if (!isNew) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Закончить с этой даты", "x", red = true) { ask = true } }
+        }
     }
 }
 
@@ -371,7 +412,7 @@ fun WithholdCutNote(res: WithholdResult?) {
     if (res == null || res.cut <= 0) return
     Note("Удержания урезаны по ст. 138 ТК: предел ${res.limitBp / 100}% от суммы после НДФЛ, это ${money(res.limit)}.")
     Well(gap = 6) {
-        Kv(res.lines.filter { it.cut > 0 }.map { "${it.withhold.name}: положено ${money(it.wanted)}" to "удержано ${money(it.taken)}" })
-        Sub("Порядок по ст. 111 закона 229-ФЗ: сначала алименты и особые листы, потом остальные листы, потом заём. Внутри очереди пропорционально суммам.", size = 12)
+        Kv(res.lines.filter { it.cut > 0 }.map { "${it.withhold.name}: положено ${money(it.wanted + it.carried)}" to "удержано ${money(it.taken)}" })
+        Sub("Порядок по ст. 111 закона 229-ФЗ: сначала алименты и особые листы, потом остальные листы, потом заём. Внутри очереди пропорционально суммам. Не удержанное остаётся долгом и берётся из следующих выплат в пределе.", size = 12)
     }
 }

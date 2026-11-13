@@ -51,7 +51,7 @@ class WithholdShotsTest {
     // Как на макете 4.18: двое детей, у старшего 18 лет 14 мая 2029, у младшего 3 сентября 2033.
     private val alimony = Withhold("alimony", "Алименты", afterTax = true, id = "w-al", payee = "Анна",
         children = listOf(Child("Первый ребёнок", Date(2011, 5, 14)), Child("Второй ребёнок", Date(2015, 9, 3))), law = true)
-    private val union = Withhold("union", "Профсоюзные взносы", bp = 100, afterTax = true, id = "w-un")
+    private val union = Withhold("union", "Профсоюзные взносы", bp = 100, id = "w-un")
     private val writ = Withhold("writ", "Исполнительный лист", fixed = rub(30_000), afterTax = true, id = "w-wr", until = Date(2027, 3, 31))
     private val loanEnded = Withhold("loan", "Заём работодателю", fixed = rub(3_000), afterTax = true, id = "w-ln", until = Date(2026, 10, 31))
 
@@ -59,7 +59,7 @@ class WithholdShotsTest {
         // 4.17: пусто и со строками, раздел в «Моих данных».
         shot("WithholdsEmpty") { App(model(base), UiState(screen = "data", sheet = SheetReq("withholds"))) }
         val all = withJob(alimony, union, writ, loanEnded)
-        shot("WithholdsList") { App(model(all), UiState(screen = "data", sheet = SheetReq("withholds"))) }
+        shotTall("WithholdsList") { App(model(all), UiState(screen = "data", sheet = SheetReq("withholds"))) }
         shot("DataWithholds") { App(model(all), UiState(screen = "data")) }
         shot("DataWithholdsEmpty") { App(model(base), UiState(screen = "data")) }
 
@@ -67,6 +67,15 @@ class WithholdShotsTest {
         val one = withJob(alimony)
         shotTall("WithholdAlimony") { App(model(one), UiState(screen = "data", sheet = SheetReq("withhold", id = "job", account = "w-al"))) }
         shotTall("WithholdAlimonyKid", direct { WithholdSheet(model(one), "job", "w-al", {}, open0 = 0) })
+        // Тот же экран ниже: «Закончить с этой даты» и вопрос прямо в листе.
+        render("WithholdAlimonyKidBottom", 3400, direct { WithholdSheet(model(one), "job", "w-al", {}, open0 = 0) })
+        shotTall("WithholdEndConfirm", direct { WithholdSheet(model(one), "job", "w-al", {}, ask0 = true) })
+        shotTall("WithholdAdultNew") { App(model(base), UiState(screen = "data", sheet = SheetReq("withhold", id = "job", account = "new:alimonyAdult"))) }
+        // «Плачу сам»: выплата не уменьшается, в плане платёж на 27-е.
+        val selfAl = alimony.copy(id = "w-sf", self = true, payDay = 27)
+        shotTall("WithholdSelf") { App(model(withJob(selfAl)), UiState(screen = "data", sheet = SheetReq("withhold", id = "job", account = "w-sf"))) }
+        val selfModel = model(withJob(selfAl))
+        shotTall("WithholdSelfMonth") { App(selfModel, UiState(tab = 1, sheet = SheetReq("month", id = "2026-11"))) }
         shotTall("WithholdAlimonyNew") { App(model(base), UiState(screen = "data", sheet = SheetReq("withhold", id = "job", account = "new:alimony"))) }
         shotTall("WithholdUnionNew") { App(model(base), UiState(screen = "data", sheet = SheetReq("withhold", id = "job", account = "new:union"))) }
         shotTall("WithholdWritNew") { App(model(base), UiState(screen = "data", sheet = SheetReq("withhold", id = "job", account = "new:writ"))) }

@@ -384,9 +384,10 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
             if (a > 0) Column(Modifier.padding(start = 14.dp)) { Sub("Разница за ${monthLow(ym)}"); T("${money(diff, true)} ₽", 24, 800) }
             Lbl("ЧТО УДЕРЖИВАЮТ")
             // Мастер ведёт только простые записи (без своего номера); строки из «Моих данных → Удержания» он не трогает.
-            val net2 = (s.gross - s.advanceGross) - (s.ndfl - s.advanceNdfl)
-            val unionBp = if (diff < 0 && net2 > 0) ((-diff * 10_000 + net2 / 2) / net2).toInt() else 100
-            listOf(Triple("union", "Профсоюзные взносы", "user") to Withhold("union", "Профсоюзные взносы", bp = unionBp.coerceIn(1, 300), afterTax = true),
+            // Профсоюз считается от начисленного с выплаты (макет 1.17), не от суммы после НДФЛ.
+            val gross2 = s.gross - s.advanceGross
+            val unionBp = if (diff < 0 && gross2 > 0) ((-diff * 10_000 + gross2 / 2) / gross2).toInt() else 100
+            listOf(Triple("union", "Профсоюзные взносы", "user") to Withhold("union", "Профсоюзные взносы", bp = unionBp.coerceIn(1, 300)),
                 Triple("alimony", "Алименты", "kid") to Withhold("alimony", "Алименты", bp = 2500, afterTax = true),
                 Triple("writ", "Исполнительный лист", "bank") to Withhold("writ", "Исполнительный лист", fixed = maxOf(0, -diff)),
                 Triple("other", "Заём, ДМС, другое", "swap") to Withhold("other", "Удержание", fixed = maxOf(0, -diff))).forEach { (t, w) ->

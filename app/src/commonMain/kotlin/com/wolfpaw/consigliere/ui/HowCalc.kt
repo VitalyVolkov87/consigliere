@@ -150,14 +150,18 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     Divider()
                     Kv(listOf("Начислено" to money(s.gross)), total = false)
                     val held = engine.withholdOf(job, f.ref, f.date)
+                    // Из аванса удержание уже взято при его выплате: в плане аванс приходит меньше, чем «на руки» в этой таблице.
+                    val heldAdv = engine.withholdOf(job, "advance:${job.id}:$ym", s.advanceDate)
+                    val advHeld = heldAdv?.total ?: 0L
                     Kv(buildList {
                         add("НДФЛ ${pct(s.ndflMain, s.base + s.bonus + s.overtime)}" to money(-s.ndflMain))
                         if (s.ndflDistrict > 0) add("НДФЛ ${pct(s.ndflDistrict, s.district + s.north)}, районная база" to money(-s.ndflDistrict))
-                        add("Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet))
+                        add((if (advHeld > 0) "Аванс ${dayMonth(s.advanceDate)} до удержаний" else "Аванс ${dayMonth(s.advanceDate)} на руки") to money(-s.advanceNet))
                         addAll(withholdRows(held))
                         add("К выплате" to money(held?.left ?: s.salaryNet))
                     }, total = true)
                     Sub("С аванса ${money(s.advanceGross)} НДФЛ ${money(s.advanceNdfl)} уже удержан при выплате, он входит в ${money(s.ndfl)} за месяц и второй раз не вычитается.", size = 12)
+                    if (advHeld > 0) Sub("Из аванса уже удержано ${money(advHeld)} (${heldAdv?.lines?.filter { it.taken > 0 }?.joinToString { it.withhold.name }}), здесь это второй раз не вычитается.", size = 12)
                     WithholdCutNote(held)
                     // Пособие по больничному приходит отдельными выплатами: здесь только ссылка на расчёт.
                     job.sick.filter { it.start.ym <= ym && it.end.ym >= ym }.forEach { l ->
