@@ -119,21 +119,28 @@ object RecurringEdits {
 
     private val REC_KEY = Regex("^(?:[a-z]+:)?rec:(.+):(\\d{4}-\\d{2}-\\d{2})@\\d{4}-\\d{2}$")
 
-    /** Повторение исполнено по факту («пришло», №26): есть ключ «date:…». Ключ [base] — без приставок «date:» и «move:». */
-    private fun executedKey(p: Profile, base: String) = p.overrides.containsKey(Engine.DATE_KEY + base)
+    /** Ключ исполнения: «date:» — пришло по факту («да, это он», №26), «done:» — перевод отмечен выполненным из плана. */
+    private val EXECUTED_PREFIXES = listOf(Engine.DATE_KEY, "done:")
+
+    /** Даты повторений правила [id], исполненных по факту или отмеченных выполненными («date:rec:…», «done:rec:…»). */
+    private fun executedDates(p: Profile, id: String): Set<Date> = p.overrides.keys.mapNotNull { k ->
+        if (EXECUTED_PREFIXES.none { k.startsWith(it) }) return@mapNotNull null
+        val m = REC_KEY.find(k) ?: return@mapNotNull null
+        if (m.groupValues[1] == id) Date.parse(m.groupValues[2]) else null
+    }.toSet()
 
     /** Правки отдельных неисполненных повторений правила [id] с даты [from]: ключи, номер правила и дата повторения. */
     private fun futureKeys(p: Profile, id: String, from: Date): List<Pair<String, Date>> {
         val keys = p.overrides.keys + p.incomeAccount.keys
+        val executed = executedDates(p, id)
         return keys.mapNotNull { k ->
             val m = REC_KEY.find(k) ?: return@mapNotNull null
             val d = Date.parse(m.groupValues[2])
-            val base = k.removePrefix(Engine.DATE_KEY).removePrefix(Engine.MOVE_KEY)
-            if (m.groupValues[1] != id || d < from || executedKey(p, base)) null else k to d
+            if (m.groupValues[1] != id || d < from || d in executed) null else k to d
         }
     }
 
-    /** Правки отдельных будущих дат правила [id] с [from] и позже убрать. Исполненные по факту повторения остаются как записаны. */
+    /** Правки отдельных будущих дат правила [id] с [from] и позже убрать. Исполненные повторения (по факту или с отметкой «выполнено») остаются как записаны. */
     private fun dropFrom(p: Profile, id: String, from: Date): Profile {
         val gone = futureKeys(p, id, from).map { it.first }.toSet()
         return p.copy(overrides = p.overrides.filterKeys { it !in gone }, incomeAccount = p.incomeAccount.filterKeys { it !in gone })
@@ -141,15 +148,12 @@ object RecurringEdits {
 
     /**
      * С какой даты «эта и дальше» (и «удалить эту и дальше») меняет повторения правила [r], если человек выбрал [date]:
-     * исполненные по факту повторения (ключ «date:rec:…», задача №26) остаются как записаны, поэтому изменение
+     * исполненные повторения (ключ «date:rec:…» по факту, задача №26, или «done:rec:…» — перевод отмечен выполненным
+     * из плана) остаются как записаны, поэтому изменение
      * начинается на следующий день после последнего исполненного повторения с [date] и позже. Исполненных нет — это [date].
      */
     fun boundary(p: Profile, r: Recurring, date: Date): Date {
-        val lastDone = p.overrides.keys.mapNotNull { k ->
-            if (!k.startsWith(Engine.DATE_KEY)) return@mapNotNull null
-            val m = REC_KEY.find(k) ?: return@mapNotNull null
-            if (m.groupValues[1] == r.id) Date.parse(m.groupValues[2]) else null
-        }.filter { it >= date }.maxOrNull()
+        val lastDone = executedDates(p, r.id).filter { it >= date }.maxOrNull()
         return lastDone?.plusDays(1) ?: date
     }
 

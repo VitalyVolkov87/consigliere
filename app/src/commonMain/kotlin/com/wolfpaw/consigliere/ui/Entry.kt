@@ -376,9 +376,11 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
     DateField(date, model.today, calOpen, onCal) { onDate(it); onCal() }
     RepeatPicker(rep, date, model.today, withOnce = true)
     val toCard = accs.firstOrNull { it.name == to }?.kind == Account.Kind.CARD
+    val fromCard = accs.firstOrNull { it.name == from }?.kind == Account.Kind.CARD
     if (rep.repeats) {
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, "Например, откладываю") }
         if (toCard) Note("Погашение кредитки идёт по плану карты, повторять перевод на неё не нужно.", "warn")
+        else if (fromCard) Note("Переводы с кредитки пока повторять нельзя, выберите другой счёт.", "warn")
         else {
             val fromSave = accs.firstOrNull { it.name == from }?.kind == Account.Kind.SAVINGS
             val toSave = accs.firstOrNull { it.name == to }?.kind == Account.Kind.SAVINGS
@@ -402,7 +404,7 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
         }
     }
     Spacer(Modifier.weight(1f))
-    Btn("Записать перевод", amount > 0 && from != to && rep.valid && !(rep.repeats && toCard)) {
+    Btn("Записать перевод", amount > 0 && from != to && rep.valid && !(rep.repeats && (toCard || fromCard))) {
         val f = plan.firstOrNull { it.ref == match }
         val main = accs.firstOrNull { it.kind == Account.Kind.OWN }?.name
         if (rep.repeats) model.addRecurring(rep.rule(name.ifBlank { "$from → $to" }, RecKind.TRANSFER, amount, date, from.takeIf { it != main }, to))

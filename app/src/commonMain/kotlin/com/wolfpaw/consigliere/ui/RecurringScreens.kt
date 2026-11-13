@@ -138,7 +138,9 @@ fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, 
     val amt = parseRub(text.replace(" ", "")) ?: 0L
     // Правки отдельных будущих дат (пропуски, суммы, даты), которые «Эту и дальше» отменит.
     val lost = remember(p) { RecurringEdits.lostEdits(p, r, f.planDate) }
-    val toOk = p.accounts.firstOrNull { it.name == to }?.let { a -> a.kind != Account.Kind.CARD && p.loans.none { l -> l.name == a.name } } ?: false
+    fun payable(name: String) = p.accounts.firstOrNull { it.name == name }?.let { a -> a.kind != Account.Kind.CARD && p.loans.none { l -> l.name == a.name } } ?: false
+    val toOk = payable(to)
+    val fromOk = payable(acc)
     Sheet(onClose) {
         if (allCats) { CatPicker(category, { category = it; allCats = false }) { allCats = false }; return@Sheet }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -162,9 +164,9 @@ fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, 
                 }
                 RecKind.INCOME -> AccDrop("На счёт", p.accounts.filter { it.kind != Account.Kind.CARD }, acc) { acc = it }
                 RecKind.TRANSFER -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                    AccDrop("Откуда", p.accounts, acc, Modifier.weight(1f)) { acc = it }
-                    // Кредитку и кредит в «Куда» выбрать нельзя: погашение идёт по плану карты (как в форме перевода).
-                    AccDrop("Куда", p.accounts.filter { it.kind != Account.Kind.CARD && p.loans.none { l -> l.name == it.name } }, to, Modifier.weight(1f)) { to = it }
+                    // Кредитку и кредит в «Откуда» и «Куда» выбрать нельзя: погашение идёт по плану карты, снятие и переводы с кредитки — задача №14.
+                    AccDrop("Откуда", p.accounts.filter { payable(it.name) }, acc, Modifier.weight(1f)) { acc = it }
+                    AccDrop("Куда", p.accounts.filter { payable(it.name) }, to, Modifier.weight(1f)) { to = it }
                 }
             }
             if (executed) Note("Это повторение уже исполнено и не изменится. Новые условия начнутся со следующего.", "info")
@@ -185,7 +187,7 @@ fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, 
                 onClose()
             }
         }
-        Btn("Сохранить", amt > 0 && (r.kind != RecKind.TRANSFER || (to.isNotEmpty() && to != acc && toOk))) {
+        Btn("Сохранить", amt > 0 && (r.kind != RecKind.TRANSFER || (to.isNotEmpty() && to != acc && toOk && fromOk))) {
             // Исполненное повторение при «Эту и дальше» остаётся как записано.
             if (executed && scope == 0) model.revertPlanned(f)
             if (scope == 0) model.editRecurringOne(r, f.planDate, amt, date)

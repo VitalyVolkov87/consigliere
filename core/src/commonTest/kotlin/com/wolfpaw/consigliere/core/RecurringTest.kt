@@ -204,6 +204,39 @@ class RecurringTest {
         assertEquals(22, RecurringEdits.impact(withFeb, ended, rent, dec5).count)
     }
 
+    @Test fun thisAndNextKeepsTransferMarkedDone() {
+        // Перевод 5 000 в месяц на «Вклад» с 10 ноября. Перевод за 10 декабря отмечен «из плана» (ключ done:), как в форме перевода.
+        val save = Recurring("save", "Откладывание", RecKind.TRANSFER, rub(5_000), Date(2026, 11, 10), to = "Вклад")
+        val dec10 = Date(2026, 12, 10)
+        val mark = "done:rec:save:2026-12-10@2026-12"
+        val marked = profile(rent, sub, save).let { it.copy(overrides = it.overrides + (mark to 1L)) }
+        // Плюс правка отдельной будущей даты (февраль 9 000): она пропадёт, отметка останется.
+        val withFeb = RecurringEdits.editOne(marked, save, Date(2027, 2, 10), rub(9_000))
+        assertTrue(Engine(withFeb).done(Engine(withFeb).fixed(YearMonth(2026, 12)).first { it.ref.startsWith("rec:save") }))
+        // С отметкой исполненное повторение не считается: граница с 10 декабря сдвигается на 11-е, правок к потере одна (февраль).
+        assertEquals(Date(2026, 12, 11), RecurringEdits.boundary(withFeb, save, dec10))
+        assertEquals(1, RecurringEdits.lostEdits(withFeb, save, dec10))
+        // «Эта и дальше» с отмеченной даты: отметка и остатки не меняются, старая запись заканчивается на отмеченном повторении,
+        // новая начинается со следующего (10 января) уже по 7 000.
+        val e = RecEdit("Откладывание", rub(7_000), dec10, "", null, "Вклад")
+        val p = RecurringEdits.editFrom(withFeb, save, dec10, e, "save2")
+        assertEquals(marked.overrides, p.overrides)
+        assertEquals(dec10, p.recurring.first { it.id == "save" }.until)
+        assertEquals(Date(2027, 1, 10), p.recurring.first { it.id == "save2" }.start)
+        assertEquals(rub(5_000), Engine(p).fixed(YearMonth(2026, 12)).first { it.ref.startsWith("rec:save") }.amount)
+        assertEquals(rub(7_000), Engine(p).fixed(YearMonth(2027, 1)).first { it.ref.startsWith("rec:save") }.amount)
+        // 3 декабря отмеченный перевод уже в остатках: Вклад 10 000 + 5 000 (10 ноября) + 5 000 (отмечен) = 20 000.
+        assertEquals(rub(20_000), Engine(p).balances(Date(2026, 12, 3)).first { it.name == "Вклад" }.balance)
+        assertEquals(Engine(marked).balances(Date(2026, 12, 3)), Engine(p).balances(Date(2026, 12, 3)))
+        // «Удалить эту и дальше» с отмеченной даты: запись заканчивается на ней, отметка и остатки те же, пропадает правка февраля.
+        val ended = RecurringEdits.endFrom(withFeb, save, dec10)
+        assertEquals(marked.overrides, ended.overrides)
+        assertEquals(dec10, ended.recurring.first { it.id == "save" }.until)
+        assertEquals(Engine(marked).balances(Date(2026, 12, 3)), Engine(ended).balances(Date(2026, 12, 3)))
+        // В последствиях отмеченное повторение не считается: уйдёт 22 перевода (с января 2027 по октябрь 2028), а не 23.
+        assertEquals(22, RecurringEdits.impact(withFeb, ended, save, dec10).count)
+    }
+
     @Test fun countsFutureEditsThatThisAndNextWouldDrop() {
         val nov24 = Date(2026, 11, 24)
         var p = RecurringEdits.editOne(base, sub, nov24, rub(13_000))                               // прошлое: не считается
@@ -294,6 +327,69 @@ class RecurringTest {
         assertNull(Reconcile.matchPlan(Engine(p), "Карта", Date(2026, 11, 10), rub(5_000)))
     }
 
+    @Test fun savingsForecastSeesTransfers() {
+        // Сегодня 12 ноября. Перевод 5 000 в месяц 10-го числа на «Вклад» (на нём 10 000). Перевод за 10 ноября уже прошёл
+        // и в остатках: Вклад на 12 ноября 15 000. Дальше по 5 000 в месяц: конец декабря 20 000, конец октября 2028
+        // (последний, 24-й месяц) 15 000 + 23 · 5 000 = 130 000. Цели не заданы, растут только переводы.
+        val save = Recurring("save", "Откладывание", RecKind.TRANSFER, rub(5_000), Date(2026, 11, 10), to = "Вклад")
+        val p = profile(rent, sub, save)
+        val e = Engine(p)
+        val today = Date(2026, 11, 12)
+        val acc = e.balances(today)
+        fun sav(ym: YearMonth) = e.savings(acc, today, nov, ym)["Вклад"]
+        assertEquals(rub(15_000), sav(nov))
+        assertEquals(rub(20_000), sav(YearMonth(2026, 12)))
+        assertEquals(rub(130_000), sav(YearMonth(2028, 10)))
+        // Капитал (резерв на конец месяца + накопления): жизнь 88 000, резерв каждый месяц −5 000 (120 000 → 0), накопления
+        // каждый месяц +5 000, то есть перевод капитал не меняет. Ноябрь: 115 000 + 15 000 = 130 000, декабрь: 110 000 + 20 000,
+        // октябрь 2028: 0 + 130 000. Без перевода капитал падает: ноябрь 115 000 + 10 000 = 125 000, декабрь 110 000 + 10 000.
+        fun capital(eng: Engine, a: List<Account>, pm: PlanMonth) = pm.reserveEnd + eng.savings(a, today, nov, pm.ym).values.sum()
+        assertEquals(List(24) { rub(130_000) }, e.plan.map { capital(e, acc, it) })
+        val b = Engine(base)
+        val bAcc = b.balances(today)
+        assertEquals(listOf(rub(125_000), rub(120_000)), b.plan.take(2).map { capital(b, bAcc, it) })
+        // Отдельный перевод пропущен: декабрь не растёт. Перевод, отмеченный выполненным раньше срока, не считается дважды:
+        // 3 декабря отмеченный перевод 10 декабря уже в остатках (Вклад 20 000), конец декабря всё те же 20 000, конец января 25 000.
+        val skipped = RecurringEdits.deleteOne(p, save, Date(2026, 12, 10))
+        val es = Engine(skipped)
+        assertEquals(rub(15_000), es.savings(es.balances(today), today, nov, YearMonth(2026, 12))["Вклад"])
+        val marked = p.copy(overrides = p.overrides + ("done:rec:save:2026-12-10@2026-12" to 1L))
+        val em = Engine(marked)
+        val dec3 = Date(2026, 12, 3)
+        val accDec = em.balances(dec3)
+        assertEquals(rub(20_000), accDec.first { it.name == "Вклад" }.balance)
+        assertEquals(rub(20_000), em.savings(accDec, dec3, YearMonth(2026, 12), YearMonth(2026, 12))["Вклад"])
+        assertEquals(rub(25_000), em.savings(accDec, dec3, YearMonth(2026, 12), YearMonth(2027, 1))["Вклад"])
+        // Перевод между своими счетами накопления не трогает.
+        val cash = Account("Наличные", Account.Kind.OWN, rub(3_000))
+        val move = Recurring("move", "На наличные", RecKind.TRANSFER, rub(5_000), Date(2026, 11, 20), account = "Карта", to = "Наличные")
+        val pm = profile(rent, sub, move).copy(accounts = profile().accounts + cash)
+        assertEquals(rub(10_000), Engine(pm).savings(Engine(pm).balances(today), today, nov, YearMonth(2027, 3))["Вклад"])
+    }
+
+    @Test fun savingsForecastSeesTransfersFromSavings() {
+        // Перевод 5 000 в месяц с «Вклада» на карту, сегодня 12 ноября: 10 ноября уже снято, на Вкладе 5 000.
+        // Конец ноября 5 000, конец декабря 5 000 − 5 000 = 0, конец января −5 000 (расчёт не обрезает остаток).
+        val back = Recurring("back", "Из накоплений", RecKind.TRANSFER, rub(5_000), Date(2026, 11, 10), account = "Вклад", to = "Карта")
+        val p = profile(rent, sub, back)
+        val e = Engine(p)
+        val today = Date(2026, 11, 12)
+        val acc = e.balances(today)
+        assertEquals(listOf(rub(5_000), 0L, -rub(5_000)), listOf(nov, YearMonth(2026, 12), YearMonth(2027, 1)).map { e.savings(acc, today, nov, it)["Вклад"] })
+        // Накопления уменьшаются, а деньги на жизнь растут: жизнь 98 000, резерв −5 000 в месяц, накопления −5 000 в месяц.
+        // Капитал в ноябре 115 000 + 5 000 = 120 000, в декабре 110 000 + 0 = 110 000: падает на 10 000 в месяц, в базе на 5 000.
+        assertEquals(listOf(rub(120_000), rub(110_000)), e.plan.take(2).map { it.reserveEnd + e.savings(acc, today, nov, it.ym).values.sum() })
+        // Между двумя накопительными счетами: с «Вклада» на «Запас» итог не меняется, деньги переходят со счёта на счёт.
+        val reserve = Account("Запас", Account.Kind.SAVINGS, rub(1_000))
+        val shift = Recurring("shift", "На запас", RecKind.TRANSFER, rub(2_000), Date(2026, 11, 20), account = "Вклад", to = "Запас")
+        val ps = profile(rent, sub, shift).copy(accounts = profile().accounts + reserve)
+        val es = Engine(ps)
+        // Конец ноября (перевод 20-го ещё впереди): Вклад 10 000 − 2 000 = 8 000, Запас 1 000 + 2 000 = 3 000.
+        assertEquals(mapOf("Вклад" to rub(8_000), "Запас" to rub(3_000)), es.savings(es.balances(today), today, nov, nov))
+        // Конец декабря, ещё перевод 20-го: Вклад 6 000, Запас 5 000.
+        assertEquals(mapOf("Вклад" to rub(6_000), "Запас" to rub(5_000)), es.savings(es.balances(today), today, nov, YearMonth(2026, 12)))
+    }
+
     @Test fun transferBetweenOwnAccountsKeepsLife() {
         // Между двумя своими счетами для жизни деньги на жизнь не меняются, двигаются только остатки.
         val cash = Account("Наличные", Account.Kind.OWN, rub(3_000))
@@ -332,6 +428,37 @@ class RecurringTest {
         assertEquals(life(pc), life(bad))
         assertEquals(Engine(pc).balances(Date(2026, 12, 12)), Engine(bad).balances(Date(2026, 12, 12)))
         assertTrue(Engine(bad).transfers(nov).isEmpty())
+    }
+
+    @Test fun transferFromCardOrLoanIsNeverCreated() {
+        // Снятие и переводы с кредитки и кредита — задача №14: повторяющийся перевод с них не создаётся и не считается.
+        val card = Account("Кредитка", Account.Kind.CARD, -rub(10_000), limit = rub(100_000))
+        val loanAcc = Account("Рассрочка", Account.Kind.OWN, 0L)
+        val pc = profile(rent, sub).copy(accounts = profile().accounts + card + loanAcc, loans = listOf(Loan("Рассрочка", rub(100_000), 1000, rub(10_000))))
+        val fromCard = Recurring("fc", "С кредитки", RecKind.TRANSFER, rub(5_000), Date(2026, 11, 10), account = "Кредитка", to = "Вклад")
+        val fromLoan = fromCard.copy(id = "fl", account = "Рассрочка")
+        val ok = fromCard.copy(id = "ok", account = "Карта")
+        assertEquals(pc, RecurringEdits.add(pc, fromCard))
+        assertEquals(pc, RecurringEdits.add(pc, fromLoan))
+        assertEquals(listOf("rent", "sub", "ok"), RecurringEdits.add(pc, ok).recurring.map { it.id })
+        // «Эта и дальше» тоже не переводит правило на «Откуда» с кредиткой или кредитом.
+        val withOk = RecurringEdits.add(pc, ok)
+        val e = RecEdit("С карты", rub(5_000), Date(2026, 12, 10), "", "Кредитка", "Вклад")
+        assertEquals(withOk, RecurringEdits.editFrom(withOk, ok, Date(2026, 12, 10), e, "new"))
+        assertEquals(withOk, RecurringEdits.editFrom(withOk, ok, Date(2026, 12, 10), e.copy(account = "Рассрочка"), "new"))
+        // Даже если такое правило оказалось в данных (старый файл), ядро его не считает: ни плана, ни остатков, ни накоплений.
+        for (bad in listOf(fromCard, fromLoan)) {
+            val pb = pc.copy(recurring = pc.recurring + bad)
+            assertNull(Engine(pb).transferLife(bad))
+            assertEquals(life(pc), life(pb))
+            assertEquals(Engine(pc).balances(Date(2026, 12, 12)), Engine(pb).balances(Date(2026, 12, 12)))
+            assertTrue(Engine(pb).transfers(nov).isEmpty())
+            assertTrue(Engine(pb).fixed(nov).none { it.ref.startsWith("rec:${bad.id}") })
+            assertTrue(Engine(pb).incomes(nov).none { it.ref.startsWith("rec:${bad.id}") })
+            val today = Date(2026, 11, 12)
+            assertEquals(Engine(pc).savings(Engine(pc).balances(today), today, nov, YearMonth(2027, 3)),
+                Engine(pb).savings(Engine(pb).balances(today), today, nov, YearMonth(2027, 3)))
+        }
     }
 
     @Test fun savingsTransferShowsInRadar() {

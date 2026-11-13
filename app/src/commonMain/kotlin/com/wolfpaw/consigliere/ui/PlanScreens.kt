@@ -53,14 +53,8 @@ class PlanData(val engine: Engine, val now: Now) {
     fun debt(ym: YearMonth): List<Kop> = engine.loanMonths.firstOrNull { it.ym == ym }?.balances ?: engine.profile.loans.map { it.balance }
     /** Месяц закрытия кредита [i]. */
     fun closes(i: Int): YearMonth? = engine.loanMonths.firstOrNull { it.balances[i] == 0L }?.ym
-    /** Накопления на счетах целей на конец месяца (без процентов). */
-    fun savings(ym: YearMonth): Map<String, Kop> {
-        val acc = now.accounts.filter { it.kind == Account.Kind.SAVINGS }
-        return acc.associate { a ->
-            val add = plan.filter { it.ym in cur..ym }.sumOf { m -> engine.profile.goals.filter { it.account == a.name && m.ym <= it.until }.sumOf { g -> if (m.ym == cur && g.day <= now.today.d) 0L else g.monthly } }
-            a.name to (a.balance + add)
-        }
-    }
+    /** Накопления на конец месяца (без процентов): цели и повторяющиеся переводы на накопления и с них, считает [Engine.savings]. */
+    fun savings(ym: YearMonth): Map<String, Kop> = engine.savings(now.accounts, now.today, cur, ym)
     fun incomeSplit(ym: YearMonth): List<Kop> {
         val inc = engine.incomes(ym)
         val sal = inc.filter { it.ref.startsWith("salary") || it.ref.startsWith("vacation") }.sumOf { it.amount }
