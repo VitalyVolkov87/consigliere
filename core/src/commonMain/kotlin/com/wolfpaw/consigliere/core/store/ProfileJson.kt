@@ -7,7 +7,7 @@ object ProfileJson {
     const val VERSION = 1L
 
     fun write(p: Profile): String = Json.write(encode(p), pretty = true)
-    fun read(text: String): Profile = decode(Json.parse(text) as? JsonObject ?: throw JsonException("ожидался объект"))
+    fun read(text: String): Profile = CatLibrary.migrate(decode(Json.parse(text) as? JsonObject ?: throw JsonException("ожидался объект")))
 
     private fun d(x: Date) = x.toString()
     private fun ym(x: YearMonth) = x.toString()
@@ -66,6 +66,7 @@ object ProfileJson {
         "closedAccounts" to p.closedAccounts.map { acc(it) },
         "hideSums" to p.hideSums.takeIf { it },
         "remindReconcile" to p.remindReconcile.takeIf { !it },
+        "cats" to p.cats.takeIf { it.isNotEmpty() }?.map { obj("name" to it.name, "group" to it.group, "icon" to it.icon, "color" to it.color, "hidden" to it.hidden.takeIf { h -> h }, "base" to it.base) },
     )
 
     private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit)
@@ -131,6 +132,7 @@ object ProfileJson {
             closedAccounts = o.objs("closedAccounts").map { acc(it) },
             hideSums = o.bool("hideSums", false),
             remindReconcile = o.bool("remindReconcile", true),
+            cats = o.objs("cats").map { CatDef(it.string("name"), it.string("group"), it.stringOrNull("icon") ?: "more", it.longOrNull("color") ?: 0xFF9AA3B2, it.bool("hidden", false), it.stringOrNull("base")) },
         )
     }
 }

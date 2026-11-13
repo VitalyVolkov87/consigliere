@@ -76,7 +76,7 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
             CardBox(gap = 0, padV = 2, padH = 12) {
                 if (active.isEmpty()) Li(52, false) { Sub("Платежей пока нет") }
                 active.sortedBy { it.day }.forEachIndexed { k, b ->
-                    val cat = catOf(b.category)
+                    val cat = catOf(b.category, p.cats)
                     Li(52, divider = k < active.lastIndex, onClick = { act.sheet(SheetReq("bill", id = b.id)) }) {
                         Ic(cat.icon, cat.color, 20)
                         Column(Modifier.weight(1f)) {
@@ -123,6 +123,15 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
             }
             if (p.closedAccounts.isNotEmpty()) Archive("Закрытые счета: ${p.closedAccounts.size}") {
                 p.closedAccounts.forEach { a -> ArchiveRow(a.name, kindTitle(a)) { act.sheet(SheetReq("account", account = a.name)) } }
+            }
+
+            Lbl("КАТЕГОРИИ", Modifier.padding(top = 8.dp))
+            CardBox(gap = 0, padV = 2, padH = 12) {
+                Li(52, divider = false, onClick = { act.sheet(SheetReq("cats")) }) {
+                    Ic("table", C.accent, 20)
+                    Column(Modifier.weight(1f)) { T("Категории", 15, 600); Sub("свои, значки, скрытые") }
+                    Ic("chev", C.faint, 16)
+                }
             }
 
             Lbl("НАСТРОЙКИ", Modifier.padding(top = 8.dp))

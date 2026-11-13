@@ -107,10 +107,12 @@ fun CatGrid(sel: String, onPick: (String) -> Unit, onAll: () -> Unit) {
     Column {
         Row { Lbl("Категория"); Lbl(" · можно не выбирать", Modifier) }
         Spacer(Modifier.height(6.dp))
-        val items = QUICK_CATS.map { it to false } + (Cat("more", C.muted, "Все") to true)
+        val defs = LocalCats.current
+        val quick = LocalQuick.current
+        val items = quick.map { it to false } + (Cat("more", C.muted, "Все") to true)
         // Выбранная не из быстрых — вместо «Одежды».
-        val extra = sel.takeIf { s -> s.isNotEmpty() && QUICK_CATS.none { it.name == s } }?.let { catOf(it) }
-        val shown = if (extra != null) items.take(6) + (extra to false) + items.last() else items
+        val extra = sel.takeIf { s -> s.isNotEmpty() && quick.none { it.name == s } }?.let { catOf(it, defs) }
+        val shown = if (extra != null) items.dropLast(2) + (extra to false) + items.last() else items
         shown.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { (c, all) ->
@@ -119,7 +121,7 @@ fun CatGrid(sel: String, onPick: (String) -> Unit, onAll: () -> Unit) {
                         .then(if (on) Modifier.border(2.dp, C.accent, RoundedCornerShape(12.dp)) else Modifier)
                         .clickable { if (all) onAll() else onPick(if (on) "" else c.name) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                        Ic(c.icon, c.color, 20); T(c.name, 12, if (on) 700 else 400, lines = 1)
+                        Ic(c.icon, c.color, 20); T(c.name, 11, if (on) 700 else 400, align = TextAlign.Center, lines = 2, modifier = Modifier.padding(horizontal = 2.dp))
                     }
                 }
             }
@@ -131,7 +133,7 @@ fun CatGrid(sel: String, onPick: (String) -> Unit, onAll: () -> Unit) {
 @Composable
 fun CatPicker(sel: String, onPick: (String) -> Unit, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { IBtn("back", 36, 16, onClick = onBack); H1("Категория") }
-    CAT_GROUPS.forEach { (g, items) ->
+    catGroups(LocalCats.current).forEach { (g, items) ->
         Lbl(g.uppercase())
         items.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -413,7 +415,7 @@ fun OpSheet(model: AppModel, op: Op, onClose: () -> Unit) {
     var name by remember { mutableStateOf(op.note) }
     var ask by remember { mutableStateOf(false) }
     val now = model.now()
-    val c = catOf(op.category)
+    val c = catOf(op.category, model.profile.cats)
     Sheet(onClose) {
         if (allCats) { CatPicker(cat, { cat = it; allCats = false }) { allCats = false }; return@Sheet }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

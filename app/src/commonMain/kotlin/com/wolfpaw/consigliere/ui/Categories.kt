@@ -1,7 +1,12 @@
 package com.wolfpaw.consigliere.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import com.wolfpaw.consigliere.core.CatDef
+import com.wolfpaw.consigliere.core.CatItem
+import com.wolfpaw.consigliere.core.CatLibrary
+import com.wolfpaw.consigliere.core.CategoryEdits
 import com.wolfpaw.consigliere.core.Flow
 
 /** Категория траты: значок и цвет (по макету «Категории»). */
@@ -9,27 +14,28 @@ data class Cat(val icon: String, val color: Color, val name: String)
 
 private fun c(icon: String, hex: Long, name: String) = Cat(icon, Color(hex), name)
 
-val CAT_GROUPS: List<Pair<String, List<Cat>>> = listOf(
-    "Еда" to listOf(c("food", 0xFF4CC38A, "Продукты"), c("cafe", 0xFFF2913F, "Кафе"), c("bag", 0xFFF2913F, "Доставка еды"), c("coin", 0xFFF2913F, "Обеды на работе")),
-    "Дом" to listOf(c("home", 0xFFB59BFF, "Коммуналка"), c("home", 0xFFB59BFF, "Аренда"), c("sofa", 0xFFB59BFF, "Мебель, техника"), c("wrench", 0xFFB59BFF, "Ремонт"), c("cart", 0xFFB59BFF, "Бытовое")),
-    "Связь и подписки" to listOf(c("phone", 0xFF8FA8FF, "Мобильная связь"), c("wifi", 0xFF8FA8FF, "Интернет"), c("tv", 0xFF8FA8FF, "Кино и музыка"), c("globe", 0xFF8FA8FF, "Сервисы, облако")),
-    "Транспорт" to listOf(c("bus", 0xFF0EA5A5, "Общественный"), c("taxi", 0xFF0EA5A5, "Такси"), c("fuel", 0xFF0EA5A5, "Бензин"), c("car", 0xFF0EA5A5, "Машина: сервис"), c("ticket", 0xFF0EA5A5, "Парковка, штрафы")),
-    "Здоровье и спорт" to listOf(c("pill", 0xFFFF6B70, "Аптека"), c("heart", 0xFFFF6B70, "Врачи"), c("gym", 0xFFFF6B70, "Спортзал"), c("scissors", 0xFFFF6B70, "Красота")),
-    "Дети" to listOf(c("baby", 0xFFFFC53D, "Дети"), c("grad", 0xFFFFC53D, "Сад, школа, кружки"), c("gift", 0xFFFFC53D, "Игрушки")),
-    "Одежда" to listOf(c("shirt", 0xFF0EA5A5, "Одежда и обувь")),
-    "Отдых" to listOf(c("ticket", 0xFF4CC38A, "Развлечения"), c("plane", 0xFF4CC38A, "Путешествия"), c("book", 0xFF4CC38A, "Хобби, книги")),
-    "Другое" to listOf(c("paw", 0xFF9AA3B2, "Животные"), c("grad", 0xFF9AA3B2, "Образование"), c("gift", 0xFF9AA3B2, "Подарки"), c("bank", 0xFF9AA3B2, "Налоги, сборы"), c("card", 0xFF9AA3B2, "Комиссии банков"), c("more", 0xFF9AA3B2, "Прочее")),
-)
+private fun CatItem.cat() = Cat(icon, Color(color), name)
 
-/** Быстрые плитки в листе «Трата». */
-val QUICK_CATS = listOf(c("food", 0xFF4CC38A, "Продукты"), c("cafe", 0xFFF2913F, "Кафе"), c("bus", 0xFF8FA8FF, "Транспорт"), c("home", 0xFFB59BFF, "Дом"),
-    c("heart", 0xFFFF6B70, "Здоровье"), c("kid", 0xFFFFC53D, "Дети"), c("shirt", 0xFF0EA5A5, "Одежда"))
+/** Библиотека по группам (девять групп макета «Категории»); данные лежат в ядре. */
+val CAT_GROUPS: List<Pair<String, List<Cat>>> = CatLibrary.groups.map { g -> g to CatLibrary.items.filter { it.group == g }.map { it.cat() } }
+
+/** Свои категории и правки библиотеки из профиля: нужны, чтобы найти значок и цвет и показать группы для выбора. */
+val LocalCats = staticCompositionLocalOf<List<CatDef>> { emptyList() }
+
+/** Группы для выбора категории траты: правки и свои категории учтены, скрытые не показываются. */
+fun catGroups(defs: List<CatDef>): List<Pair<String, List<Cat>>> =
+    CategoryEdits.items(defs).filterNot { it.hidden }.groupBy { it.group }.map { (g, l) -> g to l.map { it.cat() } }
+
+/** Быстрые плитки в листе «Трата»: частые категории за 90 дней, а пока записей мало, набор по умолчанию. Задаётся в [App]. */
+val LocalQuick = staticCompositionLocalOf<List<Cat>> { emptyList() }
 
 private val extra = listOf(c("bus", 0xFF8FA8FF, "Транспорт"), c("home", 0xFFB59BFF, "Дом"), c("heart", 0xFFFF6B70, "Здоровье"), c("kid", 0xFFFFC53D, "Дети"),
     c("shirt", 0xFF0EA5A5, "Одежда"), c("tv", 0xFF8FA8FF, "Техника"), c("more", 0xFF9AA3B2, "Без категории"), c("up", 0xFF4CC38A, "Доход"), c("up", 0xFF4CC38A, "Доход при сверке"),
     c("check", 0xFF9AA3B2, "Сверка"), c("swap", 0xFF8FA8FF, "Перевод"), c("cafe", 0xFFF2913F, "Кафе"), c("food", 0xFF4CC38A, "Продукты"))
 
-fun catOf(name: String): Cat = CAT_GROUPS.flatMap { it.second }.firstOrNull { it.name == name } ?: extra.firstOrNull { it.name == name } ?: c("more", 0xFF9AA3B2, name)
+/** Значок и цвет категории по имени; скрытые и переименованные находятся тоже, чтобы старые записи не теряли значок. */
+fun catOf(name: String, defs: List<CatDef> = emptyList()): Cat =
+    CategoryEdits.items(defs).firstOrNull { it.name == name }?.cat() ?: extra.firstOrNull { it.name == name } ?: c("more", 0xFF9AA3B2, name)
 
 /** Фон кружка значка: цвет значка, приглушённый к фону. */
 fun tint(color: Color): Color = lerp(C.bg, color, 0.17f)
