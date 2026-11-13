@@ -95,6 +95,12 @@ class ShotsTest {
         shot("DataBillNew") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("bill"))) }
         shot("DataAccount") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("account", account = "Вклад"))) }
         shot("DataAccountNew") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("account"))) }
+        val graceCard = demo.copy(demo = false, accounts = demo.accounts.map {
+            if (it.kind == Account.Kind.CARD) it.copy(graceDays = 55, statementDay = 25,
+                minPaymentBp = 500, postGraceRateBp = 3490) else it
+        })
+        shot("CardGrace") { App(model(graceCard), UiState(screen = "data", sheet = SheetReq("account", account = "Кредитка"))) }
+        shot("CardNoGrace") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("account", account = "Кредитка"))) }
         shot("PlanAllDefault") { App(model(demo.copy(demo = false)), UiState(tab = 1)) }
         shot("PlanIncomeChip") { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = 5 }) }
         shot("Cushion") { App(model(demo.copy(demo = false)), UiState(tab = 2, sheet = SheetReq("cushion"))) }
