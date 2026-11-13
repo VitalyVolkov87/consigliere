@@ -385,9 +385,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val pays = jobPayments(job, ym)
             val tag = if (profile.jobs.size > 1) " · ${job.name}" else ""
             for (w in job.withholds.filter { it.self }) {
-                val amt = pays.filter { w.activeOn(it.date) && (!it.ref.endsWith(":sfr") || w.onSfr) }
-                    .sumOf { pay -> Withholds.wanted(w, pay.date, pay.gross, pay.ndfl, isFirst(w, pays, pay)) }
-                if (amt > 0) out += Flow(ym.day(w.payDay.coerceIn(1, 31)), "${w.name}, плачу сам$tag", amt, Flow.Kind.PAYMENT, "wh:${job.id}:${w.key}")
+                val src = pays.filter { w.activeOn(it.date) && (!it.ref.endsWith(":sfr") || w.onSfr) }
+                val amt = src.sumOf { pay -> Withholds.wanted(w, pay.date, pay.gross, pay.ndfl, isFirst(w, pays, pay)) }
+                // Платёж не раньше первой выплаты, с которой он считается: иначе он встал бы в прошлое и потерялся.
+                if (amt > 0) out += Flow(maxOf(ym.day(w.payDay.coerceIn(1, 31)), src.minOf { it.date }), "${w.name}, плачу сам$tag", amt, Flow.Kind.PAYMENT, "wh:${job.id}:${w.key}")
             }
         }
         return out.filter(::inPlan).sortedBy { it.date }
