@@ -36,6 +36,8 @@ object ProfileJson {
                 "overtime" to j.overtime.map { obj("date" to d(it.date), "minutes" to it.minutes) }.takeIf { it.isNotEmpty() },
                 "seniorityMonths" to j.seniorityMonths,
                 "earningsByYear" to j.earningsByYear.entries.sortedBy { it.key }.map { obj("year" to it.key, "amount" to it.value) }.takeIf { it.isNotEmpty() },
+                "yearBaseMain" to j.yearBaseMain.takeIf { it != 0L },
+                "yearBaseDistrict" to j.yearBaseDistrict.takeIf { it != 0L },
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax,
                     "id" to w.id.takeIf { it.isNotEmpty() }, "from" to w.from?.let { d(it) }, "until" to w.until?.let { d(it) },
                     "payee" to w.payee.takeIf { it.isNotEmpty() }, "law" to w.law.takeIf { it }, "severe" to w.severe.takeIf { it }, "self" to w.self.takeIf { it }, "payDay" to w.payDay.takeIf { it > 0 }, "onSfr" to w.onSfr.takeIf { it },
@@ -128,7 +130,8 @@ object ProfileJson {
                     unpaid = j.objs("unpaid").map { UnpaidLeave(pd(it.string("start")), pd(it.string("end"))) },
                     overtime = j.objs("overtime").map { Overtime(pd(it.string("date")), it.int("minutes")) },
                     seniorityMonths = j.longOrNull("seniorityMonths")?.toInt(),
-                    earningsByYear = j.objs("earningsByYear").associate { it.int("year") to it.long("amount") })
+                    earningsByYear = j.objs("earningsByYear").associate { it.int("year") to it.long("amount") },
+                    yearBaseMain = j.longOrNull("yearBaseMain") ?: 0, yearBaseDistrict = j.longOrNull("yearBaseDistrict") ?: 0)
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },

@@ -51,9 +51,10 @@ data class Vacation(val start: Date, val end: Date) {
 
 /**
  * НДФЛ (FIN-ADVANCE-NDFL, FIN-NDFL-YEAR).
- * Две базы с 2025 года: основная (оклад, премии, отпускные) — 13/15/18/20/22% по порогам 2,4/5/20/50 млн;
+ * Две базы с 2025 года: основная (оклад, премии, отпускные, пособия) — 13/15/18/20/22% по порогам 2,4/5/20/50 млн;
  * районная (районный коэффициент и северная надбавка) — 13% до 5 млн и 15% выше.
- * Налог считается с прироста базы с начала года и округляется до рубля.
+ * Налог считается с прироста базы с начала года (то есть налог с накопленной базы минус удержанное раньше) и округляется до рубля.
+ * Накопленную базу ведёт [Engine] и передаёт в [Payroll.month] параметрами `ytdMain` и `ytdDistrict`.
  */
 object Ndfl {
     val MAIN = listOf(rub(2_400_000) to 1300, rub(5_000_000) to 1500, rub(20_000_000) to 1800, rub(50_000_000) to 2000, Long.MAX_VALUE to 2200)
@@ -103,6 +104,9 @@ data class Payslip(
 ) {
     val gross: Kop get() = base + bonus + overtime + district + north
     val ndfl: Kop get() = ndflMain + ndflDistrict
+    /** Что месяц добавляет к основной годовой базе (оклад, премии, сверхурочные) и к районной (районный коэффициент и северная надбавка). */
+    val mainBase: Kop get() = base + bonus + overtime
+    val districtBase: Kop get() = district + north
     val advanceNet: Kop get() = advanceGross - advanceNdfl
     /** Вторая выплата: начислено − весь НДФЛ месяца − аванс на руки. */
     val salaryNet: Kop get() = gross - ndfl - advanceNet
