@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.core
 import com.wolfpaw.consigliere.core.store.ProfileJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -80,6 +81,8 @@ class JobTermsTest {
         assertEquals(2, indexed.terms.size)
         assertEquals(Date(2026, 10, 1), indexed.terms.last().from)
         assertEquals(rub(52_500), indexed.terms.last().salary)
+        assertTrue(indexed.terms.last().raiseForAll)                              // индексация — повышение для всех
+        assertFalse(indexed.terms.first().raiseForAll)
         assertEquals(Demo.job.terms.first(), indexed.terms.first())              // прошлая запись не тронута
         assertEquals(Demo.job.terms.first().bonuses, indexed.terms.last().bonuses)
         assertEquals(2000, indexed.terms.last().districtBp)
@@ -107,39 +110,126 @@ class JobTermsTest {
 
     /**
      * Отпускные после повышения: оклад 50 000 до 30 июня 2026, 60 000 с 1 июля (без премий, районный 20%, северная 16%:
-     * 68 000 и 81 600 в месяц). Отпуск 23–29 ноября 2026 (7 дней), расчётный период ноябрь 2025 – октябрь 2026:
-     * 8 месяцев × 68 000 + 4 месяца × 81 600 = 870 400. Средний дневной 870 400 / (12 × 29,3) = 2 475,54
-     * (8 704 000 000 / 35 160 = 247 554,04 коп.). Отпускные 7 × 2 475,54 = 17 328,78; НДФЛ 13% = 2 252,74 → 2 253;
-     * на руки 15 075,78. Без повышения средний был бы 816 000 / 351,6 = 2 320,82.
+     * 68 000 и 81 600 в месяц). Отпуск 23–29 ноября 2026 (7 дней), расчётный период ноябрь 2025 – октябрь 2026.
+     * Без признака «для всех» коэффициента нет: 8 × 68 000 + 4 × 81 600 = 870 400; средний дневной 870 400 / (12 × 29,3)
+     *   = 2 475,54 (8 704 000 000 / 35 160 = 247 554,04 коп.); отпускные 7 × 2 475,54 = 17 328,78; НДФЛ 2 253; на руки 15 075,78.
+     * Повышение для всех (ПП 922, п. 16): коэффициент 60 000 / 50 000 = 1,2. Восемь месяцев до повышения: 8 × 68 000 × 1,2
+     *   = 8 × 81 600 = 652 800; четыре после — 326 400; всего 979 200. Средний дневной 979 200 / 351,6 = 2 784,98
+     *   (9 792 000 000 / 35 160 = 278 498,29 коп.); отпускные 7 × 2 784,98 = 19 494,86; НДФЛ 13% = 2 534,33 → 2 534;
+     *   на руки 16 960,86 (как в учебном примере spec).
      */
     @Test fun vacationAfterRaise() {
         val v = Vacation(Date(2026, 11, 23), Date(2026, 11, 29))
-        val job = Job("j", "Работа", listOf(terms(Date(2025, 1, 1), rub(50_000), emptyList()), terms(Date(2026, 7, 1), rub(60_000), emptyList())), listOf(v))
+        val old = terms(Date(2025, 1, 1), rub(50_000), emptyList())
+        val raise = terms(Date(2026, 7, 1), rub(60_000), emptyList())
+
+        val personal = Job("j", "Работа", listOf(old, raise), listOf(v))
+        val e = engine(personal)
+        assertEquals(rub(870_400), e.earnings12(personal, v))
+        assertEquals(247_554L, e.avgDaily(personal, v))
+        val own = e.vacationPays(personal).first()
+        assertEquals(1_732_878L, own.gross)
+        assertEquals(rub(2_253), own.ndfl)
+        assertEquals(1_507_578L, own.net)
+        assertEquals(Date(2026, 11, 20), own.date)
+
+        val forAll = Job("j", "Работа", listOf(old, raise.copy(raiseForAll = true)), listOf(v))
+        val e2 = engine(forAll)
+        assertEquals(rub(979_200), e2.earnings12(forAll, v))
+        assertEquals(278_498L, e2.avgDaily(forAll, v))
+        val pay = e2.vacationPays(forAll).first()
+        assertEquals(1_949_486L, pay.gross)
+        assertEquals(rub(2_534), pay.ndfl)
+        assertEquals(1_696_086L, pay.net)
+
+        val flat = Job("j", "Работа", listOf(old), listOf(v))
+        assertEquals(232_082L, engine(flat).avgDaily(flat, v))     // без повышения: 816 000 / 351,6
+    }
+
+    /**
+     * Повышение «для всех» с 10 ноября 2026: после расчётного периода (ноябрь 2025 – октябрь 2026), но до начала отпуска
+     * 23 ноября. Повышается весь средний: 12 × 68 000 × 1,2 = 12 × 81 600 = 979 200; средний дневной 2 784,98.
+     * Повышение уже после начала отпуска (с 1 декабря) среднего не меняет: 816 000 / 351,6 = 2 320,82.
+     */
+    @Test fun raiseAfterPeriodBeforeVacation() {
+        val v = Vacation(Date(2026, 11, 23), Date(2026, 11, 29))
+        val old = terms(Date(2025, 1, 1), rub(50_000), emptyList())
+        val job = Job("j", "Работа", listOf(old, terms(Date(2026, 11, 10), rub(60_000), emptyList()).copy(raiseForAll = true)), listOf(v))
         val e = engine(job)
-        assertEquals(rub(870_400), e.earnings12(job, v))
-        assertEquals(247_554L, e.avgDaily(job, v))
-        val pay = e.vacationPays(job).first()
-        assertEquals(1_732_878L, pay.gross)
-        assertEquals(rub(2_253), pay.ndfl)
-        assertEquals(1_507_578L, pay.net)
-        assertEquals(Date(2026, 11, 20), pay.date)
-        val flat = Job("j", "Работа", listOf(terms(Date(2025, 1, 1), rub(50_000), emptyList())), listOf(v))
-        assertEquals(232_082L, engine(flat).avgDaily(flat, v))
+        assertEquals(rub(979_200), e.earnings12(job, v))
+        assertEquals(278_498L, e.avgDaily(job, v))
+        val later = job.copy(terms = listOf(old, job.terms[1].copy(from = Date(2026, 12, 1))))
+        assertEquals(232_082L, engine(later).avgDaily(later, v))
     }
 
     /**
      * Отпускные, когда повышение пришлось на середину месяца: 11 месяцев (ноябрь 2025 – сентябрь 2026) по 81 600
-     * и октябрь 2026 с повышением 50 000 → 60 000 с 15-го (90 501,80, см. raiseFromThe15th).
-     * Заработок 11 × 81 600 + 90 501,80 = 988 101,80; средний дневной 988 101,80 / 351,6 = 2 810,30
-     * (9 881 018 000 / 35 160 = 281 030,09 коп.); отпускные за 7 дней 19 672,10.
+     * и октябрь 2026 с повышением 50 000 → 60 000 с 15-го (90 501,80, см. raiseFromThe15th: до 15-го 37 090,90, с 15-го 53 410,90).
+     * Без признака «для всех»: 11 × 81 600 + 90 501,80 = 988 101,80; средний дневной 988 101,80 / 351,6 = 2 810,30
+     *   (9 881 018 000 / 35 160 = 281 030,09 коп.); отпускные за 7 дней 19 672,10.
+     * Повышение для всех (п. 16): коэффициент 1,2 — на 11 месяцев и на кусок октября до 15-го:
+     *   11 × 81 600 × 1,2 = 11 × 97 920 = 1 077 120; 37 090,90 × 1,2 = 44 509,08; кусок с 15-го 53 410,90 без коэффициента.
+     *   Заработок 1 077 120 + 44 509,08 + 53 410,90 = 1 175 039,98; средний дневной 1 175 039,98 / 351,6 = 3 341,98
+     *   (11 750 399 800 / 35 160 = 334 197,95 коп.); отпускные за 7 дней 23 393,86.
      */
     @Test fun vacationAfterMidMonthRaise() {
         val v = Vacation(Date(2026, 11, 23), Date(2026, 11, 29))
-        val job = Job("j", "Работа", listOf(terms(Date(2025, 1, 1), rub(50_000)), terms(Date(2026, 10, 15), rub(60_000))), listOf(v))
-        val e = engine(job)
-        assertEquals(98_810_180L, e.earnings12(job, v))
-        assertEquals(281_030L, e.avgDaily(job, v))
-        assertEquals(1_967_210L, e.vacationPays(job).first().gross)
+        val old = terms(Date(2025, 1, 1), rub(50_000))
+        val raise = terms(Date(2026, 10, 15), rub(60_000))
+        val personal = Job("j", "Работа", listOf(old, raise), listOf(v))
+        val e = engine(personal)
+        assertEquals(98_810_180L, e.earnings12(personal, v))
+        assertEquals(281_030L, e.avgDaily(personal, v))
+        assertEquals(1_967_210L, e.vacationPays(personal).first().gross)
+
+        val forAll = Job("j", "Работа", listOf(old, raise.copy(raiseForAll = true)), listOf(v))
+        val e2 = engine(forAll)
+        assertEquals(117_503_998L, e2.earnings12(forAll, v))
+        assertEquals(334_198L, e2.avgDaily(forAll, v))
+        assertEquals(2_339_386L, e2.vacationPays(forAll).first().gross)
+    }
+
+    /**
+     * Средний заработок не бывает 0 (ПП 922, п. 8 и 9).
+     * П. 8: принят 6 ноября 2026, отпуск 23–29 ноября, расчётного периода нет. Дни до отпуска: 6–22 ноября — 17 календарных,
+     *   рабочих 11 (6, 9–13, 16–20) из 20. Оклад 50 000 × 11 / 20 = 27 500; районный 5 500; северная 4 400; заработок 37 400.
+     *   Календарные дни: 29,3 × 17 / 30 = 16,6033 → 16,60. Средний дневной 37 400 / 16,60 = 2 253,01 (374 000 000 / 1 660 = 225 301,2 коп.).
+     * П. 9: принят 1 ноября (воскресенье), отпуск со 2 по 8 ноября: до отпуска ни одного рабочего дня, заработка нет.
+     *   Оклад 60 000 + районный 12 000 + северная 9 600 = 81 600; 81 600 / 29,3 = 2 784,98 (81 600 000 / 293 = 278 498,29 коп.).
+     */
+    @Test fun averageIsNeverZero() {
+        val a = Vacation(Date(2026, 11, 23), Date(2026, 11, 29))
+        val jobA = Job("j", "Работа", listOf(terms(Date(2026, 11, 6), rub(50_000), emptyList())), listOf(a), startedAt = Date(2026, 11, 6))
+        val eA = engine(jobA)
+        assertEquals(225_301L, eA.avgDaily(jobA, a))
+        assertEquals(Engine.AvgBasis.MONTH, eA.avgBasis(jobA, a))
+        assertEquals(1_577_107L, eA.vacationPays(jobA).first().gross)   // 7 × 2 253,01
+
+        val b = Vacation(Date(2026, 11, 2), Date(2026, 11, 8))
+        val jobB = Job("j", "Работа", listOf(terms(Date(2026, 11, 1), rub(60_000), emptyList())), listOf(b), startedAt = Date(2026, 11, 1))
+        val eB = engine(jobB)
+        assertEquals(278_498L, eB.avgDaily(jobB, b))
+        assertEquals(Engine.AvgBasis.SALARY, eB.avgBasis(jobB, b))
+
+        // Обычный случай остаётся по расчётному периоду.
+        val usual = Job("j", "Работа", listOf(terms(Date(2025, 1, 1), rub(50_000), emptyList())), listOf(a))
+        assertEquals(Engine.AvgBasis.PERIOD, engine(usual).avgBasis(usual, a))
+    }
+
+    /**
+     * Премия 10% с базой «полный оклад» (не за отработанные дни), оклад 50 000 до 14 октября и 60 000 с 15-го, без надбавок.
+     * Октябрь 2026: рабочих дней 22, до 15-го 10, с 15-го 12. Премия делится по рабочим дням куска, как оклад:
+     * 50 000 × 10% × 10 / 22 = 2 272,73 и 60 000 × 10% × 12 / 22 = 3 272,73; всего 5 545,46.
+     * Оклад 22 727,27 + 32 727,27 = 55 454,54; начислено 61 000,00. Весь месяц без повышения: полная премия 5 000.
+     */
+    @Test fun fixedBaseBonusSplitByWorkdays() {
+        val fixed = listOf(Bonus("Фикс", 1000, onWorked = false))
+        val history = listOf(JobTerms(Date(2026, 3, 1), rub(50_000), fixed), JobTerms(Date(2026, 10, 15), rub(60_000), fixed))
+        val p = Payroll(cal, history).month(YearMonth(2026, 10))
+        assertEquals(5_545_454L, p.base)
+        assertEquals(554_546L, p.bonus)
+        assertEquals(6_100_000L, p.gross)
+        assertEquals(rub(5_000), Payroll(cal, listOf(history[0])).month(YearMonth(2026, 10)).bonus)
     }
 
     /**

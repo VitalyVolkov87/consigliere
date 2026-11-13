@@ -166,7 +166,12 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Uni
                     if (v != null) {
                         T("Отпускные", 15, 700)
                         Kv(listOf("Средний дневной заработок" to money(v.avgDaily), "× ${days(v.days)} отпуска" to money(v.gross), "НДФЛ" to money(-v.ndfl), "К выплате" to money(v.net)), total = true)
-                        Sub("Средний дневной = начислено за 12 месяцев до отпуска ${money(engine.earnings12(job, v.vacation))} / 12 / 29,3" + (if (job.earnings12 > 0) " (введено вручную)" else " (по расчётам приложения; месяцы с другим отпуском — по отработанным дням)") + ". Приходят за 3 дня до начала отпуска.", size = 12)
+                        Sub(when (engine.avgBasis(job, v.vacation)) {
+                            Engine.AvgBasis.MANUAL -> "Средний дневной = начислено за 12 месяцев до отпуска ${money(engine.earnings12(job, v.vacation))} / 12 / 29,3 (введено вручную)"
+                            Engine.AvgBasis.PERIOD -> "Средний дневной = начислено за 12 месяцев до отпуска ${money(engine.earnings12(job, v.vacation))} / 12 / 29,3 (по расчётам приложения; месяцы с другим отпуском и до начала работы считаются по отработанным дням; повышение для всех увеличивает прежние месяцы)"
+                            Engine.AvgBasis.MONTH -> "Заработка за 12 месяцев нет: средний дневной считается по дням, отработанным в месяце отпуска до его начала"
+                            Engine.AvgBasis.SALARY -> "Заработка за 12 месяцев и до отпуска нет: средний дневной = оклад с районным и северными / 29,3"
+                        } + ". Приходят за 3 дня до начала отпуска.", size = 12)
                     }
                 }
             }

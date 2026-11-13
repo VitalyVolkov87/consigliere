@@ -19,6 +19,9 @@ import com.wolfpaw.consigliere.core.*
 
 // ---------- Черновик первого запуска ----------
 
+/** Процент для поля ввода без знака: 1650 → «16,5», 1600 → «16». Дробные проценты не теряются: из «16,5» не должно выходить 16. */
+internal fun bpText(bp: Int) = fmtBp(bp).removeSuffix("%")
+
 class JobDraft(var name: String) {
     var mode by mutableStateOf("5")
     var salary by mutableStateOf("")
@@ -54,18 +57,19 @@ class JobDraft(var name: String) {
     )
     fun job(from: Date): Job {
         val t = terms(from)
-        val same = baseTerms?.let { it.copy(from = t.from) == t } == true
+        // Мастер не знает про признак «повышение для всех», поэтому при сравнении он не учитывается.
+        val same = baseTerms?.let { it.copy(from = t.from, raiseForAll = false) == t } == true
         val gross = Payroll(ProductionCalendar.russia(), t).month(from.ym).gross
-        return Job(id, name, if (same) keepTerms else keepTerms.filter { it.from < from } + t, vacations, earnings12, mode, withholds.toList(), startedAt)
+        return Job(id, name, if (same) keepTerms else keepTerms.filter { it.from < from } + t + keepTerms.filter { it.from > from }, vacations, earnings12, mode, withholds.toList(), startedAt)
     }
     companion object {
         fun from(j: Job, today: Date) = JobDraft(j.name).apply {
             val t = j.termsAt(today); id = j.id; earnings12 = j.earnings12; keepTerms = j.terms; vacations = j.vacations; mode = j.mode; baseTerms = t; startedAt = j.startedAt
             salary = amountText(t.salary); district = if (t.districtBp in listOf(0, 1500, 2000, 3000, 5000, 7000)) t.districtBp else -1
-            districtOther = if (district < 0) "${t.districtBp / 100}" else ""; north = if (t.northBp > 0) "${t.northBp / 100}" else ""
-            t.bonuses.forEach { b -> when { b.months.isEmpty() -> { monthly = true; monthlyPct = "${b.bp / 100}" }; b.months.size == 4 -> { quarterly = true; quarterlyPct = "${b.bp / 100}" }; else -> { annual = true; annualPct = "${b.bp / 100}"; annualMonth = b.months.first() } }; onWorked = b.onWorked }
+            districtOther = if (district < 0) bpText(t.districtBp) else ""; north = if (t.northBp > 0) bpText(t.northBp) else ""
+            t.bonuses.forEach { b -> when { b.months.isEmpty() -> { monthly = true; monthlyPct = bpText(b.bp) }; b.months.size == 4 -> { quarterly = true; quarterlyPct = bpText(b.bp) }; else -> { annual = true; annualPct = bpText(b.bp); annualMonth = b.months.first() } }; onWorked = b.onWorked }
             advDay = t.advanceDay; salDay = t.salaryDay; shift = t.shiftPayday
-            advMode = if (t.advanceFixed > 0) 2 else if (t.advancePctBp > 0) 1 else 0; advValue = if (t.advanceFixed > 0) amountText(t.advanceFixed) else if (t.advancePctBp > 0) "${t.advancePctBp / 100}" else ""
+            advMode = if (t.advanceFixed > 0) 2 else if (t.advancePctBp > 0) 1 else 0; advValue = if (t.advanceFixed > 0) amountText(t.advanceFixed) else if (t.advancePctBp > 0) bpText(t.advancePctBp) else ""
             withholds.addAll(j.withholds)
         }
     }
@@ -343,7 +347,7 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
                     add("Оклад, ${s.workedDays} из ${s.normDays} дней" to money(s.base))
                     if (s.bonus > 0) add("Премия" to money(s.bonus))
                     if (s.district > 0) add("Районный" to money(s.district))
-                    if (s.north > 0) add("Северная ${t.northBp / 100}%" to money(s.north))
+                    if (s.north > 0) add("Северная ${fmtBp(t.northBp)}" to money(s.north))
                 })
                 Divider()
                 Kv(listOf("Начислено" to money(s.gross), "НДФЛ (две базы)" to money(-s.ndfl), "Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet)) +

@@ -115,31 +115,58 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     fun vacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12, avgDaily = avgDaily(job, it)) }
 
+    /** Откуда взят средний дневной заработок. */
+    enum class AvgBasis { MANUAL, PERIOD, MONTH, SALARY }
+
     /**
-     * Средний дневной заработок для отпускных (ст. 139 ТК, FIN-VACATION-PAY). Если заработок за 12 месяцев введён
-     * вручную — по нему. Иначе приложение берёт свои расчёты за 12 месяцев до месяца отпуска: начислено ÷
-     * (29,3 × полные месяцы + 29,3 ÷ дни месяца × отработанные календарные дни в месяцах с другими отпусками).
-     * Месяцы до первых введённых условий считаются по этим первым условиям. Месяцы до начала работы ([Job.startedAt])
-     * не берутся; в месяце начала считаются только дни с этой даты.
+     * Средний дневной заработок для отпускных (ст. 139 ТК, ПП № 922, FIN-VACATION-PAY). Порядок:
+     * 1. Заработок за 12 месяцев введён вручную — по нему.
+     * 2. Иначе свои расчёты за 12 месяцев до месяца отпуска: начислено ÷ (29,3 × полные месяцы + 29,3 ÷ дни месяца ×
+     *    отработанные календарные дни в месяцах с другими отпусками). Месяцы до первых введённых условий считаются
+     *    по первым условиям. Месяцы до начала работы ([Job.startedAt]) не берутся; в месяце начала считаются дни
+     *    с этой даты. Повышение «для всех» ([JobTerms.raiseForAll]) увеличивает начисленное до него (п. 16).
+     * 3. Нет заработка в расчётном периоде — по заработку за дни, отработанные в месяце начала отпуска до отпуска (п. 8).
+     * 4. И его нет — от оклада на начало отпуска с районным и северными: сумма ÷ 29,3 (п. 9). Средний не бывает 0.
      */
-    fun avgDaily(job: Job, v: Vacation): Kop {
-        if (job.earnings12 > 0) return divRound(job.earnings12 * 10, 12L * 293)
+    fun avgDaily(job: Job, v: Vacation): Kop = average(job, v).first
+
+    fun avgBasis(job: Job, v: Vacation): AvgBasis = average(job, v).second
+
+    private fun average(job: Job, v: Vacation): Pair<Kop, AvgBasis> {
+        if (job.earnings12 > 0) return divRound(job.earnings12 * 10, 12L * 293) to AvgBasis.MANUAL
         val months = generateSequence(v.start.ym.prev()) { it.prev() }.take(12).toList()
         var earned = 0L; var hundredths = 0L
         val start = job.startedAt
         for (m in months) {
             if (start != null && m < start.ym) continue
-            earned += slip(job, m).gross
+            earned += earnedFor(job, m, v)
             val counted = m.dates().count { d -> (start == null || d >= start) && job.vacations.none { it != v && it.contains(d) } }
             hundredths += divRound(2930L * counted, m.days.toLong())
         }
-        return if (hundredths == 0L) 0 else divRound(earned * 100, hundredths)
+        if (earned > 0 && hundredths > 0) return divRound(earned * 100, hundredths) to AvgBasis.PERIOD
+        // П. 8: дни месяца отпуска до его начала, отработанные на самом деле.
+        val m = v.start.ym
+        val worked = m.dates().count { d -> d < v.start && (start == null || d >= start) && job.vacations.none { it != v && it.contains(d) } }
+        val pay = Payroll(cal, job.terms, start, until = v.start).month(m, job.vacations).gross
+        if (pay > 0 && worked > 0) return divRound(pay * 100, divRound(2930L * worked, m.days.toLong())) to AvgBasis.MONTH
+        // П. 9: от оклада на начало отпуска.
+        val t = job.termsAt(v.start)
+        val monthly = t.salary + pct(t.salary, t.districtBp) + pct(t.salary, t.northBp)
+        return divRound(monthly * 10, 293L) to AvgBasis.SALARY
     }
 
-    /** Начислено за 12 месяцев до отпуска по расчётам приложения (для показа в листе отпускных). */
+    /** Начислено за месяц для среднего заработка: куски до повышения «для всех» умножены на коэффициент (п. 16). */
+    private fun earnedFor(job: Job, m: YearMonth, v: Vacation): Kop {
+        val s = slip(job, m)
+        if (job.terms.none { it.raiseForAll }) return s.gross
+        val hist = job.terms.sortedBy { it.from }
+        return s.pieces.sumOf { (t, g) -> raisedForAverage(hist, hist.indexOf(t), g, v.start) }
+    }
+
+    /** Начислено за 12 месяцев до отпуска по расчётам приложения, с коэффициентом повышения (для показа в листе отпускных). */
     fun earnings12(job: Job, v: Vacation): Kop {
         if (job.earnings12 > 0) return job.earnings12
-        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { slip(job, it).gross }
+        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { earnedFor(job, it, v) }
     }
 
     fun incomes(ym: YearMonth): List<Flow> {

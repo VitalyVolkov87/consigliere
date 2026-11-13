@@ -120,6 +120,8 @@ class ShotsTest {
         shot("Work") { App(model(worked), UiState(screen = "data", sheet = SheetReq("work", id = "job"))) }
         shot("WorkNoStart") { App(model(demo.copy(demo = false)), UiState(screen = "data", sheet = SheetReq("work", id = "job"))) }
         shot("WorkHistory") { App(model(worked), UiState(screen = "data", sheet = SheetReq("workhist", id = "job"))) }
+        val indexedJob = history.indexedFrom(Date(2026, 12, 1), 500)
+        shot("WorkHistoryIndexed") { App(model(demo.copy(demo = false, jobs = listOf(indexedJob))), UiState(screen = "data", sheet = SheetReq("workhist", id = "job"))) }
         shot("WorkChange") { App(model(worked), UiState(screen = "data", sheet = SheetReq("workchange", id = "job"))) }
         shot("WorkChangeFilled", direct { WorkChangeSheet(model(worked), history, {}, date0 = Date(2026, 11, 15), salary0 = "60 000") })
         shot("WorkIndex") { App(model(worked), UiState(screen = "data", sheet = SheetReq("workindex", id = "job"))) }

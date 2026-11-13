@@ -14,9 +14,29 @@ fun Job.changedFrom(from: Date, edit: (JobTerms) -> JobTerms): Job {
     return copy(terms = (terms.filter { it.from != from } + next).sortedBy { it.from })
 }
 
-/** Индексация: оклад × (1 + [bp] / 10 000) с даты [from], округление до копейки. Остальные условия прежние. */
+/**
+ * Индексация: оклад × (1 + [bp] / 10 000) с даты [from], округление до копейки. Остальные условия прежние.
+ * Индексация считается повышением для всех сотрудников ([JobTerms.raiseForAll]).
+ */
 fun Job.indexedFrom(from: Date, bp: Int): Job =
-    changedFrom(from) { it.copy(salary = divRound(it.salary * (10_000L + bp), 10_000L)) }
+    changedFrom(from) { it.copy(salary = divRound(it.salary * (10_000L + bp), 10_000L), raiseForAll = true) }
+
+/**
+ * Коэффициент повышения для среднего заработка (ПП № 922, п. 16). [amount] — начислено по записи с номером [index]
+ * в [history] (по возрастанию дат). Каждое повышение «для всех» после этой записи, действующее не позже [until]
+ * (начала отпуска), умножает начисленное на новый оклад / прежний; повышения идут по порядку, каждое округляется до копейки.
+ * Понижение оклада и повышение без признака «для всех» коэффициента не дают.
+ */
+fun raisedForAverage(history: List<JobTerms>, index: Int, amount: Kop, until: Date): Kop {
+    if (index < 0) return amount
+    var x = amount
+    for (i in index + 1 until history.size) {
+        val r = history[i]
+        val was = history[i - 1].salary
+        if (r.raiseForAll && r.from <= until && r.salary > was && was > 0) x = divRound(x * r.salary, was)
+    }
+    return x
+}
 
 /** Записи после даты [from]: изменение «с даты» их не затрагивает, их значения остаются своими. */
 fun Job.laterThan(from: Date): List<JobTerms> = terms.filter { it.from > from }

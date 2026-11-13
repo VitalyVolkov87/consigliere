@@ -33,6 +33,11 @@ data class JobTerms(
     /** Аванс как доля оклада (bp) или фиксированная сумма; оба 0 — оплата дней 1–15. */
     val advancePctBp: Int = 0,
     val advanceFixed: Kop = 0,
+    /**
+     * Повышение оклада в этой записи действует для всех сотрудников (организации или подразделения): тогда средний
+     * заработок для отпускных повышается на коэффициент (ПП № 922, п. 16). «Индексация» ставит true.
+     */
+    val raiseForAll: Boolean = false,
 )
 
 /** Условия на дату: последняя запись с from ≤ даты; до первой записи действуют первые условия. */
@@ -87,6 +92,8 @@ data class Payslip(
     val advanceNdfl: Kop,
     val advanceDate: Date,
     val salaryDate: Date,
+    /** Начислено по каждому куску месяца со своими условиями (для коэффициента повышения в среднем заработке). */
+    val pieces: List<Pair<JobTerms, Kop>> = emptyList(),
 ) {
     val gross: Kop get() = base + bonus + district + north
     val ndfl: Kop get() = ndflMain + ndflDistrict
@@ -103,16 +110,17 @@ data class VacationPay(val vacation: Vacation, val days: Int, val avgDaily: Kop,
 /**
  * Расчёт месяца по истории условий [history]. Если условия меняются в середине месяца, месяц делится на куски по дням:
  * каждый кусок считается по своим условиям (оклад × отработанные дни куска / рабочие дни всего месяца,
- * премии и надбавки по ставкам куска), куски складываются. [since] — день начала работы: дни до него не оплачиваются.
+ * премии и надбавки по ставкам куска), куски складываются. [since] — день начала работы: дни до него не оплачиваются;
+ * [until] — считать только дни до этой даты (не включая её).
  */
-class Payroll(private val cal: ProductionCalendar, private val history: List<JobTerms>, private val since: Date? = null) {
+class Payroll(private val cal: ProductionCalendar, private val history: List<JobTerms>, private val since: Date? = null, private val until: Date? = null) {
 
     constructor(cal: ProductionCalendar, terms: JobTerms) : this(cal, listOf(terms))
 
     /** Месяц: [vacations] уменьшают отработанные дни; [ytdMain]/[ytdDistrict] — базы с начала года до этого месяца. */
     fun month(ym: YearMonth, vacations: List<Vacation> = emptyList(), ytdMain: Kop = 0, ytdDistrict: Kop = 0): Payslip {
         val norm = cal.workdays(ym).toLong()
-        val days = ym.dates().filter { since == null || it >= since }
+        val days = ym.dates().filter { (since == null || it >= since) && (until == null || it < until) }
         fun worked(d: Date) = cal.isWorkday(d) && vacations.none { v -> v.contains(d) }
         val w = days.count { worked(it) }
 
@@ -123,17 +131,24 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
 
         var base = 0L; var bonus = 0L; var district = 0L; var north = 0L
         var advBase = 0L; var advExtra = 0L
+        val pieces = ArrayList<Pair<JobTerms, Kop>>()
         for ((t, ds) in days.groupBy { termsAt(history, it) }) {
             // Каждый кусок округляется до копейки отдельно.
             val part = divRound(t.salary * ds.count { worked(it) }, norm)
             val due = t.bonuses.filter { it.guaranteed && it.due(ym) }
-            // База «полный оклад» берётся за календарные дни куска (весь месяц — полная премия).
-            fun bonusOf(b: Bonus) = if (b.onWorked) pct(part, b.bp) else divRound(t.salary * b.bp * ds.size, 10_000L * ym.days)
+            // База «полный оклад»: делится по рабочим дням куска по производственному календарю, как оклад
+            // (отпуск дни не уменьшает); весь месяц — полная премия.
+            val calWork = ds.count { cal.isWorkday(it) }
+            fun bonusOf(b: Bonus) = if (b.onWorked) pct(part, b.bp) else divRound(t.salary * b.bp * calWork, 10_000L * norm)
             val coefBase = part + due.filter { it.withCoefficients }.sumOf { bonusOf(it) }
+            val partBonus = due.sumOf { bonusOf(it) }
+            val partDistrict = pct(coefBase, t.districtBp)
+            val partNorth = pct(coefBase, t.northBp)
             base += part
-            bonus += due.sumOf { bonusOf(it) }
-            district += pct(coefBase, t.districtBp)
-            north += pct(coefBase, t.northBp)
+            bonus += partBonus
+            district += partDistrict
+            north += partNorth
+            pieces += t to (part + partBonus + partDistrict + partNorth)
             // Аванс: оклад за отработанные дни 1–15 с районным и северной, без премии.
             if (advByDays) {
                 val a = divRound(t.salary * ds.count { it.d <= 15 && worked(it) }, norm)
@@ -159,6 +174,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             ym, norm.toInt(), w, base, bonus, district, north, ndflMain, ndflDistrict,
             advanceGross = advBase + advExtra, advanceNdfl = advNdfl,
             advanceDate = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday), salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
+            pieces = pieces,
         )
     }
 

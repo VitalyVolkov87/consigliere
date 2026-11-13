@@ -53,7 +53,7 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Указать дату", "cal", onClick = { editStart = true; calOpen = true }) }
             }
         } else {
-            DateField(start ?: today, today, calOpen, { calOpen = !calOpen }, "Работаю с") { model.setWorkStart(job.id, it); calOpen = false }
+            DateField(start ?: today, today, calOpen, { calOpen = !calOpen }, "Работаю с", year = true) { model.setWorkStart(job.id, it); calOpen = false }
             Sub(if (start != null) "${dateFull(start)}. Отпускные и средний заработок не берут месяцы до этой даты." else "Выберите день, с которого вы работаете.")
             if (start != null) T("Убрать дату", 14, color = C.muted, modifier = Modifier.clickable { model.setWorkStart(job.id, null); editStart = false; calOpen = false }.padding(vertical = 6.dp))
         }
@@ -121,6 +121,7 @@ fun WorkHistorySheet(model: AppModel, job: Job, onClose: () -> Unit, onChange: (
                                 }
                             }
                         }
+                        if (prev != null && r.raiseForAll && r.salary > prev.salary) Sub("Повышение для всех сотрудников", size = 12)
                     }
                 }
                 if (i > 0) Divider()
@@ -163,19 +164,23 @@ private fun DateNotes(model: AppModel, job: Job, date: Date) {
 @Composable
 fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date? = null, salary0: String? = null) {
     val today = model.today
-    val base = job.termsAt(today)
     var date by remember { mutableStateOf(date0 ?: today) }
     var calOpen by remember { mutableStateOf(false) }
-    var salary by remember { mutableStateOf(salary0 ?: amountText(base.salary)) }
-    var coef by remember { mutableStateOf(if (base.districtBp > 0) fmtCoef(base.districtBp) else "") }
-    var north by remember { mutableStateOf(bpField(base.northBp)) }
-    val bonus = remember { mutableStateListOf<String>().apply { base.bonuses.forEach { add(bpField(it.bp)) } } }
+    // Основа формы — условия на выбранную дату; при смене даты поля заполняются заново.
+    val base = job.termsAt(date)
+    val preset = salary0 != null && date == date0
+    var salary by remember(date) { mutableStateOf(if (preset) salary0.orEmpty() else amountText(base.salary)) }
+    var coef by remember(date) { mutableStateOf(if (base.districtBp > 0) fmtCoef(base.districtBp) else "") }
+    var north by remember(date) { mutableStateOf(bpField(base.northBp)) }
+    val bonus = remember(date) { mutableStateListOf<String>().apply { base.bonuses.forEach { add(bpField(it.bp)) } } }
+    var forAll by remember { mutableStateOf(false) }
 
     val newSalary = parseRub(salary) ?: 0L
     val coefBp = coefOf(coef)
     val northBp = bpOf(north)
     val bonusBp = bonus.map { bpOf(it) }
     val valid = newSalary > 0 && coefBp != null && northBp != null && bonusBp.all { it != null }
+    val raise = newSalary > base.salary
     val changed = valid && (newSalary != base.salary || coefBp != base.districtBp || northBp != base.northBp ||
         bonusBp.indices.any { bonusBp[it] != base.bonuses[it].bp })
     val edit: (JobTerms) -> JobTerms = { t ->
@@ -188,13 +193,14 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
                 val nb = bonusBp.getOrNull(k)
                 if (k >= 0 && nb != null && nb != base.bonuses[k].bp) b.copy(bp = nb) else b
             },
+            raiseForAll = if (raise) forAll else t.raiseForAll,
         )
     }
 
     Sheet(onClose) {
         H1("Изменить с даты")
         Sub("${job.name}. Новая запись действует с выбранного дня, прошлое не меняется.")
-        DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты") { date = it; calOpen = false }
+        DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты", year = true) { date = it; calOpen = false }
         AmountInput(salary, { salary = it }, label = "Оклад в месяц", focus = false)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) { Lbl("Районный коэффициент"); Spacer(Modifier.height(6.dp)); TextIn(coef, { coef = it }, "1,2", number = true) }
@@ -202,6 +208,15 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
         }
         base.bonuses.forEachIndexed { i, b ->
             Column { Lbl("Премия «${b.name}», % от оклада"); Spacer(Modifier.height(6.dp)); TextIn(bonus[i], { bonus[i] = it }, "0", number = true, suffix = "%") }
+        }
+        if (raise) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    T("Повышение для всех сотрудников", 15, 700)
+                    Sub("Если повысили оклад всей организации или подразделению, средний заработок для отпускных вырастет на коэффициент. Личное повышение не отмечайте.", size = 12)
+                }
+                Toggle(forAll) { forAll = !forAll }
+            }
         }
         DateNotes(model, job, date)
         if (changed) MonthEffect(model, job, job.changedFrom(date, edit), date)
@@ -221,8 +236,9 @@ fun WorkIndexSheet(model: AppModel, job: Job, onClose: () -> Unit, pct0: String 
     Sheet(onClose) {
         H1("Индексация")
         Sub("${job.name}. Оклад умножится на (1 + процент). Это новая запись с даты, прошлое не меняется.")
+        Sub("Индексация считается повышением для всех сотрудников: средний заработок для отпускных вырастет на коэффициент.", size = 12)
         Column { Lbl("На сколько процентов"); Spacer(Modifier.height(6.dp)); TextIn(pctText, { pctText = it }, "например, 5", number = true, suffix = "%", active = true) }
-        DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты") { date = it; calOpen = false }
+        DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты", year = true) { date = it; calOpen = false }
         DateNotes(model, job, date)
         if (bp != null) {
             val indexed = job.indexedFrom(date, bp)
