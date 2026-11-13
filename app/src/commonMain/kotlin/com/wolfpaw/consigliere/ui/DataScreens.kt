@@ -70,6 +70,11 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                 }
             }
 
+            if (p.jobs.isNotEmpty()) {
+                Section("УДЕРЖАНИЯ", "Удержание") { act.sheet(SheetReq("withholds")) }
+                WithholdsBlock(p, today) { jobId, key -> act.sheet(SheetReq("withhold", id = jobId, account = key)) }
+            }
+
             val active = p.bills.filter { b -> b.until?.let { it >= today.ym } ?: true }
             val ended = p.bills.filter { b -> b.until?.let { it < today.ym } == true }
             Section("ОБЯЗАТЕЛЬНЫЕ ПЛАТЕЖИ · ${money(active.filter { it.active(today.ym) }.sumOf { it.amount })} в месяц", "Платёж") { act.sheet(SheetReq("bill")) }

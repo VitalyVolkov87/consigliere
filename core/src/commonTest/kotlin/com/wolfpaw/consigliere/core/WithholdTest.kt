@@ -26,6 +26,8 @@ class WithholdTest {
     private fun alimony(vararg kids: Child, id: String = "a1", from: Date? = null, until: Date? = null) =
         Withhold("alimony", "Алименты", afterTax = true, id = id, from = from, until = until, children = kids.toList(), law = true)
 
+    private fun kidFixed(vararg kids: Child) = Withhold("alimony", "Алименты", fixed = rub(5_000), afterTax = true, id = "f", children = kids.toList())
+
     private fun Engine.flow(ym: YearMonth, ref: String) = incomes(ym).first { it.ref == ref }
     private fun apply(ws: List<Withhold>, date: Date = Date(2026, 11, 10), gross: Kop = rub(47_600), ndfl: Kop = rub(6_188), first: Boolean = true) =
         Withholds.apply(ws, date, gross, ndfl, first)
@@ -62,6 +64,9 @@ class WithholdTest {
         assertEquals(2_070_600L, apply(listOf(three)).total)
         val grown = alimony(Child("Взрослый", Date(2000, 1, 1)))
         assertEquals(0L, apply(listOf(grown)).total)
+        // Твёрдая сумма тоже заканчивается с 18-летия последнего ребёнка.
+        assertEquals(0L, apply(listOf(grown.copy(law = false, fixed = rub(5_000)))).total)
+        assertEquals(500_000L, apply(listOf(kidFixed(kid1))).total)
     }
 
     /**

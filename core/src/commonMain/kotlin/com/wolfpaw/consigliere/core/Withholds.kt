@@ -62,6 +62,8 @@ object Withholds {
      */
     fun wanted(w: Withhold, date: Date, gross: Kop, ndfl: Kop, first: Boolean): Kop {
         val base = (if (w.afterTax) gross - ndfl else gross).coerceAtLeast(0)
+        // Алименты на несовершеннолетних заканчиваются с 18-летия последнего ребёнка при любом способе расчёта.
+        if (w.kind == "alimony" && w.children.isNotEmpty() && minors(w, date) == 0) return 0L
         if (w.law) {
             val (a, b) = lawShare(minors(w, date))
             return if (a == 0) 0L else divRound(base * a, b.toLong())
