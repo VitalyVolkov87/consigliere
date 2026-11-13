@@ -302,19 +302,19 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
     var limit by remember { mutableStateOf((acc ?: closed)?.takeIf { it.kind == Account.Kind.CARD }?.let { amountText(it.limit) } ?: "") }
     var graceDays by remember { mutableStateOf((acc ?: closed)?.graceDays?.toString() ?: "0") }
     var statementDay by remember { mutableStateOf((acc ?: closed)?.statementDay?.toString() ?: "1") }
-    var minimum by remember { mutableStateOf(((acc ?: closed)?.minPaymentBp ?: 0).div(100).toString()) }
-    var rate by remember { mutableStateOf(((acc ?: closed)?.postGraceRateBp ?: 0).div(100).toString()) }
+    var minimum by remember { mutableStateOf(amountText(((acc ?: closed)?.minPaymentBp ?: 0).toLong())) }
+    var rate by remember { mutableStateOf(amountText(((acc ?: closed)?.postGraceRateBp ?: 0).toLong())) }
     var err by remember { mutableStateOf<String?>(null) }
     fun cardTerms(): List<Int>? {
         val g = graceDays.toIntOrNull()
         val d = statementDay.toIntOrNull()
-        val m = minimum.toIntOrNull()
-        val r = rate.toIntOrNull()
-        if (g == null || g < 0 || d == null || d !in 1..31 || m == null || m !in 0..100 || r == null || r < 0) {
+        val m = parseRub(minimum.replace(" ", ""))?.toInt()
+        val r = parseRub(rate.replace(" ", ""))?.toInt()
+        if (g == null || g < 0 || d == null || d !in 1..31 || m == null || m !in 0..10_000 || r == null || r < 0) {
             err = "Проверьте дни и проценты"
             return null
         }
-        return listOf(g, d, m * 100, r * 100)
+        return listOf(g, d, m, r)
     }
     Sheet(onClose) {
         when {
