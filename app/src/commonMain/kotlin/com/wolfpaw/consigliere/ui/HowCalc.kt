@@ -86,7 +86,7 @@ fun HowCalcPart(engine: Engine, now: Now, i: Int, onClose: () -> Unit, onMonth: 
             Divider()
             Expand("Потрачено с ${dayMonth(p.start)}", money(now.spent[i]), C.spent, open == 1) { open = if (open == 1) -1 else 1 }
             if (open == 1) Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                now.ops.filter { p.contains(it.date) && it.amount < 0 && it.category != "Перевод" && it.category != "Сверка" }.forEach { SubRow("${it.date.d} · ${it.note.ifBlank { it.category }}", money(-it.amount)) }
+                now.ops.filter { p.contains(it.date) && (it.amount < 0 || it.category == OpCat.NONE) && it.category != "Перевод" && it.category != "Сверка" }.forEach { SubRow("${it.date.d} · ${it.note.ifBlank { it.category }}", money(-it.amount)) }
             }
             Divider()
             val planned = now.ops.filter { p.contains(it.date) && it.date > now.today && it.amount < 0 }.sumOf { -it.amount }
