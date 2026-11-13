@@ -171,6 +171,7 @@ private fun DayDialog(model: AppModel, job: Job, d: Date, onClose: () -> Unit) {
     Dialog(onClose) {
         T(dateLong(d, model.today), 18, 700)
         Sub("По календарю: " + if (cal.isWorkday(d)) "рабочий день" else if (d.isWeekend) "выходной" else "праздник", size = 14)
+        if (job.vacations.any { it.contains(d) }) Note("Этот день в отпуске. Отпуск и отпускные меняются в «Все настройки работы».", "info")
         OptRow(C.green, "Обычный день", null, kind == 0) { kind = 0 }
         OptRow(C.red, "Больничный", if (kind == 1) "Первые 3 дня платит работодатель, дальше СФР" else null, kind == 1) { kind = 1 }
         OptRow(C.muted, "Без сохранения", if (kind == 2) "Оклад и надбавки за эти дни не начисляются" else null, kind == 2) { kind = 2 }
