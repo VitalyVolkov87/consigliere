@@ -94,8 +94,14 @@ data class Payslip(
     val salaryDate: Date,
     /** Начислено по каждому куску месяца со своими условиями (для коэффициента повышения в среднем заработке). */
     val pieces: List<Pair<JobTerms, Kop>> = emptyList(),
+    /** Рабочие дни месяца на больничном и в отпуске без сохранения: оклад за них не начисляется. */
+    val sickDays: Int = 0,
+    val unpaidDays: Int = 0,
+    /** Оплата сверхурочных без районного и северных (они входят в [district] и [north]) и сами минуты. */
+    val overtime: Kop = 0,
+    val overtimeMinutes: Int = 0,
 ) {
-    val gross: Kop get() = base + bonus + district + north
+    val gross: Kop get() = base + bonus + overtime + district + north
     val ndfl: Kop get() = ndflMain + ndflDistrict
     val advanceNet: Kop get() = advanceGross - advanceNdfl
     /** Вторая выплата: начислено − весь НДФЛ месяца − аванс на руки. */
@@ -117,12 +123,25 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
 
     constructor(cal: ProductionCalendar, terms: JobTerms) : this(cal, listOf(terms))
 
-    /** Месяц: [vacations] уменьшают отработанные дни; [ytdMain]/[ytdDistrict] — базы с начала года до этого месяца. */
-    fun month(ym: YearMonth, vacations: List<Vacation> = emptyList(), ytdMain: Kop = 0, ytdDistrict: Kop = 0): Payslip {
+    /**
+     * Месяц: [vacations], [sick] и [unpaid] уменьшают отработанные дни (оклад, премии «за отработанное», районный и северные
+     * уменьшаются пропорционально рабочим дням); [overtime] — оплата сверхурочных; [ytdMain]/[ytdDistrict] — базы с начала года до этого месяца.
+     */
+    fun month(
+        ym: YearMonth, vacations: List<Vacation> = emptyList(), ytdMain: Kop = 0, ytdDistrict: Kop = 0,
+        sick: List<SickLeave> = emptyList(), unpaid: List<UnpaidLeave> = emptyList(), overtime: List<Overtime> = emptyList(),
+    ): Payslip {
         val norm = cal.workdays(ym).toLong()
+        val normHours = cal.normHours(ym)
         val days = ym.dates().filter { (since == null || it >= since) && (until == null || it < until) }
-        fun worked(d: Date) = cal.isWorkday(d) && vacations.none { v -> v.contains(d) }
+        fun onVacation(d: Date) = vacations.any { v -> v.contains(d) }
+        fun onSick(d: Date) = sick.any { it.contains(d) }
+        fun onUnpaid(d: Date) = unpaid.any { it.contains(d) }
+        fun worked(d: Date) = cal.isWorkday(d) && !onVacation(d) && !onSick(d) && !onUnpaid(d)
         val w = days.count { worked(it) }
+        // Больничный и «без сохранения» в отпуске не считаются: за этот день оклад и так не платится.
+        val sickDays = days.count { cal.isWorkday(it) && !onVacation(it) && onSick(it) }
+        val unpaidDays = days.count { cal.isWorkday(it) && !onVacation(it) && !onSick(it) && onUnpaid(it) }
 
         // Условия на 15-е задают аванс: день выплаты, доля или сумма. Условия на последний день месяца — день зарплаты.
         val tAdv = termsAt(history, ym.day(15))
@@ -130,6 +149,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
         val advByDays = tAdv.advanceFixed <= 0 && tAdv.advancePctBp <= 0
 
         var base = 0L; var bonus = 0L; var district = 0L; var north = 0L
+        var overtimeSum = 0L; var overtimeMinutes = 0
         var advBase = 0L; var advExtra = 0L
         val pieces = ArrayList<Pair<JobTerms, Kop>>()
         for ((t, ds) in days.groupBy { termsAt(history, it) }) {
@@ -140,15 +160,20 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             // (отпуск дни не уменьшает); весь месяц — полная премия.
             val calWork = ds.count { cal.isWorkday(it) }
             fun bonusOf(b: Bonus) = if (b.onWorked) pct(part, b.bp) else divRound(t.salary * b.bp * calWork, 10_000L * norm)
-            val coefBase = part + due.filter { it.withCoefficients }.sumOf { bonusOf(it) }
+            // Сверхурочные дней куска: часовая ставка по окладу куска; районный и северные начисляются и на них.
+            val ot = overtime.filter { o -> o.date in ds }
+            val partOvertime = ot.sumOf { overtimePay(t.salary, it.minutes, normHours) }
+            val coefBase = part + partOvertime + due.filter { it.withCoefficients }.sumOf { bonusOf(it) }
             val partBonus = due.sumOf { bonusOf(it) }
             val partDistrict = pct(coefBase, t.districtBp)
             val partNorth = pct(coefBase, t.northBp)
             base += part
             bonus += partBonus
+            overtimeSum += partOvertime
+            overtimeMinutes += ot.sumOf { it.minutes }
             district += partDistrict
             north += partNorth
-            pieces += t to (part + partBonus + partDistrict + partNorth)
+            pieces += t to (part + partOvertime + partBonus + partDistrict + partNorth)
             // Аванс: оклад за отработанные дни 1–15 с районным и северной, без премии.
             if (advByDays) {
                 val a = divRound(t.salary * ds.count { it.d <= 15 && worked(it) }, norm)
@@ -166,7 +191,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
         }
         // НДФЛ — при выплате аванса и по итогам месяца.
         val advNdfl = Ndfl.tax(ytdMain, advBase, Ndfl.MAIN) + Ndfl.tax(ytdDistrict, advExtra, Ndfl.DISTRICT)
-        val ndflMain = Ndfl.tax(ytdMain, base + bonus, Ndfl.MAIN)
+        val ndflMain = Ndfl.tax(ytdMain, base + bonus + overtimeSum, Ndfl.MAIN)
         val ndflDistrict = Ndfl.tax(ytdDistrict, district + north, Ndfl.DISTRICT)
 
         fun pay(d: Date, shift: Boolean) = if (shift) cal.shiftBack(d) else d
@@ -174,7 +199,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             ym, norm.toInt(), w, base, bonus, district, north, ndflMain, ndflDistrict,
             advanceGross = advBase + advExtra, advanceNdfl = advNdfl,
             advanceDate = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday), salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
-            pieces = pieces,
+            pieces = pieces, sickDays = sickDays, unpaidDays = unpaidDays, overtime = overtimeSum, overtimeMinutes = overtimeMinutes,
         )
     }
 

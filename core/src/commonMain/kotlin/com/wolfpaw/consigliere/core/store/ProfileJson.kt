@@ -31,6 +31,11 @@ object ProfileJson {
                 "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) },
                 "mode" to j.mode,
                 "startedAt" to j.startedAt?.let { d(it) },
+                "sick" to j.sick.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
+                "unpaid" to j.unpaid.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
+                "overtime" to j.overtime.map { obj("date" to d(it.date), "minutes" to it.minutes) }.takeIf { it.isNotEmpty() },
+                "seniorityYears" to j.seniorityYears,
+                "earningsByYear" to j.earningsByYear.entries.sortedBy { it.key }.map { obj("year" to it.key, "amount" to it.value) }.takeIf { it.isNotEmpty() },
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax) })
         },
         "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp,
@@ -83,7 +88,12 @@ object ProfileJson {
                     j.objs("vacations").map { Vacation(pd(it.string("start")), pd(it.string("end"))) },
                     j.longOrNull("earnings12") ?: 0, j.stringOrNull("mode") ?: "5",
                     j.objs("withholds").map { w -> Withhold(w.string("kind"), w.string("name"), w.longOrNull("bp")?.toInt() ?: 0, w.longOrNull("fixed") ?: 0, w.bool("afterTax", false)) },
-                    j.stringOrNull("startedAt")?.let { pd(it) })
+                    j.stringOrNull("startedAt")?.let { pd(it) },
+                    sick = j.objs("sick").map { SickLeave(pd(it.string("start")), pd(it.string("end"))) },
+                    unpaid = j.objs("unpaid").map { UnpaidLeave(pd(it.string("start")), pd(it.string("end"))) },
+                    overtime = j.objs("overtime").map { Overtime(pd(it.string("date")), it.int("minutes")) },
+                    seniorityYears = j.longOrNull("seniorityYears")?.toInt(),
+                    earningsByYear = j.objs("earningsByYear").associate { it.int("year") to it.long("amount") })
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },

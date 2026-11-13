@@ -26,7 +26,7 @@ private fun bpField(bp: Int) = if (bp > 0) fmtBp(bp).removeSuffix("%") else ""
 
 /** Лист работы: текущие условия, «Работаю с», кнопки изменения и ссылка на историю. */
 @Composable
-fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> Unit, onChange: () -> Unit, onIndex: () -> Unit, onAll: () -> Unit) {
+fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> Unit, onChange: () -> Unit, onIndex: () -> Unit, onAll: () -> Unit, onCal: () -> Unit = {}) {
     val today = model.today
     val t = job.termsAt(today)
     var editStart by remember { mutableStateOf(false) }
@@ -61,6 +61,25 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn2("Изменить с даты", "plus", onClick = onChange)
             Btn2("Индексация", "up", onClick = onIndex)
+        }
+
+        // Страховой стаж для больничного: от него зависит процент пособия.
+        var seniority by remember(job.id) { mutableStateOf(job.seniorityYears?.toString() ?: "") }
+        Well(gap = 6) {
+            T("Страховой стаж", 15, 700)
+            TextIn(seniority, { s -> seniority = s.filter(Char::isDigit).take(2); model.setSeniority(job.id, seniority.toIntOrNull()) }, "например, 10", number = true, suffix = "лет")
+            Sub(job.seniorityYears?.let { "Пособие по больничному ${fmtBp(SickRules.pctBp(it))} среднего заработка." } ?: "Не указан: больничный считается как 100%. До 5 лет 60%, 5–8 лет 80%, от 8 лет 100%.")
+        }
+
+        CardBox(gap = 0, padV = 2, padH = 12) {
+            Li(56, divider = false, onClick = onCal) {
+                Ic("cal", C.accent, 20)
+                Column(Modifier.weight(1f)) {
+                    T("Мой календарь", 15, 600)
+                    Sub("больничный, без сохранения, сверхурочные")
+                }
+                Ic("chev", C.faint, 16)
+            }
         }
 
         val next = job.terms.filter { it.from > today }.minByOrNull { it.from }

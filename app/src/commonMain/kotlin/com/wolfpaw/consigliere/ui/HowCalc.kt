@@ -115,7 +115,7 @@ private fun SubRow(k: String, v: String) {
 
 /** Выплата по работе (макет OpSalary): сумма, дата, расчётный листок. */
 @Composable
-fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Unit) {
+fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, SickLeave) -> Unit = { _, _ -> }, onWork: () -> Unit) {
     val engine = model.engine
     val parts = f.ref.split(':')
     val job = model.profile.jobs.firstOrNull { it.id == parts.getOrNull(1) } ?: model.profile.jobs.firstOrNull()
@@ -140,19 +140,34 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Uni
                     val pct = { a: Kop, b: Kop -> if (b > 0) "${(a * 100 + b / 2) / b}%" else "" }
                     Kv(buildList {
                         add("Оклад за ${s.workedDays} рабочих ${plural(s.workedDays, "день", "дня", "дней")}" to money(s.base))
+                        if (s.overtime > 0) add("Сверхурочные ${hoursText(s.overtimeMinutes)} ч" to money(s.overtime))
                         if (s.bonus > 0) add("Премия ${(ta.bonuses.firstOrNull()?.bp ?: 0) / 100}% от оклада" to money(s.bonus))
                         if (s.district > 0) add("Районный коэффициент ${1 + ta.districtBp / 10000},${(ta.districtBp % 10000 / 100).toString().trimEnd('0').ifEmpty { "0" }}" to money(s.district))
                         if (s.north > 0) add("Северная надбавка ${ta.northBp / 100}%" to money(s.north))
                     })
+                    if (s.sickDays > 0) Sub("Больничный: ${s.sickDays} ${plural(s.sickDays, "рабочий день", "рабочих дня", "рабочих дней")} окладом не оплачиваются.", size = 12)
+                    if (s.unpaidDays > 0) Sub("Без сохранения: ${s.unpaidDays} ${plural(s.unpaidDays, "рабочий день", "рабочих дня", "рабочих дней")} не оплачиваются.", size = 12)
                     Divider()
                     Kv(listOf("Начислено" to money(s.gross)), total = false)
                     Kv(buildList {
-                        add("НДФЛ ${pct(s.ndflMain, s.base + s.bonus)} с оклада и премии" to money(-s.ndflMain))
+                        add("НДФЛ ${pct(s.ndflMain, s.base + s.bonus + s.overtime)} с оклада и премии" to money(-s.ndflMain))
                         if (s.ndflDistrict > 0) add("НДФЛ ${pct(s.ndflDistrict, s.district + s.north)} с районных и северных" to money(-s.ndflDistrict))
                         add("Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet))
                         add("К выплате" to money(s.salaryNet))
                     }, total = true)
                     Sub("С аванса ${money(s.advanceGross)} НДФЛ ${money(s.advanceNdfl)} уже удержан при выплате, он входит в ${money(s.ndfl)} за месяц и второй раз не вычитается.", size = 12)
+                    // Пособие по больничному приходит отдельными выплатами: здесь только ссылка на расчёт.
+                    job.sick.filter { it.start.ym <= ym && it.end.ym >= ym }.forEach { l ->
+                        val sp = engine.sickPay(job, l)
+                        Divider()
+                        Row(Modifier.fillMaxWidth().clickable { onSick(job, l) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                T("Больничный, пособие", 15, 700)
+                                Sub("${days(l.days)} · отдельно: ${dayMonth(sp.employerDate)}" + if (sp.sfrDays > 0) " и ${dayMonth(sp.sfrDate)}" else "")
+                            }
+                            T(money(sp.net), 15, 700); Ic("chev", C.faint, 16)
+                        }
+                    }
                 }
                 f.ref.startsWith("advance") -> {
                     val ym = parts.getOrNull(2)?.split('-')?.let { YearMonth(it[0].toInt(), it[1].toInt()) } ?: f.date.ym
