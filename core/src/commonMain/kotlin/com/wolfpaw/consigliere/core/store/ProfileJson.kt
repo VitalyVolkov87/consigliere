@@ -94,7 +94,7 @@ object ProfileJson {
 
     fun decode(o: JsonObject): Profile {
         val start = pym(o.string("startMonth"))
-        val accounts = o.objs("accounts").map { Account(it.string("name"), Account.Kind.valueOf(it.string("kind")), it.long("balance"), it.longOrNull("limit") ?: 0) }
+        val accounts = o.objs("accounts").map { acc(it) }
         val reconciledAt = o.stringOrNull("reconciledAt")?.let { pd(it) }
         // Старый файл помнит одну дату сверки: переносим её на все счета, дальше работают только даты по счетам.
         val reconciledOn = if (o["reconciledOn"] != null) o.objs("reconciledOn").associate { it.string("account") to pd(it.string("date")) }

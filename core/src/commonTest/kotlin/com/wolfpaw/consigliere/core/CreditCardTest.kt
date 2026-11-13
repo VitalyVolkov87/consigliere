@@ -521,6 +521,20 @@ class CreditCardTest {
         assertTrue(no.groups.first { it.deadline == Date(2026, 11, 25) }.interest > 0)
     }
 
+    /** Новая сверка: рост долга кредитки с льготой записывается тратой «Без категории» с пометкой, по которой карта считает срок от месяца части. */
+    @Test fun reconcileWritesCardGrowthAsUncategorizedSpend() {
+        val today = Date(2026, 11, 27)
+        val base = card(terms(lines = lines), debt = oldDebt)
+        val e = Engine(base)
+        val calc = -e.balances(today).first { it.name == name }.balance
+        val entered = mapOf(name to -(calc + rub(500)))
+        val d = Reconcile.draft(e, today, entered)
+        var n = 0
+        val ops = Reconcile.resolve(d, ReconAnswers()) { "r${n++}" }.ops.filter { it.account == name }
+        assertEquals(listOf(-rub(500)), ops.map { it.amount })
+        assertTrue(ops.all { it.category == CardLedger.UNRECORDED && it.note == CardLedger.RECONCILE_NOTE })
+    }
+
     @Test fun noQuestionWithoutShortfall() {
         val p = card(terms(lines = lines), debt = oldDebt)
         assertNull(CardQuestions.pending(Engine(p), Date(2026, 11, 27)))

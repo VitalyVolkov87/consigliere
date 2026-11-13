@@ -287,11 +287,14 @@ object Reconcile {
         }
         pending += expected(e, today, resid.filterValues { it != 0L }, own.associate { it.name to it.since }, p.awaiting)
         for (x in pending.filter { !it.marked }) resid[x.account] = (resid[x.account] ?: 0L) - x.amount
+        // Рост долга кредитки с льготой без записей: трата «Без категории» в частях, как недостача на своём счёте (задача №1).
+        val growth = entries.filter { it.cardGrowth }
+        growth.forEach { resid[it.name] = it.diff }
         val open = resid.filterValues { it != 0L }.keys.toList()
         // Части — от самой давней прошлой сверки среди счетов с разницей; у каждого счёта свои дни в них.
-        val gap = (own.ifEmpty { ownAll }).minByOrNull { it.since }
+        val gap = (own + growth).ifEmpty { ownAll }.minByOrNull { it.since }
         val parts = gap?.let { spans(e, it.since, today) } ?: emptyList()
-        val days = ownAll.associate { it.name to daysIn(parts, minOf(it.since, today)) }
+        val days = (ownAll + growth).associate { it.name to daysIn(parts, minOf(it.since, today)) }
         return ReconDraft(today, entries, tr, pending, parts, days, parts.map { noCategory(p, it) }, resid.values.sum(), open, stale)
     }
 
