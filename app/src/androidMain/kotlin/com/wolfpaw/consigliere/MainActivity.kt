@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import com.wolfpaw.consigliere.ui.BackStack
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,6 +64,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val model = holder?.takeIf { it.backup != null } ?: AppModel(FileStorage(filesDir), backup = Relay).also { holder = it }
         Relay.target = backup
+        // Системная «Назад» закрывает верхний лист или экран приложения; если закрывать нечего — обычное поведение.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val h = BackStack.handlers.lastOrNull()
+                if (h != null) h() else { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+            }
+        })
         val openReconcile = intent?.getStringExtra(Reminders.EXTRA) == "reconcile"
         setContent {
             val ui = remember { UiState(sheet = if (openReconcile && !model.profile.demo) SheetReq("reconcile") else null) }

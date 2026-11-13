@@ -31,6 +31,7 @@ private fun loansStep(p: Profile) = 1 + 5 * p.jobs.size + p.side.size + 1
 fun DataScreen(model: AppModel, now: Now, act: DataActions) {
     val p = model.profile
     val today = model.today
+    OnBack(onBack = act::back)
     Column(Modifier.fillMaxSize()) {
         Hdr("Мои данные", back = act::back)
         Body(gap = 8) {

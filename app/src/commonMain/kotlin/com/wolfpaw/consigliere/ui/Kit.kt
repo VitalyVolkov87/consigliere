@@ -289,42 +289,48 @@ fun ColumnScope.Body(gap: Int = 10, content: @Composable ColumnScope.() -> Unit)
 
 // ---------- Листы и диалоги ----------
 
+/**
+ * Системная кнопка «Назад» (Android): закрывает верхний открытый лист, диалог или экран, а не всё приложение.
+ * Последний зарегистрированный обработчик — верхний.
+ */
+object BackStack { val handlers = mutableStateListOf<() -> Unit>() }
+
+@Composable
+fun OnBack(enabled: Boolean = true, onBack: () -> Unit) {
+    val cur by rememberUpdatedState(onBack)
+    DisposableEffect(enabled) {
+        val h: () -> Unit = { cur() }
+        if (enabled) BackStack.handlers.add(h)
+        onDispose { BackStack.handlers.remove(h) }
+    }
+}
+
+/**
+ * Лист — отдельная страница на весь экран со стрелкой «назад» (отзыв Виталия 13 ноября: окна поверх экрана
+ * некрасивы). Содержимое прокручивается; Spacer(weight) в содержимом прижимает кнопку к низу экрана.
+ * [height] оставлен для совместимости вызовов и больше не влияет на вид.
+ */
 @Composable
 fun Sheet(onClose: () -> Unit, gap: Int = 12, height: Int? = null, content: @Composable ColumnScope.() -> Unit) {
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color(0x9E030508)).clickable(remember { MutableInteractionSource() }, null, onClick = onClose))
-        // Лист заданной высоты (как в макетах): содержимое прокручивается, Spacer(weight) прижимает кнопку вниз.
-        if (height != null) Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = height.dp).fillMaxHeight()
-                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(C.surface)
-                .clickable(remember { MutableInteractionSource() }, null) {}
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).imePadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-        ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(C.line2))
-            Spacer(Modifier.height(gap.dp))
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val h = maxHeight
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    Column(Modifier.fillMaxWidth().heightIn(min = h), verticalArrangement = Arrangement.spacedBy(gap.dp), content = content)
-                }
+    OnBack(onBack = onClose)
+    Column(Modifier.fillMaxSize().background(C.bg).clickable(remember { MutableInteractionSource() }, null) {}
+        .windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IBtn("back", 44, 20, C.text, onClick = onClose)
+        }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val h = maxHeight
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().heightIn(min = h).padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(gap.dp), content = content)
             }
-        } else Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 800.dp)
-                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).background(C.surface)
-                .clickable(remember { MutableInteractionSource() }, null) {}
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(gap.dp),
-        ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(C.line2))
-            content()
         }
     }
 }
 
 @Composable
 fun Dialog(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    OnBack(onBack = onClose)
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Color(0xB8030508)).clickable(remember { MutableInteractionSource() }, null, onClick = onClose))
         Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(C.raised)

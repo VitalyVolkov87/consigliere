@@ -150,6 +150,7 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
     val section = when (kind) { "incomes", "mode", "salary", "bonus", "dates", "check", "side" -> 0; "bills" -> 1; "loans" -> 2; else -> 3 }
     fun next() { sub = ""; if (kind == "incomes") st.sync(); step++ }
     fun back() { if (sub.isNotEmpty()) sub = "" else if (step == 0) onCancel() else step-- }
+    OnBack { back() }
     if (kind == "done") {
         val p = remember(step) { st.profile(if (edit) model.profile else null) }
         OnbDone(p, today, edit) { model.startOwn(p); onDone() }

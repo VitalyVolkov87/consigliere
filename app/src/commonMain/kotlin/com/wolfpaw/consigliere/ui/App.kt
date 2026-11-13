@@ -65,6 +65,8 @@ private fun AppContent(model: AppModel, ui: UiState) {
             override fun setupAgain() { ui.onbStep = 0; ui.onbPreset = null; ui.screen = "setup" }
         }
     }
+    // «Назад» на вкладках: из части — к месяцу, с другой вкладки — на «Сейчас»; на «Сейчас» с месяцем — выход из приложения.
+    OnBack(enabled = ui.screen == null && (ui.tab != 0 || ui.part != null)) { if (ui.part != null) ui.part = null else ui.tab = 0 }
     if (ui.screen == "data") Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { DataScreen(model, now, dataAct) }
     else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Box(Modifier.weight(1f)) {
