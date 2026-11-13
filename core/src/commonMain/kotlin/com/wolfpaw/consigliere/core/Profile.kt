@@ -13,6 +13,14 @@ data class Job(
     val withholds: List<Withhold> = emptyList(),
     /** Работаю с этой даты: оплата, отпускные и средний заработок не берут дни и месяцы до неё. null — не указано. */
     val startedAt: Date? = null,
+    /** Больничные, отпуска без сохранения и сверхурочные из «Моего календаря» (задача №3). */
+    val sick: List<SickLeave> = emptyList(),
+    val unpaid: List<UnpaidLeave> = emptyList(),
+    val overtime: List<Overtime> = emptyList(),
+    /** Страховой стаж в месяцах: до 5 лет — пособие 60%, 5–8 — 80%, от 8 — 100%; меньше 6 месяцев — не больше МРОТ. null — не указан, считается 60%. */
+    val seniorityMonths: Int? = null,
+    /** Заработок за календарный год, введённый вручную (год → копейки); заменяет расчёт приложения для больничного. */
+    val earningsByYear: Map<Int, Kop> = emptyMap(),
 ) {
     /** Условия, действующие на дату: последние с from ≤ даты. */
     fun termsAt(d: Date): JobTerms = com.wolfpaw.consigliere.core.termsAt(terms, d)
@@ -111,7 +119,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.terms, job.startedAt)
 
     private val slips = HashMap<Pair<String, YearMonth>, Payslip>()
-    fun slip(job: Job, ym: YearMonth): Payslip = slips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations) }
+    fun slip(job: Job, ym: YearMonth): Payslip = slips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime) }
 
     fun vacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12, avgDaily = avgDaily(job, it)) }
 
@@ -140,20 +148,24 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         for (m in months) {
             if (start != null && m < start.ym) continue
             earned += earnedFor(job, m, v)
-            val counted = m.dates().count { d -> (start == null || d >= start) && job.vacations.none { it != v && it.contains(d) } }
+            val counted = m.dates().count { d -> (start == null || d >= start) && !otherLeave(job, d, v) }
             hundredths += divRound(2930L * counted, m.days.toLong())
         }
         if (earned > 0 && hundredths > 0) return divRound(earned * 100, hundredths) to AvgBasis.PERIOD
         // П. 8: дни месяца отпуска до его начала, отработанные на самом деле.
         val m = v.start.ym
-        val worked = m.dates().count { d -> d < v.start && (start == null || d >= start) && job.vacations.none { it != v && it.contains(d) } }
-        val pay = Payroll(cal, job.terms, start, until = v.start).month(m, job.vacations).gross
+        val worked = m.dates().count { d -> d < v.start && (start == null || d >= start) && !otherLeave(job, d, v) }
+        val pay = Payroll(cal, job.terms, start, until = v.start).month(m, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime).gross
         if (pay > 0 && worked > 0) return divRound(pay * 100, divRound(2930L * worked, m.days.toLong())) to AvgBasis.MONTH
         // П. 9: от оклада на начало отпуска.
         val t = job.termsAt(v.start)
         val monthly = t.salary + pct(t.salary, t.districtBp) + pct(t.salary, t.northBp)
         return divRound(monthly * 10, 293L) to AvgBasis.SALARY
     }
+
+    /** День [d] занят другим отпуском, больничным или отпуском без сохранения: такие дни исключаются из расчётного периода (ПП № 922, п. 5). */
+    private fun otherLeave(job: Job, d: Date, v: Vacation) =
+        job.vacations.any { it != v && it.contains(d) } || job.sick.any { it.contains(d) } || job.unpaid.any { it.contains(d) }
 
     /** Начислено за месяц для среднего заработка: куски до повышения «для всех» умножены на коэффициент (п. 16). */
     private fun earnedFor(job: Job, m: YearMonth, v: Vacation): Kop {
@@ -169,6 +181,42 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { earnedFor(job, it, v) }
     }
 
+    // ---------- Больничный (задача №3) ----------
+
+    /**
+     * Заработок за два календарных года перед годом начала больничного. Год введён вручную ([Job.earningsByYear]) — берётся он;
+     * иначе начислено по расчётам приложения за месяцы года (месяцы до «Работаю с» не берутся) плюс отпускные, выплаченные в этом году.
+     */
+    fun sickYears(job: Job, leave: SickLeave): List<SickYear> = listOf(leave.start.y - 2, leave.start.y - 1).map { y ->
+        val manual = job.earningsByYear[y]
+        if (manual != null) SickYear(y, manual, SickRules.limit(y), manual = true, months = 12)
+        else {
+            val start = job.startedAt
+            val ms = (1..12).map { YearMonth(y, it) }.filter { start == null || it.last >= start }
+            val earned = ms.sumOf { slip(job, it).gross } + vacationPays(job).filter { it.date.y == y }.sumOf { it.gross }
+            SickYear(y, earned, SickRules.limit(y), manual = false, months = ms.size)
+        }
+    }
+
+    /** Ближайшая после [after] выплата работодателя: аванс или зарплата (с переносом на рабочий день). */
+    fun employerPayday(job: Job, after: Date): Date {
+        val all = listOf(after.ym.prev(), after.ym, after.ym.next()).flatMap { x -> slip(job, x).let { listOf(it.advanceDate, it.salaryDate) } }
+        return all.filter { it > after }.minOrNull() ?: after.plusDays(1)
+    }
+
+    /**
+     * Пособие по больничному. Часть работодателя (первые 3 дня) приходит с ближайшей выплатой после закрытия больничного,
+     * часть СФР — через 10 рабочих дней по производственному календарю после закрытия (переносится только вперёд).
+     */
+    fun sickPay(job: Job, leave: SickLeave): SickPay {
+        var sfr = leave.end
+        var n = 0
+        while (n < 10) { sfr = sfr.plusDays(1); if (cal.isWorkday(sfr)) n++ }
+        return Sick.pay(leave, sickYears(job, leave), job.termsAt(leave.start).districtBp, job.seniorityMonths, employerPayday(job, leave.end), sfr)
+    }
+
+    fun sickPays(job: Job): List<SickPay> = job.sick.map { sickPay(job, it) }
+
     fun incomes(ym: YearMonth): List<Flow> {
         val out = ArrayList<Flow>()
         val two = profile.jobs.size > 1
@@ -182,6 +230,11 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}$tag", p.advanceNet, Flow.Kind.INCOME, "advance:${job.id}:$x")
             }
             vacationPays(job).filter { it.date.ym == ym }.forEach { out += Flow(it.date, "Отпускные$tag", it.net, Flow.Kind.INCOME, "vacation:${job.id}") }
+            sickPays(job).forEach { p ->
+                val ref = "sick:${job.id}:${p.leave.start}"
+                if (p.employerDate.ym == ym) out += Flow(p.employerDate, "Больничный, работодатель$tag", p.employerNet, Flow.Kind.INCOME, ref)
+                if (p.sfrDays > 0 && p.sfrDate.ym == ym) out += Flow(p.sfrDate, "Больничный, СФР$tag", p.sfrNet, Flow.Kind.INCOME, "$ref:sfr")
+            }
         }
         profile.side.filter { it.active(ym) }.forEach { s -> sideAmount(s, ym).takeIf { it > 0 }?.let { out += Flow(ym.day(s.day), s.name, it, Flow.Kind.INCOME, "side:${s.id}") } }
         return out.filter(::inPlan).sortedBy { it.date }

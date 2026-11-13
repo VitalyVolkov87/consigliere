@@ -30,6 +30,16 @@ class ProductionCalendar(
     /** Рабочие дни месяца (по производственному календарю). */
     fun workdays(ym: YearMonth, from: Int = 1, to: Int = ym.days): Int = (from..to).count { isWorkday(ym.day(it)) }
 
+    /**
+     * Норма часов месяца при пятидневке по 40 часов: 8 × рабочие дни минус 1 час за каждый рабочий день перед
+     * нерабочим праздником (ст. 95 ТК). Праздники — даты по ст. 112 ТК, даже если выпали на выходной (8 мая 2026 короткий:
+     * 9 мая — праздник, суббота). Региональные праздники и правки пользователя день не сокращают.
+     */
+    fun normHours(ym: YearMonth): Int =
+        8 * workdays(ym) - ym.dates().count { isWorkday(it) && isStatutoryHoliday(it.plusDays(1)) }
+
+    private fun isStatutoryHoliday(d: Date) = (d.m == 1 && d.d in 1..8) || (d.m to d.d) in STATUTORY
+
     /** День выплаты: если выходной или праздник — ближайший рабочий день до него (FIN-PAYDAY-SHIFT). */
     fun shiftBack(d: Date): Date { var x = d; while (!isWorkday(x)) x = x.plusDays(-1); return x }
 
@@ -46,6 +56,8 @@ class ProductionCalendar(
     }
 
     companion object {
+        private val STATUTORY = setOf(2 to 23, 3 to 8, 5 to 1, 5 to 9, 6 to 12, 11 to 4)
+
         /** Россия: 2026 и 2027 — официально, дальше — прогноз. */
         fun russia(): ProductionCalendar {
             val h = HashSet<Date>()

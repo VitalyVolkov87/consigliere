@@ -176,6 +176,24 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     /** «Работаю с»: null — дата не указана. */
     fun setWorkStart(id: String, date: Date?) = editJob(id) { it.copy(startedAt = date) }
 
+    // ---------- Работа: календарь, больничный, сверхурочные (задача №3) ----------
+
+    /** Отметить дни [start]–[end] как больничный или без сохранения; прежние отметки на них заменяются. */
+    fun markDays(id: String, mark: DayMark, start: Date, end: Date) = editJob(id) { it.marked(mark, start, end) }
+
+    /** Снять отметки с дней [start]–[end]. */
+    fun clearDays(id: String, start: Date, end: Date) = editJob(id) { it.cleared(start, end) }
+
+    /** Сверхурочные на день: [minutes] минут; 0 — убрать. */
+    fun setOvertime(id: String, date: Date, minutes: Int) = editJob(id) { it.withOvertime(date, minutes) }
+
+    /** Страховой стаж в месяцах для больничного; null — не указан. */
+    fun setSeniority(id: String, months: Int?) = editJob(id) { it.copy(seniorityMonths = months) }
+
+    /** Заработок за календарный год для больничного вручную; null — вернуть расчёт приложения. */
+    fun setYearEarnings(id: String, year: Int, amount: Kop?) =
+        editJob(id) { it.copy(earningsByYear = if (amount == null) it.earningsByYear - year else it.earningsByYear + (year to amount)) }
+
     fun addAccount(a: Account) = save(AccountEdits.add(profile, a, today))
     fun renameAccount(old: String, new: String) = save(AccountEdits.rename(profile, old, new))
     fun setCardLimit(name: String, limit: Kop) = save(AccountEdits.setLimit(profile, name, limit))

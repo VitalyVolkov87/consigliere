@@ -21,8 +21,13 @@ import kotlin.test.Test
 class ShotsTest {
     private val out = File("build/shots").apply { mkdirs() }
 
-    private fun shot(name: String, content: @Composable () -> Unit) {
-        val scene = ImageComposeScene(780, 1688, Density(2f), content = content)
+    private fun shot(name: String, content: @Composable () -> Unit) = render(name, 1688, content)
+
+    /** Высокий снимок: для листов, которые на обычном экране прокручиваются и обрезаются внизу. */
+    private fun shotTall(name: String, content: @Composable () -> Unit) = render(name, 2600, content)
+
+    private fun render(name: String, height: Int, content: @Composable () -> Unit) {
+        val scene = ImageComposeScene(780, height, Density(2f), content = content)
         try {
             scene.render(0)
             scene.render(500_000_000)
@@ -126,5 +131,28 @@ class ShotsTest {
         shot("WorkChangeFilled", direct { WorkChangeSheet(model(worked), history, {}, date0 = Date(2026, 11, 15), salary0 = "60 000") })
         shot("WorkIndex") { App(model(worked), UiState(screen = "data", sheet = SheetReq("workindex", id = "job"))) }
         shot("WorkIndexFilled", direct { WorkIndexSheet(model(worked), history, {}, pct0 = "5") })
+
+        // Задача №3: календарь с отметками, листок зарплаты и расчёт больничного.
+        val calJob = Demo.job.copy(
+            sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 13))),
+            unpaid = listOf(UnpaidLeave(Date(2026, 11, 16), Date(2026, 11, 17))),
+            overtime = listOf(Overtime(Date(2026, 11, 19), 150)),
+            seniorityMonths = 120,
+        )
+        val sickProfile = demo.copy(demo = false, jobs = listOf(calJob))
+        val sickModel = model(sickProfile)
+        shot("WorkCal") { App(sickModel, UiState(screen = "data", sheet = SheetReq("workcal", id = "job", date = Date(2026, 11, 1)))) }
+        shot("WorkCalDaySick", direct { WorkCalSheet(sickModel, calJob, {}, month0 = YearMonth(2026, 11), pick0 = Date(2026, 11, 10)) })
+        shot("WorkCalDayOvertime", direct { WorkCalSheet(sickModel, calJob, {}, month0 = YearMonth(2026, 11), pick0 = Date(2026, 11, 19)) })
+        shot("WorkCalDayNew", direct { WorkCalSheet(sickModel, calJob, {}, month0 = YearMonth(2026, 11), pick0 = Date(2026, 11, 20)) })
+        shot("WorkSeniority") { App(sickModel, UiState(screen = "data", sheet = SheetReq("work", id = "job"))) }
+        val novSalary = sickModel.engine.incomes(YearMonth(2026, 12)).first { it.ref.startsWith("salary") }
+        shot("SalarySick") { App(sickModel, UiState(sheet = SheetReq("flow", flow = novSalary))) }
+        val sickFlow = sickModel.engine.incomes(YearMonth(2026, 11)).first { it.ref.startsWith("sick:") }
+        shot("SickPay") { App(sickModel, UiState(sheet = SheetReq("flow", flow = sickFlow))) }
+        val shortJob = calJob.copy(startedAt = Date(2025, 7, 1), seniorityMonths = null)
+        val shortModel = model(demo.copy(demo = false, jobs = listOf(shortJob)))
+        val shortFlow = shortModel.engine.incomes(YearMonth(2026, 11)).first { it.ref.startsWith("sick:") }
+        shotTall("SickPayShort") { App(shortModel, UiState(sheet = SheetReq("flow", flow = shortFlow))) }
     }
 }

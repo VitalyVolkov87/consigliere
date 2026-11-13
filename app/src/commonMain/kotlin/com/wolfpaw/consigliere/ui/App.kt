@@ -84,7 +84,15 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind.startsWith("add:") -> EntrySheet(model, now, sh.kind.removePrefix("add:"), sh.date, sh.account, close)
         sh.kind == "op" -> profile.ops.firstOrNull { it.id == sh.id }?.let { OpSheet(model, it, close) } ?: close()
         sh.kind == "flow" -> sh.flow?.let { f ->
-            if (f.ref.startsWith("salary") || f.ref.startsWith("advance") || f.ref.startsWith("vacation")) SalarySheet(model, f, close) { ui.sheet = SheetReq("data") }
+            if (f.ref.startsWith("sick:")) {
+                // sick:<работа>:<начало больничного>[:sfr] — расчёт пособия
+                val parts = f.ref.split(':')
+                val job = profile.jobs.firstOrNull { it.id == parts.getOrNull(1) }
+                val leave = job?.sick?.firstOrNull { it.start.toString() == parts.getOrNull(2) }
+                if (job != null && leave != null) SickSheet(model, job, leave, close) { ui.sheet = SheetReq("work", id = job.id) } else close()
+            }
+            else if (f.ref.startsWith("salary") || f.ref.startsWith("advance") || f.ref.startsWith("vacation"))
+                SalarySheet(model, f, close, onSick = { j, l -> ui.sheet = SheetReq("worksick", id = j.id, date = l.start) }) { ui.sheet = SheetReq("data") }
             else FlowSheet(model, f, close) { ui.sheet = SheetReq("flow", flow = it) }
         }
         sh.kind == "howcalc" -> {
@@ -121,7 +129,10 @@ private fun AppContent(model: AppModel, ui: UiState) {
             val toIndex = { ui.sheet = SheetReq("workindex", id = j.id) }
             when (sh.kind) {
                 "work" -> WorkSheet(model, j, close, onHistory = toHistory, onChange = toChange, onIndex = toIndex,
-                    onAll = { ui.sheet = null; ui.onbStep = jobStep(profile.jobs.indexOf(j)); ui.screen = "edit" })
+                    onAll = { ui.sheet = null; ui.onbStep = jobStep(profile.jobs.indexOf(j)); ui.screen = "edit" },
+                    onCal = { ui.sheet = SheetReq("workcal", id = j.id) })
+                "workcal" -> WorkCalSheet(model, j, toWork, onSick = { l -> ui.sheet = SheetReq("worksick", id = j.id, date = l.start) }, month0 = sh.date?.ym)
+                "worksick" -> j.sick.firstOrNull { it.start == sh.date }?.let { l -> SickSheet(model, j, l, { ui.sheet = SheetReq("workcal", id = j.id, date = l.start) }, onWork = toWork) } ?: toWork()
                 "workhist" -> WorkHistorySheet(model, j, toWork, onChange = toChange, onIndex = toIndex)
                 "workchange" -> WorkChangeSheet(model, j, toWork)
                 "workindex" -> WorkIndexSheet(model, j, toWork)
