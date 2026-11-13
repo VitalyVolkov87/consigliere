@@ -81,13 +81,12 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     /**
      * Сверка остатков (FIN-RECONCILE, решения 9В и 10): записать итог по разбору [draft] с ответами [answers].
-     * Остатки сохраняются сразу с ответами по умолчанию; если человек потом меняет ответы, [undo] — записи
-     * прошлой попытки этой же сверки, они заменяются. Вся логика в ядре ([Reconcile]).
+     * Остатки сохраняются сразу с ответами по умолчанию; если человек потом меняет ответы, [base] — данные
+     * до первого сохранения этой сверки: ответы применяются к ним заново. Вся логика в ядре ([Reconcile]).
      */
-    fun reconcile(draft: ReconDraft, answers: ReconAnswers = ReconAnswers(), undo: Set<String> = emptySet()): ReconResult {
+    fun reconcile(draft: ReconDraft, answers: ReconAnswers = ReconAnswers(), base: Profile? = null): ReconResult {
         val result = Reconcile.resolve(draft, answers) { newId() }
-        val base = profile.copy(ops = profile.ops.filterNot { it.id in undo })
-        save(Reconcile.apply(base, draft.today, draft.entries.map { it.name }.toSet(), result.ops))
+        save(Reconcile.apply(base ?: profile, draft.today, draft.entries.map { it.name }.toSet(), result))
         return result
     }
 

@@ -512,7 +512,6 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
 /** «На счетах» (макет MainAccounts). */
 @Composable
 fun AccountsSheet(model: AppModel, now: Now, onClose: () -> Unit, onReconcile: () -> Unit, onTransfer: () -> Unit, onAdd: (String) -> Unit) {
-    val r = model.profile.reconciledAt
     Sheet(onClose, gap = 8) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             H1("На счетах", Modifier.weight(1f))
@@ -522,7 +521,7 @@ fun AccountsSheet(model: AppModel, now: Now, onClose: () -> Unit, onReconcile: (
             Row(verticalAlignment = Alignment.CenterVertically) { T("Можно расплатиться сейчас", 15, modifier = Modifier.weight(1f)); T(money(now.canPayNow), 18, 700) }
             Sub("свои деньги ${money(now.ownMoney)}" + (if (now.freeCredit > 0) " + свободный лимит кредитки ${money(now.freeCredit)}" else "") + ". Накопления сюда не входят.")
         }
-        fun sub(a: Account) = if (r == null) "не сверялось" else "сверено ${relDay(r, now.today)}"
+        fun sub(a: Account) = Reconcile.lastDate(model.profile, a.name).let { r -> if (r == null) "не сверялось" else "сверено ${relDay(r, now.today)}" }
         val groups = listOf(
             Triple("СВОИ ДЕНЬГИ · ${money(now.ownMoney)}", now.accounts.filter { it.kind == Account.Kind.OWN }, C.text),
             Triple("НАКОПЛЕНИЯ · ${money(now.savings)}", now.accounts.filter { it.kind == Account.Kind.SAVINGS }, C.violet),

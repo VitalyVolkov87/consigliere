@@ -77,6 +77,7 @@ object Demo {
         loans = loans,
         prepay = rub(15_000),
         goals = listOf(goal), cushionMonths = 3, cushionAccount = "Подушка", strategy = "rate", reconciledAt = today,
+        reconciledOn = mapOf("Карта" to today, "Наличные" to today, "Вклад" to today, "Подушка" to today, "Кредитка" to today),
         accounts = listOf(
             Account("Карта", Account.Kind.OWN, rub(31_900)),
             Account("Наличные", Account.Kind.OWN, rub(3_000)),

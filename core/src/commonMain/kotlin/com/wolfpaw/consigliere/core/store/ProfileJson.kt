@@ -58,7 +58,9 @@ object ProfileJson {
         "planFrom" to p.planFrom?.let { d(it) },
         "tipsSeen" to p.tipsSeen.sorted(),
         "reconciledAt" to p.reconciledAt?.let { d(it) },
-        "reconciledOn" to p.reconciledOn.entries.sortedBy { it.key }.map { obj("account" to it.key, "date" to d(it.value)) }.takeIf { it.isNotEmpty() },
+        // Ключ пишется, если счета когда-либо сверялись: по нему отличается старый файл (одна дата на все счета).
+        "reconciledOn" to p.reconciledOn.entries.sortedBy { it.key }.map { obj("account" to it.key, "date" to d(it.value)) }.takeIf { it.isNotEmpty() || p.reconciledAt != null },
+        "awaiting" to p.awaiting.sorted().takeIf { it.isNotEmpty() },
         "choices" to p.choices.entries.sortedBy { it.key }.map { obj("part" to d(it.key), "mode" to it.value) },
         "backupAt" to p.backupAt?.let { d(it) },
         "closedAccounts" to p.closedAccounts.map { acc(it) },
@@ -73,6 +75,11 @@ object ProfileJson {
 
     fun decode(o: JsonObject): Profile {
         val start = pym(o.string("startMonth"))
+        val accounts = o.objs("accounts").map { Account(it.string("name"), Account.Kind.valueOf(it.string("kind")), it.long("balance"), it.longOrNull("limit") ?: 0) }
+        val reconciledAt = o.stringOrNull("reconciledAt")?.let { pd(it) }
+        // Старый файл помнит одну дату сверки: переносим её на все счета, дальше работают только даты по счетам.
+        val reconciledOn = if (o["reconciledOn"] != null) o.objs("reconciledOn").associate { it.string("account") to pd(it.string("date")) }
+        else if (reconciledAt != null) accounts.associate { it.name to reconciledAt } else emptyMap()
         return Profile(
             demo = o.bool("demo", false),
             startMonth = start,
@@ -110,13 +117,14 @@ object ProfileJson {
             overrides = o.objs("overrides").associate { it.string("key") to it.long("amount") },
             prepay = o.longOrNull("prepay") ?: 0,
             goals = o.objs("goals").map { Goal(it.string("id"), it.string("name"), it.long("monthly"), pym(it.string("until")), it.int("day"), it.stringOrNull("account"), it.longOrNull("target") ?: 0, it.longOrNull("have") ?: 0, it.stringOrNull("icon") ?: "flag") },
-            accounts = o.objs("accounts").map { Account(it.string("name"), Account.Kind.valueOf(it.string("kind")), it.long("balance"), it.longOrNull("limit") ?: 0) },
+            accounts = accounts,
             balancesAt = o.stringOrNull("balancesAt")?.let { pd(it) } ?: start.first,
             ops = o.objs("ops").map { Op(it.string("id"), pd(it.string("date")), it.long("amount"), it.string("account"), it.stringOrNull("category") ?: "", it.stringOrNull("note") ?: "", it.bool("inBalance", false)) },
             overspendThresholdBp = o.longOrNull("overspendThresholdBp")?.toInt() ?: 2500,
             planFrom = o.stringOrNull("planFrom")?.let { pd(it) },
-            reconciledAt = o.stringOrNull("reconciledAt")?.let { pd(it) },
-            reconciledOn = o.objs("reconciledOn").associate { it.string("account") to pd(it.string("date")) },
+            reconciledAt = reconciledAt,
+            reconciledOn = reconciledOn,
+            awaiting = o.array("awaiting").mapNotNull { (it as? JsonString)?.value }.toSet(),
             choices = o.objs("choices").associate { pd(it.string("part")) to it.string("mode") },
             tipsSeen = o.array("tipsSeen").mapNotNull { (it as? JsonString)?.value }.toSet(),
             backupAt = o.stringOrNull("backupAt")?.let { pd(it) },

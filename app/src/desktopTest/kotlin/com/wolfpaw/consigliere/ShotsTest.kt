@@ -79,7 +79,7 @@ class ShotsTest {
         // Кешбэк 15 ноября по плану, плюс остатки введены 14-го: по расчёту он уже на карте.
         val recCb = rec.copy(balancesAt = Date(2026, 11, 14), side = rec.side + SideIncome("cb", "Кешбэк", rub(450), 15, 0, from = YearMonth(2026, 11), until = YearMonth(2026, 11)))
         val recOps = rec.copy(ops = rec.ops + Op("nc", Date(2026, 11, 17), -rub(1_000), "Карта", "Без категории", "Разное", inBalance = true))
-        fun recShot(name: String, p: Profile, preset: ReconcilePreset) = shot(name) {
+        fun recShot(name: String, p: Profile, preset: ReconcilePreset, height: Int = 1688) = render(name, height) {
             CompositionLocalProvider(LocalInter provides interFamily()) {
                 Box(Modifier.fillMaxSize().background(C.bg)) { val m = remember { model(p) }; ReconcileSheet(m, m.now(), {}, preset) }
             }
@@ -89,6 +89,10 @@ class ShotsTest {
         recShot("Reconcile1", rec, ReconcilePreset())
         recShot("Reconcile2", recCb, ReconcilePreset(values = diffs, ok = allOk))
         recShot("Reconcile3", recCb, ReconcilePreset(step = 1, values = diffs, ok = allOk))
+        // Тот же вопрос на высоком экране: видны «Разделить по дням» и «Готово» (на телефоне они под прокруткой).
+        recShot("Reconcile3Tall", recCb, ReconcilePreset(step = 1, values = diffs, ok = allOk), height = 2800)
+        // Отметка «ожидается» с прошлой сверки: кешбэк спрашивается первым, «Не будет» отменяет одно повторение.
+        recShot("Reconcile3Await", recCb.copy(awaiting = setOf("side:cb@2026-11-15")), ReconcilePreset(step = 1, values = mapOf("Карта" to "31 900"), ok = setOf("Наличные") + allOk))
         recShot("Reconcile4", recCb, ReconcilePreset(step = 1, values = diffs, ok = allOk, splitOpen = true))
         recShot("Reconcile5", recCb, ReconcilePreset(step = 2, values = diffs, ok = allOk))
         // Лишние деньги: сначала возвращаются в «Без категории» части (1 000), остаток (500) — доход.

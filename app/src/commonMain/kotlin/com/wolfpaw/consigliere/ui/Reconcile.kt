@@ -42,13 +42,13 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
     var step by remember { mutableStateOf(preset.step) }
     val values = remember { mutableStateMapOf<String, String>().apply { putAll(preset.values) } }
     val ok = remember { mutableStateListOf<String>().apply { addAll(preset.ok) } }
-    val notPending = remember { mutableStateListOf<Int>() }
+    val pendAns = remember { mutableStateMapOf<Int, PendingAnswer>() }
     var transfer by remember { mutableStateOf(true) }
     var spanSel by remember { mutableStateOf<Int?>(null) }
     var splitW by remember { mutableStateOf<List<Long>?>(null) }
     var splitOpen by remember { mutableStateOf(preset.splitOpen) }
     var frozen by remember { mutableStateOf<ReconDraft?>(null) }
-    var savedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var baseProfile by remember { mutableStateOf<Profile?>(null) }
     var done by remember { mutableStateOf<ReconResult?>(null) }
     // Что было до сохранения: после него «Сейчас» уже пересчитано.
     val leftBefore = remember { now.partLeft(now.partIndex) }
@@ -66,7 +66,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
     val entered: Map<String, Kop> = now.accounts.mapNotNull { a -> actual(a)?.let { a.name to it } }.toMap()
     val live = remember(entered, profile) { Reconcile.draft(engine, now.today, entered) }
     val draft = frozen ?: live
-    val ans = ReconAnswers(transfer, notPending.toSet(), spanSel, splitW)
+    val ans = ReconAnswers(transfer, pendAns.toMap(), spanSel, splitW)
     val preview = remember(draft, ans) { Reconcile.resolve(draft, ans) { "p" } }
 
     Sheet(onClose) {
@@ -107,20 +107,21 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                 else "Остатки сохранятся сразу. Разницу можно разобрать сейчас или позже.", 13, color = C.muted, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Btn(if (entered.isEmpty()) "Сохранить" else "Сохранить остатки", entered.isNotEmpty()) {
                     val d = live
+                    baseProfile = model.profile
                     val r = model.reconcile(d)
-                    frozen = d; savedIds = r.ops.map { it.id }.toSet(); done = r
+                    frozen = d; done = r
                     step = if (d.ask) 1 else 2
                 }
             }
             1 -> {
                 val d = draft
                 val own = d.entries.filter { it.kind == Account.Kind.OWN && it.diff != 0L }
-                val applied = d.pending.filterIndexed { i, _ -> i !in notPending }
+                val applied = preview.lines.filter { it.kind == ReconLine.Kind.PENDING }
                 Column { H1("Разберём разницу"); Sub("по умолчанию выбран самый вероятный ответ") }
                 Well(gap = 4) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("check", C.green, 16); Sub("Остатки сохранены. Разницу можно разобрать позже.") }
                     T("Свои деньги ${money(d.ownDiff, true)}" + if (applied.isEmpty()) "" else
-                        " = " + applied.joinToString(" + ") { "${it.flow.title.lowercase()} ${money(it.amount, true)}" } + " + не объяснено ${money(preview.unexplained, true)}", 14, 700)
+                        " = " + applied.joinToString(" + ") { "${it.title.lowercase()} ${money(it.amount, true)}" } + " + не объяснено ${money(preview.unexplained, true)}", 14, 700)
                     if (own.size > 1) Sub(own.joinToString(", ") { "${it.name} ${money(it.diff, true)}" } + ": смотрим вместе, деньги могли просто переехать.", size = 12)
                 }
                 val t = d.transfer
@@ -135,23 +136,40 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                     }
                 }
                 d.pending.forEachIndexed { i, x ->
-                    val on = i !in notPending
+                    val cur = pendAns[i]?.takeIf { it in x.answers } ?: x.default
                     CardBox(gap = 8) {
-                        T("Похоже, ещё не прошла сумма ${money(kotlin.math.abs(x.amount))} ₽", 15, 700)
-                        Sub("«${x.flow.title}», ожидалась ${dayMonth(x.flow.date)}. Счёт: ${x.account}.", size = 14)
-                        Choice("Возможно, ещё не прошла: пока не знаю", on) { notPending.remove(i) }
-                        Choice("Нет, это другая разница", !on) { if (i !in notPending) notPending.add(i) }
+                        if (x.marked) {
+                            T("Прошла ли сумма «${x.flow.title}» ${money(kotlin.math.abs(x.flow.amount))} ₽ от ${dayMonth(x.flow.date)}?", 15, 700)
+                            Sub("В прошлый раз она ещё не прошла. Счёт: ${x.account}.", size = 14)
+                        } else {
+                            T("Похоже, ещё не прошла сумма ${money(kotlin.math.abs(x.amount))} ₽", 15, 700)
+                            Sub("«${x.flow.title}», ожидалась ${dayMonth(x.flow.date)}. Счёт: ${x.account}. Ничего не запишем: строка плана останется, спросим при следующей сверке.", size = 14)
+                        }
+                        x.answers.forEach { an ->
+                            val text = when (an) {
+                                PendingAnswer.DONE -> "Да, прошла"
+                                PendingAnswer.WAIT -> if (x.marked) "Ещё нет" else "Возможно, ещё не прошла: пока не знаю"
+                                PendingAnswer.WONT -> "Не будет: убрать только эту"
+                                PendingAnswer.OTHER -> "Нет, это другая разница"
+                            }
+                            Choice(text, cur == an) { pendAns[i] = an }
+                        }
                     }
                 }
                 val u = preview.unexplained
-                if (u != 0L && d.spans.size > 1) {
-                    val sel = if (splitW != null) -1 else (spanSel ?: d.defaultSpan)
+                val multi = preview.rest.keys.filter { d.multi(it) }
+                if (multi.isNotEmpty()) {
+                    val sel = if (splitW != null) -1 else spanSel ?: if (multi.map { d.defaultOf(it) }.distinct().size > 1) -2 else d.defaultOf(multi.first())
                     CardBox(gap = 8) {
                         T(if (u < 0) "Не объяснено ${money(-u)} ₽" else "Лишние ${money(u)} ₽", 15, 700)
-                        Sub("Счёт «${d.oldestAccount ?: ""}», прошлая сверка ${d.oldest?.let { dayMonth(it) } ?: ""}. Куда отнести?", size = 14)
-                        val order = listOf(d.defaultSpan) + d.spans.indices.filter { it != d.defaultSpan }
+                        val sinceOf = d.entries.filter { it.name in multi }
+                        Sub((if (sinceOf.map { it.since }.distinct().size == 1) "Счёт «${sinceOf.first().name}», прошлая сверка ${dayMonth(sinceOf.first().since)}"
+                        else sinceOf.joinToString("; ") { "«${it.name}»: прошлая сверка ${dayMonth(it.since)}" }) + ". Куда отнести?", size = 14)
+                        if (sel == -2) Choice("Как предложено: " + multi.joinToString(", ") { "«$it» в ${spanName(d.spans[d.defaultOf(it)])}" }, true) { spanSel = null; splitW = null }
+                        val first = if (sel == -2) null else d.defaultOf(multi.first())
+                        val order = (listOfNotNull(first) + d.spans.indices.filter { it != first })
                         order.forEach { s ->
-                            Choice((if (u < 0) "Траты без категории в " else "Лишние деньги в ") + spanPrep(d.spans[s]), sel == s) { spanSel = s; splitW = null }
+                            Choice((if (u < 0) "Траты без категории в " else "Лишние деньги в ") + spanName(d.spans[s]), sel == s) { spanSel = s; splitW = null }
                         }
                         val sw = splitW
                         Choice(if (sw != null) "Разделено по дням: " + sw.joinToString(" + ") { money(it) } else "Разделить по дням: " + d.spans.joinToString(", ") { spanShort(it) }, sel == -1) { splitOpen = true }
@@ -159,7 +177,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                 }
                 Spacer(Modifier.weight(1f))
                 Btn("Готово") {
-                    done = model.reconcile(d, ans, savedIds).also { r -> savedIds = r.ops.map { it.id }.toSet() }
+                    done = model.reconcile(d, ans, baseProfile)
                     step = 2
                 }
             }
@@ -180,19 +198,20 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                     val sp = l.span?.let { spanName(it) } ?: ""
                     when (l.kind) {
                         ReconLine.Kind.TRANSFER -> rows += "Перевод: ${l.title}" to "0"
-                        ReconLine.Kind.PENDING -> rows += "Ещё не прошла: ${l.title}" to money(l.amount, true)
+                        ReconLine.Kind.PENDING -> rows += "Ждём, не записываем: ${l.title}" to "0"
+                        ReconLine.Kind.CANCEL -> rows += "Не будет: ${l.title}" to "0"
                         ReconLine.Kind.SPEND -> rows += "Траты без категории, $sp" to money(l.amount, true)
                         ReconLine.Kind.REFUND -> rows += "Вернули в «Без категории», $sp" to money(l.amount, true)
                         ReconLine.Kind.INCOME -> rows += "Доход при сверке, $sp" to money(l.amount, true)
                         ReconLine.Kind.CAPITAL -> {}
                     }
                 }
-                rows += "Свои деньги сейчас" to money(ownBefore + d.ownDiff)
+                // В снимках сверка не сохраняется: считаем так, как будто записи уже добавлены.
+                val afterNow = if (preset.step == 2) Engine(Reconcile.apply(profile, d.today, d.entries.map { it.name }.toSet(), r)).now(d.today) else model.now()
+                rows += "Свои деньги сейчас" to money(afterNow.ownMoney)
                 Well(gap = 6) { Kv(rows, total = true) }
                 val capital = r.lines.filter { it.kind == ReconLine.Kind.CAPITAL }
                 if (capital.isNotEmpty()) Sub(capital.joinToString(", ") { "${it.title} ${money(it.amount, true)}" } + ": не траты, на деньги на жизнь не влияет.", size = 13)
-                // В снимках сверка не сохраняется: считаем так, как будто записи уже добавлены.
-                val afterNow = if (preset.step == 2) Engine(Reconcile.apply(profile, d.today, d.entries.map { it.name }.toSet(), r.ops)).now(d.today) else model.now()
                 val after = afterNow.partLeft(afterNow.partIndex)
                 InfoBox {
                     T("Можно потратить до ${dayMonth(afterNow.parts[afterNow.partIndex].end)}", 15)
@@ -203,34 +222,34 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                         T("${money(after)} ₽", 26, 800)
                     }
                 }
-                if (r.lines.any { it.kind == ReconLine.Kind.PENDING && it.amount < 0 }) Sub("Деньги придут: сверьте остатки, и сумма вернётся.", size = 13)
+                if (r.lines.any { it.kind == ReconLine.Kind.PENDING }) Sub("Строка плана осталась, при следующей сверке спросим, прошла ли она.", size = 13)
                 Sub("Каждую строку можно открыть и поправить в ленте периода.", size = 13)
                 Spacer(Modifier.weight(1f))
                 Btn("Закрыть", onClick = onClose)
             }
         }
     }
-    if (splitOpen) SplitDialog(draft, kotlin.math.abs(preview.unexplained), { splitOpen = false }) { w -> splitW = w; spanSel = null; splitOpen = false }
+    if (splitOpen) SplitDialog(draft, preview.rest, { splitOpen = false }) { w -> splitW = w; spanSel = null; splitOpen = false }
 }
 
 /** Разделить не объяснённую разницу по дням (макет Reconcile4): можно поменять любую сумму, остальные пересчитаются. */
 @Composable
-private fun SplitDialog(d: ReconDraft, total: Kop, onCancel: () -> Unit, onSplit: (List<Long>) -> Unit) {
-    val weights = d.spans.map { it.days.toLong() }
+private fun SplitDialog(d: ReconDraft, rest: Map<String, Kop>, onCancel: () -> Unit, onSplit: (List<Long>) -> Unit) {
+    val auto = Reconcile.byDays(d, rest)
+    val total = kotlin.math.abs(auto.sum())
+    val weights = auto.map { kotlin.math.abs(it) }.let { w -> if (w.sum() > 0L) w else d.spans.map { it.days.toLong() } }
     val texts = remember { mutableStateMapOf<Int, String>() }
     val fixed = texts.entries.mapNotNull { (i, t) -> parseRub(t)?.let { v -> i to v / 100 * 100 } }.toMap()
     val shares = Reconcile.splitFixed(total, weights, fixed)
     val n = d.spans.size
-    val first = d.spans.first().from
-    val last = d.spans.last().to
     Dialog(onCancel) {
         T("Разделить ${money(total)} ₽ по дням", 17, 700)
-        Sub("С ${dayMonth(first)} по ${dayMonth(last)}: ${days(d.spans.sumOf { it.days })}.", size = 14)
+        Sub("С ${dayMonth(d.spans.first().from)} по ${dayMonth(d.spans.last().to)}: ${days(d.spans.sumOf { it.days })}.", size = 14)
         d.spans.forEachIndexed { i, s ->
-            val auto = shares?.get(i)?.let { amountText(it) } ?: ""
+            val a = shares?.get(i)?.let { amountText(it) } ?: ""
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                T("${partLong(Part(s.from, s.to, 0))} · ${days(s.days)}", 14, modifier = Modifier.weight(1f))
-                TextIn(texts[i] ?: auto, { t -> texts[i] = t.filter { c -> c.isDigit() || c == ',' || c == '.' || c == ' ' } }, auto, number = true, modifier = Modifier.width(120.dp), suffix = "₽", active = i in texts)
+                T("${spanName(s)} · ${days(s.days)}", 14, modifier = Modifier.weight(1f))
+                TextIn(texts[i] ?: a, { t -> texts[i] = t.filter { c -> c.isDigit() || c == ',' || c == '.' || c == ' ' } }, a, number = true, modifier = Modifier.width(120.dp), suffix = "₽", active = i in texts)
             }
         }
         if (shares != null) {
@@ -238,8 +257,10 @@ private fun SplitDialog(d: ReconDraft, total: Kop, onCancel: () -> Unit, onSplit
                 shares.forEachIndexed { i, x -> Box(Modifier.weight(maxOf(x, 1L).toFloat()).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(if (i == n - 1) C.accent else C.spent)) }
             }
             Sub("Поменяйте любое число: остальные пересчитаются.")
-            val pastSum = shares.take(n - 1).sum()
-            InfoBox { T("Прошлые части: ${money(pastSum)} ₽, они перенесутся вперёд. Текущая: ${money(shares.last())} ₽.", 13, color = C.soft) }
+            // Ровно то, что запишет ядро: прошлые части уходят вперёд, текущая остаётся.
+            val placed = Reconcile.placed(d, rest, ReconAnswers(split = shares))
+            val past = placed.dropLast(1).sumOf { kotlin.math.abs(it) }
+            InfoBox { T("Прошлые части: ${money(past)} ₽, они перенесутся вперёд. Текущая: ${money(kotlin.math.abs(placed.last()))} ₽.", 13, color = C.soft) }
         } else Note("Суммы не сходятся: в сумме должно быть ${money(total)} ₽.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn2("Отмена", bg = C.raised2, onClick = onCancel)
@@ -248,14 +269,10 @@ private fun SplitDialog(d: ReconDraft, total: Kop, onCancel: () -> Unit, onSplit
     }
 }
 
-private fun wholeMonth(s: ReconSpan) = !s.inPlan && s.start.d == 1 && s.end == s.start.ym.last
-private fun spanPart(s: ReconSpan) = Part(s.start, s.end, 0)
-/** «10–24 ноября», «октябрь». */
-private fun spanName(s: ReconSpan) = if (wholeMonth(s)) monthLow(s.start.ym) else partLong(spanPart(s))
-/** «в 10–24 ноября»: после «в» — «октябре». */
-private fun spanPrep(s: ReconSpan) = if (wholeMonth(s)) PREP[s.start.m - 1] else partLong(spanPart(s))
-/** «1–9», «октябрь». */
-private fun spanShort(s: ReconSpan) = if (wholeMonth(s)) monthLow(s.start.ym) else partShort(spanPart(s))
+/** Одна подпись части везде — в списке и в окне деления: «10–24 ноября». */
+private fun spanName(s: ReconSpan) = partLong(Part(s.start, s.end, 0))
+/** «1–9», «10–24». */
+private fun spanShort(s: ReconSpan) = partShort(Part(s.start, s.end, 0))
 
 @Composable
 private fun Choice(text: String, on: Boolean, onClick: () -> Unit) {

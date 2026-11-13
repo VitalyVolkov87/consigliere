@@ -12,11 +12,11 @@ object OpCat {
 }
 
 /**
- * Отрезок времени между прошлой сверкой и сегодня, к которому можно отнести разницу: часть месяца
- * или целый месяц, если он до начала плана. [start]–[end] — отрезок целиком, [from]–[to] — только его дни
- * внутри «с прошлой сверки по сегодня».
+ * Часть плана (часть месяца между выплатами), которую пересекает промежуток «с прошлой сверки по сегодня».
+ * [start]–[end] — часть целиком, [from]–[to] — её дни внутри промежутка. Дни до начала плана относятся к первой части
+ * плана: для неё [from] — день прошлой сверки, он может быть раньше [start]. Отдельной части «до плана» нет.
  */
-data class ReconSpan(val start: Date, val end: Date, val from: Date, val to: Date, val inPlan: Boolean) {
+data class ReconSpan(val start: Date, val end: Date, val from: Date, val to: Date) {
     val days: Int get() = (to.epochDay - from.epochDay + 1).toInt()
 }
 
@@ -28,15 +28,40 @@ data class ReconEntry(val name: String, val kind: Account.Kind, val calc: Kop, v
 /** Похоже на перевод между своими счетами: с [from] ушло, на [to] пришло [amount]. */
 data class ReconTransfer(val from: String, val to: String, val amount: Kop)
 
-/**
- * Плановая сумма последних 3 дней, которая, похоже, ещё не прошла. [amount] — часть разницы на счёте [account]:
- * минус — доход не пришёл, плюс — платёж не списан.
- */
-data class ReconPending(val flow: Flow, val account: String, val amount: Kop)
+/** Ответ на вопрос о плановой строке, которая могла ещё не пройти. */
+enum class PendingAnswer {
+    /** «Ещё нет» / «Возможно, ещё не прошла»: ничего не записывать, строка остаётся с отметкой «ожидается». */
+    WAIT,
+    /** «Да, прошла»: отметка снимается, разница (если есть) — по обычным правилам. */
+    DONE,
+    /** «Не будет»: отменить одно повторение (правка суммы на 0), отметку снять; всё пересчитывается. */
+    WONT,
+    /** «Нет, это другая разница»: строка тут ни при чём, отметки нет. */
+    OTHER,
+}
 
 /**
- * Разбор сверки до ответов человека: что введено, что похоже на перевод, какие суммы «ещё не прошли»,
- * между какими частями можно поделить не объяснённую разницу и какая часть предлагается по умолчанию.
+ * Плановая строка, которая, похоже, ещё не прошла. [amount] — часть разницы на счёте [account], которую она объясняет:
+ * минус — доход не пришёл, плюс — платёж не списан. [marked] — отметка «ожидается» с прошлой сверки (спрашиваем первой,
+ * без окна в 3 дня); иначе строка найдена в последних 3 днях. [default] — ответ по умолчанию.
+ */
+data class ReconPending(val flow: Flow, val account: String, val amount: Kop, val marked: Boolean, val default: PendingAnswer) {
+    val key: String get() = Reconcile.markKey(flow)
+    /** Одно повторение можно отменить только у платежа и дохода, у которых есть правка «в этом месяце». */
+    val canCancel: Boolean get() = marked && Reconcile.cancelKey(flow) != null
+    /** Какие ответы предлагаются, в порядке показа. */
+    val answers: List<PendingAnswer> get() = when {
+        !marked -> listOf(PendingAnswer.WAIT, PendingAnswer.OTHER)
+        canCancel -> listOf(PendingAnswer.DONE, PendingAnswer.WAIT, PendingAnswer.WONT)
+        else -> listOf(PendingAnswer.DONE, PendingAnswer.WAIT)
+    }
+}
+
+/**
+ * Разбор сверки до ответов человека: что введено, что похоже на перевод, какие плановые строки могли не пройти,
+ * между какими частями плана можно поделить не объяснённую разницу. [days] — для каждого своего счёта дни каждой
+ * части с его прошлой сверки (отдельно по счетам: у каждого своя прошлая сверка). [open] — счета, у которых при ответах
+ * по умолчанию остаётся не объяснённая разница.
  */
 data class ReconDraft(
     val today: Date,
@@ -44,32 +69,49 @@ data class ReconDraft(
     val transfer: ReconTransfer?,
     val pending: List<ReconPending>,
     val spans: List<ReconSpan>,
-    val defaultSpan: Int,
-    /** «Без категории» по отрезкам: сколько уже потрачено (не меньше нуля). */
+    val days: Map<String, List<Long>>,
+    /** «Без категории» по частям: сколько уже потрачено (не меньше нуля). */
     val noCat: List<Kop>,
     /** Не объяснённая разница по своим счетам при ответах по умолчанию. */
     val unexplained: Kop,
-    /** Прошлая сверка самого давнего из счетов с разницей. */
-    val oldest: Date?,
-    val oldestAccount: String?,
+    val open: List<String>,
+    /** Отметки «ожидается», строк которых больше нет в плане: снимаются. */
+    val stale: Set<String> = emptySet(),
 ) {
     val ownDiff: Kop get() = entries.filter { it.kind == Account.Kind.OWN }.sumOf { it.diff }
-    /** Нужно ли задавать вопросы: перевод, «ещё не прошла» или выбор части. */
-    val ask: Boolean get() = transfer != null || pending.isNotEmpty() || (spans.size > 1 && unexplained != 0L)
+    /** Часть по умолчанию для счёта: где с его прошлой сверки прошло больше дней. */
+    fun defaultOf(account: String): Int = days[account]?.let { Reconcile.defaultSpan(it) } ?: spans.lastIndex.coerceAtLeast(0)
+    /** Есть ли у счёта выбор: его промежуток захватывает больше одной части. */
+    fun multi(account: String): Boolean = (days[account]?.count { it > 0 } ?: 0) > 1
+    /** Нужно ли задавать вопросы: перевод, плановая строка или выбор части. */
+    val ask: Boolean get() = transfer != null || pending.isNotEmpty() || open.any { multi(it) }
 }
 
 /**
- * Ответы человека. [transfer] — записать перевод; [notPending] — номера «ещё не прошла», на которые ответили «нет,
- * другая разница»; [span] — выбранный отрезок (null — по умолчанию); [split] — доли отрезков, если разница делится.
+ * Ответы человека. [transfer] — записать перевод; [pending] — ответы на вопросы о плановых строках по номерам (нет —
+ * по умолчанию); [span] — выбранная часть (null — у каждого счёта своя по умолчанию); [split] — суммы по частям, если
+ * разница делится (у счёта части, где его промежуток не проходил, пропускаются).
  */
-data class ReconAnswers(val transfer: Boolean = true, val notPending: Set<Int> = emptySet(), val span: Int? = null, val split: List<Long>? = null)
+data class ReconAnswers(val transfer: Boolean = true, val pending: Map<Int, PendingAnswer> = emptyMap(), val span: Int? = null, val split: List<Long>? = null)
 
-/** Строка итога сверки. [title] — счёт или название плановой суммы; [span] — отрезок для трат и дохода. */
+/** Строка итога сверки. [title] — счёт или название плановой строки; [span] — часть для трат и дохода. */
 data class ReconLine(val kind: Kind, val amount: Kop, val title: String = "", val span: ReconSpan? = null) {
-    enum class Kind { TRANSFER, PENDING, SPEND, REFUND, INCOME, CAPITAL }
+    enum class Kind { TRANSFER, PENDING, CANCEL, SPEND, REFUND, INCOME, CAPITAL }
 }
 
-data class ReconResult(val ops: List<Op>, val lines: List<ReconLine>, val unexplained: Kop)
+/**
+ * Итог по ответам: [ops] — записи; [rest] — не объяснённая разница по счетам; [addMarks]/[dropMarks] — отметки
+ * «ожидается», которые ставятся и снимаются; [cancel] — плановые строки, у которых отменяется одно повторение.
+ */
+data class ReconResult(
+    val ops: List<Op>,
+    val lines: List<ReconLine>,
+    val unexplained: Kop,
+    val rest: Map<String, Kop> = emptyMap(),
+    val addMarks: Set<String> = emptySet(),
+    val dropMarks: Set<String> = emptySet(),
+    val cancel: List<Flow> = emptyList(),
+)
 
 /**
  * Сверка остатков (FIN-RECONCILE, решения 9В и 10). Всё считается здесь чистыми функциями; интерфейс только
@@ -78,39 +120,51 @@ data class ReconResult(val ops: List<Op>, val lines: List<ReconLine>, val unexpl
 object Reconcile {
     private const val NOTE = "Разница при сверке"
 
-    /** Когда сверяли счёт в последний раз; null — ещё ни разу. Старые данные помнят одну дату на все счета. */
-    fun lastDate(p: Profile, name: String): Date? = p.reconciledOn[name] ?: if (p.reconciledOn.isEmpty()) p.reconciledAt else null
+    /** Когда сверяли счёт в последний раз; null — ещё ни разу. Старый файл при чтении получает дату на все счета. */
+    fun lastDate(p: Profile, name: String): Date? = p.reconciledOn[name]
 
     /** С какого дня считать разницу по счёту: прошлая сверка, а если её не было — дата введённых остатков. */
     fun since(p: Profile, name: String): Date = lastDate(p, name) ?: p.balancesAt
 
-    private data class Bound(val start: Date, val end: Date, val inPlan: Boolean)
+    /** Ключ отметки «ожидается»: строка плана и её дата. */
+    fun markKey(f: Flow): String = "${f.ref}@${f.date}"
 
-    /** Части месяца как в «Сейчас»; месяц вне плана (и дни до начала плана) — один отрезок. */
-    private fun bounds(e: Engine, ym: YearMonth): List<Bound> {
-        if (e.plan.none { it.ym == ym }) return listOf(Bound(ym.first, ym.last, false))
+    /** Ключ правки «в этом месяце» (сумма 0 — пропустить); null, если у такой строки одного повторения не отменить. */
+    fun cancelKey(f: Flow): String? = if (f.ref.startsWith("bill:") || f.ref.startsWith("side:")) "${f.ref}@${f.date.ym}" else null
+
+    private fun parts(e: Engine, ym: YearMonth): List<Part> {
         val from = e.profile.planFrom?.takeIf { it.ym == ym } ?: ym.first
-        val pre = if (from > ym.first) listOf(Bound(ym.first, from.plusDays(-1), false)) else emptyList()
-        return pre + splitMonth(ym, e.paydays(ym), 0L, from).map { Bound(it.start, it.end, true) }
+        return splitMonth(ym, e.paydays(ym), 0L, from)
     }
 
-    /** Отрезки от дня [since] до [today] включительно: части месяцев, в которых прошли эти дни. */
+    /**
+     * Части плана, которые пересекает промежуток от дня [since] до [today] включительно. Дни до начала плана
+     * входят в первую часть плана; отдельной части для них нет.
+     */
     fun spans(e: Engine, since: Date, today: Date): List<ReconSpan> {
-        val from0 = if (since > today) today else since
+        val s0 = if (since > today) today else since
         val out = ArrayList<ReconSpan>()
-        var ym = from0.ym
-        while (ym <= today.ym) {
-            for (b in bounds(e, ym)) {
-                if (b.end < from0 || b.start > today) continue
-                out += ReconSpan(b.start, b.end, maxOf(b.start, from0), minOf(b.end, today), b.inPlan)
+        var ym = maxOf(s0.ym, e.plan.first().ym)
+        while (ym <= today.ym && e.plan.any { it.ym == ym }) {
+            for (b in parts(e, ym)) {
+                if (b.end < s0 || b.start > today) continue
+                out += ReconSpan(b.start, b.end, if (out.isEmpty() && s0 < b.start) s0 else maxOf(b.start, s0), minOf(b.end, today))
             }
             ym = ym.next()
         }
+        // Сегодня раньше плана: некуда делить, одна часть на сегодня.
+        if (out.isEmpty()) out += ReconSpan(today, today, today, today)
         return out
     }
 
-    /** Часть по умолчанию: где с прошлой сверки прошло больше дней; при равенстве — более поздняя. */
-    fun defaultSpan(spans: List<ReconSpan>): Int = spans.indices.maxWithOrNull(compareBy<Int>({ spans[it].days }, { it })) ?: 0
+    /** Дни каждой части [spans] с дня [since] до сегодня; дни до начала плана — в первой части. */
+    fun daysIn(spans: List<ReconSpan>, since: Date): List<Long> = spans.mapIndexed { i, s ->
+        val lo = if (i == 0) since else maxOf(since, s.start)
+        maxOf(0L, s.to.epochDay - lo.epochDay + 1)
+    }
+
+    /** Часть по умолчанию: где дней больше всего; при равенстве — более поздняя. */
+    fun defaultSpan(days: List<Long>): Int = days.indices.maxWithOrNull(compareBy<Int>({ days[it] }, { it })) ?: 0
 
     /**
      * Разделить [total] по весам [weights]: каждая доля, кроме последней с весом больше нуля, — целые рубли вниз,
@@ -151,16 +205,29 @@ object Reconcile {
         return ReconTransfer(minus.name, plus.name, minOf(-minus.diff, plus.diff))
     }
 
+    /** Подходит ли [amount] (часть разницы) к остатку разницы [r] на счёте: тот же знак и не больше. */
+    private fun fits(r: Kop, amount: Kop): Boolean = r != 0L && amount != 0L && (r < 0) == (amount < 0) && abs(amount) <= abs(r)
+
+    /** Плановая строка по ключу отметки; null, если такой строки в плане больше нет. */
+    private fun markedFlow(e: Engine, key: String): Flow? {
+        val at = key.lastIndexOf('@')
+        if (at < 0) return null
+        val date = runCatching { Date.parse(key.substring(at + 1)) }.getOrNull() ?: return null
+        if (date.ym < e.profile.startMonth || date.ym > e.months.last()) return null
+        return (e.incomes(date.ym) + e.fixed(date.ym)).firstOrNull { markKey(it) == key }
+    }
+
     /**
      * Плановые доходы и платежи последних 3 дней, которые могли ещё не пройти: по расчёту они уже учтены на своём счёте,
-     * а разница ([resid]) того же знака и не меньше. Берутся только строки после последней сверки счёта.
+     * а разница ([resid]) того же знака и не меньше. Берутся только строки после последней сверки счёта и не отмеченные
+     * «ожидается» ([skip]): те спрашиваются отдельно.
      */
-    private fun expected(e: Engine, today: Date, resid: Map<String, Kop>, since: Map<String, Date>): List<ReconPending> {
+    private fun expected(e: Engine, today: Date, resid: Map<String, Kop>, since: Map<String, Date>, skip: Set<String>): List<ReconPending> {
         val p = e.profile
         val lo = today.plusDays(-3)
         val flows = listOf(today.ym.prev(), today.ym).filter { it >= p.startMonth }
             .flatMap { e.incomes(it) + e.fixed(it) }
-            .filter { it.date >= lo && it.date <= today && it.date > p.balancesAt && !e.done(it) }
+            .filter { it.date >= lo && it.date <= today && it.date > p.balancesAt && !e.done(it) && markKey(it) !in skip }
             .sortedByDescending { it.date }
         val left = resid.toMutableMap()
         val out = ArrayList<ReconPending>()
@@ -169,15 +236,15 @@ object Reconcile {
                 val r = left[acc] ?: continue
                 val s = since[acc] ?: continue
                 val c = -delta
-                if (delta == 0L || r == 0L || f.date <= s || (r < 0) != (c < 0) || abs(c) > abs(r)) continue
-                out += ReconPending(f, acc, c)
+                if (f.date <= s || !fits(r, c)) continue
+                out += ReconPending(f, acc, c, false, PendingAnswer.WAIT)
                 left[acc] = r - c
             }
         }
         return out
     }
 
-    /** Сколько «Без категории» уже потрачено в отрезке (не меньше нуля): столько можно вернуть лишними деньгами. */
+    /** Сколько «Без категории» уже потрачено в части (не меньше нуля): столько можно вернуть лишними деньгами. */
     private fun noCategory(p: Profile, s: ReconSpan): Kop {
         val savings = p.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
         val sum = p.ops.filter { it.category == OpCat.NONE && it.account !in savings && it.date >= s.start && it.date <= s.end }.sumOf { it.amount }
@@ -190,27 +257,77 @@ object Reconcile {
         val entries = e.balances(today).filter { it.name in entered }.map { a ->
             ReconEntry(a.name, a.kind, a.balance, entered.getValue(a.name), since(p, a.name))
         }
-        val own = entries.filter { it.kind == Account.Kind.OWN && it.diff != 0L }
+        val ownAll = entries.filter { it.kind == Account.Kind.OWN }
+        val own = ownAll.filter { it.diff != 0L }
         val tr = transfer(own)
         val resid = own.associate { it.name to it.diff }.toMutableMap()
         if (tr != null) {
             resid[tr.from] = resid.getValue(tr.from) + tr.amount
             resid[tr.to] = resid.getValue(tr.to) - tr.amount
         }
-        val open = resid.filterValues { it != 0L }
-        val pending = expected(e, today, open, own.associate { it.name to it.since })
-        val after = open.toMutableMap()
-        for (x in pending) after[x.account] = after.getValue(x.account) - x.amount
-        val oldest = own.minByOrNull { it.since }
-        val parts = oldest?.let { spans(e, it.since, today) } ?: emptyList()
-        return ReconDraft(today, entries, tr, pending, parts, defaultSpan(parts), parts.map { noCategory(p, it) },
-            after.values.sum(), oldest?.since, oldest?.name)
+        // Строки с отметкой «ожидается» спрашиваются первыми, без окна в 3 дня.
+        val ownNames = ownAll.map { it.name }.toSet()
+        val pending = ArrayList<ReconPending>()
+        val stale = LinkedHashSet<String>()
+        val marked = ArrayList<Pair<Flow, Pair<String, Kop>>>()
+        for (key in p.awaiting.sorted()) {
+            val f = markedFlow(e, key)
+            if (f == null) { stale += key; continue }
+            val m = e.moves(f).firstOrNull { it.first in ownNames } ?: continue
+            marked += f to m
+        }
+        for ((f, m) in marked.sortedBy { it.first.date }) {
+            val c = -m.second
+            val r = resid[m.first] ?: 0L
+            val ok = fits(r, c)
+            if (ok) resid[m.first] = r - c
+            pending += ReconPending(f, m.first, c, true, if (ok) PendingAnswer.WAIT else PendingAnswer.DONE)
+        }
+        pending += expected(e, today, resid.filterValues { it != 0L }, own.associate { it.name to it.since }, p.awaiting)
+        for (x in pending.filter { !it.marked }) resid[x.account] = (resid[x.account] ?: 0L) - x.amount
+        val open = resid.filterValues { it != 0L }.keys.toList()
+        // Части — от самой давней прошлой сверки среди счетов с разницей; у каждого счёта свои дни в них.
+        val gap = (own.ifEmpty { ownAll }).minByOrNull { it.since }
+        val parts = gap?.let { spans(e, it.since, today) } ?: emptyList()
+        val days = ownAll.associate { it.name to daysIn(parts, minOf(it.since, today)) }
+        return ReconDraft(today, entries, tr, pending, parts, days, parts.map { noCategory(p, it) }, resid.values.sum(), open, stale)
+    }
+
+    /** С какими весами делить разницу счёта [name]: по ответам; части, где его промежуток не проходил, не берутся. */
+    private fun weights(d: ReconDraft, name: String, a: ReconAnswers): List<Long> {
+        val n = d.spans.size
+        val own = d.days[name] ?: List(n) { if (it == n - 1) 1L else 0L }
+        val sp = a.split
+        if (sp != null && sp.size == n) {
+            val w = sp.mapIndexed { i, x -> if (own[i] > 0L) x else 0L }
+            if (w.sum() > 0L) return w
+        }
+        val first = own.indexOfFirst { it > 0L }.coerceAtLeast(0)
+        val k = a.span?.coerceIn(first, n - 1) ?: defaultSpan(own)
+        return List(n) { if (it == k) 1L else 0L }
+    }
+
+    private fun pieces(d: ReconDraft, rest: Map<String, Kop>, a: ReconAnswers): Map<String, List<Kop>> =
+        rest.mapValues { (name, r) -> splitWeighted(r, weights(d, name, a)) }
+
+    /** Сколько попадёт в каждую часть при ответах [a] (с учётом знака, по всем счетам вместе). */
+    fun placed(d: ReconDraft, rest: Map<String, Kop>, a: ReconAnswers): List<Kop> {
+        val pc = pieces(d, rest, a)
+        return d.spans.indices.map { s -> pc.values.sumOf { it[s] } }
+    }
+
+    /** Сколько попадёт в каждую часть, если каждый счёт делится по своим дням. */
+    fun byDays(d: ReconDraft, rest: Map<String, Kop>): List<Kop> {
+        val n = d.spans.size
+        val pc = rest.mapValues { (name, r) -> splitWeighted(r, d.days[name]?.takeIf { it.sum() > 0L } ?: List(n) { if (it == n - 1) 1L else 0L }) }
+        return d.spans.indices.map { s -> pc.values.sumOf { it[s] } }
     }
 
     /**
      * Записи по ответам. Недостача на своём счёте — трата «Без категории» в выбранной части; лишнее сначала возвращается
      * в «Без категории» этой части (не больше потраченного), остаток — «Доход при сверке». Накопления и кредитки —
-     * «Сверка» без влияния на жизнь. У каждого счёта сумма записей равна разнице: остаток счёта сходится с введённым.
+     * «Сверка» без влияния на жизнь. «Ещё не прошла» ничего не записывает: строка плана остаётся исполненной, ей ставится
+     * отметка «ожидается». У каждого счёта сумма записей плюс объяснённое строками плана равна разнице.
      */
     fun resolve(d: ReconDraft, a: ReconAnswers, newId: () -> String): ReconResult {
         val ops = ArrayList<Op>()
@@ -233,33 +350,35 @@ object Reconcile {
             resid[t.to] = resid.getValue(t.to) - t.amount
             lines += ReconLine(ReconLine.Kind.TRANSFER, 0L, "${t.from} → ${t.to}")
         }
-        val noCat = d.noCat.toMutableList()
-        val cur = d.spans.lastIndex
+        val add = LinkedHashSet<String>()
+        val drop = LinkedHashSet<String>(d.stale)
+        val cancel = ArrayList<Flow>()
         d.pending.forEachIndexed { i, x ->
-            if (i in a.notPending) return@forEachIndexed
-            val r = resid[x.account] ?: return@forEachIndexed
-            resid[x.account] = r - x.amount
-            if (x.amount < 0) {
-                // Доход не пришёл: денег нет, это трата «Без категории» сегодня; придёт — вернётся лишними деньгами.
-                ops += Op(newId(), d.today, x.amount, x.account, OpCat.NONE, "Ещё не пришло: ${x.flow.title}")
-                if (cur >= 0) noCat[cur] = noCat[cur] - x.amount
-            } else {
-                // Платёж не списан: на жизнь не влияет, остаток счёта сходится.
-                ops += Op(newId(), d.today, x.amount, x.account, OpCat.RECON, "Ещё не списано: ${x.flow.title}")
+            val ans = a.pending[i]?.takeIf { it in x.answers } ?: x.default
+            val r = resid[x.account] ?: 0L
+            when (ans) {
+                PendingAnswer.WAIT -> if (fits(r, x.amount)) {
+                    // Ничего не записываем: плановая строка остаётся исполненной в свою дату.
+                    resid[x.account] = r - x.amount
+                    if (!x.marked) add += x.key
+                    lines += ReconLine(ReconLine.Kind.PENDING, x.amount, x.flow.title)
+                }
+                PendingAnswer.DONE -> drop += x.key
+                PendingAnswer.WONT -> {
+                    // Одно повторение отменено: расчёт уменьшится на эту строку, разница пересчитается.
+                    cancel += x.flow
+                    drop += x.key
+                    resid[x.account] = r - x.amount
+                    lines += ReconLine(ReconLine.Kind.CANCEL, x.amount, x.flow.title)
+                }
+                PendingAnswer.OTHER -> {}
             }
-            lines += ReconLine(ReconLine.Kind.PENDING, x.amount, x.flow.title)
         }
         val rest = resid.filterValues { it != 0L }
-        val unexplained = rest.values.sum()
         if (rest.isNotEmpty() && d.spans.isNotEmpty()) {
             val n = d.spans.size
-            val sp = a.split
-            val weights: List<Long> = if (sp != null && sp.size == n && sp.sum() > 0L) sp
-            else {
-                val k = (a.span ?: d.defaultSpan).coerceIn(0, n - 1)
-                d.spans.indices.map { if (it == k) 1L else 0L }
-            }
-            val pieces = rest.mapValues { (_, r) -> splitWeighted(r, weights) }
+            val pieces = pieces(d, rest, a)
+            val noCat = d.noCat.toMutableList()
             val spent = LongArray(n)
             val refund = LongArray(n)
             val income = LongArray(n)
@@ -298,18 +417,23 @@ object Reconcile {
                 if (income[s] != 0L) lines += ReconLine(ReconLine.Kind.INCOME, income[s], "", d.spans[s])
             }
         }
-        return ReconResult(ops, lines, unexplained)
+        return ReconResult(ops, lines, rest.values.sum(), rest, add, drop, cancel)
     }
 
     /**
-     * Данные после сверки: записи [ops] добавлены, дата сверки ставится только счетам из [entered], то есть тем,
-     * по которым введено число. Если ничего не введено, данные не меняются. Две сверки за день — отдельные записи.
+     * Данные после сверки: записи и отметки из [r] применены, дата сверки ставится только счетам из [entered], то есть
+     * тем, по которым введено число. Если ничего не введено, данные не меняются. Две сверки за день — отдельные записи.
+     * Общая дата [Profile.reconciledAt] нужна только напоминаниям и «Радару».
      */
-    fun apply(p: Profile, today: Date, entered: Set<String>, ops: List<Op>): Profile {
+    fun apply(p: Profile, today: Date, entered: Set<String>, r: ReconResult): Profile {
         if (entered.isEmpty()) return p
-        val last = p.reconciledAt
-        // Старые данные помнят одну дату сверки на все счета: сначала разносим её по счетам.
-        val base: Map<String, Date> = if (p.reconciledOn.isEmpty() && last != null) p.accounts.associate { it.name to last } else p.reconciledOn
-        return p.copy(ops = p.ops + ops, reconciledAt = today, reconciledOn = base + entered.associateWith { today })
+        val overrides = r.cancel.fold(p.overrides) { m, f -> cancelKey(f)?.let { k -> m + (k to 0L) } ?: m }
+        return p.copy(
+            ops = p.ops + r.ops,
+            overrides = overrides,
+            awaiting = p.awaiting + r.addMarks - r.dropMarks,
+            reconciledAt = today,
+            reconciledOn = p.reconciledOn + entered.associateWith { today },
+        )
     }
 }
