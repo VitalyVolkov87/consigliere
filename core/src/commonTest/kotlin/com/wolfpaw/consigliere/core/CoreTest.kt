@@ -181,6 +181,31 @@ class StoreTest {
         assertEquals(p, back)
     }
 
+    /** Старый JSON без полей льготы читается с нулевой льготой. */
+    @Test fun oldCardFileKeepsDefaults() {
+        val json = com.wolfpaw.consigliere.core.store.ProfileJson.write(Demo.profile)
+        val back = com.wolfpaw.consigliere.core.store.ProfileJson.read(json)
+        val card = back.accounts.first { it.kind == Account.Kind.CARD }
+        assertEquals(0, card.graceDays)
+        assertEquals(1, card.statementDay)
+        assertEquals(0, card.minPaymentBp)
+        assertEquals(0, card.postGraceRateBp)
+    }
+
+    /** Условия кредитки переживают копию без потери копеек и процентов. */
+    @Test fun cardTermsSurviveBackup() {
+        val old = Demo.profile.accounts.first { it.kind == Account.Kind.CARD }
+        val p = Demo.profile.copy(accounts = Demo.profile.accounts.map {
+            if (it == old) it.copy(graceDays = 55, statementDay = 25,
+                minPaymentBp = 500, postGraceRateBp = 3490) else it
+        })
+        val back = com.wolfpaw.consigliere.core.store.ProfileJson.read(
+            com.wolfpaw.consigliere.core.store.ProfileJson.write(p))
+        assertEquals(p, back)
+        assertEquals(55, back.accounts.first { it.name == old.name }.graceDays)
+        assertEquals(500, back.accounts.first { it.name == old.name }.minPaymentBp)
+    }
+
     @Test fun newSpendLowersBalanceAndPart() {
         val p = Demo.profile.copy(ops = Demo.profile.ops + Op("n1", Demo.today, -rub(500), "Карта", "Кафе"))
         val now = Engine(p).now(Demo.today)
