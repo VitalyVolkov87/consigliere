@@ -166,6 +166,9 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun addAccount(a: Account) = save(AccountEdits.add(profile, a, today))
     fun renameAccount(old: String, new: String) = save(AccountEdits.rename(profile, old, new))
     fun setCardLimit(name: String, limit: Kop) = save(AccountEdits.setLimit(profile, name, limit))
+    fun setCardTerms(name: String, limit: Kop, graceDays: Int, statementDay: Int,
+                     minPaymentBp: Int, postGraceRateBp: Int) =
+        save(AccountEdits.setCardTerms(profile, name, limit, graceDays, statementDay, minPaymentBp, postGraceRateBp))
     fun closeAccount(name: String) = save(AccountEdits.close(profile, name))
     fun reopenAccount(name: String) = save(AccountEdits.reopen(profile, name, today))
 
