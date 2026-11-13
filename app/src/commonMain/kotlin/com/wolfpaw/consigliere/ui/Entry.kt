@@ -324,7 +324,7 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
 private fun PlanMatchBox(plan: Flow, amount: Kop, date: Date, yes: Boolean, onPick: (Boolean) -> Unit) {
     val diff = amount - plan.amount
     val yesSub = if (diff == 0L && date == plan.date) "плановая строка исполнена, второго дохода не будет"
-    else listOfNotNull("строка плана станет ${money(amount)} ₽".takeIf { diff != 0L }, "разница ${money(diff, true)} ₽ учтётся в плане".takeIf { diff != 0L },
+    else listOfNotNull("строка плана станет ${money(amount)}\u00A0₽".takeIf { diff != 0L }, "разница ${money(diff, true)}\u00A0₽ учтётся в плане".takeIf { diff != 0L },
         "дата ${dayMonth(date)}".takeIf { date != plan.date }).joinToString(", ")
     InfoBox {
         T("По плану ${dayMonth(plan.date)}: ${plan.title}, ${money(plan.amount)} ₽", 16, 700)
