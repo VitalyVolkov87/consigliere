@@ -163,7 +163,7 @@ private fun withholdPreview(p: Profile, jobId: String, key: String?, w: Withhold
     for (step in 0 until 4) {
         if (w.self) {
             val flows = e.fixed(ym).filter { it.ref == "wh:$jobId:$id" && it.date >= from }
-            if (flows.isNotEmpty()) return ym to flows.map { PreviewRow("Платёж", it.date, it.amount, 0L) }
+            if (flows.isNotEmpty()) return ym to flows.groupBy { it.date }.map { (d, fs) -> PreviewRow("Платёж", d, fs.sumOf { it.amount }, 0L) }
             ym = ym.next()
             continue
         }
