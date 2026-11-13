@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.*
 
-private fun riskIcon(k: String) = when (k) { "short", "minus" -> "warn"; "move" -> "swap"; "stale" -> "check"; else -> "lock" }
+private fun riskIcon(k: String) = when (k) { "short", "minus" -> "warn"; "move" -> "swap"; "grace" -> "card"; "stale" -> "check"; else -> "lock" }
 private fun riskColor(k: String) = when (k) { "short", "minus" -> C.red; "move" -> C.amber; else -> C.accent }
 
 /** Короткая карточка радара на «Сейчас»: самое важное предупреждение и сколько ещё. Без предупреждений не видна. */
@@ -54,7 +54,7 @@ fun RadarSheet(model: AppModel, onClose: () -> Unit, onAction: (String) -> Unit)
                 }
                 Sub(r.reason, size = 13)
                 T(r.action, 13, color = C.soft)
-                val btn = when (r.kind) { "move" -> "Перевести"; "stale" -> "Сверить остатки"; "backup" -> "Сохранить копию"; else -> null }
+                val btn = when (r.kind) { "move" -> "Перевести"; "grace" -> "Внести"; "stale" -> "Сверить остатки"; "backup" -> "Сохранить копию"; else -> null }
                 if (btn != null) Row { Btn2(btn, height = 40, size = 14) { onAction(r.kind) } }
             }
         }

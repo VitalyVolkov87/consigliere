@@ -66,4 +66,35 @@ object AccountEdits {
     /** Новый лимит кредитки. */
     fun setLimit(p: Profile, name: String, limit: Kop): Profile =
         p.copy(accounts = p.accounts.map { if (it.name == name && it.kind == Account.Kind.CARD) it.copy(limit = limit) else it })
+
+    /**
+     * Условия льготы карты [name]; null — убрать расчёт льготы. Карта, которая была ещё и кредитом с тем же именем,
+     * перестаёт вести обычный график: кредит удаляется, номера кредитов в разовых досрочках и в отметках «выполнено»
+     * (`done:loan:N@…`, `done:prepay:N@…`) сдвигаются вместе с ним, отметки удалённого кредита убираются.
+     */
+    fun setCardTerms(p: Profile, name: String, terms: CardTerms?): Profile {
+        require(p.accounts.any { it.name == name && it.kind == Account.Kind.CARD }) { "«$name» не кредитка" }
+        val accounts = p.accounts.map { if (it.name == name) it.copy(card = terms) else it }
+        val i = if (terms == null) -1 else p.loans.indexOfFirst { it.name == name }
+        if (i < 0) return p.copy(accounts = accounts)
+        return p.copy(accounts = accounts, loans = p.loans.filterIndexed { k, _ -> k != i },
+            prepayOnce = p.prepayOnce.filter { it.loan != i }.map { if (it.loan > i) it.copy(loan = it.loan - 1) else it },
+            overrides = shiftLoanKeys(p.overrides, i))
+    }
+
+    /** Ключи правок с номером кредита: отметки удалённого кредита [i] убрать, у следующих номер уменьшить на один. */
+    private fun shiftLoanKeys(o: Map<String, Kop>, i: Int): Map<String, Kop> {
+        val out = LinkedHashMap<String, Kop>()
+        for ((k, v) in o) {
+            val m = Regex("^(done:(?:loan|prepay)):(\\d+)@(.*)$").find(k)
+            if (m == null) { out[k] = v; continue }
+            val n = m.groupValues[2].toInt()
+            when {
+                n == i -> Unit
+                n > i -> out["${m.groupValues[1]}:${n - 1}@${m.groupValues[3]}"] = v
+                else -> out[k] = v
+            }
+        }
+        return out
+    }
 }

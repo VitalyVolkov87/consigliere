@@ -104,7 +104,12 @@ private fun AppContent(model: AppModel, ui: UiState) {
         }
         sh.kind == "accounts" -> AccountsSheet(model, now, close, onReconcile = { ui.sheet = SheetReq("reconcile") },
             onTransfer = { ui.sheet = SheetReq("add:transfer") }, onAdd = { ui.sheet = SheetReq("add:spend", account = it) })
-        sh.kind == "reconcile" -> ReconcileSheet(model, now, close)
+        // После сверки: если долг кредитки вырос, а в плане было погашение, спрашиваем, прошёл ли платёж.
+        sh.kind == "reconcile" -> ReconcileSheet(model, now, onClose = { ui.sheet = if (model.cardQuestion() != null) SheetReq("cardq") else null })
+        sh.kind == "cardq" -> model.cardQuestion()?.let { CardQuestionSheet(model, it, close) } ?: close()
+        sh.kind == "card" -> CardSheet(model, engine, now, sh.account ?: "", sh.id?.toIntOrNull() ?: 0, close,
+            onTerms = { ui.sheet = SheetReq("cardterms", account = sh.account) }, onPay = { ui.sheet = SheetReq("add:transfer") })
+        sh.kind == "cardterms" -> CardTermsSheet(model, sh.account ?: "", close) { ui.sheet = SheetReq("card", account = sh.account) }
         sh.kind == "data" -> DataSheet(model, profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
             onReset = { model.resetToDemo(); ui.sheet = null })
         sh.kind == "month" -> MonthPlanSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, close) { ui.sheet = SheetReq("flow", flow = it) }
@@ -116,7 +121,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "invest" -> InvestSheet(close)
         sh.kind == "whatif" -> WhatIfSheet(model, close, sh.id?.substringBefore(":"), sh.id?.substringAfter(":", "0")?.toIntOrNull() ?: 0)
         sh.kind == "radar" -> RadarSheet(model, close) { k -> when (k) {
-            "move" -> ui.sheet = SheetReq("add:transfer")
+            "move", "grace" -> ui.sheet = SheetReq("add:transfer")
             "stale" -> ui.sheet = SheetReq("reconcile")
             else -> { ui.sheet = null; ui.screen = "data" }
         }; Unit }
@@ -124,7 +129,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
         sh.kind == "cats" -> CategoriesSheet(model, close, onEdit = { ui.sheet = SheetReq("cat", id = it) }, onNew = { ui.sheet = SheetReq("cat") })
         sh.kind == "cat" -> CategoryEditSheet(model, sh.id, onClose = { ui.sheet = SheetReq("cats") })
-        sh.kind == "account" -> AccountSheet(model, now, sh.account, close) { ui.sheet = SheetReq("reconcile") }
+        sh.kind == "account" -> AccountSheet(model, now, sh.account, close, onCard = { ui.sheet = SheetReq(if (profile.accounts.any { a -> a.name == it && a.card != null }) "card" else "cardterms", account = it) }) { ui.sheet = SheetReq("reconcile") }
         sh.kind.startsWith("work") -> profile.jobs.firstOrNull { it.id == sh.id }?.let { j ->
             val toWork = { ui.sheet = SheetReq("work", id = j.id) }
             val toHistory = { ui.sheet = SheetReq("workhist", id = j.id) }

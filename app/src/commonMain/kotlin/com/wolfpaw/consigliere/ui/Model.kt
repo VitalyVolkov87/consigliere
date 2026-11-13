@@ -104,7 +104,7 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     /** Разовая правка плановой строки в месяце: null — убрать правку, 0 — пропустить. */
     fun setOverride(key: String, amount: Kop?) = save(profile.copy(overrides = if (amount == null) profile.overrides - key else profile.overrides + (key to amount)))
     /** Перевод «из плана»: строка плана считается выполненной сегодня. */
-    fun markDone(f: Flow) = setOverride("done:${f.ref}@${f.date.ym}", 1)
+    fun markDone(f: Flow) = setOverride("done:${CardLedger.eventRef(f.ref)}@${f.date.ym}", 1)
     fun addPrepayOnce(loan: Int, amount: Kop, date: Date, account: String) =
         save(profile.copy(prepayOnce = profile.prepayOnce + OncePrepay("p${date.epochDay}-${seq++}-${profile.prepayOnce.size}", date, loan, amount, account)))
     fun newKey(prefix: String) = "$prefix${today.epochDay}-${profile.ops.size}-${seq++}"
@@ -192,6 +192,12 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun renameAccount(old: String, new: String) = save(AccountEdits.rename(profile, old, new))
     fun setCardLimit(name: String, limit: Kop) = save(AccountEdits.setLimit(profile, name, limit))
     fun closeAccount(name: String) = save(AccountEdits.close(profile, name))
+
+    /** Условия льготы кредитки; null — не считать льготу. Прежний кредит с тем же именем при включении убирается. */
+    fun setCardTerms(name: String, terms: CardTerms?) = save(AccountEdits.setCardTerms(profile, name, terms))
+    /** Вопрос после сверки: плановое погашение кредитки «прошло?». */
+    fun cardQuestion(): CardQuestion? = CardQuestions.pending(engine, today)
+    fun answerCard(q: CardQuestion, paid: Kop) = save(CardQuestions.answer(profile, q, paid))
     fun reopenAccount(name: String) = save(AccountEdits.reopen(profile, name, today))
 
     // Категории (задача №8): свои, правка библиотеки, скрытие. Переименование меняет и записи с платежами.

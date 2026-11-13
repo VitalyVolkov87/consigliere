@@ -21,8 +21,10 @@ data class ReconSpan(val start: Date, val end: Date, val from: Date, val to: Dat
 }
 
 /** Счёт, по которому введён остаток: [calc] — по расчёту, [actual] — введено, [since] — когда сверяли в прошлый раз. */
-data class ReconEntry(val name: String, val kind: Account.Kind, val calc: Kop, val actual: Kop, val since: Date) {
+data class ReconEntry(val name: String, val kind: Account.Kind, val calc: Kop, val actual: Kop, val since: Date, val grace: Boolean = false) {
     val diff: Kop get() = actual - calc
+    /** Рост долга кредитки с льготой: записывается как трата «Без категории» в части, а не как «Сверка» (задача №1). */
+    val cardGrowth: Boolean get() = grace && diff < 0L
 }
 
 /** Похоже на перевод между своими счетами: с [from] ушло, на [to] пришло [amount]. */
@@ -255,7 +257,7 @@ object Reconcile {
     fun draft(e: Engine, today: Date, entered: Map<String, Kop>): ReconDraft {
         val p = e.profile
         val entries = e.balances(today).filter { it.name in entered }.map { a ->
-            ReconEntry(a.name, a.kind, a.balance, entered.getValue(a.name), since(p, a.name))
+            ReconEntry(a.name, a.kind, a.balance, entered.getValue(a.name), since(p, a.name), a.card != null)
         }
         val ownAll = entries.filter { it.kind == Account.Kind.OWN }
         val own = ownAll.filter { it.diff != 0L }
@@ -285,11 +287,14 @@ object Reconcile {
         }
         pending += expected(e, today, resid.filterValues { it != 0L }, own.associate { it.name to it.since }, p.awaiting)
         for (x in pending.filter { !it.marked }) resid[x.account] = (resid[x.account] ?: 0L) - x.amount
+        // Рост долга кредитки с льготой без записей: трата «Без категории» в частях, как недостача на своём счёте (задача №1).
+        val growth = entries.filter { it.cardGrowth }
+        growth.forEach { resid[it.name] = it.diff }
         val open = resid.filterValues { it != 0L }.keys.toList()
         // Части — от самой давней прошлой сверки среди счетов с разницей; у каждого счёта свои дни в них.
-        val gap = (own.ifEmpty { ownAll }).minByOrNull { it.since }
+        val gap = (own + growth).ifEmpty { ownAll }.minByOrNull { it.since }
         val parts = gap?.let { spans(e, it.since, today) } ?: emptyList()
-        val days = ownAll.associate { it.name to daysIn(parts, minOf(it.since, today)) }
+        val days = (ownAll + growth).associate { it.name to daysIn(parts, minOf(it.since, today)) }
         return ReconDraft(today, entries, tr, pending, parts, days, parts.map { noCategory(p, it) }, resid.values.sum(), open, stale)
     }
 
@@ -335,7 +340,7 @@ object Reconcile {
         val resid = LinkedHashMap<String, Kop>()
         for (en in d.entries) {
             if (en.diff == 0L) continue
-            if (en.kind == Account.Kind.OWN) resid[en.name] = en.diff
+            if (en.kind == Account.Kind.OWN || en.cardGrowth) resid[en.name] = en.diff
             else {
                 ops += Op(newId(), d.today, en.diff, en.name, OpCat.RECON, NOTE)
                 lines += ReconLine(ReconLine.Kind.CAPITAL, en.diff, en.name)
