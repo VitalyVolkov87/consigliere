@@ -27,11 +27,33 @@ data class Job(
 }
 
 /**
- * Удержание из зарплаты (FIN-WITHHOLD): [bp] — доля, [fixed] — сумма; [afterTax] — от суммы после НДФЛ (алименты, листы),
- * иначе от начисленного (профсоюз). Удерживается из второй выплаты месяца.
+ * Удержание из выплат работы (FIN-WITHHOLD). [kind]: alimony — алименты на детей, writ — исполнительный лист,
+ * loan — заём работодателю, union — профсоюз, other — своё (по заявлению работника).
+ * Размер: [law] — доля по закону от числа несовершеннолетних детей (1/4, 1/3, 1/2 по ст. 81 СК); иначе [bp] от базы плюс
+ * [fixed] в месяц. База — выплата после НДФЛ; [afterTax] = false — старая запись «от начисленного».
+ * [from] и [until] — удержание действует по дате выплаты с [from] по [until] включительно (null — без границы).
+ * Одну строку («Алименты») составляют записи с общим [id]: правка «с даты» закрывает старую запись и начинает новую.
  */
-data class Withhold(val kind: String, val name: String, val bp: Int = 0, val fixed: Kop = 0, val afterTax: Boolean = false) {
-    fun of(p: Payslip): Kop = fixed + pct(if (afterTax) p.gross - p.ndfl else p.gross, bp)
+data class Withhold(
+    val kind: String, val name: String, val bp: Int = 0, val fixed: Kop = 0, val afterTax: Boolean = false,
+    val id: String = "", val from: Date? = null, val until: Date? = null,
+    /** Кому платятся алименты (имя). */
+    val payee: String = "",
+    /** Дети, на которых платятся алименты. */
+    val children: List<Child> = emptyList(),
+    val law: Boolean = false,
+    /** Исполнительный лист о вреде здоровью, смерти кормильца, ущербе от преступления: первая очередь и предел 70%. */
+    val severe: Boolean = false,
+) {
+    /** Общий ключ строки: у старых записей без [id] — вид и название. */
+    val key: String get() = id.ifEmpty { "$kind:$name" }
+    fun activeOn(d: Date): Boolean = (from == null || d >= from) && (until == null || d <= until)
+}
+
+/** Ребёнок, на которого платятся алименты. С 18-летия ([adultOn]) алименты на него не удерживаются. */
+data class Child(val name: String, val birth: Date) {
+    val adultOn: Date get() = if (birth.m == 2 && birth.d == 29 && !Date.isLeap(birth.y + 18)) Date(birth.y + 18, 3, 1) else Date(birth.y + 18, birth.m, birth.d)
+    fun minorOn(d: Date): Boolean = d < adultOn
 }
 
 /** Разовое досрочное погашение кредита [loan] (номер в списке) со счёта [account]. */
@@ -226,24 +248,52 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     fun sickPays(job: Job): List<SickPay> = job.sick.map { sickPay(job, it) }
 
+    /**
+     * Выплаты работодателя, которые приходят в месяце [ym]: аванс, вторая выплата зарплаты, отпускные, больничные
+     * (часть работодателя и часть СФР). Суммы — до удержаний: начислено и НДФЛ каждой выплаты.
+     */
+    fun jobPayments(job: Job, ym: YearMonth): List<JobPay> {
+        val out = ArrayList<JobPay>()
+        val start = job.startedAt
+        for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
+            if (start != null && x.last < start) continue
+            val p = slip(job, x)
+            if (p.salaryDate.ym == ym) out += JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.gross - p.advanceGross, p.ndfl - p.advanceNdfl)
+            if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl)
+        }
+        vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}", it.gross, it.ndfl) }
+        sickPays(job).forEach { p ->
+            val ref = "sick:${job.id}:${p.leave.start}"
+            if (p.employerDate.ym == ym) out += JobPay(p.employerDate, "Больничный, работодатель", ref, p.employerGross, p.employerNdfl)
+            if (p.sfrDays > 0 && p.sfrDate.ym == ym) out += JobPay(p.sfrDate, "Больничный, СФР", "$ref:sfr", p.sfrGross, p.sfrNdfl)
+        }
+        return out
+    }
+
+    /**
+     * Удержания из выплаты [pay] (FIN-WITHHOLD). [pays] — все выплаты работы в этом месяце: твёрдая сумма в месяц
+     * удерживается один раз, с первой по дате выплаты месяца; доли — с каждой выплаты.
+     */
+    fun withhold(job: Job, pay: JobPay, pays: List<JobPay> = jobPayments(job, pay.date.ym)): WithholdResult {
+        if (job.withholds.none { it.activeOn(pay.date) }) return WithholdResult(pay.net, emptyList(), 0)
+        val first = pays.minWithOrNull(compareBy<JobPay>({ it.date }, { it.ref })) == pay
+        return Withholds.apply(job.withholds, pay.date, pay.gross, pay.ndfl, first)
+    }
+
+    /** Удержания из выплаты работы с номером [ref] в день [date] (для листка выплаты); null — такой выплаты нет. */
+    fun withholdOf(job: Job, ref: String, date: Date): WithholdResult? {
+        val pays = jobPayments(job, date.ym)
+        val pay = pays.firstOrNull { it.ref == ref && it.date == date } ?: return null
+        return withhold(job, pay, pays)
+    }
+
     fun incomes(ym: YearMonth): List<Flow> {
         val out = ArrayList<Flow>()
         val two = profile.jobs.size > 1
         for (job in profile.jobs) {
             val tag = if (two) " · ${job.name}" else ""
-            val start = job.startedAt
-            for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
-                if (start != null && x.last < start) continue
-                val p = slip(job, x)
-                if (p.salaryDate.ym == ym) out += Flow(p.salaryDate, "Зарплата за ${monthName(x)}$tag", p.salaryNet - job.withholds.sumOf { it.of(p) }, Flow.Kind.INCOME, "salary:${job.id}:$x")
-                if (p.advanceDate.ym == ym) out += Flow(p.advanceDate, "Аванс за ${monthName(x)}$tag", p.advanceNet, Flow.Kind.INCOME, "advance:${job.id}:$x")
-            }
-            vacationPays(job).filter { it.date.ym == ym }.forEach { out += Flow(it.date, "Отпускные$tag", it.net, Flow.Kind.INCOME, "vacation:${job.id}") }
-            sickPays(job).forEach { p ->
-                val ref = "sick:${job.id}:${p.leave.start}"
-                if (p.employerDate.ym == ym) out += Flow(p.employerDate, "Больничный, работодатель$tag", p.employerNet, Flow.Kind.INCOME, ref)
-                if (p.sfrDays > 0 && p.sfrDate.ym == ym) out += Flow(p.sfrDate, "Больничный, СФР$tag", p.sfrNet, Flow.Kind.INCOME, "$ref:sfr")
-            }
+            val pays = jobPayments(job, ym)
+            pays.forEach { pay -> out += Flow(pay.date, pay.title + tag, pay.net - withhold(job, pay, pays).total, Flow.Kind.INCOME, pay.ref) }
         }
         profile.side.filter { it.active(ym) }.forEach { s -> sideAmount(s, ym).takeIf { it > 0 }?.let { out += Flow(ym.day(s.day), s.name, it, Flow.Kind.INCOME, "side:${s.id}") } }
         return out.filter(::inPlan).sortedBy { it.date }

@@ -188,6 +188,17 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun setYearEarnings(id: String, year: Int, amount: Kop?) =
         editJob(id) { it.copy(earningsByYear = if (amount == null) it.earningsByYear - year else it.earningsByYear + (year to amount)) }
 
+    // ---------- Работа: удержания (задача №4) ----------
+
+    /** Новая строка удержаний с даты [from] (в [w] уже стоят [Withhold.from] и [Withhold.until]); у строки появляется свой номер. */
+    fun addWithhold(jobId: String, w: Withhold) = editJob(jobId) { it.withholdAdded(w.copy(id = newKey("w"))) }
+
+    /** Правка строки [key] с даты [from]: прошлые выплаты считаются по прежней записи. */
+    fun changeWithholdFrom(jobId: String, key: String, from: Date, w: Withhold) = editJob(jobId) { it.withholdChangedFrom(key, from, w) }
+
+    /** Закончить строку [key]: последняя выплата с удержанием — по дату [last] включительно. */
+    fun endWithhold(jobId: String, key: String, last: Date) = editJob(jobId) { it.withholdEndedOn(key, last) }
+
     fun addAccount(a: Account) = save(AccountEdits.add(profile, a, today))
     fun renameAccount(old: String, new: String) = save(AccountEdits.rename(profile, old, new))
     fun setCardLimit(name: String, limit: Kop) = save(AccountEdits.setLimit(profile, name, limit))

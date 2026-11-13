@@ -337,7 +337,10 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
     val ym = today.ym.prev()
     val t = j.terms(ym.first)
     val s = Payroll(ProductionCalendar.russia(), t).month(ym)
-    val calc = s.salaryNet - j.withholds.sumOf { it.of(s) }
+    // Мастер сверяет вторую выплату: удержания считаются с неё по тем же правилам, что и в плане (твёрдая сумма — с первой выплаты календарного месяца).
+    val take = { ws: List<Withhold> -> Withholds.apply(ws, s.salaryDate, s.gross - s.advanceGross, s.ndfl - s.advanceNdfl, first = t.salaryDay <= t.advanceDay) }
+    val held = take(j.withholds)
+    val calc = s.salaryNet - held.total
     when (sub) {
         "" -> {
             StepHead("${j.name} · 6 из 6", "Проверим расчёт", "Вот что получилось за ${monthLow(ym)}. Пока не проверено, суммы в плане помечены «≈».")
@@ -351,7 +354,7 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
                 })
                 Divider()
                 Kv(listOf("Начислено" to money(s.gross), "НДФЛ (две базы)" to money(-s.ndfl), "Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet)) +
-                    j.withholds.map { it.name to money(-it.of(s)) } + listOf("К выплате" to money(calc)), total = true)
+                    held.lines.map { it.withhold.name to money(-it.taken) } + listOf("К выплате" to money(calc)), total = true)
             }
             Lbl("КАК ПРОВЕРИТЬ")
             Option("Сверить с тем, что пришло на карту", "одна цифра, из приложения банка", false, "check", C.accent, right = { Ic("chev", C.faint, 16) }) { onSub("actual") }
@@ -376,22 +379,26 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
         }
         else -> {
             val a = parseRub(j.actual.replace(" ", "")) ?: 0
-            val diff = if (a > 0) a - (s.salaryNet - j.withholds.sumOf { it.of(s) }) else 0
+            val diff = if (a > 0) a - calc else 0
             StepHead("Шаг 6 из 10 · ${j.name}", "Что удерживают из зарплаты?", "Отметьте строки из расчётного листка.")
             if (a > 0) Column(Modifier.padding(start = 14.dp)) { Sub("Разница за ${monthLow(ym)}"); T("${money(diff, true)} ₽", 24, 800) }
             Lbl("ЧТО УДЕРЖИВАЮТ")
-            val unionBp = if (diff < 0) ((-diff * 10_000 + s.gross / 2) / s.gross).toInt() else 100
-            listOf(Triple("union", "Профсоюзные взносы", "user") to Withhold("union", "Профсоюзные взносы", bp = unionBp.coerceIn(1, 300)),
+            // Мастер ведёт только простые записи (без своего номера); строки из «Моих данных → Удержания» он не трогает.
+            val net2 = (s.gross - s.advanceGross) - (s.ndfl - s.advanceNdfl)
+            val unionBp = if (diff < 0 && net2 > 0) ((-diff * 10_000 + net2 / 2) / net2).toInt() else 100
+            listOf(Triple("union", "Профсоюзные взносы", "user") to Withhold("union", "Профсоюзные взносы", bp = unionBp.coerceIn(1, 300), afterTax = true),
                 Triple("alimony", "Алименты", "kid") to Withhold("alimony", "Алименты", bp = 2500, afterTax = true),
                 Triple("writ", "Исполнительный лист", "bank") to Withhold("writ", "Исполнительный лист", fixed = maxOf(0, -diff)),
                 Triple("other", "Заём, ДМС, другое", "swap") to Withhold("other", "Удержание", fixed = maxOf(0, -diff))).forEach { (t, w) ->
-                val on = j.withholds.any { it.kind == t.first }
-                Option(t.second, if (on) (if (w.bp > 0) "${w.bp / 100}${if (w.bp % 100 != 0) "," + (w.bp % 100) else ""}% от ${if (w.afterTax) "суммы после НДФЛ" else "начисленного ${money(s.gross)}"}" else "сумма ${money(w.fixed)}") else "",
-                    on, t.third, C.accent, right = { if (on) T(money(-j.withholds.first { it.kind == t.first }.of(s)), 15, 700) }) {
-                    if (on) j.withholds.removeAll { it.kind == t.first } else j.withholds += w
+                val own = j.withholds.firstOrNull { it.kind == t.first && it.id.isEmpty() }
+                val on = own != null
+                Option(t.second, if (own != null) (if (own.bp > 0) "${bpText(own.bp)}% от ${if (own.afterTax) "суммы после НДФЛ" else "начисленного ${money(s.gross)}"}" else "сумма ${money(own.fixed)} в месяц") else "",
+                    on, t.third, C.accent, right = { if (own != null) T(money(-(held.lines.firstOrNull { it.withhold == own }?.taken ?: 0L)), 15, 700) }) {
+                    if (own != null) j.withholds.remove(own) else j.withholds += w
                 }
             }
-            val left = if (a > 0) a - (s.salaryNet - j.withholds.sumOf { it.of(s) }) else null
+            if (j.withholds.any { it.id.isNotEmpty() }) Sub("Остальные удержания настроены в «Моих данных», здесь они не меняются.", size = 13)
+            val left = if (a > 0) a - (s.salaryNet - take(j.withholds).total) else null
             if (left == 0L) Note("Сошлось до рубля. С этой работы каждый месяц будет удерживаться так же: следующие выплаты уже с этим.", "ok")
             else if (left != null) Note("Пока расходится на ${money(left, true)} ₽.", "warn")
         }
