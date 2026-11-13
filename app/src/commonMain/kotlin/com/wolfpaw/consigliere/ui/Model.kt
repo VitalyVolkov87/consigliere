@@ -163,6 +163,19 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         b.save("Консильери-операции-$realToday.csv", "\uFEFF" + (listOf("Дата;Сумма;Счёт;Категория;Название") + rows).joinToString("\r\n"), "text/csv", done)
     }
 
+    // ---------- Работа: история условий (задача №2) ----------
+
+    private fun editJob(id: String, edit: (Job) -> Job) = save(profile.copy(jobs = profile.jobs.map { if (it.id == id) edit(it) else it }))
+
+    /** Новая запись условий с даты [from]; прошлые записи не меняются. */
+    fun changeJobFrom(id: String, from: Date, edit: (JobTerms) -> JobTerms) = editJob(id) { it.changedFrom(from, edit) }
+
+    /** Индексация: оклад × (1 + [bp] / 10 000) с даты [from]. */
+    fun indexJob(id: String, from: Date, bp: Int) = editJob(id) { it.indexedFrom(from, bp) }
+
+    /** «Работаю с»: null — дата не указана. */
+    fun setWorkStart(id: String, date: Date?) = editJob(id) { it.copy(startedAt = date) }
+
     fun addAccount(a: Account) = save(AccountEdits.add(profile, a, today))
     fun renameAccount(old: String, new: String) = save(AccountEdits.rename(profile, old, new))
     fun setCardLimit(name: String, limit: Kop) = save(AccountEdits.setLimit(profile, name, limit))

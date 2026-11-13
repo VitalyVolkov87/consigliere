@@ -35,6 +35,10 @@ data class JobTerms(
     val advanceFixed: Kop = 0,
 )
 
+/** Условия на дату: последняя запись с from ≤ даты; до первой записи действуют первые условия. */
+fun termsAt(history: List<JobTerms>, d: Date): JobTerms =
+    history.filter { it.from <= d }.maxByOrNull { it.from } ?: history.minBy { it.from }
+
 /** Отпуск: календарные дни с [start] по [end] включительно. */
 data class Vacation(val start: Date, val end: Date) {
     fun contains(d: Date) = d >= start && d <= end
@@ -96,41 +100,65 @@ data class VacationPay(val vacation: Vacation, val days: Int, val avgDaily: Kop,
     val net: Kop get() = gross - ndfl
 }
 
-class Payroll(private val cal: ProductionCalendar, private val terms: JobTerms) {
+/**
+ * Расчёт месяца по истории условий [history]. Если условия меняются в середине месяца, месяц делится на куски по дням:
+ * каждый кусок считается по своим условиям (оклад × отработанные дни куска / рабочие дни всего месяца,
+ * премии и надбавки по ставкам куска), куски складываются. [since] — день начала работы: дни до него не оплачиваются.
+ */
+class Payroll(private val cal: ProductionCalendar, private val history: List<JobTerms>, private val since: Date? = null) {
+
+    constructor(cal: ProductionCalendar, terms: JobTerms) : this(cal, listOf(terms))
 
     /** Месяц: [vacations] уменьшают отработанные дни; [ytdMain]/[ytdDistrict] — базы с начала года до этого месяца. */
     fun month(ym: YearMonth, vacations: List<Vacation> = emptyList(), ytdMain: Kop = 0, ytdDistrict: Kop = 0): Payslip {
-        val t = terms
-        val norm = cal.workdays(ym)
-        fun worked(to: Int) = (1..to).count { val d = ym.day(it); cal.isWorkday(d) && vacations.none { v -> v.contains(d) } }
-        val w = worked(ym.days)
-        val w15 = worked(15)
+        val norm = cal.workdays(ym).toLong()
+        val days = ym.dates().filter { since == null || it >= since }
+        fun worked(d: Date) = cal.isWorkday(d) && vacations.none { v -> v.contains(d) }
+        val w = days.count { worked(it) }
 
-        val base = divRound(t.salary * w, norm.toLong())
-        val bonusAll = t.bonuses.filter { it.guaranteed && it.due(ym) }
-        fun bonusOf(b: Bonus) = pct(if (b.onWorked) base else t.salary, b.bp)
-        val bonus = bonusAll.sumOf { bonusOf(it) }
-        val coefBase = base + bonusAll.filter { it.withCoefficients }.sumOf { bonusOf(it) }
-        val district = pct(coefBase, t.districtBp)
-        val north = pct(coefBase, t.northBp)
+        // Условия на 15-е задают аванс: день выплаты, доля или сумма. Условия на последний день месяца — день зарплаты.
+        val tAdv = termsAt(history, ym.day(15))
+        val tLast = termsAt(history, ym.last)
+        val advByDays = tAdv.advanceFixed <= 0 && tAdv.advancePctBp <= 0
 
-        // Аванс: оклад за отработанные дни 1–15 с районным и северной, без премии. НДФЛ — при выплате.
-        val advBase = when {
-            t.advanceFixed > 0 -> t.advanceFixed
-            t.advancePctBp > 0 -> pct(t.salary, t.advancePctBp)
-            else -> divRound(t.salary * w15, norm.toLong())
+        var base = 0L; var bonus = 0L; var district = 0L; var north = 0L
+        var advBase = 0L; var advExtra = 0L
+        for ((t, ds) in days.groupBy { termsAt(history, it) }) {
+            // Каждый кусок округляется до копейки отдельно.
+            val part = divRound(t.salary * ds.count { worked(it) }, norm)
+            val due = t.bonuses.filter { it.guaranteed && it.due(ym) }
+            // База «полный оклад» берётся за календарные дни куска (весь месяц — полная премия).
+            fun bonusOf(b: Bonus) = if (b.onWorked) pct(part, b.bp) else divRound(t.salary * b.bp * ds.size, 10_000L * ym.days)
+            val coefBase = part + due.filter { it.withCoefficients }.sumOf { bonusOf(it) }
+            base += part
+            bonus += due.sumOf { bonusOf(it) }
+            district += pct(coefBase, t.districtBp)
+            north += pct(coefBase, t.northBp)
+            // Аванс: оклад за отработанные дни 1–15 с районным и северной, без премии.
+            if (advByDays) {
+                val a = divRound(t.salary * ds.count { it.d <= 15 && worked(it) }, norm)
+                advBase += a
+                advExtra += pct(a, t.districtBp) + pct(a, t.northBp)
+            }
         }
-        val advDistrict = if (t.advanceFixed > 0 || t.advancePctBp > 0) 0L else pct(advBase, t.districtBp) + pct(advBase, t.northBp)
-        val advNdfl = Ndfl.tax(ytdMain, advBase, Ndfl.MAIN) + Ndfl.tax(ytdDistrict, advDistrict, Ndfl.DISTRICT)
-
+        // Аванс долей оклада или суммой: надбавки не добавляются; если работа началась позже 15-го, аванса нет.
+        if (!advByDays) {
+            advBase = when {
+                days.none { it.d <= 15 } -> 0L
+                tAdv.advanceFixed > 0 -> tAdv.advanceFixed
+                else -> pct(tAdv.salary, tAdv.advancePctBp)
+            }
+        }
+        // НДФЛ — при выплате аванса и по итогам месяца.
+        val advNdfl = Ndfl.tax(ytdMain, advBase, Ndfl.MAIN) + Ndfl.tax(ytdDistrict, advExtra, Ndfl.DISTRICT)
         val ndflMain = Ndfl.tax(ytdMain, base + bonus, Ndfl.MAIN)
         val ndflDistrict = Ndfl.tax(ytdDistrict, district + north, Ndfl.DISTRICT)
 
-        fun pay(d: Date) = if (t.shiftPayday) cal.shiftBack(d) else d
+        fun pay(d: Date, shift: Boolean) = if (shift) cal.shiftBack(d) else d
         return Payslip(
-            ym, norm, w, base, bonus, district, north, ndflMain, ndflDistrict,
-            advanceGross = advBase + advDistrict, advanceNdfl = advNdfl,
-            advanceDate = pay(ym.day(t.advanceDay)), salaryDate = pay(ym.next().day(t.salaryDay)),
+            ym, norm.toInt(), w, base, bonus, district, north, ndflMain, ndflDistrict,
+            advanceGross = advBase + advExtra, advanceNdfl = advNdfl,
+            advanceDate = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday), salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
         )
     }
 
@@ -140,7 +168,7 @@ class Payroll(private val cal: ProductionCalendar, private val terms: JobTerms) 
         val avg = avgDaily ?: divRound(earnings12 * 10, 12L * 293)
         val gross = avg * days
         val ndfl = Ndfl.tax(ytdMain, gross, Ndfl.MAIN)
-        val date = if (terms.shiftPayday) cal.shiftBack(v.start.plusDays(-daysBefore.toLong())) else v.start.plusDays(-daysBefore.toLong())
+        val date = v.start.plusDays(-daysBefore.toLong()).let { if (termsAt(history, v.start).shiftPayday) cal.shiftBack(it) else it }
         return VacationPay(v, days, avg, gross, ndfl, date)
     }
 }

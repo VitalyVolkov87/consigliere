@@ -135,13 +135,14 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onWork: () -> Uni
                 f.ref.startsWith("salary") -> {
                     val ym = parts.getOrNull(2)?.split('-')?.let { YearMonth(it[0].toInt(), it[1].toInt()) } ?: f.date.ym.prev()
                     val s = engine.slip(job, ym)
+                    val ta = job.termsAt(ym.last)   // ставки месяца начисления, а не дня выплаты
                     Row { T("Расчётный листок", 15, 700, modifier = Modifier.weight(1f)); Sub("${monthLow(ym)}, ${s.workedDays} из ${s.normDays} дней") }
                     val pct = { a: Kop, b: Kop -> if (b > 0) "${(a * 100 + b / 2) / b}%" else "" }
                     Kv(buildList {
                         add("Оклад за ${s.workedDays} рабочих ${plural(s.workedDays, "день", "дня", "дней")}" to money(s.base))
-                        if (s.bonus > 0) add("Премия ${(t.bonuses.firstOrNull()?.bp ?: 0) / 100}% от оклада" to money(s.bonus))
-                        if (s.district > 0) add("Районный коэффициент ${1 + t.districtBp / 10000},${(t.districtBp % 10000 / 100).toString().trimEnd('0').ifEmpty { "0" }}" to money(s.district))
-                        if (s.north > 0) add("Северная надбавка ${t.northBp / 100}%" to money(s.north))
+                        if (s.bonus > 0) add("Премия ${(ta.bonuses.firstOrNull()?.bp ?: 0) / 100}% от оклада" to money(s.bonus))
+                        if (s.district > 0) add("Районный коэффициент ${1 + ta.districtBp / 10000},${(ta.districtBp % 10000 / 100).toString().trimEnd('0').ifEmpty { "0" }}" to money(s.district))
+                        if (s.north > 0) add("Северная надбавка ${ta.northBp / 100}%" to money(s.north))
                     })
                     Divider()
                     Kv(listOf("Начислено" to money(s.gross)), total = false)

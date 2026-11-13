@@ -30,6 +30,7 @@ object ProfileJson {
                 },
                 "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) },
                 "mode" to j.mode,
+                "startedAt" to j.startedAt?.let { d(it) },
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax) })
         },
         "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp,
@@ -81,7 +82,8 @@ object ProfileJson {
                     },
                     j.objs("vacations").map { Vacation(pd(it.string("start")), pd(it.string("end"))) },
                     j.longOrNull("earnings12") ?: 0, j.stringOrNull("mode") ?: "5",
-                    j.objs("withholds").map { w -> Withhold(w.string("kind"), w.string("name"), w.longOrNull("bp")?.toInt() ?: 0, w.longOrNull("fixed") ?: 0, w.bool("afterTax", false)) })
+                    j.objs("withholds").map { w -> Withhold(w.string("kind"), w.string("name"), w.longOrNull("bp")?.toInt() ?: 0, w.longOrNull("fixed") ?: 0, w.bool("afterTax", false)) },
+                    j.stringOrNull("startedAt")?.let { pd(it) })
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },

@@ -37,6 +37,8 @@ class JobDraft(var name: String) {
     val withholds = mutableStateListOf<Withhold>()
     var vacStart by mutableStateOf(""); var vacEnd by mutableStateOf("")
     var id = "job"; var earnings12 = 0L; var keepTerms: List<JobTerms> = emptyList(); var vacations: List<Vacation> = emptyList()
+    /** Условия, показанные в мастере, и дата начала работы: без правок история и «Работаю с» остаются как есть. */
+    var baseTerms: JobTerms? = null; var startedAt: Date? = null
 
     fun bp(s: String) = (parseRub(s.replace(" ", "")) ?: 0L).toInt()
     fun districtBp() = if (district >= 0) district else bp(districtOther)
@@ -52,13 +54,13 @@ class JobDraft(var name: String) {
     )
     fun job(from: Date): Job {
         val t = terms(from)
-        val same = keepTerms.lastOrNull()?.let { it.copy(from = t.from) == t } == true
+        val same = baseTerms?.let { it.copy(from = t.from) == t } == true
         val gross = Payroll(ProductionCalendar.russia(), t).month(from.ym).gross
-        return Job(id, name, if (same) keepTerms else keepTerms.filter { it.from < from } + t, vacations, earnings12, mode, withholds.toList())
+        return Job(id, name, if (same) keepTerms else keepTerms.filter { it.from < from } + t, vacations, earnings12, mode, withholds.toList(), startedAt)
     }
     companion object {
         fun from(j: Job, today: Date) = JobDraft(j.name).apply {
-            val t = j.termsAt(today); id = j.id; earnings12 = j.earnings12; keepTerms = j.terms; vacations = j.vacations; mode = j.mode
+            val t = j.termsAt(today); id = j.id; earnings12 = j.earnings12; keepTerms = j.terms; vacations = j.vacations; mode = j.mode; baseTerms = t; startedAt = j.startedAt
             salary = amountText(t.salary); district = if (t.districtBp in listOf(0, 1500, 2000, 3000, 5000, 7000)) t.districtBp else -1
             districtOther = if (district < 0) "${t.districtBp / 100}" else ""; north = if (t.northBp > 0) "${t.northBp / 100}" else ""
             t.bonuses.forEach { b -> when { b.months.isEmpty() -> { monthly = true; monthlyPct = "${b.bp / 100}" }; b.months.size == 4 -> { quarterly = true; quarterlyPct = "${b.bp / 100}" }; else -> { annual = true; annualPct = "${b.bp / 100}"; annualMonth = b.months.first() } }; onWorked = b.onWorked }
