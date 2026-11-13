@@ -268,6 +268,22 @@ fun BillSheet(model: AppModel, bill: Bill?, onClose: () -> Unit) {
     }
 }
 
+/** Параметры льготы для кредитки. */
+@Composable
+private fun CardTermsFields(
+    grace: String, onGrace: (String) -> Unit,
+    statement: String, onStatement: (String) -> Unit,
+    minimum: String, onMinimum: (String) -> Unit,
+    rate: String, onRate: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column { Lbl("Льготный период, дней"); Spacer(Modifier.height(6.dp)); TextIn(grace, onGrace, "0", number = true) }
+        Column { Lbl("День выписки"); Spacer(Modifier.height(6.dp)); TextIn(statement, onStatement, "1", number = true) }
+        Column { Lbl("Минимальный платёж, %"); Spacer(Modifier.height(6.dp)); TextIn(minimum, onMinimum, "0", number = true, suffix = "%") }
+        Column { Lbl("Ставка после льготы, % годовых"); Spacer(Modifier.height(6.dp)); TextIn(rate, onRate, "0", number = true, suffix = "%") }
+    }
+}
+
 private val KINDS = listOf("Карта", "Наличные", "Вклад", "Накопительный", "Кредитка")
 private fun kindOf(i: Int) = when (i) { 0, 1 -> Account.Kind.OWN; 2, 3 -> Account.Kind.SAVINGS; else -> Account.Kind.CARD }
 
@@ -284,7 +300,22 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
     var kind by remember { mutableStateOf(0) }
     var amount by remember { mutableStateOf("") }
     var limit by remember { mutableStateOf((acc ?: closed)?.takeIf { it.kind == Account.Kind.CARD }?.let { amountText(it.limit) } ?: "") }
+    var graceDays by remember { mutableStateOf((acc ?: closed)?.graceDays?.toString() ?: "0") }
+    var statementDay by remember { mutableStateOf((acc ?: closed)?.statementDay?.toString() ?: "1") }
+    var minimum by remember { mutableStateOf(((acc ?: closed)?.minPaymentBp ?: 0).div(100).toString()) }
+    var rate by remember { mutableStateOf(((acc ?: closed)?.postGraceRateBp ?: 0).div(100).toString()) }
     var err by remember { mutableStateOf<String?>(null) }
+    fun cardTerms(): List<Int>? {
+        val g = graceDays.toIntOrNull()
+        val d = statementDay.toIntOrNull()
+        val m = minimum.toIntOrNull()
+        val r = rate.toIntOrNull()
+        if (g == null || g < 0 || d == null || d !in 1..31 || m == null || m !in 0..100 || r == null || r < 0) {
+            err = "Проверьте дни и проценты"
+            return null
+        }
+        return listOf(g, d, m * 100, r * 100)
+    }
     Sheet(onClose) {
         when {
             closed != null -> {
@@ -303,7 +334,11 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
                 Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(title, { title = it; err = null }, listOf("например, Зарплатная", "Наличные", "например, Вклад 14%", "например, Копилка", "например, Кредитка банка")[kind]) }
                 val card = kindOf(kind) == Account.Kind.CARD
                 AmountInput(amount, { amount = it }, label = if (card) "Долг сейчас" else "Сейчас на счёте", focus = false)
-                if (card) Column { Lbl("Кредитный лимит"); Spacer(Modifier.height(6.dp)); TextIn(limit, { limit = it }, "0", number = true, suffix = "₽") }
+                if (card) {
+                    Column { Lbl("Кредитный лимит"); Spacer(Modifier.height(6.dp)); TextIn(limit, { limit = it }, "0", number = true, suffix = "₽") }
+                    CardTermsFields(graceDays, { graceDays = it }, statementDay, { statementDay = it },
+                        minimum, { minimum = it }, rate, { rate = it })
+                }
                 Sub(when (kindOf(kind)) {
                     Account.Kind.OWN -> "Свои деньги для жизни: с них платите и на них приходит зарплата."
                     Account.Kind.SAVINGS -> "Накопления: на жизнь не идут, входят в капитал. На счёт можно положить цель или подушку."
@@ -314,7 +349,9 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
                 Btn("Добавить", title.isNotBlank()) {
                     if (!AccountEdits.nameFree(p, title)) { err = "Счёт с таким названием уже есть"; return@Btn }
                     val lim = parseRub(limit.replace(" ", "")) ?: 0L
-                    model.addAccount(Account(title.trim(), kindOf(kind), if (card) -amt else amt, if (card) lim else 0L))
+                    val terms = if (card) cardTerms() ?: return@Btn else listOf(0, 1, 0, 0)
+                    model.addAccount(Account(title.trim(), kindOf(kind), if (card) -amt else amt, if (card) lim else 0L,
+                        terms[0], terms[1], terms[2], terms[3]))
                     onClose()
                 }
             }
@@ -328,12 +365,22 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
                     }
                 }
                 Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(title, { title = it; err = null }) }
-                if (acc.kind == Account.Kind.CARD) Column { Lbl("Кредитный лимит"); Spacer(Modifier.height(6.dp)); TextIn(limit, { limit = it }, "0", number = true, suffix = "₽") }
+                if (acc.kind == Account.Kind.CARD) {
+                    Column { Lbl("Кредитный лимит"); Spacer(Modifier.height(6.dp)); TextIn(limit, { limit = it }, "0", number = true, suffix = "₽") }
+                    CardTermsFields(graceDays, { graceDays = it }, statementDay, { statementDay = it },
+                        minimum, { minimum = it }, rate, { rate = it })
+                    if (acc.graceDays > 0) Sub("Льгота: ${acc.graceDays} дн. · долг ${money(-acc.balance)}")
+                    else Sub("Без льготного периода")
+                }
                 err?.let { Sub(it, color = C.red) }
                 Btn("Сохранить", title.isNotBlank()) {
                     if (title.trim() != acc.name && !AccountEdits.nameFree(p, title, acc.name)) { err = "Счёт с таким названием уже есть"; return@Btn }
                     model.renameAccount(acc.name, title.trim())
-                    if (acc.kind == Account.Kind.CARD) parseRub(limit.replace(" ", ""))?.let { model.setCardLimit(title.trim(), it) }
+                    if (acc.kind == Account.Kind.CARD) {
+                        val terms = cardTerms() ?: return@Btn
+                        val lim = parseRub(limit.replace(" ", "")) ?: run { err = "Проверьте лимит"; return@Btn }
+                        model.setCardTerms(title.trim(), lim, terms[0], terms[1], terms[2], terms[3])
+                    }
                     onClose()
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
