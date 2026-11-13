@@ -72,7 +72,7 @@ class CategoryEditsTest {
         var q = CategoryEdits.setHidden(p, "Продукты", true)
         q = CategoryEdits.edit(q, "Кафе", "Рестораны", "cafe", 0xFFF2913F)
         val n2 = CategoryEdits.quick(q, Demo.today).map { it.name }
-        assertEquals(listOf("Рестораны", "Аптека", "Бытовое", "Такси", "Проезд", "Одежда и обувь", "Коммуналка", "Развлечения"), n2)
+        assertEquals(listOf("Рестораны", "Аптека", "Бытовое", "Такси", "Проезд", "Одежда и обувь", "Коммуналка", "Досуг"), n2)
         // Без записей — только набор по умолчанию.
         assertEquals(8, CategoryEdits.quick(p.copy(ops = emptyList()), Demo.today).size)
         assertEquals("Продукты", CategoryEdits.quick(p.copy(ops = emptyList()), Demo.today).first().name)
@@ -94,6 +94,14 @@ class CategoryEditsTest {
         assertEquals("Проезд", hid.cats.single().base)
         assertEquals("Проезд", hid.cats.single().name)
         assertTrue(CategoryEdits.find(hid, "Проезд")!!.hidden)
+    }
+
+    // Подписи плиток: ни одно слово названия не длиннее 10 букв, иначе при обычном шрифте оно переносится посреди слова.
+    @Test fun libraryWordsFitTile() {
+        CatLibrary.items.forEach { c -> c.name.split(' ', ',').forEach { w -> assertTrue(w.length <= 10, "${c.name}: «$w»") } }
+        // Прежние названия читаются по псевдониму.
+        val old = Demo.profile.copy(demo = false, ops = Demo.profile.ops + Op("e1", Demo.today, -rub(300), "Карта", "Развлечения", "Развлечения"))
+        assertEquals("Досуг", ProfileJson.read(ProfileJson.write(old)).ops.first { it.id == "e1" }.category)
     }
 
     @Test fun styleChangeWithoutRenameKeepsRecords() {
@@ -123,7 +131,7 @@ class CategoryEditsTest {
         val all = CategoryEdits.all(q)
         assertEquals(36, all.size)
         val rest = all.filter { it.group == "Отдых" }.map { it.name }
-        assertEquals(listOf("Развлечения", "Путешествия", "Хобби, книги", "Рыбалка"), rest)
+        assertEquals(listOf("Досуг", "Отпуск", "Хобби, книги", "Рыбалка"), rest)
         assertTrue(CategoryEdits.find(q, "Рыбалка")!!.custom)
         // Переименование своей: меняется и запись в списке, и записи с ней.
         val withOp = q.copy(ops = q.ops + Op("n1", Demo.today, -rub(700), "Карта", "Рыбалка", "Рыбалка"))
