@@ -332,8 +332,22 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             pays.forEach { pay -> out += Flow(pay.date, pay.title + tag, pay.net - withhold(job, pay, pays).total, Flow.Kind.INCOME, pay.ref) }
         }
         profile.side.filter { it.active(ym) }.forEach { s -> sideAmount(s, ym).takeIf { it > 0 }?.let { out += Flow(ym.day(s.day), s.name, it, Flow.Kind.INCOME, "side:${s.id}") } }
-        return out.filter(::inPlan).sortedBy { it.date }
+        return out.map(::planned).filter(::inPlan).sortedBy { it.date }
     }
+
+    /**
+     * Плановый доход с правкой «пришло иначе» (задача №26): сумма и дата только этого повторения, ключи
+     * «ref@гггг-мм» и «date:ref@гггг-мм» (месяц — выплаты по плану). Правило будущих выплат не меняется.
+     */
+    private fun planned(f: Flow): Flow {
+        val a = profile.overrides["${f.ref}@${f.date.ym}"]
+        val d = profile.overrides["$DATE_KEY${f.ref}@${f.date.ym}"]
+        if (a == null && d == null) return f
+        return f.copy(amount = a ?: f.amount, date = d?.let { Date.fromEpochDay(it) } ?: f.date)
+    }
+
+    /** Плановый доход уже исполнен записанным доходом («да, это он»): сумма и дата взяты из факта. */
+    fun executed(f: Flow): Boolean = profile.overrides.containsKey("$DATE_KEY${f.ref}@${f.date.ym}")
 
     /** Плановая строка отмечена выполненной раньше срока (перевод «из плана»). */
     fun done(f: Flow): Boolean = profile.overrides.containsKey("done:${CardLedger.eventRef(f.ref)}@${f.date.ym}")
@@ -465,8 +479,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         val savingsNames = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
         // «Без категории» с плюсом — возврат при сверке: уменьшает траты части.
         val spends = profile.ops.filter { (it.amount < 0 || it.category == OpCat.NONE) && it.account !in savingsNames && it.category != OpCat.RECON && it.category != OpCat.TRANSFER }
-        // Лишние деньги при сверке сверх «Без категории»: доход, который идёт по дням до узкого месяца.
-        val reconIncome = profile.ops.filter { it.category == OpCat.RECON_INCOME && it.amount > 0 && it.account !in savingsNames }
+        // Лишние деньги сверх «Без категории» (сверка или записанный доход): идут по дням до узкого месяца.
+        val reconIncome = profile.ops.filter { (it.category == OpCat.RECON_INCOME || it.category == OpCat.LIFE_INCOME) && it.amount > 0 && it.account !in savingsNames }
         val adj = HashMap<YearMonth, Kop>()
         val accounts = balances(today)
         val target = if (plan.any { it.ym == view }) view else plan.first().ym
@@ -516,6 +530,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     }
 
     companion object {
+        /** Начало ключа правки даты планового дохода в [Profile.overrides]; значение — номер дня. */
+        const val DATE_KEY = "date:"
         private val NAMES = listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
         fun monthName(ym: YearMonth) = NAMES[ym.m - 1]
     }
