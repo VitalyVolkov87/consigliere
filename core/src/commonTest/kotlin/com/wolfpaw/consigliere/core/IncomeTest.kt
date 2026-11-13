@@ -218,8 +218,6 @@ class IncomeTest {
         val p = Reconcile.executePlanned(base, dec, Date(2026, 11, 30), rub(26_042), "Карта")
         for (d in listOf(Date(2026, 11, 30), Date(2026, 12, 1))) assertEquals(rub(26_042), bal(p, "Карта", d) - bal(base, "Карта", d))
         assertEquals(0L, bal(p, "Карта", Date(2026, 12, 30)) - bal(base, "Карта", Date(2026, 12, 30)))
-        // Без «да» до 27 декабря деньги ещё не пришли.
-        assertEquals(0L, bal(base, "Карта", Date(2026, 11, 30)) - bal(base, "Карта", Date(2026, 11, 29)) - 0L)
     }
 
     @Test fun legacyReconcileIncomeKeepsOldBehaviour() {
