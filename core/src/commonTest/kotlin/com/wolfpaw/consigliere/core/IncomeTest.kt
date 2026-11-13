@@ -212,6 +212,25 @@ class IncomeTest {
         assertEquals(0L, bal(p, "Карта", Date(2026, 12, 1)) - bal(base, "Карта", Date(2026, 12, 1)))
     }
 
+    @Test fun yesMovedToEarlierMonthIsOnAccountOnce() {
+        // Декабрьская подработка (27 декабря, 26 042) пришла 30 ноября: 30 ноября она уже на карте, 1 декабря и 30 декабря не задваивается.
+        val dec = Engine(base).incomes(YearMonth(2026, 12)).first { it.ref == "side:side" }
+        val p = Reconcile.executePlanned(base, dec, Date(2026, 11, 30), rub(26_042), "Карта")
+        for (d in listOf(Date(2026, 11, 30), Date(2026, 12, 1))) assertEquals(rub(26_042), bal(p, "Карта", d) - bal(base, "Карта", d))
+        assertEquals(0L, bal(p, "Карта", Date(2026, 12, 30)) - bal(base, "Карта", Date(2026, 12, 30)))
+        // Без «да» до 27 декабря деньги ещё не пришли.
+        assertEquals(0L, bal(base, "Карта", Date(2026, 11, 30)) - bal(base, "Карта", Date(2026, 11, 29)) - 0L)
+    }
+
+    @Test fun legacyReconcileIncomeKeepsOldBehaviour() {
+        // Старый файл: «Доход» с пометкой «Разница при сверке» в деньги на жизнь не разносится.
+        val old = base.copy(ops = base.ops + Op("old", Date(2026, 11, 12), rub(500), "Карта", "Доход", "Разница при сверке"))
+        val a = Engine(base).now(today); val b = Engine(old).now(today)
+        assertEquals(a.parts, b.parts); assertEquals(a.spent, b.spent); assertEquals(a.lifeAdj, b.lifeAdj)
+        assertEquals(Engine(base).plan, Engine(old).plan)
+        assertEquals(room(base), room(old))
+    }
+
     @Test fun revertRestoresPlan() {
         // «Да» и возврат как по плану: данные те же, что были.
         val p = Reconcile.executePlanned(base, planned(), on28, rub(26_500), "Наличные")

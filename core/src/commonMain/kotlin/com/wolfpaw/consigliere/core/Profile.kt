@@ -450,9 +450,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         profile.ops.filter { !it.inBalance }.forEach { add(it.account, it.amount) }
         // С прошлого месяца: доход мог прийти в другой день, чем по плану, и попасть в соседний месяц.
         var ym = profile.balancesAt.ym.prev()
-        while (ym <= today.ym && ym <= months.last()) {
+        // До следующего месяца включительно: «да, это он» мог перенести плановый доход на более раннюю дату (задача №26).
+        while (ym <= today.ym.next() && ym <= months.last()) {
             if (ym >= profile.startMonth) {
-                (incomes(ym) + fixed(ym) + cardCash(ym)).filter { it.date > profile.balancesAt && (it.date <= today || done(it)) }.forEach { f ->
+                (incomes(ym) + fixed(ym) + cardCash(ym)).filter { it.date > profile.balancesAt && (it.date <= today || (ym <= today.ym && done(it))) }.forEach { f ->
                     moves(f).forEach { (acc, k) -> add(acc, k) }
                 }
             }
@@ -486,7 +487,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         // Лишние деньги при сверке сверх «Без категории»: доход, который идёт по дням до узкого месяца.
         val reconIncome = profile.ops.filter { it.category == OpCat.RECON_INCOME && it.amount > 0 && it.account !in savingsNames }
         // Записанный доход на счёт для жизни (задача №26): одна запись, разнос считается здесь, поэтому удаление возвращает всё.
-        val incomeOps = profile.ops.filter { it.category == OpCat.INCOME && it.amount > 0 && it.account !in savingsNames }
+        // Записи «Доход» старой сверки (до №13, пометка «Разница при сверке») не разносятся: у них прежнее поведение.
+        val incomeOps = profile.ops.filter { it.category == OpCat.INCOME && it.amount > 0 && it.account !in savingsNames && it.note != Reconcile.NOTE }
         val adj = HashMap<YearMonth, Kop>()
         val accounts = balances(today)
         val target = if (plan.any { it.ym == view }) view else plan.first().ym
