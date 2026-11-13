@@ -56,7 +56,7 @@ fun HowCalcMonth(engine: Engine, now: Now, onClose: () -> Unit, onPlan: () -> Un
             if (loans > 0) add(Triple("Кредиты: платежи по графику", money(-loans), C.text))
             if (bills > 0) add(Triple("Обязательные платежи" + if (flows.any { it.ref.startsWith("npd:") }) " и налог НПД" else "", money(-bills), C.text))
             flows.filter { it.kind == Flow.Kind.PREPAY }.forEach { add(Triple("Досрочно: ${it.title.substringAfter(": ")}", money(-it.amount), C.text)) }
-            flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple("Цель «${it.title}»", money(-it.amount), C.text)) }
+            flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple(if (it.ref.startsWith(Recurring.REF)) "Перевод на накопления «${it.title}»" else "Цель «${it.title}»", money(-it.amount), C.text)) }
             add(Triple("Резерв на $reserveFor, не трогать", money(-pm.reserveEnd), C.violet))
             add(Triple("Остаётся на жизнь", money(pm.life), C.text))
         }

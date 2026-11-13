@@ -95,10 +95,15 @@ fun RepeatPicker(st: RepeatState, first: Date, today: Date, withOnce: Boolean) {
 }
 
 /** Что сказать под формой, когда выбран повтор. */
-fun repeatNote(st: RepeatState, first: Date, kind: RecKind): String = "Повторяется ${repeatText(st, first)}. " + when (kind) {
+fun repeatNote(st: RepeatState, first: Date, kind: RecKind, life: Int = 0): String = "Повторяется ${repeatText(st, first)}. " + when (kind) {
     RecKind.SPEND -> "Уйдёт из денег на жизнь заранее, как коммуналка."
     RecKind.INCOME -> "Войдёт в план как плановый доход."
-    RecKind.TRANSFER -> "Деньги на жизнь не изменятся, поменяются остатки счетов."
+    // [life]: -1 на накопления, 1 с накоплений, 0 между счетами одного рода (см. Engine.transferLife).
+    RecKind.TRANSFER -> when (life) {
+        -1 -> "Уйдёт из денег на жизнь заранее, как взнос в цель."
+        1 -> "Войдёт в план как плановый доход."
+        else -> "Деньги на жизнь не изменятся, поменяются остатки счетов."
+    }
 }
 
 // ---------- Одно повторение: правка и удаление (макеты 2.19, 2.20) ----------
@@ -112,7 +117,11 @@ fun repeatNote(st: RepeatState, first: Date, kind: RecKind): String = "Повт�
 fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, scope0: Int = 0, del0: Int = -2) {
     val p = model.profile
     val today = model.today
-    val cat = if (r.kind == RecKind.SPEND && r.category.isNotEmpty()) catOf(r.category, p.cats) else flowCat(f)
+    val cat = when {
+        r.kind == RecKind.SPEND && r.category.isNotEmpty() -> catOf(r.category, p.cats)
+        r.kind == RecKind.TRANSFER -> catOf("Перевод", p.cats)
+        else -> flowCat(f)
+    }
     val executed = model.engine.executed(f)
     val main = p.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: ""
     var text by remember { mutableStateOf(amountText(f.amount)) }
@@ -127,6 +136,9 @@ fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, 
     var del by remember { mutableStateOf(del0) }
     val prev = r.dates(r.start, f.planDate.plusDays(-1)).lastOrNull()
     val amt = parseRub(text.replace(" ", "")) ?: 0L
+    // Правки отдельных будущих дат (пропуски, суммы, даты), которые «Эту и дальше» отменит.
+    val lost = remember(p) { RecurringEdits.lostEdits(p, r, f.planDate) }
+    val toOk = p.accounts.firstOrNull { it.name == to }?.let { a -> a.kind != Account.Kind.CARD && p.loans.none { l -> l.name == a.name } } ?: false
     Sheet(onClose) {
         if (allCats) { CatPicker(category, { category = it; allCats = false }) { allCats = false }; return@Sheet }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -142,16 +154,21 @@ fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, 
         }
         AmountInput(text, { text = it }, if (r.kind == RecKind.INCOME) C.green else C.text, focus = false)
         DateField(date, today, calOpen, { calOpen = !calOpen }, year = date.y != today.y, min = if (scope == 1) prev?.plusDays(1) else null) { date = it; calOpen = false }
-        if (scope == 1) when (r.kind) {
-            RecKind.SPEND -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                Drop("Категория", category.ifEmpty { "Без категории" }, Modifier.weight(1f)) { allCats = true }
-                AccDrop("Со счёта", p.accounts.filter { it.kind != Account.Kind.SAVINGS }, acc, Modifier.weight(1f)) { acc = it }
+        if (scope == 1) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (r.kind) {
+                RecKind.SPEND -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    Drop("Категория", category.ifEmpty { "Без категории" }, Modifier.weight(1f)) { allCats = true }
+                    AccDrop("Со счёта", p.accounts.filter { it.kind != Account.Kind.SAVINGS }, acc, Modifier.weight(1f)) { acc = it }
+                }
+                RecKind.INCOME -> AccDrop("На счёт", p.accounts.filter { it.kind != Account.Kind.CARD }, acc) { acc = it }
+                RecKind.TRANSFER -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                    AccDrop("Откуда", p.accounts, acc, Modifier.weight(1f)) { acc = it }
+                    // Кредитку и кредит в «Куда» выбрать нельзя: погашение идёт по плану карты (как в форме перевода).
+                    AccDrop("Куда", p.accounts.filter { it.kind != Account.Kind.CARD && p.loans.none { l -> l.name == it.name } }, to, Modifier.weight(1f)) { to = it }
+                }
             }
-            RecKind.INCOME -> AccDrop("На счёт", p.accounts.filter { it.kind != Account.Kind.CARD }, acc) { acc = it }
-            RecKind.TRANSFER -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                AccDrop("Откуда", p.accounts, acc, Modifier.weight(1f)) { acc = it }
-                AccDrop("Куда", p.accounts, to, Modifier.weight(1f)) { to = it }
-            }
+            if (executed) Note("Это повторение уже исполнено и не изменится. Новые условия начнутся со следующего.", "info")
+            if (lost > 0) Note("Правки отдельных дат отменятся: $lost.", "warn")
         } else Sub("Сумма и дата меняются только у этого повторения. Счёт и категорию можно поменять в «Эту и дальше».", size = 12)
         Column { Lbl("Что поменять"); Spacer(Modifier.height(6.dp)); Seg(listOf("Только эту", "Эту и дальше"), scope) { scope = it } }
         if (f.amount != r.amount || PayMove.isMoved(f)) Row { Btn2("Вернуть как в правиле", "back") { model.restoreRecurringOne(r, f.planDate); onClose() } }
@@ -168,8 +185,9 @@ fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, 
                 onClose()
             }
         }
-        Btn("Сохранить", amt > 0 && (r.kind != RecKind.TRANSFER || (to.isNotEmpty() && to != acc))) {
-            if (executed) model.revertPlanned(f)
+        Btn("Сохранить", amt > 0 && (r.kind != RecKind.TRANSFER || (to.isNotEmpty() && to != acc && toOk))) {
+            // Исполненное повторение при «Эту и дальше» остаётся как записано.
+            if (executed && scope == 0) model.revertPlanned(f)
             if (scope == 0) model.editRecurringOne(r, f.planDate, amt, date)
             else model.editRecurringFrom(r, f.planDate, RecEdit(r.name, amt, date, category, acc.takeIf { it != main }, to.takeIf { r.kind == RecKind.TRANSFER && it.isNotEmpty() }))
             onClose()
@@ -186,10 +204,12 @@ fun RecurringSheet(model: AppModel, f: Flow, r: Recurring, onClose: () -> Unit, 
             val one = del == 0
             val after = remember(del) { if (one) RecurringEdits.deleteOne(p, r, f.planDate) else RecurringEdits.endFrom(p, r, f.planDate) }
             val impact = remember(del) { RecurringEdits.impact(p, after, r, f.planDate) }
-            Sub(if (one) "Только ${dayMonth(f.planDate)}, следующие останутся." else "С ${dayMonth(f.planDate)} правило закончится, прошлые повторения останутся.", size = 14)
+            Sub(if (one) "Только ${dayMonth(f.planDate)}, следующие останутся."
+                else if (executed) "Это повторение уже исполнено, оно останется. Правило закончится после него."
+                else "С ${dayMonth(f.planDate)} правило закончится, прошлые повторения останутся.", size = 14)
             Consequences(r, if (one) 1 else impact.count, if (one) f.amount else impact.total, impact.rows)
             Row { Btn2("Удалить", red = true, bg = C.raised2) {
-                if (executed) model.revertPlanned(f)
+                if (executed && one) model.revertPlanned(f)
                 if (one) model.deleteRecurringOne(r, f.planDate) else model.endRecurringFrom(r, f.planDate)
                 del = -2; onClose()
             } }

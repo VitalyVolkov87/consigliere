@@ -61,6 +61,22 @@ class RecurringShotsTest {
         val f = full.engine.occurrences(music, Demo.today).first()
         shotTall("RecEditOne", direct { RecurringSheet(full, f, music, {}) })
         shotTall("RecEditFrom", direct { RecurringSheet(full, f, music, {}, scope0 = 1) })
+        // «Эту и дальше»: сколько правок отдельных будущих дат пропадёт (пропуск, другая сумма, перенос даты).
+        var withEdits = demo.copy(recurring = listOf(music, save, garage))
+        withEdits = RecurringEdits.deleteOne(withEdits, music, Date(2027, 1, 20))
+        withEdits = RecurringEdits.editOne(withEdits, music, Date(2027, 2, 20), rub(349))
+        withEdits = RecurringEdits.editOne(withEdits, music, Date(2027, 3, 20), rub(299), Date(2027, 3, 22))
+        val edited = model(withEdits)
+        val fe = edited.engine.occurrences(music, Demo.today).first()
+        shotTall("RecEditFromLost", direct { RecurringSheet(edited, fe, music, {}, scope0 = 1) })
+        // Перевод на накопления: «Куда» без кредитки и кредита.
+        val tf = full.engine.occurrences(save, Demo.today).first()
+        shotTall("RecEditTransferFrom", direct { RecurringSheet(full, tf, save, {}, scope0 = 1) })
+        // Доход уже пришёл по факту: «Эту и дальше» его не меняет.
+        val g0 = full.engine.incomes(Date(2026, 12, 15).ym).first { it.ref.startsWith("rec:garage") }
+        val paid = model(Reconcile.executePlanned(full.profile, g0, Date(2026, 12, 16), rub(3_900), "Карта"))
+        val g1 = paid.engine.incomes(Date(2026, 12, 15).ym).first { it.ref.startsWith("rec:garage") }
+        shotTall("RecEditFromDone", direct { RecurringSheet(paid, g1, garage, {}, scope0 = 1) })
         shot("RecDeleteAsk", direct { RecurringSheet(full, f, music, {}, del0 = -1) })
         shot("RecDeleteOne", direct { RecurringSheet(full, f, music, {}, del0 = 0) })
         shot("RecDeleteFrom", direct { RecurringSheet(full, f, music, {}, del0 = 1) })

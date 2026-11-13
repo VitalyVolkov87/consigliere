@@ -379,7 +379,11 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
     if (rep.repeats) {
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, "Например, откладываю") }
         if (toCard) Note("Погашение кредитки идёт по плану карты, повторять перевод на неё не нужно.", "warn")
-        else Note(repeatNote(rep, date, RecKind.TRANSFER), "info")
+        else {
+            val fromSave = accs.firstOrNull { it.name == from }?.kind == Account.Kind.SAVINGS
+            val toSave = accs.firstOrNull { it.name == to }?.kind == Account.Kind.SAVINGS
+            Note(repeatNote(rep, date, RecKind.TRANSFER, if (toSave && !fromSave) -1 else if (fromSave && !toSave) 1 else 0), "info")
+        }
     }
     if (plan.isNotEmpty() && !rep.repeats) {
         Sub("Это что-то из плана?")
@@ -407,7 +411,7 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
     }
 }
 
-private fun titleOf(f: Flow) = if (CardLedger.isCard(f)) f.title else when (f.kind) {
+private fun titleOf(f: Flow) = if (CardLedger.isCard(f) || f.ref.startsWith(Recurring.REF)) f.title else when (f.kind) {
     Flow.Kind.PREPAY -> "Досрочно в «${f.title.substringAfter(": ")}»"
     Flow.Kind.LOAN -> "Обязательный платёж «${f.title.substringAfter(": ")}»"
     Flow.Kind.GOAL -> "В цель «${f.title.removePrefix("Цель «").removeSuffix("»")}»"
