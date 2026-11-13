@@ -105,7 +105,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "accounts" -> AccountsSheet(model, now, close, onReconcile = { ui.sheet = SheetReq("reconcile") },
             onTransfer = { ui.sheet = SheetReq("add:transfer") }, onAdd = { ui.sheet = SheetReq("add:spend", account = it) })
         // После сверки: если долг кредитки вырос, а в плане было погашение, спрашиваем, прошёл ли платёж.
-        sh.kind == "reconcile" -> ReconcileSheet(model, now) { ui.sheet = if (model.cardQuestion() != null) SheetReq("cardq") else null }
+        sh.kind == "reconcile" -> ReconcileSheet(model, now, onClose = { ui.sheet = if (model.cardQuestion() != null) SheetReq("cardq") else null })
         sh.kind == "cardq" -> model.cardQuestion()?.let { CardQuestionSheet(model, it, close) } ?: close()
         sh.kind == "card" -> CardSheet(model, engine, now, sh.account ?: "", sh.id?.toIntOrNull() ?: 0, close,
             onTerms = { ui.sheet = SheetReq("cardterms", account = sh.account) }, onPay = { ui.sheet = SheetReq("add:transfer") })
