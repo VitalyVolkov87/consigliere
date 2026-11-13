@@ -110,7 +110,7 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
                     } else {
                         TopCard(now, p, onPart, topOpen) { act.howCalc(p) }
                         if (p == now.partIndex) OverspendCard(now, engine, act)
-                        val fixedNames = now.flows.filter { it.kind != Flow.Kind.INCOME && now.parts[p].contains(it.date) && it.date > now.today }.map { it.title.lowercase() }.distinct()
+                        val fixedNames = now.flows.filter { it.kind != Flow.Kind.INCOME && it.kind != Flow.Kind.TRANSFER && now.parts[p].contains(it.date) && it.date > now.today }.map { it.title.lowercase() }.distinct()
                         Fresh(now, profile, if (fixedNames.isEmpty()) "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены" else fixedNames.take(2).joinToString(" и ") + " уже вычтены")
                         FeedHead("${partLong(now.parts[p])} по дням") { act.add() }
                         PartFeed(now, profile, p, act)

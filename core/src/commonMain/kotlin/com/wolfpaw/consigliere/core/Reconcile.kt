@@ -138,7 +138,9 @@ object Reconcile {
     fun markKey(f: Flow): String = "${f.ref.takeIf { !it.startsWith("vacation:") } ?: f.ref.split(':').take(2).joinToString(":")}@${f.date}"
 
     /** Ключ правки «в этом месяце» (сумма 0 — пропустить); null, если у такой строки одного повторения не отменить. */
-    fun cancelKey(f: Flow): String? = if (f.ref.startsWith("bill:") || f.ref.startsWith("side:")) "${f.ref}@${f.date.ym}" else null
+    fun cancelKey(f: Flow): String? =
+        if (f.ref.startsWith("bill:") || f.ref.startsWith("side:")) "${f.ref}@${f.date.ym}"
+        else if (f.ref.startsWith(Recurring.REF)) "${f.ref}@${f.planDate.ym}" else null
 
     private fun parts(e: Engine, ym: YearMonth): List<Part> {
         val from = e.profile.planFrom?.takeIf { it.ym == ym } ?: ym.first

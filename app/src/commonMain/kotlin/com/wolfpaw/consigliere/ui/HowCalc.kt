@@ -92,7 +92,7 @@ fun HowCalcPart(engine: Engine, now: Now, i: Int, onClose: () -> Unit, onMonth: 
             val planned = now.ops.filter { p.contains(it.date) && it.date > now.today && it.amount < 0 }.sumOf { -it.amount }
             Expand("Запланировано трат до ${p.end.d}-го", money(planned), C.faint, false) {}
         }
-        val fixed = now.flows.filter { it.kind != Flow.Kind.INCOME && p.contains(it.date) }
+        val fixed = now.flows.filter { it.kind != Flow.Kind.INCOME && it.kind != Flow.Kind.TRANSFER && p.contains(it.date) }
         if (fixed.isNotEmpty()) {
             Lbl("УЖЕ ВЫЧТЕНО ИЗ ДЕНЕГ ПЕРИОДА, НЕ ТРОГАТЬ")
             Kv(fixed.map { "${it.title}, ${dayMonth(it.date)}" to money(it.amount) })
