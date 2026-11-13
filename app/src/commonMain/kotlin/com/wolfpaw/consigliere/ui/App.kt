@@ -130,6 +130,11 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "cats" -> CategoriesSheet(model, close, onEdit = { ui.sheet = SheetReq("cat", id = it) }, onNew = { ui.sheet = SheetReq("cat") })
         sh.kind == "cat" -> CategoryEditSheet(model, sh.id, onClose = { ui.sheet = SheetReq("cats") })
         sh.kind == "account" -> AccountSheet(model, now, sh.account, close, onCard = { ui.sheet = SheetReq(if (profile.accounts.any { a -> a.name == it && a.card != null }) "card" else "cardterms", account = it) }) { ui.sheet = SheetReq("reconcile") }
+        sh.kind == "withholds" -> WithholdsSheet(model, close,
+            onOpen = { jobId, key -> ui.sheet = SheetReq("withhold", id = jobId, account = key) },
+            onNew = { kind -> ui.sheet = SheetReq("withhold", id = profile.jobs.firstOrNull()?.id, account = "new:$kind") })
+        // Удержание: id — работа, account — ключ строки или «new:вид» для новой.
+        sh.kind == "withhold" -> WithholdSheet(model, sh.id.orEmpty(), sh.account.orEmpty(), { ui.sheet = SheetReq("withholds") })
         sh.kind.startsWith("work") -> profile.jobs.firstOrNull { it.id == sh.id }?.let { j ->
             val toWork = { ui.sheet = SheetReq("work", id = j.id) }
             val toHistory = { ui.sheet = SheetReq("workhist", id = j.id) }

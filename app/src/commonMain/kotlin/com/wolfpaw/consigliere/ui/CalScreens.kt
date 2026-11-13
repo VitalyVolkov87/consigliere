@@ -217,12 +217,15 @@ private fun DayDialog(model: AppModel, job: Job, d: Date, onClose: () -> Unit) {
 fun SickSheet(model: AppModel, job: Job, leave: SickLeave, onClose: () -> Unit, onWork: () -> Unit = {}) {
     val engine = remember(model.profile) { model.engine }
     val p = engine.sickPay(job, leave)
+    // Удержания (алименты и другие) берутся с каждой части пособия отдельно.
+    val heldE = engine.withholdOf(job, "sick:${job.id}:${leave.start}", p.employerDate)
+    val heldS = if (p.sfrDays > 0) engine.withholdOf(job, "sick:${job.id}:${leave.start}:sfr", p.sfrDate) else null
     var edit by remember { mutableStateOf<Int?>(null) }
     var text by remember { mutableStateOf("") }
     Sheet(onClose) {
         H1("Больничный")
         Sub("${periodText(leave)} · ${days(leave.days)}")
-        T("${money(p.net)} ₽", 40, 800, C.green)
+        T("${money(p.net - (heldE?.total ?: 0L) - (heldS?.total ?: 0L))} ₽", 40, 800, C.green)
         Sub("на руки, " + if (p.sfrDays > 0) "две выплаты" else "одна выплата")
 
         val editing = edit
@@ -271,20 +274,22 @@ fun SickSheet(model: AppModel, job: Job, leave: SickLeave, onClose: () -> Unit, 
 
         Lbl("ВЫПЛАТЫ")
         CardBox(gap = 10) {
-            PayRow("Работодатель, ${days(p.employerDays)}", p.employerDate, p.employerGross, p.employerNdfl)
-            if (p.sfrDays > 0) { Divider(); PayRow("СФР, ${days(p.sfrDays)}", p.sfrDate, p.sfrGross, p.sfrNdfl) }
+            PayRow("Работодатель, ${days(p.employerDays)}", p.employerDate, p.employerGross, p.employerNdfl, heldE?.total ?: 0L)
+            if (p.sfrDays > 0) { Divider(); PayRow("СФР, ${days(p.sfrDays)}", p.sfrDate, p.sfrGross, p.sfrNdfl, heldS?.total ?: 0L) }
         }
+        WithholdCutNote(heldE)
+        WithholdCutNote(heldS)
         Sub("Работодатель платит первые 3 дня с ближайшей выплатой после закрытия больничного, СФР переводит остальное через 10 рабочих дней. Районный коэффициент и северная надбавка к пособию не добавляются.", size = 12)
     }
 }
 
 @Composable
-private fun PayRow(title: String, date: Date, gross: Kop, ndfl: Kop) {
+private fun PayRow(title: String, date: Date, gross: Kop, ndfl: Kop, held: Kop = 0L) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
             T(title, 15, 600)
-            Sub("${dayMonth(date)} · начислено ${exact(gross)}, НДФЛ ${money(ndfl)}")
+            Sub("${dayMonth(date)} · начислено ${exact(gross)}, НДФЛ ${money(ndfl)}" + if (held > 0) ", удержано ${money(held)}" else "")
         }
-        T(money(gross - ndfl), 15, 700)
+        T(money(gross - ndfl - held), 15, 700)
     }
 }
