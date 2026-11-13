@@ -261,7 +261,8 @@ class ReconcileTest {
         // По расчёту: 31 900 + 450 кешбэка = 32 350. Введено 30 050 (−2 300), на Наличных 3 500 (+500).
         assertEquals(rub(32_350), bal(cashback, "Карта"))
         val entered = mapOf("Карта" to rub(30_050), "Наличные" to rub(3_500))
-        val (d, r, p) = run(cashback, entered)
+        // Часть выбрана текущая (span = 1): тогда влияние на жизнь считается в той же части, где остаток.
+        val (d, r, p) = run(cashback, entered, ReconAnswers(span = 1))
         // Перевод 500 → остаток Карты −1 800; из него кешбэк 450 → не объяснено −1 350.
         val x = d.pending.single()
         assertEquals(-rub(450), x.amount)
@@ -282,7 +283,7 @@ class ReconcileTest {
 
     @Test fun missingIncomeAnsweredOtherIsOrdinaryDifference() {
         val entered = mapOf("Карта" to rub(30_050), "Наличные" to rub(3_500))
-        val (_, r, p) = run(cashback, entered, ReconAnswers(pending = mapOf(0 to PendingAnswer.OTHER)))
+        val (_, r, p) = run(cashback, entered, ReconAnswers(pending = mapOf(0 to PendingAnswer.OTHER), span = 1))
         assertEquals(listOf(-rub(500), rub(500), -rub(1_800)), r.ops.map { it.amount })
         assertTrue(p.awaiting.isEmpty())
         assertEquals(left(cashback) - rub(1_800), left(p))
