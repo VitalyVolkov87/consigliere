@@ -7,12 +7,14 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      - 'design/**'
   # Запросы на слияние (ChatGPT): тесты и снимки, без подписи и без выпуска.
   pull_request:
     branches: [ main ]
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      - 'design/**'
 
 # Новый запуск отменяет устаревший: минуты сборки на GitHub ограничены.
 concurrency:
