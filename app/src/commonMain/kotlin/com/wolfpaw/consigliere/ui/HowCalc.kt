@@ -123,7 +123,7 @@ private fun SubRow(k: String, v: String) {
 
 /** Выплата по работе (макет OpSalary): сумма, дата, расчётный листок. */
 @Composable
-fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, SickLeave) -> Unit = { _, _ -> }, onWork: () -> Unit) {
+fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, SickLeave) -> Unit = { _, _ -> }, moveTo0: Date? = null, onWork: () -> Unit) {
     val engine = model.engine
     val parts = f.ref.split(':')
     val job = model.profile.jobs.firstOrNull { it.id == parts.getOrNull(1) } ?: model.profile.jobs.firstOrNull()
@@ -134,7 +134,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
             Column { T(f.title, 18, 700); Sub("${job?.name ?: "Работа"} · рассчитана · на «$main»") }
         }
         T("${money(f.amount)} ₽", 40, 800, C.green)
-        DateField(f.date, model.today, false, {}) {}
+        SalaryDate(model, f, onClose, moveTo0)
         if (job == null) { Btn("Закрыть", onClick = onClose); return@Sheet }
         val t = job.termsAt(f.date)
         if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник, в рабочий день до него.")

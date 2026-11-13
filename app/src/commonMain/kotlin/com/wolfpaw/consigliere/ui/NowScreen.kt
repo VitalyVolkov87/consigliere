@@ -174,7 +174,8 @@ fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = fals
     val cat = flowCat(f)
     val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "Карта"
     val income = f.kind == Flow.Kind.INCOME
-    val sub = when (f.kind) {
+    val rule = Recurring.idOf(f.ref)?.let { id -> profile.recurring.firstOrNull { it.id == id } }
+    val sub = if (rule != null) recSub(rule, planned) else when (f.kind) {
         Flow.Kind.INCOME -> "по расчёту · $main"
         Flow.Kind.PREPAY -> "по плану · уже вычтено"
         Flow.Kind.LOAN -> "по графику" + if (planned) " · уже вычтено" else ""
@@ -182,7 +183,7 @@ fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = fals
         else -> "каждый месяц" + if (planned) " · уже вычтено" else ""
     }
     val title = (if (f.kind == Flow.Kind.GOAL) "В цель «${f.title.removePrefix("Цель «").removeSuffix("»")}»" else f.title) + if (withDate) " · ${dayMonth(f.date)}" else ""
-    OpRow(cat.icon, cat.color, tint(cat.color), title, (if (income) "+" else "−") + money(f.amount), sub, if (income) C.green else C.text, planned, onClick)
+    OpRow(cat.icon, cat.color, tint(cat.color), title, (if (income) "+" else if (f.kind == Flow.Kind.TRANSFER) "" else "−") + money(f.amount), sub, if (income) C.green else C.text, planned, onClick)
 }
 
 @Composable

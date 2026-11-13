@@ -199,7 +199,8 @@ fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = nu
  * [date0], [acc0] — если запись начата с дня в ленте или со счёта.
  */
 @Composable
-fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit, text0: String = "", src0: String? = null, yes0: Boolean = true) {
+fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit, text0: String = "", src0: String? = null, yes0: Boolean = true,
+               rep0: Int = 0, repEnd0: Date? = null) {
     var kind by remember { mutableStateOf(start) }
     var text by remember { mutableStateOf(text0) }
     var date by remember { mutableStateOf(date0 ?: model.today) }
@@ -210,9 +211,9 @@ fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: Str
         if (allCats) { var c by remember { mutableStateOf("") }; CatPicker(c, { c = it; allCats = false; pickedCat = it }) { allCats = false }; return@Sheet }
         EntryTiles(kind) { kind = it }
         when (kind) {
-            "spend" -> SpendBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, { allCats = true }, onClose)
-            "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose, src0, yes0)
-            "transfer" -> TransferBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, onClose)
+            "spend" -> SpendBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, { allCats = true }, onClose, rep0, repEnd0)
+            "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose, src0, yes0, rep0, repEnd0)
+            "transfer" -> TransferBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, onClose, rep0, repEnd0)
             else -> PayoffBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose)
         }
     }
@@ -223,14 +224,15 @@ private var pickedCat by mutableStateOf("")
 
 @Composable
 private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: String, onText: (String) -> Unit, date: Date, onDate: (Date) -> Unit,
-                                  calOpen: Boolean, onCal: () -> Unit, acc0: String?, onAll: () -> Unit, onClose: () -> Unit) {
+                                  calOpen: Boolean, onCal: () -> Unit, acc0: String?, onAll: () -> Unit, onClose: () -> Unit, rep0: Int = 0, repEnd0: Date? = null) {
     val payable = now.accounts.filter { it.kind != Account.Kind.SAVINGS }
     var acc by remember { mutableStateOf(acc0?.takeIf { a -> payable.any { it.name == a } } ?: payable.firstOrNull()?.name ?: "") }
     var cat by remember { mutableStateOf("") }
     LaunchedEffect(pickedCat) { if (pickedCat.isNotEmpty()) { cat = pickedCat; pickedCat = "" } }
-    var more by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(rep0 > 0) }
     var name by remember { mutableStateOf("") }
-    var monthly by remember { mutableStateOf(false) }
+    val rep = remember { RepeatState(rep0, repEnd0) }
+    val main = now.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
     AmountInput(text, onText)
     AccChips("С какого счёта", payable, acc) { acc = it }
     CatGrid(cat, { cat = it }, onAll)
@@ -244,19 +246,19 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
     } else {
         DateField(date, model.today, calOpen, onCal) { onDate(it); onCal() }
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, cat.ifEmpty { "Например, обед" }) }
-        Column { Lbl("Повтор"); Spacer(Modifier.height(6.dp)); Seg(listOf("Один раз", "Каждый месяц"), if (monthly) 1 else 0) { monthly = it == 1 } }
-        if (monthly) Note("Станет обязательным платежом ${date.d}-го числа каждого месяца и уйдёт из денег на жизнь заранее, как коммуналка.", "info")
+        RepeatPicker(rep, date, model.today, withOnce = true)
+        if (rep.repeats) Note(repeatNote(rep, date, RecKind.SPEND), "info")
     }
     Spacer(Modifier.weight(1f))
     val i = now.partIndex
-    if (amount > 0 && !monthly && date.ym == now.month.ym && !now.isPast) {
+    if (amount > 0 && !rep.repeats && date.ym == now.month.ym && !now.isPast) {
         val pi = now.parts.indexOfFirst { it.contains(date) }.takeIf { it >= 0 } ?: i
         T("После записи на ${monthLow(now.month.ym).let { PREP[now.month.ym.m - 1] }} останется ${money(now.monthLeft - amount)} ₽, до ${now.parts[pi].end.d}-го: ${money(now.partLeft(pi) - amount)} ₽",
             13, color = C.muted, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
-    Btn(if (amount > 0) "Записать ${money(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty()) {
+    Btn(if (amount > 0) "Записать ${money(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty() && rep.valid) {
         val c = cat.ifEmpty { "Без категории" }
-        if (monthly) model.addBill(Bill(model.newKey("b"), name.ifBlank { c }, amount, date.d, c, from = date.ym))
+        if (rep.repeats) model.addRecurring(rep.rule(name.ifBlank { c }, RecKind.SPEND, amount, date, acc.takeIf { it != main }, category = c))
         else model.addSpend(amount, acc, c, name.ifBlank { c }, date)
         onClose()
     }
@@ -264,7 +266,7 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
 
 @Composable
 private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text: String, onText: (String) -> Unit, date: Date, onDate: (Date) -> Unit,
-                                   calOpen: Boolean, onCal: () -> Unit, onClose: () -> Unit, src0: String? = null, yes0: Boolean = true) {
+                                   calOpen: Boolean, onCal: () -> Unit, onClose: () -> Unit, src0: String? = null, yes0: Boolean = true, rep0: Int = 0, repEnd0: Date? = null) {
     val p = model.profile
     val sources = p.side.map { "side:${it.id}" to "${it.name}" + if (it.rateBp > 0) " · самозанятость" else "" } + listOf("once" to "Разовый доход: подарок, возврат, продажа", "new" to "Новый постоянный доход")
     var src by remember { mutableStateOf(src0 ?: sources.first().first) }
@@ -274,6 +276,9 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
     var name by remember { mutableStateOf("") }
     var range by remember { mutableStateOf(false) }
     var maxText by remember { mutableStateOf("") }
+    // Новый постоянный доход повторяется всегда: «Раз» нет, по умолчанию каждый месяц.
+    val rep = remember { RepeatState(if (rep0 > 0) rep0 else 1, repEnd0) }
+    val main = now.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
     val side = p.side.firstOrNull { "side:${it.id}" == src }
     // Разовый доход, похожий на плановый в пределах 3 дней (макет AddIncomeMatch): спросить, не он ли это.
     val match = if (src == "once") Reconcile.matchPlan(model.engine, acc, date, amount) else null
@@ -293,8 +298,9 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
     }
     if (src == "new" || src == "once") Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, if (src == "new") "Например, аренда квартиры" else "Например, вернули долг") }
     DateField(date, model.today, calOpen, onCal) { onDate(it); onCal() }
+    if (src == "new") RepeatPicker(rep, date, model.today, withOnce = false)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Drop("Повтор", if (src == "once") "Один раз" else "Каждый месяц", Modifier.weight(1f))
+        if (src != "new") Drop("Повтор", if (src == "once") "Один раз" else "Каждый месяц", Modifier.weight(1f))
         Column(Modifier.weight(1f)) {
             Lbl("На счёт"); Spacer(Modifier.height(6.dp))
             var open by remember { mutableStateOf(false) }
@@ -305,13 +311,14 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
     if (src == "new") Column { Lbl("Сумма каждый раз"); Spacer(Modifier.height(6.dp)); Seg(listOf("Одинаковая", "Разная: от–до"), if (range) 1 else 0) { range = it == 1 } }
     if (match != null) PlanMatchBox(match, amount, date, isPlan) { isPlan = it }
     else if (side != null) Note("Это плановый доход: сумма заменит расчётную ${money(model.engine.sideAmount(side, date.ym))} за ${monthLow(date.ym)}, налог пересчитается.", "info")
+    else if (src == "new") Note(repeatNote(rep, date, RecKind.INCOME), "info")
     else Note("Зарплату и аванс сюда записывать не нужно: они считаются сами по данным о работе.", "info")
     Spacer(Modifier.weight(1f))
-    Btn("Записать доход", amount > 0) {
+    Btn("Записать доход", amount > 0 && (src != "new" || rep.valid)) {
         when {
             side != null -> model.setOverride("side:${side.id}@${date.ym}", amount)
-            src == "new" -> model.addSide(SideIncome(model.newKey("s"), name.ifBlank { "Доход" }, amount, date.d, 0, from = date.ym,
-                amountMax = if (range) parseRub(maxText.replace(" ", "")) ?: 0 else 0))
+            src == "new" -> model.addRecurring(rep.rule(name.ifBlank { "Доход" }, RecKind.INCOME, amount, date, acc.takeIf { it != main },
+                max = if (range) parseRub(maxText.replace(" ", "")) ?: 0 else 0))
             match != null && isPlan -> model.executePlanned(match, date, amount, acc)
             else -> model.addIncome(amount, acc, name.ifBlank { "Доход" }, date)
         }
@@ -342,8 +349,10 @@ private fun PlanMatchBox(plan: Flow, amount: Kop, date: Date, yes: Boolean, onPi
 
 @Composable
 private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, text: String, onText: (String) -> Unit, date: Date, onDate: (Date) -> Unit,
-                                     calOpen: Boolean, onCal: () -> Unit, acc0: String?, onClose: () -> Unit) {
+                                     calOpen: Boolean, onCal: () -> Unit, acc0: String?, onClose: () -> Unit, rep0: Int = 0, repEnd0: Date? = null) {
     val accs = now.accounts
+    val rep = remember { RepeatState(rep0, repEnd0) }
+    var name by remember { mutableStateOf("") }
     var from by remember { mutableStateOf(acc0 ?: accs.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "") }
     // Строки плана, которые этот перевод может закрыть. Платёж по кредитке с льготой — одна строка из обеих частей.
     val all = now.flows.filter { (it.kind == Flow.Kind.PREPAY || it.kind == Flow.Kind.LOAN || it.kind == Flow.Kind.GOAL) && it.date >= model.today && !model.engine.done(it) }
@@ -365,7 +374,14 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
         AccDrop("Куда", accs, to, Modifier.weight(1f)) { to = it; match = cardMatch(it) }
     }
     DateField(date, model.today, calOpen, onCal) { onDate(it); onCal() }
-    if (plan.isNotEmpty()) {
+    RepeatPicker(rep, date, model.today, withOnce = true)
+    val toCard = accs.firstOrNull { it.name == to }?.kind == Account.Kind.CARD
+    if (rep.repeats) {
+        Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, "Например, откладываю") }
+        if (toCard) Note("Погашение кредитки идёт по плану карты, повторять перевод на неё не нужно.", "warn")
+        else Note(repeatNote(rep, date, RecKind.TRANSFER), "info")
+    }
+    if (plan.isNotEmpty() && !rep.repeats) {
         Sub("Это что-то из плана?")
         Column {
             (plan.map { it.ref to "${titleOf(it)}, ${dayMonth(it.date)} · ${money(it.amount)}" } + (null to "Нет, отдельный перевод")).forEachIndexed { k, (ref, t) ->
@@ -382,9 +398,11 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
         }
     }
     Spacer(Modifier.weight(1f))
-    Btn("Записать перевод", amount > 0 && from != to) {
+    Btn("Записать перевод", amount > 0 && from != to && rep.valid && !(rep.repeats && toCard)) {
         val f = plan.firstOrNull { it.ref == match }
-        if (f != null) model.markDone(f) else model.addTransfer(amount, from, to, date)
+        val main = accs.firstOrNull { it.kind == Account.Kind.OWN }?.name
+        if (rep.repeats) model.addRecurring(rep.rule(name.ifBlank { "$from → $to" }, RecKind.TRANSFER, amount, date, from.takeIf { it != main }, to))
+        else if (f != null) model.markDone(f) else model.addTransfer(amount, from, to, date)
         onClose()
     }
 }

@@ -94,6 +94,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
             }
             else if (f.ref.startsWith("salary") || f.ref.startsWith("advance") || f.ref.startsWith("vacation"))
                 SalarySheet(model, f, close, onSick = { j, l -> ui.sheet = SheetReq("worksick", id = j.id, date = l.start) }) { ui.sheet = SheetReq("data") }
+            else if (f.ref.startsWith(Recurring.REF)) engine.recOf(f.ref)?.let { RecurringSheet(model, f, it, close) } ?: close()
             else FlowSheet(model, f, close) { ui.sheet = SheetReq("flow", flow = it) }
         }
         sh.kind == "howcalc" -> {
