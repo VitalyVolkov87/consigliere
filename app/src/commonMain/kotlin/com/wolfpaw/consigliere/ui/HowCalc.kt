@@ -163,7 +163,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                         Row(Modifier.fillMaxWidth().clickable { onSick(job, l) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Column(Modifier.weight(1f)) {
                                 T("Больничный, пособие", 15, 700)
-                                Sub("${days(l.days)} · отдельно: ${dayMonth(sp.employerDate)}" + if (sp.sfrDays > 0) " и ${dayMonth(sp.sfrDate)}" else "")
+                                Sub("${days(l.days)} · отдельно: ${dayMonth(minOf(sp.employerDate, sp.sfrDate.takeIf { sp.sfrDays > 0 } ?: sp.employerDate))}" + if (sp.sfrDays > 0) " и ${dayMonth(maxOf(sp.employerDate, sp.sfrDate))}" else "")
                             }
                             T(money(sp.net), 15, 700); Ic("chev", C.faint, 16)
                         }

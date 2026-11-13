@@ -125,7 +125,7 @@ fun WorkCalSheet(model: AppModel, job: Job, onClose: () -> Unit, onSick: (SickLe
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(Modifier.weight(1f)) {
                         T("Больничный ${periodText(l)}", 14, 700)
-                        Sub("На руки ${money(p.net)} ₽: " + if (p.sfrDays > 0) "${dayMonth(p.employerDate)} и ${dayMonth(p.sfrDate)}" else dayMonth(p.employerDate))
+                        Sub("На руки ${money(p.net)} ₽: " + if (p.sfrDays > 0) "${dayMonth(minOf(p.employerDate, p.sfrDate))} и ${dayMonth(maxOf(p.employerDate, p.sfrDate))}" else dayMonth(p.employerDate))
                     }
                     Ic("chev", C.accent, 16)
                 }
