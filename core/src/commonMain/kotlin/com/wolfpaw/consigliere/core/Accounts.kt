@@ -27,6 +27,7 @@ object AccountEdits {
             prepayOnce = p.prepayOnce.map { it.copy(account = r(it.account)) },
             bills = p.bills.map { it.copy(account = r(it.account)) },
             reconciledOn = p.reconciledOn.mapKeys { if (it.key == old) n else it.key },
+            incomeAccount = p.incomeAccount.mapValues { r(it.value) ?: it.value },
             // Кредитка в списке кредитов связана со счётом по имени.
             loans = if (card) p.loans.map { if (it.name == old) it.copy(name = n) else it } else p.loans,
         )
@@ -54,6 +55,7 @@ object AccountEdits {
             cushionAccount = p.cushionAccount.takeIf { it != name },
             bills = p.bills.map { if (it.account == name) it.copy(account = null) else it },
             reconciledOn = p.reconciledOn - name,
+            incomeAccount = p.incomeAccount.filterValues { it != name },
         )
     }
 

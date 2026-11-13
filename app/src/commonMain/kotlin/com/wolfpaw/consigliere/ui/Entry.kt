@@ -312,7 +312,7 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
             side != null -> model.setOverride("side:${side.id}@${date.ym}", amount)
             src == "new" -> model.addSide(SideIncome(model.newKey("s"), name.ifBlank { "Доход" }, amount, date.d, 0, from = date.ym,
                 amountMax = if (range) parseRub(maxText.replace(" ", "")) ?: 0 else 0))
-            match != null && isPlan -> model.executePlanned(match, date, amount)
+            match != null && isPlan -> model.executePlanned(match, date, amount, acc)
             else -> model.addIncome(amount, acc, name.ifBlank { "Доход" }, date)
         }
         onClose()
@@ -491,6 +491,8 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
     var text by remember { mutableStateOf(amountText(f.amount)) }
     var scope by remember { mutableStateOf(0) }
     var ask by remember { mutableStateOf(false) }
+    // Доход исполнен записанным («да, это он»): сумма и дата из факта; вернуть можно одним нажатием.
+    val executed = model.engine.executed(f)
     Sheet(onClose) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(tint(cat.color)), contentAlignment = Alignment.Center) { Ic(cat.icon, cat.color, 18) }
@@ -503,6 +505,10 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
                     else -> "по плану"
                 })
             }
+        }
+        if (executed) {
+            Note("Пришло по факту: сумма и дата взяты из записанного дохода.", "info")
+            Row { Btn2("Вернуть как по плану", "back") { model.revertPlanned(f); onClose() } }
         }
         if (bill == null && side == null) {
             when {
@@ -523,7 +529,8 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Удалить", "trash", red = true) { ask = true } }
         val amt = parseRub(text.replace(" ", "")) ?: 0L
         Btn("Сохранить", amt > 0) {
-            val ym = f.date.ym
+            val ym = f.planDate.ym
+            if (executed) model.revertPlanned(f)
             when {
                 scope == 0 && bill != null -> model.setOverride("bill:${bill.id}@$ym", amt)
                 scope == 0 && side != null -> model.setOverride("side:${side.id}@$ym", amt)
@@ -536,8 +543,9 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
     if (ask) Dialog({ ask = false }) {
         T("Удалить «${f.title}»?", 18, 700)
         Sub("Это повторяющийся ${if (side != null) "доход" else "платёж"}, каждый месяц ${f.date.d}-го.", size = 14)
-        val ym = f.date.ym
+        val ym = f.planDate.ym
         Row { Btn2("Только ${dayMonth(f.date)}", bg = C.raised2) {
+            if (executed) model.revertPlanned(f)
             if (bill != null) model.setOverride("bill:${bill.id}@$ym", 0) else if (side != null) model.setOverride("side:${side.id}@$ym", 0); ask = false; onClose() } }
         Row { Btn2("${dayMonth(f.date)} и все следующие", red = true, bg = C.raised2) {
             if (bill != null) model.updateBill(bill.copy(until = ym.prev())) else if (side != null) model.updateSide(side.copy(until = ym.prev())); ask = false; onClose() } }

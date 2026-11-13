@@ -30,7 +30,7 @@ fun catGroups(defs: List<CatDef>): List<Pair<String, List<Cat>>> =
 val LocalQuick = staticCompositionLocalOf<List<Cat>> { emptyList() }
 
 private val extra = listOf(c("bus", 0xFF8FA8FF, "Транспорт"), c("home", 0xFFB59BFF, "Дом"), c("heart", 0xFFFF6B70, "Здоровье"), c("kid", 0xFFFFC53D, "Дети"),
-    c("shirt", 0xFF0EA5A5, "Одежда"), c("tv", 0xFF8FA8FF, "Техника"), c("more", 0xFF9AA3B2, "Без категории"), c("up", 0xFF4CC38A, "Доход"), c("up", 0xFF4CC38A, "Доход при сверке"), c("up", 0xFF4CC38A, "Доход на жизнь"),
+    c("shirt", 0xFF0EA5A5, "Одежда"), c("tv", 0xFF8FA8FF, "Техника"), c("more", 0xFF9AA3B2, "Без категории"), c("up", 0xFF4CC38A, "Доход"), c("up", 0xFF4CC38A, "Доход при сверке"),
     c("check", 0xFF9AA3B2, "Сверка"), c("swap", 0xFF8FA8FF, "Перевод"), c("cafe", 0xFFF2913F, "Кафе"), c("food", 0xFF4CC38A, "Продукты"))
 
 /** Значок и цвет категории по имени; скрытые и переименованные находятся тоже, чтобы старые записи не теряли значок. */

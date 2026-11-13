@@ -9,10 +9,8 @@ object OpCat {
     const val TRANSFER = "Перевод"
     /** Лишние деньги при сверке сверх «Без категории»: идут в деньги на жизнь до узкого месяца (FIN-RECONCILE). */
     const val RECON_INCOME = "Доход при сверке"
-    /** Обычный записанный доход: на деньги на жизнь не влияет (накопления, старые записи, вне плана). */
+    /** Записанный доход: на счёт для жизни разносится как лишние деньги при сверке (задача №26), на накопления — рост капитала. */
     const val INCOME = "Доход"
-    /** Записанный разовый доход на свой счёт сверх «Без категории»: идёт в деньги на жизнь, как [RECON_INCOME] (задача №26). */
-    const val LIFE_INCOME = "Доход на жизнь"
 }
 
 /** Лишние деньги разнесены: [back] вернулось в «Без категории», [income] — доход; [ops] — записи. */
@@ -136,7 +134,7 @@ object Reconcile {
     fun since(p: Profile, name: String): Date = lastDate(p, name) ?: p.balancesAt
 
     /** Ключ отметки «ожидается»: строка плана и её дата. */
-    fun markKey(f: Flow): String = "${f.ref}@${f.date}"
+    fun markKey(f: Flow): String = "${f.ref.takeIf { !it.startsWith("vacation:") } ?: f.ref.split(':').take(2).joinToString(":")}@${f.date}"
 
     /** Ключ правки «в этом месяце» (сумма 0 — пропустить); null, если у такой строки одного повторения не отменить. */
     fun cancelKey(f: Flow): String? = if (f.ref.startsWith("bill:") || f.ref.startsWith("side:")) "${f.ref}@${f.date.ym}" else null
@@ -236,7 +234,7 @@ object Reconcile {
         val lo = today.plusDays(-3)
         val flows = listOf(today.ym.prev(), today.ym).filter { it >= p.startMonth }
             .flatMap { e.incomes(it) + e.fixed(it) }
-            .filter { it.date >= lo && it.date <= today && it.date > p.balancesAt && !e.done(it) && markKey(it) !in skip }
+            .filter { it.date >= lo && it.date <= today && it.date > p.balancesAt && !e.done(it) && !e.executed(it) && markKey(it) !in skip }
             .sortedByDescending { it.date }
         val left = resid.toMutableMap()
         val out = ArrayList<ReconPending>()
@@ -256,10 +254,16 @@ object Reconcile {
     /** Сколько «Без категории» уже потрачено в части (не меньше нуля): столько можно вернуть лишними деньгами. */
     private fun noCategory(p: Profile, s: ReconSpan): Kop = noCategory(p, s.start, s.end)
 
-    private fun noCategory(p: Profile, start: Date, end: Date): Kop {
+    fun noCategory(p: Profile, start: Date, end: Date): Kop {
         val savings = p.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
         val sum = p.ops.filter { it.category == OpCat.NONE && it.account !in savings && it.date >= start && it.date <= end }.sumOf { it.amount }
         return maxOf(0L, -sum)
+    }
+
+    /** Как делятся лишние деньги [x] при [noCat] потраченного «Без категории» в части: (возврат, доход). Одна функция для сверки и записанного дохода. */
+    fun split(x: Kop, noCat: Kop): Pair<Kop, Kop> {
+        val back = if (x <= 0L) 0L else minOf(x, maxOf(0L, noCat))
+        return back to maxOf(0L, x) - back
     }
 
     /**
@@ -269,7 +273,7 @@ object Reconcile {
      */
     fun surplus(account: String, date: Date, x: Kop, noCat: Kop, note: String, incomeCat: String, newId: () -> String): Surplus {
         if (x <= 0L) return Surplus(0L, 0L, emptyList())
-        val back = minOf(x, maxOf(0L, noCat))
+        val back = split(x, noCat).first
         val ops = ArrayList<Op>()
         if (back > 0L) ops += Op(newId(), date, back, account, OpCat.NONE, "$note: вернули в «Без категории»")
         if (x - back > 0L) ops += Op(newId(), date, x - back, account, incomeCat, note)
@@ -277,38 +281,32 @@ object Reconcile {
     }
 
     /**
-     * Записанный разовый доход [amount] на счёт [account] (задача №26). На свой счёт в части плана — как лишние деньги
-     * при сверке ([surplus]). На накопления, вне плана и в день до начала плана — обычная запись «Доход»: рост капитала,
-     * деньги на жизнь не меняются.
-     */
-    fun income(e: Engine, account: String, date: Date, amount: Kop, note: String, newId: () -> String): Surplus {
-        val p = e.profile
-        val own = p.accounts.firstOrNull { it.name == account }?.kind == Account.Kind.OWN
-        val part = if (own && e.plan.any { it.ym == date.ym }) parts(e, date.ym).firstOrNull { it.contains(date) } else null
-        if (part == null) return Surplus(0L, 0L, listOf(Op(newId(), date, amount, account, OpCat.INCOME, note)))
-        return surplus(account, date, amount, noCategory(p, part.start, part.end), note, OpCat.LIFE_INCOME, newId)
-    }
-
-    /**
-     * Плановый доход, на который похож записанный: в пределах 3 дней от [date] (макет AddIncomeMatch), ещё не исполненный
-     * фактом. Только доход на свой счёт. Из нескольких — ближайший по дате, затем по сумме. null — похожего нет.
+     * Плановый доход, на который похож записанный: в пределах 3 дней от [date] (макет AddIncomeMatch) и сумма в пределах
+     * 30% от плановой (решение тим-лида; подарок 500 ₽ не заменяет аванс), ещё не исполненный фактом. Только доход на свой
+     * счёт. Из нескольких — ближайший по дате, затем по сумме. null — похожего нет.
      */
     fun matchPlan(e: Engine, account: String, date: Date, amount: Kop): Flow? {
         if (amount <= 0L || e.profile.accounts.firstOrNull { it.name == account }?.kind != Account.Kind.OWN) return null
         return listOf(date.ym.prev(), date.ym, date.ym.next()).filter { it >= e.profile.startMonth && it <= e.months.last() }
             .flatMap { e.incomes(it) }
-            .filter { it.kind == Flow.Kind.INCOME && abs(it.date.epochDay - date.epochDay) <= 3 && !e.executed(it) }
+            .filter { it.kind == Flow.Kind.INCOME && abs(it.date.epochDay - date.epochDay) <= 3 && !e.executed(it) && abs(it.amount - amount) * 100 <= it.amount * 30 }
             .minWithOrNull(compareBy<Flow>({ abs(it.date.epochDay - date.epochDay) }, { abs(it.amount - amount) }, { it.date }))
     }
 
     /**
      * «Да, это он»: плановый доход [f] исполнен фактом: правится его сумма и дата только в этом повторении, второй доход
-     * не добавляется. Дата остаётся в месяце плановой выплаты (перенос в другой месяц — вопрос тим-лиду).
+     * не добавляется. Деньги идут на выбранный счёт. Части месяца остаются по плановой дате. Отметка «ожидается» с этой строки снимается.
      */
-    fun executePlanned(p: Profile, f: Flow, date: Date, amount: Kop): Profile {
-        val ym = f.date.ym
-        val d = if (date < ym.first) ym.first else if (date > ym.last) ym.last else date
-        return p.copy(overrides = p.overrides + ("${f.ref}@$ym" to amount) + ("${Engine.DATE_KEY}${f.ref}@$ym" to d.epochDay))
+    fun executePlanned(p: Profile, f: Flow, date: Date, amount: Kop, account: String): Profile {
+        val ym = f.planDate.ym
+        return p.copy(overrides = p.overrides + ("${f.ref}@$ym" to amount) + ("${Engine.DATE_KEY}${f.ref}@$ym" to date.epochDay),
+            incomeAccount = p.incomeAccount + ("${f.ref}@$ym" to account), awaiting = p.awaiting - markKey(f))
+    }
+
+    /** Вернуть плановую строку как по плану: правки суммы и даты снимаются. */
+    fun revertPlanned(p: Profile, f: Flow): Profile {
+        val ym = f.planDate.ym
+        return p.copy(overrides = p.overrides - "${f.ref}@$ym" - "${Engine.DATE_KEY}${f.ref}@$ym", incomeAccount = p.incomeAccount - "${f.ref}@$ym")
     }
 
     /** Разбор сверки: [entered] — введённые остатки (имя счёта → остаток со знаком) на день [today]. */
