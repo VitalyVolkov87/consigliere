@@ -26,7 +26,7 @@ val QUICK_CATS = listOf(c("food", 0xFF4CC38A, "Продукты"), c("cafe", 0xF
     c("heart", 0xFFFF6B70, "Здоровье"), c("kid", 0xFFFFC53D, "Дети"), c("shirt", 0xFF0EA5A5, "Одежда"))
 
 private val extra = listOf(c("bus", 0xFF8FA8FF, "Транспорт"), c("home", 0xFFB59BFF, "Дом"), c("heart", 0xFFFF6B70, "Здоровье"), c("kid", 0xFFFFC53D, "Дети"),
-    c("shirt", 0xFF0EA5A5, "Одежда"), c("tv", 0xFF8FA8FF, "Техника"), c("more", 0xFF9AA3B2, "Без категории"), c("up", 0xFF4CC38A, "Доход"),
+    c("shirt", 0xFF0EA5A5, "Одежда"), c("tv", 0xFF8FA8FF, "Техника"), c("more", 0xFF9AA3B2, "Без категории"), c("up", 0xFF4CC38A, "Доход"), c("up", 0xFF4CC38A, "Доход при сверке"),
     c("check", 0xFF9AA3B2, "Сверка"), c("swap", 0xFF8FA8FF, "Перевод"), c("cafe", 0xFFF2913F, "Кафе"), c("food", 0xFF4CC38A, "Продукты"))
 
 fun catOf(name: String): Cat = CAT_GROUPS.flatMap { it.second }.firstOrNull { it.name == name } ?: extra.firstOrNull { it.name == name } ?: c("more", 0xFF9AA3B2, name)

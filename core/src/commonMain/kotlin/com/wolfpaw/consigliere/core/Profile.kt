@@ -97,6 +97,13 @@ data class Profile(
     val overrides: Map<String, Kop> = emptyMap(),
     /** Когда пользователь последний раз сверял остатки. */
     val reconciledAt: Date? = null,
+    /** Когда сверяли каждый счёт (по имени): дата ставится только счетам, по которым введено число. */
+    val reconciledOn: Map<String, Date> = emptyMap(),
+    /**
+     * Плановые строки, которые по плану уже прошли, а в банке, похоже, ещё нет («ожидается», FIN-RECONCILE): ключ
+     * «ref@дата строки». Строка остаётся исполненной в свою дату; на следующей сверке этого счёта о ней спросят первой.
+     */
+    val awaiting: Set<String> = emptySet(),
     /** Как разнести перерасход части (ключ — начало части): next / spread / reserve. */
     val choices: Map<Date, String> = emptyMap(),
     /** Какие «Советы консильери» уже прочитаны. */
@@ -338,7 +345,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      */
     fun now(today: Date, view: YearMonth = today.ym): Now {
         val savingsNames = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
-        val spends = profile.ops.filter { it.amount < 0 && it.account !in savingsNames && it.category != "Сверка" && it.category != "Перевод" }
+        // «Без категории» с плюсом — возврат при сверке: уменьшает траты части.
+        val spends = profile.ops.filter { (it.amount < 0 || it.category == OpCat.NONE) && it.account !in savingsNames && it.category != OpCat.RECON && it.category != OpCat.TRANSFER }
+        // Лишние деньги при сверке сверх «Без категории»: доход, который идёт по дням до узкого месяца.
+        val reconIncome = profile.ops.filter { it.category == OpCat.RECON_INCOME && it.amount > 0 && it.account !in savingsNames }
         val adj = HashMap<YearMonth, Kop>()
         val accounts = balances(today)
         val target = if (plan.any { it.ym == view }) view else plan.first().ym
@@ -351,17 +361,23 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val narrowEnd = maxOf(narrowMonth(plan, pm.ym) ?: pm.ym, pm.ym.next())
             val future = plan.filter { it.ym > pm.ym }.map { it.ym to it.life }
             val moved = ArrayList<Shift>()
-            for (i in parts.indices) {
-                if (parts[i].end >= today) break
-                val diff = spent[i] - parts[i].allotted
-                if (diff == 0L) continue
-                for (sh in overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp, profile.choices[parts[i].start])) {
+            fun carry(shifts: List<Shift>) {
+                for (sh in shifts) {
                     moved += sh
                     if (sh.label == "part") {
                         val k = parts.indexOfFirst { it.start == sh.start }
                         parts[k] = parts[k].copy(allotted = parts[k].allotted + sh.delta)
                     } else adj[sh.start.ym] = (adj[sh.start.ym] ?: 0L) + sh.delta
                 }
+            }
+            for (i in parts.indices) {
+                // Доход при сверке идёт тем же путём, что сэкономленное, только сразу.
+                val extra = reconIncome.filter { it.date >= from && it.date <= today && parts[i].contains(it.date) }.sumOf { it.amount }
+                if (extra > 0L) carry(overspend(parts, i, -extra, future, narrowEnd, profile.overspendThresholdBp))
+                if (parts[i].end >= today) continue
+                val diff = spent[i] - parts[i].allotted
+                if (diff == 0L) continue
+                carry(overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp, profile.choices[parts[i].start]))
             }
             if (pm.ym == target) {
                 return Now(today, pm, parts, spent, accounts, (incomes(pm.ym) + fixed(pm.ym)).sortedBy { it.date },

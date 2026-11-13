@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
@@ -72,7 +73,32 @@ class ShotsTest {
         shot("OpSalary") { App(m, UiState(part = 1, sheet = SheetReq("flow", flow = sal))) }
         val onb = listOf("OnbIncomes", "Onb1", "Onb2", "Onb3", "Onb4", "Onb5", "OnbOther", "Onb6", "Onb7", "Onb8", "OnbDone")
         onb.forEachIndexed { k, n -> shot(n) { App(model(), UiState(screen = "setup").also { it.onbStep = k; it.onbPreset = demo.copy(demo = false) }) } }
-        shot("Reconcile1") { App(model(demo.copy(demo = false)), UiState(sheet = SheetReq("reconcile"))) }
+        // Сверка (макеты Reconcile1–5): у счетов разные даты прошлой сверки, как на макетах.
+        val recOn = mapOf("Карта" to Date(2026, 10, 28), "Наличные" to Date(2026, 11, 2), "Вклад" to Date(2026, 11, 15), "Подушка" to Date(2026, 11, 1), "Кредитка" to Date(2026, 11, 10))
+        val rec = demo.copy(demo = false, reconciledAt = Date(2026, 11, 15), reconciledOn = recOn)
+        // Кешбэк 15 ноября по плану, плюс остатки введены 14-го: по расчёту он уже на карте.
+        val recCb = rec.copy(balancesAt = Date(2026, 11, 14), side = rec.side + SideIncome("cb", "Кешбэк", rub(450), 15, 0, from = YearMonth(2026, 11), until = YearMonth(2026, 11)))
+        val recOps = rec.copy(ops = rec.ops + Op("nc", Date(2026, 11, 17), -rub(1_000), "Карта", "Без категории", "Разное", inBalance = true))
+        fun recShot(name: String, p: Profile, preset: ReconcilePreset, height: Int = 1688) = render(name, height) {
+            CompositionLocalProvider(LocalInter provides interFamily()) {
+                Box(Modifier.fillMaxSize().background(C.bg)) { val m = remember { model(p) }; ReconcileSheet(m, m.now(), {}, preset) }
+            }
+        }
+        val allOk = setOf("Вклад", "Подушка", "Кредитка")
+        val diffs = mapOf("Карта" to "30 050", "Наличные" to "3 500")
+        recShot("Reconcile1", rec, ReconcilePreset())
+        recShot("Reconcile2", recCb, ReconcilePreset(values = diffs, ok = allOk))
+        recShot("Reconcile3", recCb, ReconcilePreset(step = 1, values = diffs, ok = allOk))
+        // Тот же вопрос на высоком экране: видны «Разделить по дням» и «Готово» (на телефоне они под прокруткой).
+        recShot("Reconcile3Tall", recCb, ReconcilePreset(step = 1, values = diffs, ok = allOk), height = 2800)
+        // Отметка «ожидается» с прошлой сверки: кешбэк спрашивается первым, «Не будет» отменяет одно повторение.
+        recShot("Reconcile3Await", recCb.copy(awaiting = setOf("side:cb@2026-11-15")), ReconcilePreset(step = 1, values = mapOf("Карта" to "31 900"), ok = setOf("Наличные") + allOk))
+        recShot("Reconcile4", recCb, ReconcilePreset(step = 1, values = diffs, ok = allOk, splitOpen = true))
+        recShot("Reconcile5", recCb, ReconcilePreset(step = 2, values = diffs, ok = allOk))
+        // Лишние деньги: сначала возвращаются в «Без категории» части (1 000), остаток (500) — доход.
+        val surplus = mapOf("Карта" to "33 400")
+        recShot("Reconcile3Plus", recOps, ReconcilePreset(step = 1, values = surplus, ok = setOf("Наличные") + allOk))
+        recShot("Reconcile5Plus", recOps, ReconcilePreset(step = 2, values = surplus, ok = setOf("Наличные") + allOk))
         shot("PlanLife") { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = 0 }) }
         listOf("PlanAll" to 1, "PlanLoans" to 2, "PlanSave" to 3, "PlanCapital" to 4, "PlanIncome" to 5).forEach { (n, k) ->
             shot(n) { App(model(demo.copy(demo = false)), UiState(tab = 1).also { it.planSet = k }) }
