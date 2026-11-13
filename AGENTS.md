@@ -30,6 +30,7 @@
   - лог упавшего шага: `gh api repos/VitalyVolkov87/consigliere/actions/runs/<id>/jobs`, затем `gh api repos/VitalyVolkov87/consigliere/actions/jobs/<job_id>/logs | grep -n "e: \|FAIL\|error" | head`.
 - Открой PR черновиком сразу после первого пуша, чтобы CI собирал ветку. Минуты CI ограничены: пушь осмысленными порциями, не по одной строке. Перед пушем перечитай изменённые файлы на опечатки и импорты: каждая ошибка компиляции стоит 3 минуты.
 - Снимки PR — ветка `shots-pr-<номер PR>`: `git fetch origin shots-pr-N --depth 1` и смотри PNG инструментом чтения файлов.
+- CI не запускается, если у PR конфликты с `main` (`gh api repos/VitalyVolkov87/consigliere/pulls/N --jq .mergeable_state` = `dirty`): перенеси ветку на свежий `main`.
 - Пуш: `git -c push.negotiate=true push -u origin dev/…`. Ответ 429 от прокси — подожди 5 секунд и повтори один раз.
 
 ### Шаблон описания PR
