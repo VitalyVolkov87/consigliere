@@ -203,6 +203,26 @@ class NdflYearTest {
         assertEquals(rub(1_560), e.sickPay(own, own.sick.first()).employerNdfl)
     }
 
+    /**
+     * Пояснение к НДФЛ: база с начала года до первой и после последней выплаты месяца и ставки по ней.
+     * Май: до аванса 25 мая выплачено 2 000 000, после второй части (10 июня) 2 000 000 + 450 000 + 50 000 = 2 500 000: порог 2 400 000 пройден, ставки 13% и 15%.
+     * Районная: вторые части января–апреля 4 × 100 000 = 400 000 до аванса и 500 000 после второй части за май, одна ставка 13%.
+     * Ровно на пороге (2 400 000 → 2 500 000) ставка одна, 15%.
+     */
+    @Test fun baseAndRatesForTheExplanation() {
+        val e = engine(ym(1), job)
+        val may = e.ndflYear(job, ym(5))
+        assertEquals(rub(2_000_000), may.mainFrom)
+        assertEquals(rub(2_500_000), may.mainTo)
+        assertEquals(listOf(1300, 1500), Ndfl.rates(may.mainFrom, may.mainTo, Ndfl.MAIN))
+        assertEquals(listOf(rub(2_400_000)), Ndfl.crossed(may.mainFrom, may.mainTo, Ndfl.MAIN))
+        assertEquals(rub(400_000), may.districtFrom)
+        assertEquals(rub(500_000), may.districtTo)
+        assertEquals(listOf(1300), Ndfl.rates(may.districtFrom, may.districtTo, Ndfl.DISTRICT))
+        assertEquals(listOf(1500), Ndfl.rates(rub(2_400_000), rub(2_500_000), Ndfl.MAIN))
+        assertEquals(emptyList(), Ndfl.crossed(rub(2_400_000), rub(2_500_000), Ndfl.MAIN))
+    }
+
     /** Работа начата с 1 июля 2027 — с начала учёта: дохода до неё не было, введённая база не берётся: 500 000 по 13% = 65 000, аванс 450 000 по 13% = 58 500. */
     @Test fun manualBaseIgnoredWhenWorkStartsWithTracking() {
         val started = job.copy(startedAt = Date(2027, 7, 1), yearBaseMain = rub(2_000_000), yearBaseDistrict = rub(4_950_000))

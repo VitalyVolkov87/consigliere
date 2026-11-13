@@ -83,6 +83,21 @@ object Ndfl {
         return toWholeRub(cumulative(maxOf(0L, before + amount), scale)) - toWholeRub(cumulative(before, scale))
     }
 
+    /** Ставки (bp), по которым облагается база от [from] до [to]: по одной на каждую затронутую ступень шкалы. */
+    fun rates(from: Kop, to: Kop, scale: List<Pair<Kop, Int>>): List<Int> {
+        val lo = maxOf(0L, from); val hi = maxOf(lo, to)
+        var at = 0L
+        val out = ArrayList<Int>()
+        for ((top, bp) in scale) {
+            if ((hi > at && lo < top) || (hi == lo && lo >= at && lo < top)) out += bp
+            at = top
+        }
+        return out
+    }
+
+    /** Пороги шкалы, которые база прошла между [from] и [to] (строго внутри): для пояснения «порог пройден». */
+    fun crossed(from: Kop, to: Kop, scale: List<Pair<Kop, Int>>): List<Kop> = scale.map { it.first }.filter { it < Long.MAX_VALUE && from < it && to > it }
+
     /** НДФЛ с выплаты СФР: 13% в целых рублях, база работы не нужна. */
     fun sfr(amount: Kop): Kop = toWholeRub(pct(amount, SFR_BP))
 
