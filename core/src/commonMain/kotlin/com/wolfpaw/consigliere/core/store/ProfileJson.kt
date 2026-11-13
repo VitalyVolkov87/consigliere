@@ -45,7 +45,7 @@ object ProfileJson {
         "overrides" to p.overrides.entries.sortedBy { it.key }.map { obj("key" to it.key, "amount" to it.value) },
         "prepay" to p.prepay,
         "goals" to p.goals.map { obj("id" to it.id, "name" to it.name, "monthly" to it.monthly, "until" to ym(it.until), "day" to it.day, "account" to it.account, "target" to it.target, "have" to it.have, "icon" to it.icon) },
-        "accounts" to p.accounts.map { obj("name" to it.name, "kind" to it.kind.name, "balance" to it.balance, "limit" to it.limit) },
+        "accounts" to p.accounts.map { acc(it) },
         "balancesAt" to d(p.balancesAt),
         "ops" to p.ops.map { obj("id" to it.id, "date" to d(it.date), "amount" to it.amount, "account" to it.account, "category" to it.category, "note" to it.note, "inBalance" to it.inBalance) },
         "overspendThresholdBp" to p.overspendThresholdBp,
@@ -59,8 +59,18 @@ object ProfileJson {
         "remindReconcile" to p.remindReconcile.takeIf { !it },
     )
 
-    private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit)
-    private fun acc(o: JsonObject) = Account(o.string("name"), Account.Kind.valueOf(o.string("kind")), o.long("balance"), o.longOrNull("limit") ?: 0)
+    private fun acc(a: Account) = obj(
+        "name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit,
+        "graceDays" to a.graceDays.takeIf { it > 0 },
+        "statementDay" to a.statementDay.takeIf { it != 1 },
+        "minPaymentBp" to a.minPaymentBp.takeIf { it > 0 },
+        "postGraceRateBp" to a.postGraceRateBp.takeIf { it > 0 },
+    )
+    private fun acc(o: JsonObject) = Account(
+        o.string("name"), Account.Kind.valueOf(o.string("kind")), o.long("balance"), o.longOrNull("limit") ?: 0,
+        o.longOrNull("graceDays")?.toInt() ?: 0, o.longOrNull("statementDay")?.toInt() ?: 1,
+        o.longOrNull("minPaymentBp")?.toInt() ?: 0, o.longOrNull("postGraceRateBp")?.toInt() ?: 0,
+    )
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
 
@@ -97,7 +107,7 @@ object ProfileJson {
             overrides = o.objs("overrides").associate { it.string("key") to it.long("amount") },
             prepay = o.longOrNull("prepay") ?: 0,
             goals = o.objs("goals").map { Goal(it.string("id"), it.string("name"), it.long("monthly"), pym(it.string("until")), it.int("day"), it.stringOrNull("account"), it.longOrNull("target") ?: 0, it.longOrNull("have") ?: 0, it.stringOrNull("icon") ?: "flag") },
-            accounts = o.objs("accounts").map { Account(it.string("name"), Account.Kind.valueOf(it.string("kind")), it.long("balance"), it.longOrNull("limit") ?: 0) },
+            accounts = o.objs("accounts").map { acc(it) },
             balancesAt = o.stringOrNull("balancesAt")?.let { pd(it) } ?: start.first,
             ops = o.objs("ops").map { Op(it.string("id"), pd(it.string("date")), it.long("amount"), it.string("account"), it.stringOrNull("category") ?: "", it.stringOrNull("note") ?: "", it.bool("inBalance", false)) },
             overspendThresholdBp = o.longOrNull("overspendThresholdBp")?.toInt() ?: 2500,
