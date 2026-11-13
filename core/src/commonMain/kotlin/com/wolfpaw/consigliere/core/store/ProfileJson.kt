@@ -7,7 +7,7 @@ object ProfileJson {
     const val VERSION = 1L
 
     fun write(p: Profile): String = Json.write(encode(p), pretty = true)
-    fun read(text: String): Profile = decode(Json.parse(text) as? JsonObject ?: throw JsonException("ожидался объект"))
+    fun read(text: String): Profile = CatLibrary.migrate(decode(Json.parse(text) as? JsonObject ?: throw JsonException("ожидался объект")))
 
     private fun d(x: Date) = x.toString()
     private fun ym(x: YearMonth) = x.toString()

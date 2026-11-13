@@ -32,7 +32,7 @@ private fun CatTile(c: CatItem, modifier: Modifier, dim: Boolean = false, onClic
     val col = if (dim) C.faint else Color(c.color)
     Column(modifier.height(64.dp).clip(RoundedCornerShape(12.dp)).background(C.raised).clickable(onClick = onClick).padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-        Ic(c.icon, col, 20); T(c.name, if (c.name.split(' ').any { it.length > 11 }) 8 else 10, color = if (dim) C.muted else C.text, align = TextAlign.Center, lines = 2)
+        Ic(c.icon, col, 20); T(c.name, 10, color = if (dim) C.muted else C.text, align = TextAlign.Center, lines = 2)
     }
 }
 

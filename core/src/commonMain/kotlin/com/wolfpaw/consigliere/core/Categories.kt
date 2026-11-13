@@ -27,7 +27,7 @@ object CatLibrary {
         g("Еда", ORANGE, "food" to "Продукты", "cafe" to "Кафе", "bag" to "Доставка еды", "coin" to "Обеды на работе"),
         g("Дом", VIOLET, "home" to "Коммуналка", "home" to "Аренда", "sofa" to "Мебель, техника", "wrench" to "Ремонт", "cart" to "Бытовое"),
         g("Связь и подписки", BLUE, "phone" to "Мобильная связь", "wifi" to "Интернет", "tv" to "Кино и музыка", "globe" to "Сервисы, облако"),
-        g("Транспорт", TEAL, "bus" to "Общественный", "taxi" to "Такси", "fuel" to "Бензин", "car" to "Машина: сервис", "ticket" to "Парковка, штрафы"),
+        g("Транспорт", TEAL, "bus" to "Проезд", "taxi" to "Такси", "fuel" to "Бензин", "car" to "Машина: сервис", "ticket" to "Парковка, штрафы"),
         g("Здоровье и спорт", RED, "pill" to "Аптека", "heart" to "Врачи", "gym" to "Спортзал", "scissors" to "Красота"),
         g("Дети", AMBER, "baby" to "Дети", "grad" to "Сад, школа, кружки", "gift" to "Игрушки"),
         g("Одежда", TEAL, "shirt" to "Одежда и обувь"),
@@ -43,6 +43,19 @@ object CatLibrary {
     }
 
     val groups: List<String> = raw.map { it.first }
+
+    /** Прежние названия библиотеки: старые записи и платежи при чтении получают новое (в файле остаётся старое, пока его не сохранят заново). */
+    val aliases: Map<String, String> = mapOf("Общественный" to "Проезд")
+
+    /** Старые названия категорий заменяются новыми во всём профиле; название записи меняется, только если было равно категории. */
+    fun migrate(p: Profile): Profile {
+        if (p.ops.none { it.category in aliases } && p.bills.none { it.category in aliases } && p.cats.none { d -> d.base != null && d.base in aliases }) return p
+        return p.copy(
+            ops = p.ops.map { o -> aliases[o.category]?.let { n -> o.copy(category = n, note = if (o.note == o.category) n else o.note) } ?: o },
+            bills = p.bills.map { b -> aliases[b.category]?.let { b.copy(category = it) } ?: b },
+            cats = p.cats.map { d -> d.base?.let { b -> aliases[b]?.let { n -> d.copy(base = n, name = if (d.name == b) n else d.name) } } ?: d },
+        )
+    }
 
     /** Служебные и быстрые названия: их нельзя занять своей категорией, чтобы не путать с системными записями. */
     val reserved: Set<String> = setOf("Доход", "Перевод", "Сверка", "Без категории", "Техника", "Транспорт", "Дом", "Здоровье", "Дети", "Одежда")
@@ -72,7 +85,7 @@ object CategoryEdits {
     }
 
     /** Набор по умолчанию для быстрых плиток, пока записей мало (названия библиотеки). */
-    private val quickDefaults = listOf("Продукты", "Кафе", "Такси", "Аптека", "Общественный", "Одежда и обувь", "Коммуналка", "Развлечения")
+    private val quickDefaults = listOf("Продукты", "Кафе", "Такси", "Аптека", "Проезд", "Одежда и обувь", "Коммуналка", "Развлечения")
 
     /**
      * Быстрые плитки траты: до [QUICK_COUNT] самых частых категорий по записям трат за последние 90 дней;

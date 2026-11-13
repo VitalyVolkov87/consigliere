@@ -121,7 +121,7 @@ fun CatGrid(sel: String, onPick: (String) -> Unit, onAll: () -> Unit) {
                         .then(if (on) Modifier.border(2.dp, C.accent, RoundedCornerShape(12.dp)) else Modifier)
                         .clickable { if (all) onAll() else onPick(if (on) "" else c.name) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                        Ic(c.icon, c.color, 20); T(c.name, if (c.name.split(' ').any { it.length > 11 }) 10 else if (c.name.length > 10) 11 else 12, if (on) 700 else 400, align = TextAlign.Center, lines = 2, modifier = Modifier.padding(horizontal = 2.dp))
+                        Ic(c.icon, c.color, 20); T(c.name, 11, if (on) 700 else 400, align = TextAlign.Center, lines = 2, modifier = Modifier.padding(horizontal = 2.dp))
                     }
                 }
             }

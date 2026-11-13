@@ -61,10 +61,10 @@ class CategoryEditsTest {
     }
 
     // Демо за 90 дней: Продукты 5, Кафе 3, Аптека 2, по одной: Бытовое, Такси (Транспорт и Одежда не из библиотеки).
-    // Набор из пяти добирается по умолчанию до восьми: Общественный, Одежда и обувь, Коммуналка.
+    // Набор из пяти добирается по умолчанию до восьми: Проезд, Одежда и обувь, Коммуналка.
     @Test fun quickTilesByFrequencyThenDefaults() {
         val names = CategoryEdits.quick(p, Demo.today).map { it.name }
-        assertEquals(listOf("Продукты", "Кафе", "Аптека", "Бытовое", "Такси", "Общественный", "Одежда и обувь", "Коммуналка"), names)
+        assertEquals(listOf("Продукты", "Кафе", "Аптека", "Бытовое", "Такси", "Проезд", "Одежда и обувь", "Коммуналка"), names)
         // Запись старше 90 дней не считается: «Врачи» не попадает.
         val old = p.copy(ops = p.ops + Op("o1", Demo.today.plusDays(-91), -rub(5_000), "Карта", "Врачи"))
         assertEquals(names, CategoryEdits.quick(old, Demo.today).map { it.name })
@@ -72,10 +72,28 @@ class CategoryEditsTest {
         var q = CategoryEdits.setHidden(p, "Продукты", true)
         q = CategoryEdits.edit(q, "Кафе", "Рестораны", "cafe", 0xFFF2913F)
         val n2 = CategoryEdits.quick(q, Demo.today).map { it.name }
-        assertEquals(listOf("Рестораны", "Аптека", "Бытовое", "Такси", "Общественный", "Одежда и обувь", "Коммуналка", "Развлечения"), n2)
+        assertEquals(listOf("Рестораны", "Аптека", "Бытовое", "Такси", "Проезд", "Одежда и обувь", "Коммуналка", "Развлечения"), n2)
         // Без записей — только набор по умолчанию.
         assertEquals(8, CategoryEdits.quick(p.copy(ops = emptyList()), Demo.today).size)
         assertEquals("Продукты", CategoryEdits.quick(p.copy(ops = emptyList()), Demo.today).first().name)
+    }
+
+    // Библиотека переименовала «Общественный» в «Проезд»: старый файл читается с новым названием.
+    @Test fun oldPublicTransportNameReadAsNew() {
+        val old = Demo.profile.copy(demo = false, ops = Demo.profile.ops +
+            Op("t1", Demo.today, -rub(60), "Карта", "Общественный", "Общественный") + Op("t2", Demo.today, -rub(80), "Карта", "Общественный", "Метро"),
+            bills = Demo.profile.bills + Bill("b9", "Проездной", rub(1_000), 3, "Общественный"))
+        val back = ProfileJson.read(ProfileJson.write(old))
+        assertEquals(listOf("Проезд" to "Проезд", "Проезд" to "Метро"), back.ops.filter { it.id.startsWith("t") }.map { it.category to it.note })
+        assertEquals("Проезд", back.bills.first { it.id == "b9" }.category)
+        assertTrue(back.ops.none { it.category == "Общественный" })
+        assertNotNull(CategoryEdits.find(back, "Проезд"))
+        assertNull(CategoryEdits.find(back, "Общественный"))
+        // Правка библиотеки, сохранённая под старым именем, тоже находит категорию.
+        val hid = ProfileJson.read(ProfileJson.write(old.copy(cats = listOf(CatDef("Общественный", "Транспорт", "bus", 0xFF0EA5A5, hidden = true, base = "Общественный")))))
+        assertEquals("Проезд", hid.cats.single().base)
+        assertEquals("Проезд", hid.cats.single().name)
+        assertTrue(CategoryEdits.find(hid, "Проезд")!!.hidden)
     }
 
     @Test fun styleChangeWithoutRenameKeepsRecords() {
