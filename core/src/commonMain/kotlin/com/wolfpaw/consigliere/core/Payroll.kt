@@ -62,7 +62,7 @@ object Ndfl {
     /** Ставка НДФЛ с части больничного, которую платит СФР: отдельный налоговый агент, 13% с каждой выплаты. */
     const val SFR_BP = 1300
 
-    /** Налог с накопленной базы [base] по шкале, до копейки. */
+    /** Налог с накопленной базы [base] по шкале, в целых рублях (п. 6 ст. 52 НК: одно округление, без промежуточного до копейки). */
     private fun cumulative(base: Kop, scale: List<Pair<Kop, Int>>): Kop {
         var at = 0L; var t = 0L
         for ((hi, bp) in scale) {
@@ -71,7 +71,7 @@ object Ndfl {
             t += part * bp
             at += part
         }
-        return divRound(t, 10_000)
+        return divRound(t, 1_000_000) * 100
     }
 
     /**
@@ -80,7 +80,7 @@ object Ndfl {
      */
     fun tax(ytd: Kop, amount: Kop, scale: List<Pair<Kop, Int>>): Kop {
         val before = maxOf(0L, ytd)
-        return toWholeRub(cumulative(maxOf(0L, before + amount), scale)) - toWholeRub(cumulative(before, scale))
+        return cumulative(maxOf(0L, before + amount), scale) - cumulative(before, scale)
     }
 
     /** Ставки (bp), по которым облагается база от [from] до [to]: по одной на каждую затронутую ступень шкалы. */
