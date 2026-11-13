@@ -71,6 +71,26 @@ object CategoryEdits {
         return cats.firstOrNull { it.base == libName }?.let { CatItem(it.name, l.group, it.icon, it.color, it.hidden, custom = false) } ?: l
     }
 
+    /** Набор по умолчанию для быстрых плиток, пока записей мало (названия библиотеки). */
+    private val quickDefaults = listOf("Продукты", "Кафе", "Такси", "Аптека", "Общественный", "Одежда и обувь", "Коммуналка", "Развлечения")
+
+    /**
+     * Быстрые плитки траты: до [QUICK_COUNT] самых частых категорий по записям трат за последние 90 дней;
+     * если их меньше, добираются из набора по умолчанию. Скрытые не попадают. Категории вне библиотеки и своих
+     * («Транспорт», «Дом» из старых записей) в плитки не идут, но в записях читаются как раньше.
+     */
+    fun quick(p: Profile, today: Date): List<CatItem> {
+        val vis = visible(p).associateBy { it.name }
+        val freq = p.ops.filter { it.amount < 0 && today.epochDay - it.date.epochDay in 0..90 && it.category in vis }
+            .groupingBy { it.category }.eachCount()
+        val order = visible(p).map { it.name }
+        val top = freq.keys.sortedWith(compareBy({ -freq.getValue(it) }, { order.indexOf(it) })).take(QUICK_COUNT)
+        val defaults = quickDefaults.map { libItem(p.cats, it) }.filterNot { it.hidden }.map { it.name }
+        return (top + defaults.filter { it !in top }).take(QUICK_COUNT).map { vis.getValue(it) }
+    }
+
+    const val QUICK_COUNT = 8
+
     /** Без скрытых: то, что предлагается при записи траты. */
     fun visible(p: Profile): List<CatItem> = all(p).filterNot { it.hidden }
 
@@ -118,7 +138,8 @@ object CategoryEdits {
     private fun renameIn(p: Profile, old: String, new: String): Profile {
         if (old == new) return p
         return p.copy(
-            ops = p.ops.map { o -> if (o.category == old || o.note == old) o.copy(category = if (o.category == old) new else o.category, note = if (o.note == old) new else o.note) else o },
+            // Название записи меняется только у записей этой категории: чужая запись с таким же названием остаётся.
+            ops = p.ops.map { o -> if (o.category == old) o.copy(category = new, note = if (o.note == old) new else o.note) else o },
             bills = p.bills.map { if (it.category == old) it.copy(category = new) else it },
         )
     }

@@ -50,6 +50,34 @@ class CategoryEditsTest {
         assertEquals(rub(3_140), spent(r, "Кафе и бары"))
     }
 
+    @Test fun renameDoesNotTouchOtherCategoryWithSameNote() {
+        // Запись «Бензин» с названием «Кафе» не должна переименоваться вместе с категорией «Кафе».
+        val odd = p.copy(ops = p.ops + Op("z1", Demo.today, -rub(2_000), "Карта", "Бензин", "Кафе"))
+        val q = CategoryEdits.edit(odd, "Кафе", "Рестораны", "cafe", 0xFFF2913F)
+        val z = q.ops.first { it.id == "z1" }
+        assertEquals("Бензин", z.category)
+        assertEquals("Кафе", z.note)
+        assertEquals(rub(3_140), spent(q, "Рестораны"))
+    }
+
+    // Демо за 90 дней: Продукты 5, Кафе 3, Аптека 2, по одной: Бытовое, Такси (Транспорт и Одежда не из библиотеки).
+    // Набор из пяти добирается по умолчанию до восьми: Общественный, Одежда и обувь, Коммуналка.
+    @Test fun quickTilesByFrequencyThenDefaults() {
+        val names = CategoryEdits.quick(p, Demo.today).map { it.name }
+        assertEquals(listOf("Продукты", "Кафе", "Аптека", "Бытовое", "Такси", "Общественный", "Одежда и обувь", "Коммуналка"), names)
+        // Запись старше 90 дней не считается: «Врачи» не попадает.
+        val old = p.copy(ops = p.ops + Op("o1", Demo.today.plusDays(-91), -rub(5_000), "Карта", "Врачи"))
+        assertEquals(names, CategoryEdits.quick(old, Demo.today).map { it.name })
+        // Скрытая выпадает, место занимает следующая из набора; переименованная видна под новым именем.
+        var q = CategoryEdits.setHidden(p, "Продукты", true)
+        q = CategoryEdits.edit(q, "Кафе", "Рестораны", "cafe", 0xFFF2913F)
+        val n2 = CategoryEdits.quick(q, Demo.today).map { it.name }
+        assertEquals(listOf("Рестораны", "Аптека", "Бытовое", "Такси", "Общественный", "Одежда и обувь", "Коммуналка", "Развлечения"), n2)
+        // Без записей — только набор по умолчанию.
+        assertEquals(8, CategoryEdits.quick(p.copy(ops = emptyList()), Demo.today).size)
+        assertEquals("Продукты", CategoryEdits.quick(p.copy(ops = emptyList()), Demo.today).first().name)
+    }
+
     @Test fun styleChangeWithoutRenameKeepsRecords() {
         val q = CategoryEdits.edit(p, "Кафе", "Кафе", "gift", 0xFF4CC38A)
         assertEquals(p.ops, q.ops)

@@ -108,11 +108,11 @@ fun CatGrid(sel: String, onPick: (String) -> Unit, onAll: () -> Unit) {
         Row { Lbl("Категория"); Lbl(" · можно не выбирать", Modifier) }
         Spacer(Modifier.height(6.dp))
         val defs = LocalCats.current
-        val quick = quickCats(defs)
+        val quick = LocalQuick.current
         val items = quick.map { it to false } + (Cat("more", C.muted, "Все") to true)
         // Выбранная не из быстрых — вместо «Одежды».
         val extra = sel.takeIf { s -> s.isNotEmpty() && quick.none { it.name == s } }?.let { catOf(it, defs) }
-        val shown = if (extra != null) items.take(6) + (extra to false) + items.last() else items
+        val shown = if (extra != null) items.dropLast(2) + (extra to false) + items.last() else items
         shown.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { (c, all) ->

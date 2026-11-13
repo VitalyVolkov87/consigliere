@@ -63,7 +63,9 @@ class CategoryShotsTest {
         val hid = CategoryEdits.setHidden(CategoryEdits.setHidden(own, "Аптека", true), "Такси", true)
         tall("CategoriesHidden") { App(model(hid), UiState(screen = "data", sheet = SheetReq("cats"))) }
         shot("CategoryEditHidden") { App(model(hid), UiState(screen = "data", sheet = SheetReq("cat", id = "Аптека"))) }
-        shot("CategoryPickHidden") { App(model(hid), UiState(sheet = SheetReq("add:spend"))) }
+        // Полный выбор категории при записи траты («Все»): «Аптеки» и «Такси» в нём нет.
+        tall("CategoryPickHidden") { CompositionLocalProvider(LocalCats provides hid.cats, LocalInter provides interFamily()) { Box(Modifier.fillMaxSize().background(C.bg)) { Sheet({}) { CatPicker("", {}, {}) } } } }
+        shot("AddSpendQuick") { App(model(hid), UiState(sheet = SheetReq("add:spend"))) }
         shot("SearchHiddenOps") { App(model(hid), UiState(screen = "data", sheet = SheetReq("search"))) }
     }
 
@@ -76,5 +78,18 @@ class CategoryShotsTest {
         assertEquals(rub(3_140), m.profile.ops.filter { it.category == "Рестораны" }.sumOf { -it.amount })
         assertTrue(CategoryEdits.find(m.profile, "Аптека")!!.hidden)
         assertEquals(36, CategoryEdits.all(m.profile).size)
+    }
+
+    /** Полный выбор категории (catGroups) не содержит скрытых, но содержит свои и переименованные. */
+    @Test fun pickerGroupsWithoutHidden() {
+        var p = CategoryEdits.setHidden(CategoryEdits.setHidden(own, "Аптека", true), "Такси", true)
+        p = CategoryEdits.add(p, "Рыбалка", "Отдых", "paw", 0xFF0EA5A5)
+        val names = catGroups(p.cats).flatMap { g -> g.second.map { it.name } }
+        assertTrue("Аптека" !in names && "Такси" !in names)
+        assertTrue("Рыбалка" in names)
+        assertEquals(34, names.size)
+        assertEquals(35, catGroups(own.cats).sumOf { it.second.size })
+        // Скрытая по-прежнему находится для старых записей.
+        assertEquals("pill", catOf("Аптека", p.cats).icon)
     }
 }

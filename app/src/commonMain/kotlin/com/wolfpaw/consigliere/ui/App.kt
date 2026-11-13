@@ -25,7 +25,8 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
 
 @Composable
 fun App(model: AppModel, ui: UiState = remember { UiState() }) {
-    CompositionLocalProvider(LocalInter provides interFamily(), LocalCats provides model.profile.cats) {
+    CompositionLocalProvider(LocalInter provides interFamily(), LocalCats provides model.profile.cats,
+        LocalQuick provides remember(model.profile, model.today) { CategoryEdits.quick(model.profile, model.today).map { Cat(it.icon, androidx.compose.ui.graphics.Color(it.color), it.name) } }) {
         Box(Modifier.fillMaxSize().background(C.bg)) {
             AppContent(model, ui)
         }

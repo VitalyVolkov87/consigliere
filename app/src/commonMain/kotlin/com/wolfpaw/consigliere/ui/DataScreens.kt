@@ -129,7 +129,7 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
             CardBox(gap = 0, padV = 2, padH = 12) {
                 Li(52, divider = false, onClick = { act.sheet(SheetReq("cats")) }) {
                     Ic("table", C.accent, 20)
-                    Column(Modifier.weight(1f)) { T("Категории", 15, 600); Sub("значки, свои категории, скрыть ненужные") }
+                    Column(Modifier.weight(1f)) { T("Категории", 15, 600); Sub("свои, значки, скрытые") }
                     Ic("chev", C.faint, 16)
                 }
             }

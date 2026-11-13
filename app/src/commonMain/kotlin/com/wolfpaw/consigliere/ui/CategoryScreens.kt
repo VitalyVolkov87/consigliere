@@ -38,10 +38,10 @@ private fun CatTile(c: CatItem, modifier: Modifier, dim: Boolean = false, onClic
 
 @Composable
 private fun CatRows(items: List<CatItem>, dim: Boolean = false, onPick: (CatItem) -> Unit) {
-    items.chunked(4).forEach { row ->
+    items.chunked(5).forEach { row ->
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             row.forEach { c -> CatTile(c, Modifier.weight(1f), dim) { onPick(c) } }
-            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -60,8 +60,7 @@ fun CategoriesSheet(model: AppModel, onClose: () -> Unit, onEdit: (String) -> Un
     val hidden = shown.filter { it.hidden }
     Sheet(onClose) {
         H1("Категории")
-        val n = all.count { !it.hidden }
-        Sub("$n ${plural(n, "категория", "категории", "категорий")} в ${CatLibrary.groups.size} группах. Нажмите на категорию: переименовать, сменить значок, скрыть. При записи траты категорию можно не выбирать.")
+        Sub("Нажмите на категорию, чтобы изменить или скрыть")
         TextIn(q, { q = it }, "Найти категорию")
         Row { Btn2("Своя категория", "plus", onClick = onNew) }
         visible.groupBy { it.group }.forEach { (g, items) ->
@@ -71,7 +70,6 @@ fun CategoriesSheet(model: AppModel, onClose: () -> Unit, onEdit: (String) -> Un
         if (hidden.isNotEmpty()) {
             Lbl("СКРЫТЫЕ · ${hidden.size}")
             CatRows(hidden, dim = true) { onEdit(it.name) }
-            Sub("Скрытые не предлагаются при записи траты. В старых записях они остаются.", size = 12)
         }
         if (shown.isEmpty()) Sub("Такой категории нет. Можно добавить свою.")
     }
@@ -150,7 +148,7 @@ fun CategoryEditSheet(model: AppModel, name: String?, onClose: () -> Unit, name0
             Row {
                 Btn2(if (cur.hidden) "Вернуть в список" else "Скрыть", if (cur.hidden) "eye" else "eyeoff") { model.setCategoryHidden(cur.name, !cur.hidden); onClose() }
             }
-            Sub(if (cur.hidden) "Сейчас категория скрыта: при записи траты её не видно, в старых записях она осталась." else "Скрытая категория не предлагается при записи траты. В старых записях остаётся.", size = 12)
+            Sub("Скрытая не предлагается при записи траты, в старых записях остаётся", size = 12)
         }
     }
 }

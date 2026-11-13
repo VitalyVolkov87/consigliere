@@ -26,14 +26,8 @@ val LocalCats = staticCompositionLocalOf<List<CatDef>> { emptyList() }
 fun catGroups(defs: List<CatDef>): List<Pair<String, List<Cat>>> =
     CategoryEdits.items(defs).filterNot { it.hidden }.groupBy { it.group }.map { (g, l) -> g to l.map { it.cat() } }
 
-/** Быстрые плитки в листе «Трата». */
-val QUICK_CATS = listOf(c("food", 0xFF4CC38A, "Продукты"), c("cafe", 0xFFF2913F, "Кафе"), c("bus", 0xFF8FA8FF, "Транспорт"), c("home", 0xFFB59BFF, "Дом"),
-    c("heart", 0xFFFF6B70, "Здоровье"), c("kid", 0xFFFFC53D, "Дети"), c("shirt", 0xFF0EA5A5, "Одежда"))
-
-/** Быстрые плитки с правками: переименованные показываются под новым именем, скрытые убираются. */
-fun quickCats(defs: List<CatDef>): List<Cat> = QUICK_CATS.mapNotNull { q ->
-    if (CatLibrary.items.none { it.name == q.name }) q else CategoryEdits.libItem(defs, q.name).let { if (it.hidden) null else it.cat() }
-}
+/** Быстрые плитки в листе «Трата»: частые категории за 90 дней, а пока записей мало, набор по умолчанию. Задаётся в [App]. */
+val LocalQuick = staticCompositionLocalOf<List<Cat>> { emptyList() }
 
 private val extra = listOf(c("bus", 0xFF8FA8FF, "Транспорт"), c("home", 0xFFB59BFF, "Дом"), c("heart", 0xFFFF6B70, "Здоровье"), c("kid", 0xFFFFC53D, "Дети"),
     c("shirt", 0xFF0EA5A5, "Одежда"), c("tv", 0xFF8FA8FF, "Техника"), c("more", 0xFF9AA3B2, "Без категории"), c("up", 0xFF4CC38A, "Доход"), c("up", 0xFF4CC38A, "Доход при сверке"),
