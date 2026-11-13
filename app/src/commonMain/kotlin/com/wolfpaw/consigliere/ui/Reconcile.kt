@@ -148,7 +148,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                     val sel = if (splitW != null) -1 else (spanSel ?: d.defaultSpan)
                     CardBox(gap = 8) {
                         T(if (u < 0) "Не объяснено ${money(-u)} ₽" else "Лишние ${money(u)} ₽", 15, 700)
-                        Sub("Прошлая сверка ${d.oldestAccount ?: ""}: ${d.oldest?.let { dayMonth(it) } ?: ""}. Куда отнести?", size = 14)
+                        Sub("Счёт «${d.oldestAccount ?: ""}», прошлая сверка ${d.oldest?.let { dayMonth(it) } ?: ""}. Куда отнести?", size = 14)
                         val order = listOf(d.defaultSpan) + d.spans.indices.filter { it != d.defaultSpan }
                         order.forEach { s ->
                             Choice((if (u < 0) "Траты без категории в " else "Лишние деньги в ") + spanPrep(d.spans[s]), sel == s) { spanSel = s; splitW = null }
