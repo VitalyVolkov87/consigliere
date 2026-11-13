@@ -75,9 +75,9 @@ fun TopCard(now: Now, sel: Int?, onPick: (Int?) -> Unit, startOpen: Boolean = fa
                 val past = now.closed(i); val over = now.partLeft(i) < 0
                 val cur = !now.isPast && !now.isFuture && i == now.partIndex
                 val (ic, col) = when { past && over -> "warn" to C.red; past -> "check" to C.green; cur -> "now" to C.accent; else -> "cal" to C.muted }
-                val sub = listOfNotNull(startsWith(now, p)?.let { "с $it" } ?: if (i == 0) "с начала месяца" else null, days(p.days)).joinToString(" · ")
-                val right = when { past -> if (over) money(now.partLeft(i)) else "уложились"; cur -> "осталось ${money(now.partLeft(i))}"; else -> money(p.allotted) }
-                Choice(partLong(p) + if (cur) " · сейчас" else "", sub, sel == i, ic, col, right, if (over) C.red else if (past) C.green else C.text) { onPick(i); open = false }
+                val sub = listOfNotNull(if (cur) "сейчас" else null, startsWith(now, p)?.let { "с $it" } ?: if (i == 0) "с начала месяца" else null, days(p.days)).joinToString(" · ")
+                val right = when { past -> if (over) money(now.partLeft(i)) else "уложились"; else -> money(if (cur) now.partLeft(i) else p.allotted) }
+                Choice(partLong(p), sub, sel == i, ic, col, right, if (over) C.red else if (past) C.green else C.text) { onPick(i); open = false }
             }
         }
     }
