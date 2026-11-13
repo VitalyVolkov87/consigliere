@@ -121,7 +121,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                 Well(gap = 4) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("check", C.green, 16); Sub("Остатки сохранены. Разницу можно разобрать позже.") }
                     T("Свои деньги ${money(d.ownDiff, true)}" + if (applied.isEmpty()) "" else
-                        " = " + applied.joinToString(" + ") { "${it.title.lowercase()} ${money(it.amount, true)}" } + " + не объяснено ${money(preview.unexplained, true)}", 14, 700)
+                        " = " + applied.joinToString(" + ") { "${it.title.lowercase()} ${money(it.amount, true)}" } + (if (preview.unexplained == 0L) "" else " + не объяснено ${money(preview.unexplained, true)}"), 14, 700)
                     if (own.size > 1) Sub(own.joinToString(", ") { "${it.name} ${money(it.diff, true)}" } + ": смотрим вместе, деньги могли просто переехать.", size = 12)
                 }
                 val t = d.transfer
