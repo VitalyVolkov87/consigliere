@@ -7,6 +7,12 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+  # Запросы на слияние (ChatGPT): тесты и снимки, без подписи и без выпуска.
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
 
 # Новый запуск отменяет устаревший: минуты сборки на GitHub ограничены.
 concurrency:
@@ -50,18 +56,25 @@ jobs:
           cd app/build/shots
           git init -q -b shots && git add -A
           git -c user.name=ci -c user.email=ci@localhost commit -qm "Снимки ${GITHUB_SHA::7}"
-          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" shots
+          # Снимки запроса на слияние — в свою ветку shots-pr-N, основная shots не трогается.
+          BR=shots
+          if [ "${{ github.event_name }}" = "pull_request" ]; then BR="shots-pr-${{ github.event.pull_request.number }}"; fi
+          git branch -M "$BR"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "$BR"
 
       - name: Ключ подписи
+        if: github.event_name != 'pull_request'
         run: |
           test -n "$KS_B64" || { echo "В секретах нет ключа подписи"; exit 1; }
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Сборка APK
+        if: github.event_name != 'pull_request'
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
       - name: Проверка подписи
+        if: github.event_name != 'pull_request'
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)
@@ -71,6 +84,7 @@ jobs:
           cp "$APK" Consigliere.apk
 
       - name: Публикация
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: consigliere
@@ -85,7 +99,7 @@ jobs:
 
   ios:
     # Сборка на macOS стоит в 10 раз дороже: запускается, только если в сообщении коммита есть [ios].
-    if: contains(github.event.head_commit.message, '[ios]')
+    if: github.event_name != 'pull_request' && contains(github.event.head_commit.message, '[ios]')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
