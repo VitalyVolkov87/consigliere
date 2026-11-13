@@ -194,6 +194,11 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun closeAccount(name: String) = save(AccountEdits.close(profile, name))
     fun reopenAccount(name: String) = save(AccountEdits.reopen(profile, name, today))
 
+    // Категории (задача №8): свои, правка библиотеки, скрытие. Переименование меняет и записи с платежами.
+    fun addCategory(name: String, group: String, icon: String, color: Long) = save(CategoryEdits.add(profile, name, group, icon, color))
+    fun editCategory(old: String, name: String, icon: String, color: Long) = save(CategoryEdits.edit(profile, old, name, icon, color))
+    fun setCategoryHidden(name: String, hidden: Boolean) = save(CategoryEdits.setHidden(profile, name, hidden))
+
     /**
      * Новый платёж или правка. Название и категория меняются у всего платежа; сумма и день — с текущего месяца,
      * прошлые месяцы остаются прежними (платёж делится на две записи).

@@ -107,9 +107,11 @@ fun CatGrid(sel: String, onPick: (String) -> Unit, onAll: () -> Unit) {
     Column {
         Row { Lbl("Категория"); Lbl(" · можно не выбирать", Modifier) }
         Spacer(Modifier.height(6.dp))
-        val items = QUICK_CATS.map { it to false } + (Cat("more", C.muted, "Все") to true)
+        val defs = LocalCats.current
+        val quick = quickCats(defs)
+        val items = quick.map { it to false } + (Cat("more", C.muted, "Все") to true)
         // Выбранная не из быстрых — вместо «Одежды».
-        val extra = sel.takeIf { s -> s.isNotEmpty() && QUICK_CATS.none { it.name == s } }?.let { catOf(it) }
+        val extra = sel.takeIf { s -> s.isNotEmpty() && quick.none { it.name == s } }?.let { catOf(it, defs) }
         val shown = if (extra != null) items.take(6) + (extra to false) + items.last() else items
         shown.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -131,7 +133,7 @@ fun CatGrid(sel: String, onPick: (String) -> Unit, onAll: () -> Unit) {
 @Composable
 fun CatPicker(sel: String, onPick: (String) -> Unit, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { IBtn("back", 36, 16, onClick = onBack); H1("Категория") }
-    CAT_GROUPS.forEach { (g, items) ->
+    catGroups(LocalCats.current).forEach { (g, items) ->
         Lbl(g.uppercase())
         items.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -413,7 +415,7 @@ fun OpSheet(model: AppModel, op: Op, onClose: () -> Unit) {
     var name by remember { mutableStateOf(op.note) }
     var ask by remember { mutableStateOf(false) }
     val now = model.now()
-    val c = catOf(op.category)
+    val c = catOf(op.category, model.profile.cats)
     Sheet(onClose) {
         if (allCats) { CatPicker(cat, { cat = it; allCats = false }) { allCats = false }; return@Sheet }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

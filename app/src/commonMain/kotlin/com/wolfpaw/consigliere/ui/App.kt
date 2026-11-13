@@ -25,7 +25,7 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
 
 @Composable
 fun App(model: AppModel, ui: UiState = remember { UiState() }) {
-    CompositionLocalProvider(LocalInter provides interFamily()) {
+    CompositionLocalProvider(LocalInter provides interFamily(), LocalCats provides model.profile.cats) {
         Box(Modifier.fillMaxSize().background(C.bg)) {
             AppContent(model, ui)
         }
@@ -121,6 +121,8 @@ private fun AppContent(model: AppModel, ui: UiState) {
         }; Unit }
         sh.kind == "search" -> SearchSheet(model, close) { ui.sheet = SheetReq("op", id = it) }
         sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
+        sh.kind == "cats" -> CategoriesSheet(model, close, onEdit = { ui.sheet = SheetReq("cat", id = it) }, onNew = { ui.sheet = SheetReq("cat") })
+        sh.kind == "cat" -> CategoryEditSheet(model, sh.id) { ui.sheet = SheetReq("cats") }
         sh.kind == "account" -> AccountSheet(model, now, sh.account, close) { ui.sheet = SheetReq("reconcile") }
         sh.kind.startsWith("work") -> profile.jobs.firstOrNull { it.id == sh.id }?.let { j ->
             val toWork = { ui.sheet = SheetReq("work", id = j.id) }

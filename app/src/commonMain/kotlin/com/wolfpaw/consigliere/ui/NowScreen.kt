@@ -187,7 +187,7 @@ fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = fals
 
 @Composable
 fun OpLine(op: Op, profile: Profile, onClick: () -> Unit) {
-    val cat = catOf(op.category)
+    val cat = catOf(op.category, profile.cats)
     val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
     val sub = listOfNotNull(op.category.takeIf { it != op.note }, op.account.takeIf { it != main }).joinToString(" · ")
     OpRow(cat.icon, cat.color, tint(cat.color), op.note.ifBlank { op.category }, (if (op.amount > 0) "+" else "−") + money(kotlin.math.abs(op.amount)), sub,
