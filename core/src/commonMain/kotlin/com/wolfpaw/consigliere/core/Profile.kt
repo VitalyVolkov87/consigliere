@@ -144,6 +144,8 @@ data class Profile(
     val hideSums: Boolean = false,
     /** Напоминать о сверке в конце каждой части месяца. */
     val remindReconcile: Boolean = true,
+    /** На какой счёт пришёл плановый доход, исполненный записанным («да, это он», №26): ключ «ref@гггг-мм плановой даты». Нет записи — основной свой счёт. */
+    val incomeAccount: Map<String, String> = emptyMap(),
     /** Свои категории и правки библиотеки (название, значок, цвет, скрыта). Пусто — библиотека как есть. */
     val cats: List<CatDef> = emptyList(),
 )
@@ -267,7 +269,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             if (p.salaryDate.ym == ym) out += JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.gross - p.advanceGross, p.ndfl - p.advanceNdfl)
             if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl)
         }
-        vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}", it.gross, it.ndfl) }
+        vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl) }
         sickPays(job).forEach { p ->
             val ref = "sick:${job.id}:${p.leave.start}"
             if (p.employerDate.ym == ym) out += JobPay(p.employerDate, "Больничный, работодатель", ref, p.employerGross, p.employerNdfl)
@@ -332,8 +334,22 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             pays.forEach { pay -> out += Flow(pay.date, pay.title + tag, pay.net - withhold(job, pay, pays).total, Flow.Kind.INCOME, pay.ref) }
         }
         profile.side.filter { it.active(ym) }.forEach { s -> sideAmount(s, ym).takeIf { it > 0 }?.let { out += Flow(ym.day(s.day), s.name, it, Flow.Kind.INCOME, "side:${s.id}") } }
-        return out.filter(::inPlan).sortedBy { it.date }
+        return out.map(::planned).filter(::inPlan).sortedBy { it.date }
     }
+
+    /**
+     * Плановый доход с правкой «пришло иначе» (задача №26): сумма и дата только этого повторения, ключи
+     * «ref@гггг-мм» и «date:ref@гггг-мм» (месяц — выплаты по плану). Правило будущих выплат не меняется.
+     */
+    private fun planned(f: Flow): Flow {
+        val a = profile.overrides["${f.ref}@${f.date.ym}"]
+        val d = profile.overrides["$DATE_KEY${f.ref}@${f.date.ym}"]
+        if (a == null && d == null) return f
+        return f.copy(amount = a ?: f.amount, date = d?.let { Date.fromEpochDay(it) } ?: f.date)
+    }
+
+    /** Плановый доход уже исполнен записанным доходом («да, это он»): сумма и дата взяты из факта. */
+    fun executed(f: Flow): Boolean = profile.overrides.containsKey("$DATE_KEY${f.ref}@${f.planDate.ym}")
 
     /** Плановая строка отмечена выполненной раньше срока (перевод «из плана»). */
     fun done(f: Flow): Boolean = profile.overrides.containsKey("done:${CardLedger.eventRef(f.ref)}@${f.date.ym}")
@@ -341,7 +357,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /** Подработка в месяце: разовая правка или обычная сумма. */
     fun sideAmount(s: SideIncome, ym: YearMonth): Kop = profile.overrides["side:${s.id}@$ym"] ?: s.amount
 
-    private fun inPlan(f: Flow) = profile.planFrom == null || f.date > profile.planFrom
+    private fun inPlan(f: Flow) = profile.planFrom == null || f.planDate > profile.planFrom
 
     /** Кредитки с льготным периодом: расчёт по дням до конца плана, по имени счёта. */
     val cards: Map<String, CardRun> by lazy {
@@ -398,7 +414,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         staircase(months.map { ym -> Triple(ym, incomes(ym).sumOf { it.amount }, fixed(ym).sumOf { it.amount }) }, profile.reserveStart)
     }
 
-    fun paydays(ym: YearMonth): List<Date> = incomes(ym).filter { it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") }.map { it.date }
+    /** Выплаты по плану: части месяца не двигаются от «да, это он» с другой датой (задача №26). */
+    fun paydays(ym: YearMonth): List<Date> = incomes(ym).filter { it.title.startsWith("Зарплата") || it.title.startsWith("Аванс") }.map { it.planDate }
 
     /**
      * Остатки на [today]: введённые на [Profile.balancesAt] + записанные операции + то, что по плану уже прошло
@@ -411,7 +428,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      */
     fun moves(f: Flow): List<Pair<String, Kop>> {
         val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: return emptyList()
-        if (f.kind == Flow.Kind.INCOME) return listOf(main to f.amount)
+        if (f.kind == Flow.Kind.INCOME) return listOf((profile.incomeAccount["${f.ref}@${f.planDate.ym}"]?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main) to f.amount)
         // Погашение кредитки: со своего счёта на карту, долг уменьшается.
         if (CardLedger.isCard(f)) {
             val card = profile.accounts.firstOrNull { it.card?.id == f.ref.split(':').getOrNull(1) }?.name
@@ -431,10 +448,12 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         val delta = HashMap<String, Kop>()
         fun add(acc: String?, k: Kop) { if (acc != null) delta[acc] = (delta[acc] ?: 0L) + k }
         profile.ops.filter { !it.inBalance }.forEach { add(it.account, it.amount) }
-        var ym = profile.balancesAt.ym
-        while (ym <= today.ym && ym <= months.last()) {
+        // С прошлого месяца: доход мог прийти в другой день, чем по плану, и попасть в соседний месяц.
+        var ym = profile.balancesAt.ym.prev()
+        // До следующего месяца включительно: «да, это он» мог перенести плановый доход на более раннюю дату (задача №26).
+        while (ym <= today.ym.next() && ym <= months.last()) {
             if (ym >= profile.startMonth) {
-                (incomes(ym) + fixed(ym) + cardCash(ym)).filter { it.date > profile.balancesAt && (it.date <= today || done(it)) }.forEach { f ->
+                (incomes(ym) + fixed(ym) + cardCash(ym)).filter { it.date > profile.balancesAt && (it.date <= today || (ym <= today.ym && done(it))) }.forEach { f ->
                     moves(f).forEach { (acc, k) -> add(acc, k) }
                 }
             }
@@ -467,6 +486,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         val spends = profile.ops.filter { (it.amount < 0 || it.category == OpCat.NONE) && it.account !in savingsNames && it.category != OpCat.RECON && it.category != OpCat.TRANSFER }
         // Лишние деньги при сверке сверх «Без категории»: доход, который идёт по дням до узкого месяца.
         val reconIncome = profile.ops.filter { it.category == OpCat.RECON_INCOME && it.amount > 0 && it.account !in savingsNames }
+        // Записанный доход на счёт для жизни (задача №26): одна запись, разнос считается здесь, поэтому удаление возвращает всё.
+        // Записи «Доход» старой сверки (до №13, пометка «Разница при сверке») не разносятся: у них прежнее поведение.
+        val incomeOps = profile.ops.filter { it.category == OpCat.INCOME && it.amount > 0 && it.account !in savingsNames && it.note != Reconcile.NOTE }
         val adj = HashMap<YearMonth, Kop>()
         val accounts = balances(today)
         val target = if (plan.any { it.ym == view }) view else plan.first().ym
@@ -475,7 +497,17 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val from = profile.planFrom?.takeIf { it.ym == pm.ym } ?: pm.ym.first
             val incoming = adj[pm.ym] ?: 0L
             val parts = splitMonth(pm.ym, paydays(pm.ym), pm.life + incoming, from).toMutableList()
-            val spent = parts.map { p -> -spends.filter { it.date >= from && p.contains(it.date) }.sumOf { it.amount } }
+            val spent = parts.map { p -> -spends.filter { it.date >= from && p.contains(it.date) }.sumOf { it.amount } }.toMutableList()
+            // Доход сначала уменьшает «Без категории» своей части (как лишние деньги при сверке), остаток идёт вперёд.
+            // Доход с будущей датой действует целиком в свою дату.
+            val incomeExtra = LongArray(parts.size)
+            for (i in parts.indices) {
+                var noCat = Reconcile.noCategory(profile, parts[i].start, parts[i].end)
+                for (o in incomeOps.filter { it.date >= from && it.date <= today && parts[i].contains(it.date) }.sortedBy { it.date }) {
+                    val (back, inc) = Reconcile.split(o.amount, noCat)
+                    noCat -= back; spent[i] -= back; incomeExtra[i] += inc
+                }
+            }
             val narrowEnd = maxOf(narrowMonth(plan, pm.ym) ?: pm.ym, pm.ym.next())
             val future = plan.filter { it.ym > pm.ym }.map { it.ym to it.life }
             val moved = ArrayList<Shift>()
@@ -490,7 +522,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             }
             for (i in parts.indices) {
                 // Доход при сверке идёт тем же путём, что сэкономленное, только сразу.
-                val extra = reconIncome.filter { it.date >= from && it.date <= today && parts[i].contains(it.date) }.sumOf { it.amount }
+                val extra = reconIncome.filter { it.date >= from && it.date <= today && parts[i].contains(it.date) }.sumOf { it.amount } + incomeExtra[i]
                 if (extra > 0L) carry(overspend(parts, i, -extra, future, narrowEnd, profile.overspendThresholdBp))
                 if (parts[i].end >= today) continue
                 val diff = spent[i] - parts[i].allotted
@@ -516,6 +548,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     }
 
     companion object {
+        /** Начало ключа правки даты планового дохода в [Profile.overrides]; значение — номер дня. */
+        const val DATE_KEY = "date:"
         private val NAMES = listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
         fun monthName(ym: YearMonth) = NAMES[ym.m - 1]
     }

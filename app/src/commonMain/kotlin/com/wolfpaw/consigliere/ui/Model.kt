@@ -76,7 +76,17 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     fun addIncome(amount: Kop, account: String, note: String, date: Date = today) {
         if (amount <= 0) return
-        save(profile.copy(ops = profile.ops + Op(newId(), date, amount, account, "Доход", note.ifBlank { "Доход" })))
+        // Одна запись. Деньги на жизнь считает Engine.now: на свой счёт как лишние деньги при сверке, на накопления это рост капитала (задача №26).
+        save(profile.copy(ops = profile.ops + Op(newId(), date, amount, account, OpCat.INCOME, note.ifBlank { "Доход" })))
+    }
+
+    /** Вернуть исполненный плановый доход как по плану (сумма и дата из расчёта). */
+    fun revertPlanned(f: Flow) = save(Reconcile.revertPlanned(profile, f))
+
+    /** «Да, это он»: плановый доход исполнен записанным: правятся его сумма и дата, второй доход не добавляется. */
+    fun executePlanned(f: Flow, date: Date, amount: Kop, account: String) {
+        if (amount <= 0) return
+        save(Reconcile.executePlanned(profile, f, date, amount, account))
     }
 
     /**

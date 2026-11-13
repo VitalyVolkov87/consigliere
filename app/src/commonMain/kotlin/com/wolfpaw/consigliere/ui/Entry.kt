@@ -199,9 +199,9 @@ fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = nu
  * [date0], [acc0] — если запись начата с дня в ленте или со счёта.
  */
 @Composable
-fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit) {
+fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit, text0: String = "", src0: String? = null, yes0: Boolean = true) {
     var kind by remember { mutableStateOf(start) }
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(text0) }
     var date by remember { mutableStateOf(date0 ?: model.today) }
     var calOpen by remember { mutableStateOf(false) }
     var allCats by remember { mutableStateOf(false) }
@@ -211,7 +211,7 @@ fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: Str
         EntryTiles(kind) { kind = it }
         when (kind) {
             "spend" -> SpendBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, { allCats = true }, onClose)
-            "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose)
+            "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose, src0, yes0)
             "transfer" -> TransferBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, onClose)
             else -> PayoffBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose)
         }
@@ -264,10 +264,10 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
 
 @Composable
 private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text: String, onText: (String) -> Unit, date: Date, onDate: (Date) -> Unit,
-                                   calOpen: Boolean, onCal: () -> Unit, onClose: () -> Unit) {
+                                   calOpen: Boolean, onCal: () -> Unit, onClose: () -> Unit, src0: String? = null, yes0: Boolean = true) {
     val p = model.profile
     val sources = p.side.map { "side:${it.id}" to "${it.name}" + if (it.rateBp > 0) " · самозанятость" else "" } + listOf("once" to "Разовый доход: подарок, возврат, продажа", "new" to "Новый постоянный доход")
-    var src by remember { mutableStateOf(sources.first().first) }
+    var src by remember { mutableStateOf(src0 ?: sources.first().first) }
     var srcOpen by remember { mutableStateOf(false) }
     val to = now.accounts.filter { it.kind != Account.Kind.CARD }
     var acc by remember { mutableStateOf(to.firstOrNull()?.name ?: "") }
@@ -275,6 +275,9 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
     var range by remember { mutableStateOf(false) }
     var maxText by remember { mutableStateOf("") }
     val side = p.side.firstOrNull { "side:${it.id}" == src }
+    // Разовый доход, похожий на плановый в пределах 3 дней (макет AddIncomeMatch): спросить, не он ли это.
+    val match = if (src == "once") Reconcile.matchPlan(model.engine, acc, date, amount) else null
+    var isPlan by remember(match) { mutableStateOf(yes0) }
     LaunchedEffect(src) { if (side != null && text.isEmpty()) onDate(date.ym.day(side.day)) }
     AmountInput(text, onText, C.green, if (range) "Сумма от" else "Сумма")
     if (range) Column { Lbl("до"); Spacer(Modifier.height(6.dp)); TextIn(maxText, { maxText = group(clean(it)) }, "наибольшая", true, suffix = "₽") }
@@ -300,7 +303,8 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
         }
     }
     if (src == "new") Column { Lbl("Сумма каждый раз"); Spacer(Modifier.height(6.dp)); Seg(listOf("Одинаковая", "Разная: от–до"), if (range) 1 else 0) { range = it == 1 } }
-    if (side != null) Note("Это плановый доход: сумма заменит расчётную ${money(model.engine.sideAmount(side, date.ym))} за ${monthLow(date.ym)}, налог пересчитается.", "info")
+    if (match != null) PlanMatchBox(match, amount, date, isPlan) { isPlan = it }
+    else if (side != null) Note("Это плановый доход: сумма заменит расчётную ${money(model.engine.sideAmount(side, date.ym))} за ${monthLow(date.ym)}, налог пересчитается.", "info")
     else Note("Зарплату и аванс сюда записывать не нужно: они считаются сами по данным о работе.", "info")
     Spacer(Modifier.weight(1f))
     Btn("Записать доход", amount > 0) {
@@ -308,9 +312,31 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
             side != null -> model.setOverride("side:${side.id}@${date.ym}", amount)
             src == "new" -> model.addSide(SideIncome(model.newKey("s"), name.ifBlank { "Доход" }, amount, date.d, 0, from = date.ym,
                 amountMax = if (range) parseRub(maxText.replace(" ", "")) ?: 0 else 0))
+            match != null && isPlan -> model.executePlanned(match, date, amount, acc)
             else -> model.addIncome(amount, acc, name.ifBlank { "Доход" }, date)
         }
         onClose()
+    }
+}
+
+/** «По плану в этот день: аванс. Это он пришёл?» (макет AddIncomeMatch): да правит плановую строку, нет добавляет доход. */
+@Composable
+private fun PlanMatchBox(plan: Flow, amount: Kop, date: Date, yes: Boolean, onPick: (Boolean) -> Unit) {
+    val diff = amount - plan.amount
+    val yesSub = if (diff == 0L && date == plan.date) "плановая строка исполнена, второго дохода не будет"
+    else listOfNotNull("строка плана станет ${money(amount)}\u00A0₽".takeIf { diff != 0L }, "разница ${money(diff, true)}\u00A0₽ учтётся в плане".takeIf { diff != 0L },
+        "дата ${dayMonth(date)}".takeIf { date != plan.date }).joinToString(", ")
+    InfoBox {
+        T("По плану ${dayMonth(plan.date)}: ${plan.title}, ${money(plan.amount)} ₽", 16, 700)
+        Sub("Это он пришёл?", size = 14)
+        listOf(true to ("Да, это он" to yesSub), false to ("Нет, это отдельный доход" to "премия или доплата: плановая строка останется")).forEach { (v, t) ->
+            val on = yes == v
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) C.primary else C.raised).clickable { onPick(v) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Ic(if (on) "check" else "plus", if (on) Color.White else C.muted, 18)
+                Column(Modifier.weight(1f)) { T(t.first, 14, 700, if (on) Color.White else C.text); T(t.second, 12, color = if (on) Color.White else C.muted) }
+            }
+        }
     }
 }
 
@@ -465,6 +491,8 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
     var text by remember { mutableStateOf(amountText(f.amount)) }
     var scope by remember { mutableStateOf(0) }
     var ask by remember { mutableStateOf(false) }
+    // Доход исполнен записанным («да, это он»): сумма и дата из факта; вернуть можно одним нажатием.
+    val executed = model.engine.executed(f)
     Sheet(onClose) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(tint(cat.color)), contentAlignment = Alignment.Center) { Ic(cat.icon, cat.color, 18) }
@@ -477,6 +505,10 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
                     else -> "по плану"
                 })
             }
+        }
+        if (executed) {
+            Note("Пришло по факту: сумма и дата взяты из записанного дохода.", "info")
+            Row { Btn2("Вернуть как по плану", "back") { model.revertPlanned(f); onClose() } }
         }
         if (bill == null && side == null) {
             when {
@@ -497,7 +529,8 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Удалить", "trash", red = true) { ask = true } }
         val amt = parseRub(text.replace(" ", "")) ?: 0L
         Btn("Сохранить", amt > 0) {
-            val ym = f.date.ym
+            val ym = f.planDate.ym
+            if (executed) model.revertPlanned(f)
             when {
                 scope == 0 && bill != null -> model.setOverride("bill:${bill.id}@$ym", amt)
                 scope == 0 && side != null -> model.setOverride("side:${side.id}@$ym", amt)
@@ -510,8 +543,9 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
     if (ask) Dialog({ ask = false }) {
         T("Удалить «${f.title}»?", 18, 700)
         Sub("Это повторяющийся ${if (side != null) "доход" else "платёж"}, каждый месяц ${f.date.d}-го.", size = 14)
-        val ym = f.date.ym
+        val ym = f.planDate.ym
         Row { Btn2("Только ${dayMonth(f.date)}", bg = C.raised2) {
+            if (executed) model.revertPlanned(f)
             if (bill != null) model.setOverride("bill:${bill.id}@$ym", 0) else if (side != null) model.setOverride("side:${side.id}@$ym", 0); ask = false; onClose() } }
         Row { Btn2("${dayMonth(f.date)} и все следующие", red = true, bg = C.raised2) {
             if (bill != null) model.updateBill(bill.copy(until = ym.prev())) else if (side != null) model.updateSide(side.copy(until = ym.prev())); ask = false; onClose() } }

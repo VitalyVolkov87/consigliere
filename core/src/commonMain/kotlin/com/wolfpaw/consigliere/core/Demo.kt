@@ -8,8 +8,9 @@ data class Account(val name: String, val kind: Kind, val balance: Kop, val limit
 }
 
 /** Плановая или прошедшая денежная операция. */
-/** [ref] — откуда строка: bill:id, side:id, goal:id, loan:i, prepay:i, salary:job, advance:job, vacation:job, sick:job:дата[:sfr], npd:id. */
-data class Flow(val date: Date, val title: String, val amount: Kop, val kind: Kind, val ref: String = "") {
+/** [ref] — откуда строка: bill:id, side:id, goal:id, loan:i, prepay:i, salary:job, advance:job, vacation:job:начало, sick:job:дата[:sfr], npd:id. */
+/** [planDate] — дата по плану: она задаёт части месяца и ключи правок; [date] может отличаться, если доход пришёл в другой день (задача №26). */
+data class Flow(val date: Date, val title: String, val amount: Kop, val kind: Kind, val ref: String = "", val planDate: Date = date) {
     enum class Kind { INCOME, LOAN, PAYMENT, PREPAY, GOAL, SPEND }
 }
 

@@ -69,6 +69,7 @@ object ProfileJson {
         "closedAccounts" to p.closedAccounts.map { acc(it) },
         "hideSums" to p.hideSums.takeIf { it },
         "remindReconcile" to p.remindReconcile.takeIf { !it },
+        "incomeAccount" to p.incomeAccount.entries.sortedBy { it.key }.map { obj("key" to it.key, "account" to it.value) }.takeIf { it.isNotEmpty() },
         "cats" to p.cats.takeIf { it.isNotEmpty() }?.map { obj("name" to it.name, "group" to it.group, "icon" to it.icon, "color" to it.color, "hidden" to it.hidden.takeIf { h -> h }, "base" to it.base) },
     )
 
@@ -157,6 +158,7 @@ object ProfileJson {
             closedAccounts = o.objs("closedAccounts").map { acc(it) },
             hideSums = o.bool("hideSums", false),
             remindReconcile = o.bool("remindReconcile", true),
+            incomeAccount = o.objs("incomeAccount").associate { it.string("key") to it.string("account") },
             cats = o.objs("cats").map { CatDef(it.string("name"), it.string("group"), it.stringOrNull("icon") ?: "more", it.longOrNull("color") ?: 0xFF9AA3B2, it.bool("hidden", false), it.stringOrNull("base")) },
         )
     }
