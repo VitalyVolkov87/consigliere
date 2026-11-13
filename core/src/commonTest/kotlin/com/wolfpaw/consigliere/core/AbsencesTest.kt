@@ -127,11 +127,14 @@ class AbsencesTest {
         // 27 093 × 24 / 730 = 890,7288 → 89 073 коп; с районным 20% — × 1,2 = 1 068,87 → 106 887 коп.
         assertEquals(89_073L, SickRules.minDaily(rub(27_093), 0))
         assertEquals(106_887L, SickRules.minDaily(rub(27_093), 2000))
-        assertEquals(6000, SickRules.pctBp(4))
-        assertEquals(8000, SickRules.pctBp(5))
-        assertEquals(8000, SickRules.pctBp(7))
-        assertEquals(10_000, SickRules.pctBp(8))
-        assertEquals(10_000, SickRules.pctBp(null))
+        assertEquals(6000, SickRules.pctBp(48)) // 4 года
+        assertEquals(6000, SickRules.pctBp(59)) // 4 года 11 месяцев
+        assertEquals(8000, SickRules.pctBp(60)) // 5 лет
+        assertEquals(8000, SickRules.pctBp(95))
+        assertEquals(10_000, SickRules.pctBp(96)) // 8 лет
+        assertEquals(6000, SickRules.pctBp(null)) // не указан: осторожно 60%
+        assertEquals(rub(1_032_000), SickRules.limit(2022))
+        assertEquals(rub(1_917_000), SickRules.limit(2023))
     }
 
     /**
@@ -140,10 +143,11 @@ class AbsencesTest {
      * Средний дневной = 1 958 400 / 730 = 2 682,74 (268 274 коп) — больше минимума 1 068,87; стаж 100%.
      * Работодатель, 3 дня: 3 × 2 682,74 = 8 048,22; НДФЛ 13% = 1 046,27 → 1 046; на руки 7 002,22.
      * СФР, 9 дней: 9 × 2 682,74 = 24 144,66; НДФЛ 3 138,81 → 3 139; на руки 21 005,66.
-     * Даты: ближайшая выплата после 20 ноября — аванс 25 ноября; СФР — 20 ноября + 10 дней = 30 ноября (понедельник).
+     * Даты: ближайшая выплата после 20 ноября — аванс 25 ноября; СФР — 10 рабочих дней после 20 ноября:
+     * 23, 24, 25, 26, 27 ноября и 30 ноября, 1, 2, 3, 4 декабря → 4 декабря.
      */
     @Test fun sickBenefitFromOwnPayslips() {
-        val job = Job("j", "Работа", listOf(terms), seniorityYears = 10, sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 20))))
+        val job = Job("j", "Работа", listOf(terms), seniorityMonths = 120, sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 20))))
         val e = engine(job)
         val p = e.sickPay(job, job.sick.first())
         assertEquals(listOf(2024, 2025), p.years.map { it.year })
@@ -158,11 +162,11 @@ class AbsencesTest {
         assertEquals(2_414_466L, p.sfrGross)
         assertEquals(313_900L, p.sfrNdfl)
         assertEquals(Date(2026, 11, 25), p.employerDate)
-        assertEquals(Date(2026, 11, 30), p.sfrDate)
-        // В плане две отдельные строки с этими суммами и датами.
-        val flows = e.incomes(nov).filter { it.title.startsWith("Больничный") }
+        assertEquals(Date(2026, 12, 4), p.sfrDate)
+        // В плане две отдельные строки: работодатель в ноябре, СФР в декабре.
+        val flows = (e.incomes(nov) + e.incomes(YearMonth(2026, 12))).filter { it.title.startsWith("Больничный") }
         assertEquals(2, flows.size)
-        assertEquals(listOf(Date(2026, 11, 25), Date(2026, 11, 30)), flows.map { it.date })
+        assertEquals(listOf(Date(2026, 11, 25), Date(2026, 12, 4)), flows.map { it.date })
         assertEquals(listOf(700_222L, 2_100_566L), flows.map { it.amount })
     }
 
@@ -172,7 +176,7 @@ class AbsencesTest {
      * Больничный 9–10 ноября (2 дня, всё работодатель): 2 × 5 461,92 = 10 923,84; НДФЛ 13% = 1 420,00.
      */
     @Test fun sickLimitPerYearAndSeniority() {
-        val job = Job("j", "Работа", listOf(terms), seniorityYears = 6, earningsByYear = mapOf(2024 to rub(3_000_000), 2025 to rub(3_000_000)),
+        val job = Job("j", "Работа", listOf(terms), seniorityMonths = 72, earningsByYear = mapOf(2024 to rub(3_000_000), 2025 to rub(3_000_000)),
             sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 10))))
         val p = engine(job).sickPay(job, job.sick.first())
         assertTrue(p.years.all { it.manual })
@@ -192,10 +196,10 @@ class AbsencesTest {
     /**
      * Минимум: заработок мал — 100 000 за каждый год, средний 200 000 / 730 = 273,97 (27 397 коп) меньше минимума.
      * Минимум = 27 093 × 24 / 730 × 1,2 (районный коэффициент) = 1 068,87 (106 887 коп). Стаж 3 года — 60%: 64 132 коп в день.
-     * Больничный 9–13 ноября (5 дней): работодатель 3 × 641,32 = 1 923,96, СФР 2 × 641,32 = 1 282,64. Даты: 25 ноября и 23 ноября.
+     * Больничный 9–13 ноября (5 дней): работодатель 3 × 641,32 = 1 923,96, СФР 2 × 641,32 = 1 282,64. Даты: 25 ноября и 27 ноября (10 рабочих дней после 13 ноября: 16–20 и 23–27).
      */
     @Test fun sickMinimumWithDistrictCoefficient() {
-        val job = Job("j", "Работа", listOf(terms), seniorityYears = 3, earningsByYear = mapOf(2024 to rub(100_000), 2025 to rub(100_000)),
+        val job = Job("j", "Работа", listOf(terms), seniorityMonths = 36, earningsByYear = mapOf(2024 to rub(100_000), 2025 to rub(100_000)),
             sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 13))))
         val p = engine(job).sickPay(job, job.sick.first())
         assertEquals(27_397L, p.avgDaily)
@@ -208,13 +212,47 @@ class AbsencesTest {
         assertEquals(25_000L, p.employerNdfl)
         assertEquals(16_700L, p.sfrNdfl)
         assertEquals(Date(2026, 11, 25), p.employerDate)
-        assertEquals(Date(2026, 11, 23), p.sfrDate)
+        assertEquals(Date(2026, 11, 27), p.sfrDate)
+    }
+
+    /**
+     * Стаж не указан: 60%. Средний дневной 2 682,74 × 60% = 1 609,64 (160 964 коп).
+     * Больничный 9–13 ноября: работодатель 3 × 1 609,64 = 4 828,92; СФР 2 × 1 609,64 = 3 219,28.
+     */
+    @Test fun unknownSeniorityIsSixtyPercent() {
+        val job = Job("j", "Работа", listOf(terms), sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 13))))
+        val p = engine(job).sickPay(job, job.sick.first())
+        assertEquals(6000, p.pctBp)
+        assertEquals(160_964L, p.daily)
+        assertEquals(482_892L, p.employerGross)
+        assertEquals(321_928L, p.sfrGross)
+    }
+
+    /**
+     * Стаж 4 месяца (меньше 6): за день не больше МРОТ за полный месяц с районным коэффициентом, делённого на дни месяца.
+     * МРОТ 27 093 × 1,2 = 32 511,60; в ноябре 30 дней → 1 083,72 в день (108 372 коп); по заработку было бы 1 609,64.
+     * Больничный 9–13 ноября: работодатель 3 × 1 083,72 = 3 251,16 (НДФЛ 423), СФР 2 × 1 083,72 = 2 167,44 (НДФЛ 282).
+     * При стаже ровно 6 месяцев предела нет.
+     */
+    @Test fun shortSeniorityCappedByMrot() {
+        val leave = SickLeave(Date(2026, 11, 9), Date(2026, 11, 13))
+        val job = Job("j", "Работа", listOf(terms), seniorityMonths = 4, sick = listOf(leave))
+        val p = engine(job).sickPay(job, leave)
+        assertTrue(p.capped)
+        assertEquals(160_964L, p.daily)
+        assertEquals(325_116L, p.employerGross)
+        assertEquals(42_300L, p.employerNdfl)
+        assertEquals(216_744L, p.sfrGross)
+        assertEquals(28_200L, p.sfrNdfl)
+        val six = engine(job).sickPay(job.copy(seniorityMonths = 6), leave)
+        assertFalse(six.capped)
+        assertEquals(482_892L, six.employerGross)
     }
 
     /** Меньше трёх дней — только работодатель; три дня ровно — тоже. */
     @Test fun threeDaysAreEmployerOnly() {
         val years = listOf(SickYear(2024, 0, 1, false, 12), SickYear(2025, 0, 1, false, 12))
-        val three = Sick.pay(SickLeave(Date(2026, 11, 9), Date(2026, 11, 11)), years, 0, 10, Date(2026, 11, 25), Date(2026, 11, 21))
+        val three = Sick.pay(SickLeave(Date(2026, 11, 9), Date(2026, 11, 11)), years, 0, 120, Date(2026, 11, 25), Date(2026, 11, 21))
         assertEquals(3, three.employerDays)
         assertEquals(0, three.sfrDays)
         assertTrue(three.daily > 0)
@@ -244,7 +282,7 @@ class AbsencesTest {
      * Дата выплаты работодателя — ближайшая после закрытия больничного, с переносом (FIN-PAYDAY-SHIFT).
      * Закрыт 28 декабря 2026: аванс за декабрь уже был 25-го; зарплата за декабрь 10 января 2027 приходит 30 декабря.
      * Закрыт 13 ноября: аванс за ноябрь 25 ноября. Закрыт 25 ноября: аванс уже в этот день, значит зарплата 10 декабря.
-     * СФР: закрыт 23 декабря + 10 дней = 2 января (праздник) → 30 декабря.
+     * СФР: закрыт 23 декабря, 10 рабочих дней: 24, 25, 28, 29, 30 декабря и 11–15 января 2027 (до 10 января праздники) → 15 января.
      */
     @Test fun paydays() {
         val job = Job("j", "Работа", listOf(terms))
@@ -253,7 +291,7 @@ class AbsencesTest {
         assertEquals(Date(2026, 11, 25), e.employerPayday(job, Date(2026, 11, 13)))
         assertEquals(Date(2026, 12, 10), e.employerPayday(job, Date(2026, 11, 25)))
         val late = job.copy(sick = listOf(SickLeave(Date(2026, 12, 21), Date(2026, 12, 23))))
-        assertEquals(Date(2026, 12, 30), engine(late).sickPay(late, late.sick.first()).sfrDate)
+        assertEquals(Date(2027, 1, 15), engine(late).sickPay(late, late.sick.first()).sfrDate)
     }
 
     // ---------- Отпускные и больничный в расчётном периоде ----------
@@ -307,12 +345,12 @@ class AbsencesTest {
     @Test fun newFieldsSurviveBackup() {
         val job = blank.copy(
             sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 13))), unpaid = listOf(UnpaidLeave(Date(2026, 12, 1), Date(2026, 12, 2))),
-            overtime = listOf(Overtime(Date(2026, 11, 17), 150)), seniorityYears = 6, earningsByYear = mapOf(2024 to rub(900_000), 2025 to rub(1_000_000)),
+            overtime = listOf(Overtime(Date(2026, 11, 17), 150)), seniorityMonths = 72, earningsByYear = mapOf(2024 to rub(900_000), 2025 to rub(1_000_000)),
         )
         val p = Demo.profile.copy(demo = false, jobs = listOf(job))
         assertEquals(p, ProfileJson.read(ProfileJson.write(p)))
         val plain = ProfileJson.write(Demo.profile)
-        assertFalse(plain.contains("sick") || plain.contains("unpaid") || plain.contains("overtime") || plain.contains("seniorityYears") || plain.contains("earningsByYear"))
+        assertFalse(plain.contains("sick") || plain.contains("unpaid") || plain.contains("overtime") || plain.contains("seniorityMonths") || plain.contains("earningsByYear"))
         assertEquals(Demo.profile, ProfileJson.read(plain))
     }
 }

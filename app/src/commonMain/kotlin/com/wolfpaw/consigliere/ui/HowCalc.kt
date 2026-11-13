@@ -150,8 +150,8 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     Divider()
                     Kv(listOf("Начислено" to money(s.gross)), total = false)
                     Kv(buildList {
-                        add("НДФЛ ${pct(s.ndflMain, s.base + s.bonus + s.overtime)} с оклада и премии" to money(-s.ndflMain))
-                        if (s.ndflDistrict > 0) add("НДФЛ ${pct(s.ndflDistrict, s.district + s.north)} с районных и северных" to money(-s.ndflDistrict))
+                        add("НДФЛ ${pct(s.ndflMain, s.base + s.bonus + s.overtime)}" to money(-s.ndflMain))
+                        if (s.ndflDistrict > 0) add("НДФЛ ${pct(s.ndflDistrict, s.district + s.north)}, районная база" to money(-s.ndflDistrict))
                         add("Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet))
                         add("К выплате" to money(s.salaryNet))
                     }, total = true)

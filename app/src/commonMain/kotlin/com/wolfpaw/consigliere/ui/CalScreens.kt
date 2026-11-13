@@ -175,7 +175,9 @@ private fun DayDialog(model: AppModel, job: Job, d: Date, onClose: () -> Unit) {
         OptRow(C.green, "Обычный день", null, kind == 0) { kind = 0 }
         OptRow(C.red, "Больничный", if (kind == 1) "Первые 3 дня платит работодатель, дальше СФР" else null, kind == 1) { kind = 1 }
         OptRow(C.muted, "Без сохранения", if (kind == 2) "Оклад и надбавки за эти дни не начисляются" else null, kind == 2) { kind = 2 }
-        OptRow(C.accent, "Сверхурочные", if (kind == 3) "Первые 2 часа ×1,5, дальше ×2" else null, kind == 3) { kind = 3 }
+        // Сверхурочные только в рабочий день вне отпуска и больничного; работа в выходной — отдельная задача.
+        val canOvertime = cal.isWorkday(d) && sickAt == null && job.vacations.none { it.contains(d) }
+        if (canOvertime || kind == 3) OptRow(C.accent, "Сверхурочные", if (kind == 3) "Первые 2 часа ×1,5, дальше ×2" else null, kind == 3) { kind = 3 }
         if (kind == 3) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Sub("Часов", Modifier.weight(1f), 14)
@@ -251,8 +253,8 @@ fun SickSheet(model: AppModel, job: Job, leave: SickLeave, onClose: () -> Unit, 
         }
         val months = p.years.sumOf { if (it.manual) 12 else it.months }
         if (months < 24) Note("По расчётам приложения только $months из 24 месяцев. Если вы работали раньше, нажмите на год и введите заработок.")
-        if (job.seniorityYears == null) {
-            Note("Стаж не указан, пособие считается как 100%. Укажите стаж в данных о работе.", "info")
+        if (job.seniorityMonths == null) {
+            Note("Стаж не указан, пособие считается как 60%. Укажите стаж в данных о работе, пособие может быть больше.", "info")
             Row { Btn2("Данные о работе", onClick = onWork) }
         }
 
@@ -263,6 +265,7 @@ fun SickSheet(model: AppModel, job: Job, leave: SickLeave, onClose: () -> Unit, 
                 if (p.usedMin) add("Минимум в день, МРОТ × 24 ÷ 730" to exact(p.minDaily))
                 add("Пособие в день, ${fmtBp(p.pctBp)} по стажу" to exact(p.daily))
             })
+            if (p.capped) Sub("Стаж меньше 6 месяцев: за день не больше МРОТ за месяц" + if (job.termsAt(leave.start).districtBp > 0) " с районным коэффициентом." else ".", size = 12)
             if (p.usedMin) Sub("Заработок меньше минимума, поэтому берётся минимум" + if (job.termsAt(leave.start).districtBp > 0) " с районным коэффициентом." else ".", size = 12)
         }
 

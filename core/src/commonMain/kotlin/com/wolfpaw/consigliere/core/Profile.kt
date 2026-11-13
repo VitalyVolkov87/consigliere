@@ -17,8 +17,8 @@ data class Job(
     val sick: List<SickLeave> = emptyList(),
     val unpaid: List<UnpaidLeave> = emptyList(),
     val overtime: List<Overtime> = emptyList(),
-    /** Страховой стаж, полных лет: до 5 — пособие 60%, 5–8 — 80%, от 8 — 100%. null — не указан, считается 100%. */
-    val seniorityYears: Int? = null,
+    /** Страховой стаж в месяцах: до 5 лет — пособие 60%, 5–8 — 80%, от 8 — 100%; меньше 6 месяцев — не больше МРОТ. null — не указан, считается 60%. */
+    val seniorityMonths: Int? = null,
     /** Заработок за календарный год, введённый вручную (год → копейки); заменяет расчёт приложения для больничного. */
     val earningsByYear: Map<Int, Kop> = emptyMap(),
 ) {
@@ -206,11 +206,13 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     /**
      * Пособие по больничному. Часть работодателя (первые 3 дня) приходит с ближайшей выплатой после закрытия больничного,
-     * часть СФР — через 10 календарных дней после закрытия (с переносом на рабочий день, как другие выплаты).
+     * часть СФР — через 10 рабочих дней по производственному календарю после закрытия (переносится только вперёд).
      */
     fun sickPay(job: Job, leave: SickLeave): SickPay {
-        val sfr = leave.end.plusDays(10).let { if (job.termsAt(it).shiftPayday) cal.shiftBack(it) else it }
-        return Sick.pay(leave, sickYears(job, leave), job.termsAt(leave.start).districtBp, job.seniorityYears, employerPayday(job, leave.end), sfr)
+        var sfr = leave.end
+        var n = 0
+        while (n < 10) { sfr = sfr.plusDays(1); if (cal.isWorkday(sfr)) n++ }
+        return Sick.pay(leave, sickYears(job, leave), job.termsAt(leave.start).districtBp, job.seniorityMonths, employerPayday(job, leave.end), sfr)
     }
 
     fun sickPays(job: Job): List<SickPay> = job.sick.map { sickPay(job, it) }

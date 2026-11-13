@@ -21,8 +21,13 @@ import kotlin.test.Test
 class ShotsTest {
     private val out = File("build/shots").apply { mkdirs() }
 
-    private fun shot(name: String, content: @Composable () -> Unit) {
-        val scene = ImageComposeScene(780, 1688, Density(2f), content = content)
+    private fun shot(name: String, content: @Composable () -> Unit) = render(name, 1688, content)
+
+    /** Высокий снимок: для листов, которые на обычном экране прокручиваются и обрезаются внизу. */
+    private fun shotTall(name: String, content: @Composable () -> Unit) = render(name, 2600, content)
+
+    private fun render(name: String, height: Int, content: @Composable () -> Unit) {
+        val scene = ImageComposeScene(780, height, Density(2f), content = content)
         try {
             scene.render(0)
             scene.render(500_000_000)
@@ -132,7 +137,7 @@ class ShotsTest {
             sick = listOf(SickLeave(Date(2026, 11, 9), Date(2026, 11, 13))),
             unpaid = listOf(UnpaidLeave(Date(2026, 11, 16), Date(2026, 11, 17))),
             overtime = listOf(Overtime(Date(2026, 11, 19), 150)),
-            seniorityYears = 10,
+            seniorityMonths = 120,
         )
         val sickProfile = demo.copy(demo = false, jobs = listOf(calJob))
         val sickModel = model(sickProfile)
@@ -145,9 +150,9 @@ class ShotsTest {
         shot("SalarySick") { App(sickModel, UiState(sheet = SheetReq("flow", flow = novSalary))) }
         val sickFlow = sickModel.engine.incomes(YearMonth(2026, 11)).first { it.ref.startsWith("sick:") }
         shot("SickPay") { App(sickModel, UiState(sheet = SheetReq("flow", flow = sickFlow))) }
-        val shortJob = calJob.copy(startedAt = Date(2025, 7, 1), seniorityYears = null)
+        val shortJob = calJob.copy(startedAt = Date(2025, 7, 1), seniorityMonths = null)
         val shortModel = model(demo.copy(demo = false, jobs = listOf(shortJob)))
         val shortFlow = shortModel.engine.incomes(YearMonth(2026, 11)).first { it.ref.startsWith("sick:") }
-        shot("SickPayShort") { App(shortModel, UiState(sheet = SheetReq("flow", flow = shortFlow))) }
+        shotTall("SickPayShort") { App(shortModel, UiState(sheet = SheetReq("flow", flow = shortFlow))) }
     }
 }

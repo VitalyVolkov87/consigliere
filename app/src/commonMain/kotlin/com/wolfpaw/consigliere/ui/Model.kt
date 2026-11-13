@@ -187,8 +187,8 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     /** Сверхурочные на день: [minutes] минут; 0 — убрать. */
     fun setOvertime(id: String, date: Date, minutes: Int) = editJob(id) { it.withOvertime(date, minutes) }
 
-    /** Страховой стаж в годах для больничного; null — не указан. */
-    fun setSeniority(id: String, years: Int?) = editJob(id) { it.copy(seniorityYears = years) }
+    /** Страховой стаж в месяцах для больничного; null — не указан. */
+    fun setSeniority(id: String, months: Int?) = editJob(id) { it.copy(seniorityMonths = months) }
 
     /** Заработок за календарный год для больничного вручную; null — вернуть расчёт приложения. */
     fun setYearEarnings(id: String, year: Int, amount: Kop?) =

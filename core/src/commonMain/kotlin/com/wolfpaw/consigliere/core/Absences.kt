@@ -91,10 +91,12 @@ fun Job.withOvertime(date: Date, minutes: Int): Job {
 object SickRules {
     /**
      * Предельная величина базы для начисления взносов и пособий за год (ст. 14 ч. 3.2, постановления Правительства РФ):
+     * 2022 — 1 032 000 (ФСС, от 16.11.2021 № 1951), 2023 — 1 917 000 (единая, от 25.11.2022 № 2143),
      * 2024 — 2 225 000 (от 10.11.2023 № 1883), 2025 — 2 759 000 (от 31.10.2024 № 1457), 2026 — 2 979 000 (от 31.10.2025 № 1705).
-     * Источник чисел: kontur.ru/articles/4261, проверено 13.11.2026. За более ранние годы данных нет.
+     * Источники: kontur.ru/articles/4261 (2024–2026), buh.ru/news/uchet_nalogi/158995 (2023) и /137298 (2022), проверено 13.11.2026.
+     * Для 2022 взята база ФСС, а не пенсионная 1 565 000: пособия считаются по базе на случай нетрудоспособности.
      */
-    val LIMIT: Map<Int, Kop> = mapOf(2024 to rub(2_225_000), 2025 to rub(2_759_000), 2026 to rub(2_979_000))
+    val LIMIT: Map<Int, Kop> = mapOf(2022 to rub(1_032_000), 2023 to rub(1_917_000), 2024 to rub(2_225_000), 2025 to rub(2_759_000), 2026 to rub(2_979_000))
 
     /**
      * МРОТ с 1 января года: 2024 — 19 242, 2025 — 22 440, 2026 — 27 093 (федеральные законы о МРОТ на год;
@@ -118,14 +120,16 @@ object SickRules {
     fun mrotKnown(y: Int): Boolean = y in MROT
 
     /**
-     * Процент пособия по страховому стажу (ст. 7 ч. 1), в базисных пунктах: до 5 лет — 60%, от 5 до 8 — 80%, от 8 — 100%.
-     * Стаж не указан — 100% (в интерфейсе об этом сказано).
+     * Процент пособия по страховому стажу в месяцах (ст. 7 ч. 1), в базисных пунктах: до 5 лет — 60%, от 5 до 8 — 80%, от 8 — 100%.
+     * Стаж не указан — 60% (осторожно: доход не завышается; в интерфейсе об этом сказано).
      */
-    fun pctBp(years: Int?): Int = when {
-        years == null || years >= 8 -> 10_000
-        years >= 5 -> 8_000
-        else -> 6_000
+    fun pctBp(months: Int?): Int {
+        val years = (months ?: 0) / 12
+        return when { years >= 8 -> 10_000; years >= 5 -> 8_000; else -> 6_000 }
     }
+
+    /** Стаж меньше 6 месяцев: пособие не больше МРОТ за полный календарный месяц (ст. 7 ч. 6), с районным коэффициентом. */
+    const val SHORT_SENIORITY_MONTHS = 6
 
     /**
      * Минимальный средний дневной заработок: МРОТ на день начала болезни × 24 ÷ 730 (ст. 14 ч. 1.1),
@@ -160,6 +164,8 @@ data class SickPay(
     val sfrGross: Kop,
     val sfrNdfl: Kop,
     val sfrDate: Date,
+    /** Пособие ограничено МРОТ за месяц из-за стажа меньше 6 месяцев. */
+    val capped: Boolean = false,
 ) {
     val usedMin: Boolean get() = minDaily > avgDaily
     val employerNet: Kop get() = employerGross - employerNdfl
@@ -171,23 +177,30 @@ data class SickPay(
 object Sick {
     /**
      * Пособие за больничный [leave]. [years] — заработок за два календарных года перед годом болезни;
-     * [districtBp] — районный коэффициент на день начала болезни (умножает только минимум); [seniorityYears] — страховой стаж;
+     * [districtBp] — районный коэффициент на день начала болезни (умножает только минимум); [seniorityMonths] — страховой стаж в месяцах (null — не указан);
      * [employerDate] и [sfrDate] — даты выплат (считает [Engine]). Районный коэффициент к самому пособию сверх среднего не применяется,
      * северная надбавка — тоже. НДФЛ по основной шкале с каждой выплаты отдельно, в целых рублях.
      */
-    fun pay(leave: SickLeave, years: List<SickYear>, districtBp: Int, seniorityYears: Int?, employerDate: Date, sfrDate: Date): SickPay {
+    fun pay(leave: SickLeave, years: List<SickYear>, districtBp: Int, seniorityMonths: Int?, employerDate: Date, sfrDate: Date): SickPay {
         val avg = divRound(years.sumOf { it.counted }, SickRules.PERIOD_DAYS)
         val min = SickRules.minDaily(SickRules.mrot(leave.start.y), districtBp)
         val base = maxOf(avg, min)
-        val pctBp = SickRules.pctBp(seniorityYears)
+        val pctBp = SickRules.pctBp(seniorityMonths)
         val daily = pct(base, pctBp)
         val employerDays = minOf(leave.days, SickRules.EMPLOYER_DAYS)
         val sfrDays = leave.days - employerDays
-        val employer = daily * employerDays
-        val sfr = daily * sfrDays
+        // Стаж меньше 6 месяцев: за каждый день не больше МРОТ с районным коэффициентом ÷ дни его месяца.
+        val monthCap = if (seniorityMonths != null && seniorityMonths < SickRules.SHORT_SENIORITY_MONTHS)
+            divRound(SickRules.mrot(leave.start.y) * (10_000L + districtBp), 10_000L) else null
+        val amounts = (0 until leave.days).map { i ->
+            val d = leave.start.plusDays(i.toLong())
+            if (monthCap == null) daily else minOf(daily, divRound(monthCap, d.ym.days.toLong()))
+        }
+        val employer = amounts.take(employerDays).sum()
+        val sfr = amounts.drop(employerDays).sum()
         return SickPay(
             leave, years, avg, min, base, pctBp, daily, employerDays, sfrDays,
-            employer, Ndfl.tax(0, employer, Ndfl.MAIN), employerDate, sfr, Ndfl.tax(0, sfr, Ndfl.MAIN), sfrDate,
+            employer, Ndfl.tax(0, employer, Ndfl.MAIN), employerDate, sfr, Ndfl.tax(0, sfr, Ndfl.MAIN), sfrDate, amounts.any { it < daily },
         )
     }
 }

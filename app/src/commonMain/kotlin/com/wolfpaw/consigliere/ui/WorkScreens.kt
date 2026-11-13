@@ -64,11 +64,22 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
         }
 
         // Страховой стаж для больничного: от него зависит процент пособия.
-        var seniority by remember(job.id) { mutableStateOf(job.seniorityYears?.toString() ?: "") }
+        var sYears by remember(job.id) { mutableStateOf(job.seniorityMonths?.let { (it / 12).toString() } ?: "") }
+        var sMonths by remember(job.id) { mutableStateOf(job.seniorityMonths?.let { (it % 12).toString() } ?: "") }
+        fun commitSeniority() = model.setSeniority(job.id, if (sYears.isBlank() && sMonths.isBlank()) null else (sYears.toIntOrNull() ?: 0) * 12 + (sMonths.toIntOrNull() ?: 0))
         Well(gap = 6) {
             T("Страховой стаж", 15, 700)
-            TextIn(seniority, { s -> seniority = s.filter(Char::isDigit).take(2); model.setSeniority(job.id, seniority.toIntOrNull()) }, "например, 10", number = true, suffix = "лет")
-            Sub(job.seniorityYears?.let { "Пособие по больничному ${fmtBp(SickRules.pctBp(it))} среднего заработка." } ?: "Не указан: больничный считается как 100%. До 5 лет 60%, 5–8 лет 80%, от 8 лет 100%.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) { TextIn(sYears, { s -> sYears = s.filter(Char::isDigit).take(2); commitSeniority() }, "0", number = true, suffix = "лет") }
+                Column(Modifier.weight(1f)) { TextIn(sMonths, { s -> sMonths = s.filter(Char::isDigit).take(2); commitSeniority() }, "0", number = true, suffix = "мес.") }
+            }
+            val m = job.seniorityMonths
+            Sub(when {
+                m == null -> "Не указан: больничный считается как 60%. Укажите стаж, пособие может быть больше."
+                m < SickRules.SHORT_SENIORITY_MONTHS -> "Стаж меньше 6 месяцев: пособие не больше МРОТ за месяц, ${fmtBp(SickRules.pctBp(m))} среднего заработка."
+                else -> "Пособие по больничному ${fmtBp(SickRules.pctBp(m))} среднего заработка."
+            })
+            Sub("До 5 лет 60%, 5–8 лет 80%, от 8 лет 100%.", size = 12)
         }
 
         CardBox(gap = 0, padV = 2, padH = 12) {

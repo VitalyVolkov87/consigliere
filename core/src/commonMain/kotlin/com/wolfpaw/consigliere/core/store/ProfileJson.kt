@@ -34,7 +34,7 @@ object ProfileJson {
                 "sick" to j.sick.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
                 "unpaid" to j.unpaid.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
                 "overtime" to j.overtime.map { obj("date" to d(it.date), "minutes" to it.minutes) }.takeIf { it.isNotEmpty() },
-                "seniorityYears" to j.seniorityYears,
+                "seniorityMonths" to j.seniorityMonths,
                 "earningsByYear" to j.earningsByYear.entries.sortedBy { it.key }.map { obj("year" to it.key, "amount" to it.value) }.takeIf { it.isNotEmpty() },
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax) })
         },
@@ -92,7 +92,7 @@ object ProfileJson {
                     sick = j.objs("sick").map { SickLeave(pd(it.string("start")), pd(it.string("end"))) },
                     unpaid = j.objs("unpaid").map { UnpaidLeave(pd(it.string("start")), pd(it.string("end"))) },
                     overtime = j.objs("overtime").map { Overtime(pd(it.string("date")), it.int("minutes")) },
-                    seniorityYears = j.longOrNull("seniorityYears")?.toInt(),
+                    seniorityMonths = j.longOrNull("seniorityMonths")?.toInt(),
                     earningsByYear = j.objs("earningsByYear").associate { it.int("year") to it.long("amount") })
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
