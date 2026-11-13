@@ -1,7 +1,23 @@
 package com.wolfpaw.consigliere.core
 
 /** Деньги на счёте. Долг кредитки — отрицательный остаток с лимитом. */
-data class Account(val name: String, val kind: Kind, val balance: Kop, val limit: Kop = 0) {
+data class Account(
+    val name: String,
+    val kind: Kind,
+    val balance: Kop,
+    val limit: Kop = 0,
+    /** Ноль означает прежнюю кредитку без льготного периода. */
+    val graceDays: Int = 0,
+    val statementDay: Int = 1,
+    /** Минимальный платёж в базисных пунктах: 500 = 5 %. */
+    val minPaymentBp: Int = 0,
+    /** Годовая ставка после льготы в базисных пунктах. */
+    val postGraceRateBp: Int = 0,
+) {
+    init {
+        require(graceDays >= 0 && statementDay in 1..31)
+        require(minPaymentBp in 0..10_000 && postGraceRateBp >= 0)
+    }
     enum class Kind { OWN, SAVINGS, CARD }
     val freeCredit: Kop get() = if (kind == Kind.CARD) limit + balance else 0
 }
