@@ -42,7 +42,7 @@ object Radar {
             ym = ym.next()
         }
         val flows = generateSequence(today.ym) { it.next() }.takeWhile { it <= last.ym }
-            .flatMap { e.incomes(it) + e.fixed(it) + e.cardCash(it) }.filter { it.date > today && it.date <= last && !e.done(it) }.groupBy { it.date }
+            .flatMap { e.incomes(it) + e.fixed(it) + e.cardCash(it) + e.transfers(it) }.filter { it.date > today && it.date <= last && !e.done(it) }.groupBy { it.date }
         val out = ArrayList<DayCash>()
         var d = today.plusDays(1)
         while (d <= last) {
@@ -57,7 +57,7 @@ object Radar {
     fun risks(e: Engine, today: Date, reconciledAt: Date?, backupAt: Date?): List<Risk> {
         val out = ArrayList<Risk>()
         val days = cash(e, today)
-        val incomeDays = generateSequence(today.ym) { it.next() }.take(3).flatMap { e.incomes(it) }.map { it.date }.filter { it > today }.sorted()
+        val incomeDays = generateSequence(today.ym) { it.next() }.take(3).flatMap { e.incomes(it) }.filter { !e.isTransfer(it) }.map { it.date }.filter { it > today }.sorted()
         fun nextIncome(after: Date) = incomeDays.firstOrNull { it > after }
         // 1. Своих денег не хватит: первый день, когда сумма всех своих счетов меньше нуля.
         val short = days.firstOrNull { it.own < 0 }

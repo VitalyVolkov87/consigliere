@@ -292,7 +292,7 @@ object Reconcile {
         if (amount <= 0L || e.profile.accounts.firstOrNull { it.name == account }?.kind != Account.Kind.OWN) return null
         return listOf(date.ym.prev(), date.ym, date.ym.next()).filter { it >= e.profile.startMonth && it <= e.months.last() }
             .flatMap { e.incomes(it) }
-            .filter { it.kind == Flow.Kind.INCOME && abs(it.date.epochDay - date.epochDay) <= 3 && !e.executed(it) && abs(it.amount - amount) * 100 <= it.amount * 30 }
+            .filter { it.kind == Flow.Kind.INCOME && !e.isTransfer(it) && abs(it.date.epochDay - date.epochDay) <= 3 && !e.executed(it) && abs(it.amount - amount) * 100 <= it.amount * 30 }
             .minWithOrNull(compareBy<Flow>({ abs(it.date.epochDay - date.epochDay) }, { abs(it.amount - amount) }, { it.date }))
     }
 

@@ -83,7 +83,16 @@ data class RecEdit(val name: String, val amount: Kop, val date: Date, val catego
  * накануне и начинает новую (как [com.wolfpaw.consigliere.core.Job.changedFrom] и `AppModel.saveBill`).
  */
 object RecurringEdits {
-    fun add(p: Profile, r: Recurring): Profile = p.copy(recurring = p.recurring + r)
+    /**
+     * Новая запись. Перевод с кредиткой или кредитом в «Куда», без счёта «куда», на тот же счёт не создаётся: погашение
+     * идёт по плану карты и графику кредита. Профиль остаётся прежним.
+     */
+    fun add(p: Profile, r: Recurring): Profile =
+        if (!transferOk(p, r)) p else p.copy(recurring = p.recurring + r)
+
+    /** Перевод [r] можно считать: счёт «куда» есть, это не кредитка и не кредит, не тот же счёт. Остальные виды всегда да. */
+    fun transferOk(p: Profile, r: Recurring): Boolean =
+        r.kind != RecKind.TRANSFER || Engine(p.copy(recurring = p.recurring.filter { it.id != r.id } + r)).transferLife(r) != null
 
     private fun key(r: Recurring, d: Date) = "${r.ref(d)}@${d.ym}"
     private fun moveKey(r: Recurring, d: Date) = Engine.MOVE_KEY + key(r, d)
@@ -110,36 +119,78 @@ object RecurringEdits {
 
     private val REC_KEY = Regex("^(?:[a-z]+:)?rec:(.+):(\\d{4}-\\d{2}-\\d{2})@\\d{4}-\\d{2}$")
 
-    /** Правки отдельных повторений правила [id] с даты [from] и позже: при новой версии они не нужны. */
-    private fun dropFrom(p: Profile, id: String, from: Date): Profile {
-        fun gone(k: String): Boolean {
-            val m = REC_KEY.find(k) ?: return false
-            return m.groupValues[1] == id && Date.parse(m.groupValues[2]) >= from
+    /** Повторение исполнено по факту («пришло», №26): есть ключ «date:…». Ключ [base] — без приставок «date:» и «move:». */
+    private fun executedKey(p: Profile, base: String) = p.overrides.containsKey(Engine.DATE_KEY + base)
+
+    /** Правки отдельных неисполненных повторений правила [id] с даты [from]: ключи, номер правила и дата повторения. */
+    private fun futureKeys(p: Profile, id: String, from: Date): List<Pair<String, Date>> {
+        val keys = p.overrides.keys + p.incomeAccount.keys
+        return keys.mapNotNull { k ->
+            val m = REC_KEY.find(k) ?: return@mapNotNull null
+            val d = Date.parse(m.groupValues[2])
+            val base = k.removePrefix(Engine.DATE_KEY).removePrefix(Engine.MOVE_KEY)
+            if (m.groupValues[1] != id || d < from || executedKey(p, base)) null else k to d
         }
-        return p.copy(overrides = p.overrides.filterKeys { !gone(it) }, incomeAccount = p.incomeAccount.filterKeys { !gone(it) })
     }
+
+    /** Правки отдельных будущих дат правила [id] с [from] и позже убрать. Исполненные по факту повторения остаются как записаны. */
+    private fun dropFrom(p: Profile, id: String, from: Date): Profile {
+        val gone = futureKeys(p, id, from).map { it.first }.toSet()
+        return p.copy(overrides = p.overrides.filterKeys { it !in gone }, incomeAccount = p.incomeAccount.filterKeys { it !in gone })
+    }
+
+    /**
+     * С какой даты «эта и дальше» (и «удалить эту и дальше») меняет повторения правила [r], если человек выбрал [date]:
+     * исполненные по факту повторения (ключ «date:rec:…», задача №26) остаются как записаны, поэтому изменение
+     * начинается на следующий день после последнего исполненного повторения с [date] и позже. Исполненных нет — это [date].
+     */
+    fun boundary(p: Profile, r: Recurring, date: Date): Date {
+        val lastDone = p.overrides.keys.mapNotNull { k ->
+            if (!k.startsWith(Engine.DATE_KEY)) return@mapNotNull null
+            val m = REC_KEY.find(k) ?: return@mapNotNull null
+            if (m.groupValues[1] == r.id) Date.parse(m.groupValues[2]) else null
+        }.filter { it >= date }.maxOrNull()
+        return lastDone?.plusDays(1) ?: date
+    }
+
+    /** Сколько правок отдельных будущих дат правила (пропуски, другие суммы и даты) пропадёт, если применить «эта и дальше» с [date]. */
+    fun lostEdits(p: Profile, r: Recurring, date: Date): Int = futureKeys(p, r.id, boundary(p, r, date)).map { it.second }.distinct().size
 
     /**
      * Это повторение [date] и все следующие: новые условия [e]. Прошлые повторения остаются по старой записи: она
      * заканчивается накануне, начинается новая запись с id [newId] и датой [RecEdit.date]. Если [date] — первое
-     * повторение правила, прошлого нет и запись правится на месте. Правки отдельных будущих дат отменяются.
+     * повторение правила, прошлого нет и запись правится на месте. Правки отдельных будущих дат отменяются, исполненные
+     * по факту повторения остаются как записаны ([boundary]): если исполнено и выбранное, новая запись начинается со
+     * следующего повторения, а [RecEdit.date] не используется. Перевод на кредитку или кредит не создаётся ([transferOk]).
      */
     fun editFrom(p: Profile, r: Recurring, date: Date, e: RecEdit, newId: String): Profile {
         if (e.amount <= 0L) return p
-        val cleared = dropFrom(p, r.id, date)
         val changed = r.copy(name = e.name, amount = e.amount, category = e.category, account = e.account, to = e.to)
-        if (date <= r.start) return cleared.copy(recurring = cleared.recurring.map { if (it.id == r.id) changed.copy(start = e.date) else it })
+        if (!transferOk(p, changed)) return p
+        val cut = boundary(p, r, date)
+        val shifted = cut != date
+        val cleared = dropFrom(p, r.id, cut)
+        if (cut <= r.start) return cleared.copy(recurring = cleared.recurring.map { if (it.id == r.id) changed.copy(start = e.date) else it })
         // Новая дата не раньше дня после предыдущего повторения: два повторения не накладываются.
-        val prev = r.dates(r.start, date.plusDays(-1)).lastOrNull()
-        val from = prev?.plusDays(1)?.takeIf { it > e.date } ?: e.date
-        val ended = r.copy(until = date.plusDays(-1))
+        val prev = r.dates(r.start, cut.plusDays(-1)).lastOrNull()
+        val first: Date
+        if (shifted) {
+            // Выбранное повторение исполнено: новая запись начинается с первого неисполненного после него, если оно есть.
+            first = r.dates(cut, r.until ?: cut.plusDays(3700)).firstOrNull() ?: return p
+        } else first = e.date
+        val from = prev?.plusDays(1)?.takeIf { it > first } ?: first
+        val ended = r.copy(until = cut.plusDays(-1))
         return cleared.copy(recurring = cleared.recurring.map { if (it.id == r.id) ended else it } + changed.copy(id = newId, start = from))
     }
 
-    /** Это повторение [date] и все следующие убрать: запись заканчивается накануне, прошлые повторения остаются. */
+    /**
+     * Это повторение [date] и все следующие убрать: запись заканчивается накануне, прошлые повторения остаются.
+     * Исполненные по факту повторения тоже остаются ([boundary]).
+     */
     fun endFrom(p: Profile, r: Recurring, date: Date): Profile {
-        val last = date.plusDays(-1)
-        val cleared = dropFrom(p, r.id, date)
+        val cut = boundary(p, r, date)
+        val last = cut.plusDays(-1)
+        val cleared = dropFrom(p, r.id, cut)
         return cleared.copy(recurring = cleared.recurring.map { if (it.id == r.id) it.copy(until = r.until?.takeIf { u -> u < last } ?: last) else it })
     }
 
@@ -153,7 +204,7 @@ object RecurringEdits {
     data class Impact(val count: Int, val total: Kop, val rows: List<Triple<YearMonth, Kop, Kop>>)
 
     fun impact(p: Profile, after: Profile, r: Recurring, from: Date): Impact {
-        val gone = Engine(p).occurrences(r, from)
+        val gone = Engine(p).occurrences(r, boundary(p, r, from))
         return Impact(gone.size, gone.sumOf { it.amount }, lifeChange(p, after))
     }
 }
