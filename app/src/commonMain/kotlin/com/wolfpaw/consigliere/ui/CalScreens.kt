@@ -274,7 +274,7 @@ fun SickSheet(model: AppModel, job: Job, leave: SickLeave, onClose: () -> Unit, 
             PayRow("Работодатель, ${days(p.employerDays)}", p.employerDate, p.employerGross, p.employerNdfl)
             if (p.sfrDays > 0) { Divider(); PayRow("СФР, ${days(p.sfrDays)}", p.sfrDate, p.sfrGross, p.sfrNdfl) }
         }
-        Sub("Работодатель платит первые 3 дня с ближайшей выплатой после закрытия больничного, СФР переводит остальное через 10 дней. Районный коэффициент и северная надбавка к пособию не добавляются.", size = 12)
+        Sub("Работодатель платит первые 3 дня с ближайшей выплатой после закрытия больничного, СФР переводит остальное через 10 рабочих дней. Районный коэффициент и северная надбавка к пособию не добавляются.", size = 12)
     }
 }
 
