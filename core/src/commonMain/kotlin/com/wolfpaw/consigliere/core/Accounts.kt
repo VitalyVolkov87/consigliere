@@ -61,6 +61,19 @@ object AccountEdits {
         return add(p.copy(closedAccounts = p.closedAccounts - a), a.copy(balance = 0), today)
     }
 
+    /** Настройки карты не переписывают историю операций и не затрагивают другие счета. */
+    fun setCardTerms(p: Profile, name: String, limit: Kop, graceDays: Int, statementDay: Int,
+                     minPaymentBp: Int, postGraceRateBp: Int): Profile {
+        require(limit >= 0)
+        require(p.accounts.any { it.name == name && it.kind == Account.Kind.CARD })
+        return p.copy(accounts = p.accounts.map {
+            if (it.name == name && it.kind == Account.Kind.CARD) it.copy(
+                limit = limit, graceDays = graceDays, statementDay = statementDay,
+                minPaymentBp = minPaymentBp, postGraceRateBp = postGraceRateBp,
+            ) else it
+        })
+    }
+
     /** Новый лимит кредитки. */
     fun setLimit(p: Profile, name: String, limit: Kop): Profile =
         p.copy(accounts = p.accounts.map { if (it.name == name && it.kind == Account.Kind.CARD) it.copy(limit = limit) else it })
