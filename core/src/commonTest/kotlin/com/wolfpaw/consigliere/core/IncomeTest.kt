@@ -69,7 +69,7 @@ class IncomeTest {
         assertEquals(listOf(rub(44), rub(228), rub(228)), now.moved.map { it.delta })
         // Всего на жизнь: +1 000 в части и +500 вперёд = ровно сумма дохода.
         assertEquals(rub(1_500), room(p) - room(before))
-        assertEquals(rub(1_500) + rub(31_900) - rub(1_000), bal(p, "Карта") - bal(before, "Карта") + rub(31_900) - rub(1_000))
+        assertEquals(rub(1_500), bal(p, "Карта") - bal(before, "Карта"))
     }
 
     @Test fun smallIncomeOnlyReducesNoCategory() {

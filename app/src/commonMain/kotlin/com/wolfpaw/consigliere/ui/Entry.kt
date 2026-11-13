@@ -199,7 +199,7 @@ fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = nu
  * [date0], [acc0] — если запись начата с дня в ленте или со счёта.
  */
 @Composable
-fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit, text0: String = "", src0: String? = null) {
+fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit, text0: String = "", src0: String? = null, yes0: Boolean = true) {
     var kind by remember { mutableStateOf(start) }
     var text by remember { mutableStateOf(text0) }
     var date by remember { mutableStateOf(date0 ?: model.today) }
@@ -211,7 +211,7 @@ fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: Str
         EntryTiles(kind) { kind = it }
         when (kind) {
             "spend" -> SpendBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, { allCats = true }, onClose)
-            "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose, src0)
+            "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose, src0, yes0)
             "transfer" -> TransferBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, onClose)
             else -> PayoffBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose)
         }
@@ -264,7 +264,7 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
 
 @Composable
 private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text: String, onText: (String) -> Unit, date: Date, onDate: (Date) -> Unit,
-                                   calOpen: Boolean, onCal: () -> Unit, onClose: () -> Unit, src0: String? = null) {
+                                   calOpen: Boolean, onCal: () -> Unit, onClose: () -> Unit, src0: String? = null, yes0: Boolean = true) {
     val p = model.profile
     val sources = p.side.map { "side:${it.id}" to "${it.name}" + if (it.rateBp > 0) " · самозанятость" else "" } + listOf("once" to "Разовый доход: подарок, возврат, продажа", "new" to "Новый постоянный доход")
     var src by remember { mutableStateOf(src0 ?: sources.first().first) }
@@ -277,7 +277,7 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
     val side = p.side.firstOrNull { "side:${it.id}" == src }
     // Разовый доход, похожий на плановый в пределах 3 дней (макет AddIncomeMatch): спросить, не он ли это.
     val match = if (src == "once") Reconcile.matchPlan(model.engine, acc, date, amount) else null
-    var isPlan by remember(match) { mutableStateOf(true) }
+    var isPlan by remember(match) { mutableStateOf(yes0) }
     LaunchedEffect(src) { if (side != null && text.isEmpty()) onDate(date.ym.day(side.day)) }
     AmountInput(text, onText, C.green, if (range) "Сумма от" else "Сумма")
     if (range) Column { Lbl("до"); Spacer(Modifier.height(6.dp)); TextIn(maxText, { maxText = group(clean(it)) }, "наибольшая", true, suffix = "₽") }
