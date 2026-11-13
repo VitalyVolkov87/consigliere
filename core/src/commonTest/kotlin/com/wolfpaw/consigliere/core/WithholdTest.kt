@@ -182,7 +182,7 @@ class WithholdTest {
      */
     @Test fun vacationPayWithholds() {
         val e = engine(Demo.job.copy(withholds = listOf(alimony(kid1))))
-        val f = e.flow(nov, "vacation:job")
+        val f = e.incomes(nov).first { it.ref.startsWith("vacation:job:") }
         assertEquals(Date(2026, 11, 20), f.date)
         assertEquals(1_272_064L, f.amount)
     }
