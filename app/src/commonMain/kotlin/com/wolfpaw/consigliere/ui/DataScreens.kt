@@ -45,10 +45,11 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
 
             Section("ДОХОДЫ", "Добавить доход") { act.editStep(0) }
             CardBox(gap = 0, padV = 2, padH = 12) {
-                if (p.jobs.isEmpty() && p.side.isEmpty()) Li(52, false) { Sub("Доходов пока нет") }
-                p.jobs.forEachIndexed { j, job ->
+                val liveJobs = p.jobs.filter { !ArchiveEdits.jobArchived(it, today) }
+                if (liveJobs.isEmpty() && p.side.isEmpty()) Li(52, false) { Sub("Доходов пока нет") }
+                liveJobs.forEachIndexed { j, job ->
                     val t = job.termsAt(today)
-                    Li(56, divider = j < p.jobs.lastIndex || p.side.isNotEmpty(), onClick = { act.sheet(SheetReq("work", id = job.id)) }) {
+                    Li(56, divider = j < liveJobs.lastIndex || p.side.isNotEmpty(), onClick = { act.sheet(SheetReq("work", id = job.id)) }) {
                         Ic("bag", C.green, 20)
                         Column(Modifier.weight(1f)) {
                             T(job.name, 15, 600, lines = 1)
@@ -68,6 +69,11 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                         Ic("chev", C.faint, 16)
                     }
                 }
+            }
+
+            val goneJobs = p.jobs.filter { ArchiveEdits.jobArchived(it, today) }
+            if (goneJobs.isNotEmpty()) Archive("Закончили работу: ${goneJobs.size}") {
+                goneJobs.forEach { j -> ArchiveRow(j.name, "последний день ${j.endedOn?.let { dayMonth(it) + " " + it.y } ?: ""}") { act.sheet(SheetReq("work", id = j.id)) } }
             }
 
             if (p.jobs.isNotEmpty()) {
@@ -98,11 +104,13 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
 
             RecurringSection(model, act)
 
+            // Закрытые мной кредиты лежат в архиве; рефинансированные остаются в списке со своей пометкой.
+            val shownLoans = p.loans.withIndex().filter { (_, l) -> !(l.closedByUser && l.closedOn?.let { it <= today } == true) }
             Section("КРЕДИТЫ И КАРТЫ", "Кредит") { act.editStep(loansStep(p)) }
             CardBox(gap = 0, padV = 2, padH = 12) {
-                if (p.loans.isEmpty()) Li(52, false) { Sub("Кредитов нет") }
-                p.loans.forEachIndexed { i, l ->
-                    Li(56, divider = i < p.loans.lastIndex, onClick = { act.sheet(SheetReq("loan", id = "$i")) }) {
+                if (shownLoans.isEmpty()) Li(52, false) { Sub("Кредитов нет") }
+                shownLoans.forEachIndexed { k, (i, l) ->
+                    Li(56, divider = k < shownLoans.lastIndex, onClick = { act.sheet(SheetReq("loan", id = "$i")) }) {
                         Ic(if (p.accounts.any { it.name == l.name && it.kind == Account.Kind.CARD }) "card" else "bank", C.red, 20)
                         Column(Modifier.weight(1f)) {
                             T(l.name, 15, 600, lines = 1)
@@ -113,6 +121,11 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                         if (l.closedOn?.let { it <= model.today } != true) T(money(l.balance), 15, 700)
                     }
                 }
+            }
+
+            val goneLoans = p.loans.withIndex().filter { (_, l) -> l.closedByUser && l.closedOn?.let { it <= today } == true }
+            if (goneLoans.isNotEmpty()) Archive("Закрытые кредиты: ${goneLoans.size}") {
+                goneLoans.forEach { (i, l) -> ArchiveRow(l.name, "закрыт ${l.closedOn?.let { dayMonth(it) + " " + it.y } ?: ""}") { act.sheet(SheetReq("loan", id = "$i")) } }
             }
 
             Section("СЧЕТА", "Счёт") { act.sheet(SheetReq("account")) }
@@ -158,6 +171,17 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                         Sub("Вместо сумм точки, пока не нажмёте на глаз в заголовке «Сейчас».")
                     }
                     Toggle(p.hideSums) { model.setHideSums(!p.hideSums); Privacy.hidden = !p.hideSums }
+                }
+            }
+
+            // Блокировка входа: только там, где её умеет платформа (Android); на iOS строки нет.
+            if (AppLock.supported) CardBox(gap = 10) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        T("Блокировка входа", 15, 700)
+                        Sub("При открытии просит PIN, ключ или отпечаток телефона.")
+                    }
+                    Toggle(AppLock.enabled) { AppLock.onToggle(!AppLock.enabled) }
                 }
             }
 
@@ -213,7 +237,7 @@ internal fun Section(title: String, add: String, onAdd: () -> Unit) {
 
 @Composable
 internal fun Archive(title: String, content: @Composable ColumnScope.() -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(ArchiveShots.open) }
     Column {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Ic(if (open) "chevu" else "chevd", C.muted, 14); T(title, 13, color = C.muted)
@@ -396,3 +420,6 @@ fun SearchSheet(model: AppModel, onClose: () -> Unit, onOp: (String) -> Unit) {
         }
     }
 }
+
+/** Для снимков: архивы в «Моих данных» сразу раскрыты. */
+object ArchiveShots { var open = false }
