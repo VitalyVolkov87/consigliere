@@ -63,7 +63,7 @@ fun HowCalcMonth(engine: Engine, now: Now, onClose: () -> Unit, onPlan: () -> Un
             flows.filter { it.kind == Flow.Kind.PREPAY }.forEach { add(Triple("Досрочно: ${it.title.substringAfter(": ")}", money(-it.amount), C.text)) }
             flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple(if (it.ref.startsWith(Recurring.REF)) "Перевод на накопления «${it.title}»" else "Цель «${it.title}»", money(-it.amount), C.text)) }
             engine.allocOf(ym)?.let { a ->
-                if (a.shortage > 0) add(Triple("Не хватает до ${money(engine.profile.lifeTarget)} на жизнь: целям 0", money(-a.shortage), C.red))
+                if (a.shortage > 0) add(Triple("Целям 0: до ${money(engine.profile.lifeTarget)} на жизнь не хватает ${money(a.shortage)}", money(0), C.red))
                 else add(Triple("Деньги на цели ${if (engine.profile.allocMode == AllocMode.LIFE) "(всё сверх жизни)" else "в месяц"}", money(a.budget), C.violet))
                 if (a.freed > 0) add(Triple("Платежи закрытых кредитов в досрочку", money(a.freed), C.violet))
                 if (a.left > 0) add(Triple("Целям не нужно, вернётся на жизнь", money(a.left), C.green))

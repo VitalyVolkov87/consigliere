@@ -177,7 +177,7 @@ private fun CapitalForecast(d: GoalsData) {
     val v = ms.map { capital(d.plan, it).third }
     val lo = minOf(v.min(), 0L); val hi = maxOf(v.max(), 0L).coerceAtLeast(lo + 1)
     CardBox(gap = 4, padV = 12, padH = 12) {
-        Row { Sub("Капитал по месяцам, тыс. ₽", Modifier.weight(1f)); Sub("свои + накопления − долги") }
+        Sub("Капитал по месяцам, тыс. ₽: свои + накопления − долги", size = 12)
         Row(Modifier.fillMaxWidth().height(120.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
                 T(thou(hi), 10, color = C.muted); if (lo < 0) T("0", 10, color = C.muted); T(if (lo < 0) "−" + thou(-lo) else "0", 10, color = C.muted)
