@@ -182,7 +182,10 @@ fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = fals
     }
     val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "Карта"
     val income = f.kind == Flow.Kind.INCOME
-    val sub = if (rule != null) recSub(rule, planned) else when (f.kind) {
+    // Приход и покупка нового кредита (задача №33): подпись про кредит, счёт — со счёта кредита.
+    val newLoan = if (f.ref.startsWith("loanin:")) f.ref.removePrefix("loanin:").toIntOrNull() else if (f.ref.startsWith("loanbuy:")) f.ref.removePrefix("loanbuy:").toIntOrNull() else null
+    val loanAcc = newLoan?.let { profile.loans.getOrNull(it) }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
+    val sub = if (newLoan != null) ("новый кредит · $loanAcc" + (if (f.kind == Flow.Kind.PAYMENT && planned) " · уже вычтено" else "")) else if (rule != null) recSub(rule, planned) else when (f.kind) {
         Flow.Kind.INCOME -> "по расчёту · $main"
         Flow.Kind.PREPAY -> "по плану · уже вычтено"
         Flow.Kind.LOAN -> "по графику" + if (planned) " · уже вычтено" else ""

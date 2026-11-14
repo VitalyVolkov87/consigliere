@@ -125,15 +125,21 @@ internal fun LoanForm(st: OnbState, d: LoanDraft, editing: Int, onDone: () -> Un
                 if (card) TextIn(d.limit, { d.limit = it }, "Лимит", true, suffix = "₽")
             }
             else -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Box(Modifier.weight(1f)) { TextIn(d.amount, { d.amount = it }, "Сумма кредита", true, suffix = "₽") }; Box(Modifier.width(110.dp)) { TextIn(d.rate, { d.rate = it }, "Ставка", true, suffix = "%") } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) { Lbl("Сумма кредита"); Spacer(Modifier.height(6.dp)); TextIn(d.amount, { d.amount = it }, "0", true, suffix = "₽") }
+                    Column(Modifier.width(110.dp)) { Lbl("Ставка"); Spacer(Modifier.height(6.dp)); TextIn(d.rate, { d.rate = it }, "0", true, suffix = "%") }
+                }
                 val label = if (planned) "Дата получения" else "Дата выдачи"
                 val date = if (planned) d.received else d.issued
                 DateField(date ?: st.today, st.today, cal, { cal = !cal }, label, year = true, min = if (planned) st.today.plusDays(1) else null) {
                     if (planned) d.received = it else d.issued = it; cal = false
                 }
                 if (!planned && date != null && date > st.today) Note("Дата выдачи не может быть в будущем: новый кредит вводится как «Планирую новый»", "warn")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Box(Modifier.weight(1f)) { TextIn(d.term, { d.term = it }, "Срок, мес.", true) }; Box(Modifier.width(110.dp)) { TextIn(d.day, { d.day = it }, "Число", true, suffix = "-го") } }
-                TextIn(if (d.payTouched) d.pay else auto?.let { amountText(it) } ?: "", { d.pay = it; d.payTouched = true }, "Платёж в месяц", true, suffix = "₽")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) { Lbl("Срок, месяцев"); Spacer(Modifier.height(6.dp)); TextIn(d.term, { d.term = it }, "0", true) }
+                    Column(Modifier.width(110.dp)) { Lbl("День платежа"); Spacer(Modifier.height(6.dp)); TextIn(d.day, { d.day = it }, "25", true, suffix = "-го") }
+                }
+                Column { Lbl("Платёж в месяц"); Spacer(Modifier.height(6.dp)); TextIn(if (d.payTouched) d.pay else auto?.let { amountText(it) } ?: "", { d.pay = it; d.payTouched = true }, "0", true, suffix = "₽") }
                 Sub(if (d.payTouched) "Платёж ваш, не по аннуитету" else "Аннуитет посчитан сам, платёж можно поправить", size = 12)
             }
         }

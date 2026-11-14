@@ -291,7 +291,12 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
         if (edit) LoanEdit(model, i, l) { edit = false }
         if (closed != null) Note(if (l.closedByUser) "Закрыт ${dayMonth(closed)} ${closed.y}. Лежит в архиве." else "Закрыт ${dayMonth(closed)}: остаток погасил новый кредит.", "info")
         LoanFacts(l)
-        Well(gap = 4) {
+        // Новый кредит до даты получения: долга нет, платить и закрывать нечего (задача №33).
+        val notOpen = l.closedOn == null && l.startsOn?.let { it > today } == true
+        if (notOpen) Well(gap = 4) {
+            Sub("Кредит ещё не получен", size = 14)
+            l.startsOn?.let { T("Долг появится ${dayMonth(it)} ${it.y}", 18, 700) }
+        } else Well(gap = 4) {
             Row(verticalAlignment = Alignment.CenterVertically) { Sub("Долг на", Modifier.weight(1f), 14); Pill("сегодня, ${dayMonth(today)}", "cal", iconColor = C.accent) }
             T("${money(principal + accrued)} ₽", 30, 800)
             Sub("основной долг ${money(principal)} + проценты за ${days(dd)} ${money(accrued)}", size = 12)
@@ -314,12 +319,12 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
         Seg(listOf("График", "Изменения условий"), tab) { tab = it }
         if (tab == 0) Column {
             Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf("Дата", "Платёж", "Проценты", "Долг").forEachIndexed { k, t -> T(t, 11, 600, C.muted, Modifier.weight(1f), if (k == 0) TextAlign.Start else TextAlign.End) }
+                listOf("Дата", "Платёж", "Проценты", "Долг").forEachIndexed { k, t -> T(t, 11, 600, C.muted, Modifier.weight(if (k == 0) 1.5f else 1f), if (k == 0) TextAlign.Start else TextAlign.End) }
             }
             // Кредит с датой выдачи: платежи от выдачи до начала плана, посчитанные по графику (задача №33).
             l.history(p.startMonth).filter { (it.pays.firstOrNull() ?: 0) > 0 }.forEach { m ->
                 Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T("${l.day} ${SHORT[m.ym.m - 1]} ${m.ym.y}", 14, color = C.muted, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    T("${l.day} ${SHORT[m.ym.m - 1]} ${m.ym.y}", 14, color = C.muted, modifier = Modifier.weight(1.5f).padding(start = 4.dp), lines = 1)
                     T(money(m.pays.firstOrNull() ?: 0), 14, color = C.muted, modifier = Modifier.weight(1f), align = TextAlign.End)
                     T(money(m.ints.firstOrNull() ?: 0), 14, color = C.muted, modifier = Modifier.weight(1f), align = TextAlign.End)
                     T(money(m.balances.firstOrNull() ?: 0), 14, color = C.muted, modifier = Modifier.weight(1f).padding(end = 4.dp), align = TextAlign.End)
@@ -328,7 +333,7 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
             lm.filter { it.ym >= now.month.ym && (it.balances[i] > 0 || it.pays.getOrNull(i) ?: 0 > 0) }.take(8).forEach { m ->
                 val cur = m.ym == now.month.ym
                 Row(Modifier.fillMaxWidth().height(40.dp).background(if (cur) C.selected else Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
-                    T("${l.day} ${SHORT[m.ym.m - 1]}", 14, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    T("${l.day} ${SHORT[m.ym.m - 1]}", 14, modifier = Modifier.weight(1.5f).padding(start = 4.dp))
                     T(money((m.pays.getOrNull(i) ?: 0) + (m.prepays.getOrNull(i) ?: 0)), 14, modifier = Modifier.weight(1f), align = TextAlign.End)
                     T(money(m.ints.getOrNull(i) ?: 0), 14, color = C.muted, modifier = Modifier.weight(1f), align = TextAlign.End)
                     T(money(m.balances[i]), 14, 600, modifier = Modifier.weight(1f).padding(end = 4.dp), align = TextAlign.End)
@@ -355,8 +360,8 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
         }
         if (closed == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Изменить с даты", onClick = onTerms); Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
         else Row { Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
-        if (closed == null) Btn("Погасить досрочно", onClick = onPay)
-        if (closed == null && canRefinance(p, i)) LoanCloseBlock(model, i, onClose)
+        if (closed == null && !notOpen) Btn("Погасить досрочно", onClick = onPay)
+        if (closed == null && !notOpen && canRefinance(p, i)) LoanCloseBlock(model, i, onClose)
         if (closed != null && ArchiveEdits.loanReturnable(p, i)) LoanReturnBlock(model, i, l, onClose)
     }
 }
