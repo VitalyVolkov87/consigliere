@@ -327,6 +327,17 @@ class LoanTermsTest {
         assertEquals(0L, lm[1].pays[0])
     }
 
+    /**
+     * Долг нового кредита (открыт 10 декабря с долгом 8 180 044) на 12 декабря: проценты со дня открытия, 2 дня (10 и 11 декабря) по 6%:
+     * 8 180 044 × 1200 / 3 650 000 = 2 689,3 → 2 689. В день открытия проценты 0.
+     */
+    @Test fun newLoanDebtAccruesFromOpening() {
+        val e = Engine(acceptRefinance(profile(loan), 0, RefiOffer(Date(2026, 12, 10), 600, 2, fee = rub(200)), "x"))
+        val d = e.loanDebt(1, Date(2026, 12, 12))
+        assertEquals(8_180_044L, d.principal); assertEquals(2, d.days); assertEquals(2_689L, d.accrued)
+        assertEquals(0L, e.loanDebt(1, Date(2026, 12, 10)).accrued)
+    }
+
     /** Исправление данных: без истории условий ставка и платёж меняются; с историей остаются, меняются только остаток и число. */
     @Test fun correctionOnlyWithoutHistory() {
         assertEquals(Loan("Кредит", rub(100_000), 1100, rub(30_000), 10), loan.corrected(rub(100_000), 1100, rub(30_000), 10))
