@@ -155,7 +155,7 @@ fun Staircase(d: PlanData, onMonth: (YearMonth) -> Unit) {
     }
 }
 
-private val LOAN_COLORS = listOf(Color(0xFFFF8A8E), Color(0xFF8FA8FF), Color(0xFFFFC53D), Color(0xFF4CC38A), Color(0xFFB59BFF))
+internal val LOAN_COLORS = listOf(Color(0xFFFF8A8E), Color(0xFF8FA8FF), Color(0xFFFFC53D), Color(0xFF4CC38A), Color(0xFFB59BFF))
 
 @Composable
 private fun LinesChart(series: List<Pair<Color, List<Long>>>, labels: List<String>, height: Int = 110) {
@@ -201,7 +201,7 @@ private fun SavingsChart(d: PlanData) {
     }
 }
 
-private fun capital(d: PlanData, pm: PlanMonth): Triple<Kop, Kop, Kop> {
+internal fun capital(d: PlanData, pm: PlanMonth): Triple<Kop, Kop, Kop> {
     val money = pm.reserveEnd + d.savings(pm.ym).values.sum()
     val debt = d.debt(pm.ym).sum()
     return Triple(money, debt, money - debt)
@@ -242,7 +242,7 @@ private fun RowScope.Th(t: String, w: Float, first: Boolean = false) = T(t, 11, 
 @Composable
 private fun RowScope.Td(t: String, w: Float, c: Color = C.text, weight: Int = 400, size: Int = 14, first: Boolean = false) = T(t, size, weight, c, Modifier.weight(w), if (first) TextAlign.Start else TextAlign.End, 1)
 
-private fun resColor(v: Kop) = if (v >= 0) Color(0xFF8AA2FF) else C.orange
+internal fun resColor(v: Kop) = if (v >= 0) Color(0xFF8AA2FF) else C.orange
 
 @Composable
 private fun ColumnScope.MonthTable(d: PlanData, set: Int, open: YearMonth?, onOpen: (YearMonth) -> Unit, showPast: Boolean, onPast: () -> Unit, onMonth: (YearMonth) -> Unit) {

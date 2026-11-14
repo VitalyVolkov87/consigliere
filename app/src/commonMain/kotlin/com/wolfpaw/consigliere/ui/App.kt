@@ -17,6 +17,8 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
     var sheet by mutableStateOf(sheet)
     var screen by mutableStateOf(screen)
     var planSet by mutableStateOf(PLAN_DEFAULT)
+    /** Для снимков: начальная прокрутка альбомной таблицы плана вбок. */
+    var planScrollX = 0
     /** Для снимков: верхняя карточка «Сейчас» открыта с выбором частей. */
     var topOpen = false
     var onbStep = 0
@@ -69,15 +71,20 @@ private fun AppContent(model: AppModel, ui: UiState) {
     // «Назад» на вкладках: из части — к месяцу, с другой вкладки — на «Сейчас»; на «Сейчас» с месяцем — выход из приложения.
     OnBack(enabled = ui.screen == null && (ui.tab != 0 || ui.part != null)) { if (ui.part != null) ui.part = null else ui.tab = 0 }
     if (ui.screen == "data") Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) { DataScreen(model, now, dataAct) }
-    else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Box(Modifier.weight(1f)) {
+    else BoxWithConstraints(Modifier.fillMaxSize()) {
+      // Поворот: окно шире, чем выше. На «Плане» тогда таблица без нижней панели (макет 3.05).
+      val landscape = maxWidth > maxHeight && ui.tab == 1
+      Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        if (landscape) PlanLandscape(engine, now, ui.planSet, { ui.planSet = it }, onCell = { ym, key -> ui.sheet = SheetReq("howcell", id = "$ym", account = key) }, scrollX = ui.planScrollX)
+        else Box(Modifier.weight(1f)) {
             when (ui.tab) {
                 0 -> NowScreen(model, ui.part, { ui.part = it }, ui.monthShift, { ui.monthShift = it }, act, ui.topOpen)
                 1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }) { ui.sheet = SheetReq("strategy") }
                 else -> GoalsScreen(model, engine, now) { if (it.kind == "data") ui.screen = "data" else ui.sheet = it }
             }
         }
-        NavBar(ui.tab) { ui.tab = it; if (it == 0) { ui.part = null; ui.monthShift = 0 } }
+        if (!landscape) NavBar(ui.tab) { ui.tab = it; if (it == 0) { ui.part = null; ui.monthShift = 0 } }
+      }
     }
     val sh = ui.sheet ?: return
     val close = { ui.sheet = null }
@@ -114,6 +121,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "data" -> DataSheet(model, profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
             onReset = { model.resetToDemo(); ui.sheet = null })
         sh.kind == "month" -> MonthPlanSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, close) { ui.sheet = SheetReq("flow", flow = it) }
+        sh.kind == "howcell" -> HowCellSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, sh.account.orEmpty(), close) { ui.sheet = SheetReq("month", id = sh.id) }
         sh.kind == "goal" -> GoalSheet2(model, now, profile.goals.firstOrNull { it.id == sh.id }, close)
         sh.kind == "strategy" -> StrategySheet(model, engine, close)
         sh.kind == "loan" -> LoanSheet(model, engine, now, sh.id?.toIntOrNull() ?: 0, close) { ui.sheet = SheetReq("add:payoff") }
