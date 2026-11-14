@@ -28,6 +28,8 @@ data class Job(
      */
     val yearBaseMain: Kop = 0,
     val yearBaseDistrict: Kop = 0,
+    /** Последний рабочий день (включительно): с этой даты работа закончилась и ушла в архив, выплаты за дни после неё не приходят (задача №20). null — работаю. */
+    val endedOn: Date? = null,
 ) {
     /** Условия, действующие на дату: последние с from ≤ даты. */
     fun termsAt(d: Date): JobTerms = com.wolfpaw.consigliere.core.termsAt(terms, d)
@@ -191,7 +193,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     val months: List<YearMonth> = generateSequence(profile.startMonth) { it.next() }.take(horizon).toList()
 
-    private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.terms, job.startedAt)
+    private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.terms, job.startedAt, job.endedOn?.plusDays(1))
 
     /** Листок без налога по годовой базе (налог с нуля): начислено и даты те же, что в [slip]. Нужен для сумм и дат и чтобы расчёт налога не ходил по кругу. */
     private val rawSlips = HashMap<Pair<String, YearMonth>, Payslip>()
@@ -468,7 +470,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /** Вторые выплаты зарплаты, которые приходят в месяце [ym] (без сумм: только дата и ключи). Аванс и отпускные перерасчёт не получают. */
     private fun salaryEvents(job: Job, ym: YearMonth): List<PayEvent> {
         val start = job.startedAt
-        return listOf(ym.prev().prev(), ym.prev(), ym).filter { x -> start == null || x.last >= start }
+        val end = job.endedOn
+        return listOf(ym.prev().prev(), ym.prev(), ym).filter { x -> (start == null || x.last >= start) && (end == null || x.first <= end) }
             .mapNotNull { x -> paidSlip(job, x).salaryDate.takeIf { it.ym == ym }?.let { PayEvent(it, "salary:${job.id}:$x", "sal:$x") } }
     }
 
@@ -548,8 +551,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     fun jobPayments(job: Job, ym: YearMonth): List<JobPay> {
         val out = ArrayList<JobPay>()
         val start = job.startedAt
+        val end = job.endedOn
         for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
             if (start != null && x.last < start) continue
+            if (end != null && x.first > end) continue
             val p = slip(job, x)
             if (p.salaryDate.ym == ym) out += withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.gross - p.advanceGross, p.ndfl - p.advanceNdfl, period = x))
             if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x)

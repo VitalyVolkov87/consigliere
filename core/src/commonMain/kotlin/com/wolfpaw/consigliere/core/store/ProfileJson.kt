@@ -32,6 +32,7 @@ object ProfileJson {
                 "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) },
                 "mode" to j.mode,
                 "startedAt" to j.startedAt?.let { d(it) },
+                "endedOn" to j.endedOn?.let { d(it) },
                 "sick" to j.sick.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
                 "unpaid" to j.unpaid.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
                 "overtime" to j.overtime.map { obj("date" to d(it.date), "minutes" to it.minutes) }.takeIf { it.isNotEmpty() },
@@ -52,7 +53,7 @@ object ProfileJson {
         "loans" to p.loans.map { l ->
             obj("name" to l.name, "balance" to l.balance, "rateBp" to l.rateBp, "payment" to l.payment, "day" to l.day,
                 "terms" to l.terms.map { t -> obj("from" to d(t.from), "rateBp" to t.rateBp, "payment" to t.payment) }.takeIf { it.isNotEmpty() },
-                "startsOn" to l.startsOn?.let { d(it) }, "closedOn" to l.closedOn?.let { d(it) })
+                "startsOn" to l.startsOn?.let { d(it) }, "closedOn" to l.closedOn?.let { d(it) }, "closedByUser" to l.closedByUser.takeIf { it })
         },
         "strategy" to p.strategy,
         "setup" to p.setup,
@@ -147,7 +148,8 @@ object ProfileJson {
                     overtime = j.objs("overtime").map { Overtime(pd(it.string("date")), it.int("minutes")) },
                     seniorityMonths = j.longOrNull("seniorityMonths")?.toInt(),
                     earningsByYear = j.objs("earningsByYear").associate { it.int("year") to it.long("amount") },
-                    yearBaseMain = j.longOrNull("yearBaseMain") ?: 0, yearBaseDistrict = j.longOrNull("yearBaseDistrict") ?: 0)
+                    yearBaseMain = j.longOrNull("yearBaseMain") ?: 0, yearBaseDistrict = j.longOrNull("yearBaseDistrict") ?: 0,
+                    endedOn = j.stringOrNull("endedOn")?.let { pd(it) })
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },
@@ -157,7 +159,7 @@ object ProfileJson {
             loans = o.objs("loans").map { l ->
                 Loan(l.string("name"), l.long("balance"), l.int("rateBp"), l.long("payment"), l.longOrNull("day")?.toInt() ?: 25,
                     l.objs("terms").map { t -> LoanTerms(pd(t.string("from")), t.int("rateBp"), t.long("payment")) },
-                    l.stringOrNull("startsOn")?.let { pd(it) }, l.stringOrNull("closedOn")?.let { pd(it) })
+                    l.stringOrNull("startsOn")?.let { pd(it) }, l.stringOrNull("closedOn")?.let { pd(it) }, l.bool("closedByUser", false))
             },
             strategy = o.stringOrNull("strategy") ?: "custom",
             setup = o.longOrNull("setup")?.toInt() ?: -1,

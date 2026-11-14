@@ -8,7 +8,9 @@ package com.wolfpaw.consigliere.core
  * остаток после них гасит новый кредит, платёж больше не освобождается.
  */
 data class Loan(val name: String, val balance: Kop, val rateBp: Int, val payment: Kop, val day: Int = 25,
-                val terms: List<LoanTerms> = emptyList(), val startsOn: Date? = null, val closedOn: Date? = null)
+                val terms: List<LoanTerms> = emptyList(), val startsOn: Date? = null, val closedOn: Date? = null,
+                /** Закрыт самим человеком датой в «Моих данных» (не рефинансированием): его можно вернуть из архива (задача №20). */
+                val closedByUser: Boolean = false)
 
 /** Месяц погашения: всего и по каждому кредиту ([pays] — по графику, [prepays] — досрочно). */
 data class LoanMonth(val ym: YearMonth, val payments: Kop, val prepay: Kop, val balances: List<Kop>, val interest: Kop,
