@@ -19,6 +19,8 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
     var planSet by mutableStateOf(PLAN_DEFAULT)
     /** Для снимков: начальная прокрутка альбомной таблицы плана вбок. */
     var planScrollX = 0
+    /** Состояние экрана «План»: годы, раскрытые месяцы, выбранный месяц. */
+    val plan = PlanState()
     /** Для снимков: верхняя карточка «Сейчас» открыта с выбором частей. */
     var topOpen = false
     var onbStep = 0
@@ -38,8 +40,10 @@ fun App(model: AppModel, ui: UiState = remember { UiState() }) {
 @Composable
 private fun AppContent(model: AppModel, ui: UiState) {
     val profile = model.profile
-    val engine = remember(profile) { model.engine }
-    val now = remember(profile) { model.now() }
+    // Порядок наборов, диаграмма и столбцы хранятся в профиле, но расчёт не меняют: движок не пересобираем.
+    val core = profile.copy(planChartOpen = true, planSetOrder = emptyList(), planHidden = emptyMap())
+    val engine = remember(core) { model.engine }
+    val now = remember(core) { model.now() }
     val act = remember(ui) {
         object : NowActions {
             override fun add(kind: String, date: Date?, account: String?) { ui.sheet = SheetReq("add:$kind", date, account) }
@@ -75,11 +79,16 @@ private fun AppContent(model: AppModel, ui: UiState) {
       // Поворот: окно шире, чем выше. На «Плане» тогда таблица без нижней панели (макет 3.05).
       val landscape = maxWidth > maxHeight && ui.tab == 1
       Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        if (landscape) PlanLandscape(engine, now, ui.planSet, { ui.planSet = it }, onCell = { ym, key -> ui.sheet = SheetReq("howcell", id = "$ym", account = key) }, scrollX = ui.planScrollX)
+        if (landscape) PlanLandscape(engine, now, ui.planSet, { ui.planSet = it }, onCell = { ym, key -> ui.sheet = SheetReq("howcell", id = "$ym", account = key) }, scrollX = ui.planScrollX,
+            order = planOrder(profile.planSetOrder), hidden = profile.planHidden[PLAN_KEYS[ui.planSet]] ?: emptyList(), onCols = { ui.sheet = SheetReq("plancols", id = PLAN_KEYS[ui.planSet]) })
         else Box(Modifier.weight(1f)) {
             when (ui.tab) {
                 0 -> NowScreen(model, ui.part, { ui.part = it }, ui.monthShift, { ui.monthShift = it }, act, ui.topOpen)
-                1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }) { ui.sheet = SheetReq("strategy") }
+                1 -> PlanScreen(engine, now, ui.planSet, { ui.planSet = it }, { ui.sheet = SheetReq("month", id = "$it") }, { ui.sheet = SheetReq("strategy") },
+                    st = ui.plan, chartOpen = profile.planChartOpen, onChartOpen = { model.setPlanChartOpen(it) },
+                    order = planOrder(profile.planSetOrder), onOrder = { model.setPlanSetOrder(it.map { i -> PLAN_KEYS[i] }) },
+                    hidden = profile.planHidden[PLAN_KEYS[ui.planSet]] ?: emptyList(),
+                    onCell = { ym, key -> ui.sheet = SheetReq("howcell", id = "$ym", account = key) }, onCols = { ui.sheet = SheetReq("plancols", id = PLAN_KEYS[ui.planSet]) })
                 else -> GoalsScreen(model, engine, now) { if (it.kind == "data") ui.screen = "data" else ui.sheet = it }
             }
         }
@@ -123,7 +132,10 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "data" -> DataSheet(model, profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
             onReset = { model.resetToDemo(); ui.sheet = null })
         sh.kind == "month" -> MonthPlanSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, close) { ui.sheet = SheetReq("flow", flow = it) }
-        sh.kind == "howcell" -> HowCellSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, sh.account.orEmpty(), close) { ui.sheet = SheetReq("month", id = sh.id) }
+        // Из набора «Все» страница месяца не открывается: перечень остаётся в таблице.
+        sh.kind == "howcell" -> HowCellSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, sh.account.orEmpty(), close, showMonth = ui.planSet != 1) { ui.sheet = SheetReq("month", id = sh.id) }
+        sh.kind == "plancols" -> { val k = sh.id ?: "all"; val si = PLAN_KEYS.indexOf(k).coerceAtLeast(0)
+            PlanColsSheet(engine, now, si, profile.planHidden[PLAN_KEYS[si]] ?: emptyList(), { model.setPlanHidden(PLAN_KEYS[si], it) }, close) }
         sh.kind == "goal" -> GoalSheet2(model, now, profile.goals.firstOrNull { it.id == sh.id }, close)
         sh.kind == "strategy" -> StrategySheet(model, engine, close)
         sh.kind == "loan" -> { val li = sh.id?.toIntOrNull() ?: 0

@@ -76,6 +76,13 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         return if (rows.isEmpty()) null else PlanChange(rows)
     }
 
+    /** Состояние экрана без пересчёта плана: пишем в файл и не сравниваем планы до и после. */
+    private fun saveUi(p: Profile) { profile = p; storage?.write(ProfileJson.write(p)) }
+    fun setPlanChartOpen(on: Boolean) = saveUi(profile.copy(planChartOpen = on))
+    fun setPlanSetOrder(keys: List<String>) = saveUi(profile.copy(planSetOrder = keys))
+    /** Скрытые столбцы набора [set] (ключ набора); пустой список — показывать все. */
+    fun setPlanHidden(set: String, cols: List<String>) = saveUi(profile.copy(planHidden = if (cols.isEmpty()) profile.planHidden - set else profile.planHidden + (set to cols)))
+
     private var seq = 0
     private fun newId(): String = "op-${today}-${profile.ops.size}-${seq++}"
 

@@ -23,6 +23,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
 import com.wolfpaw.consigliere.core.*
 
 /** Наборы плана (макеты PlanLife, PlanAll, PlanLoans, PlanSave, PlanCapital, PlanIncome). */
@@ -31,20 +38,69 @@ val PLAN_SETS = listOf("На жизнь", "Все", "Кредиты", "Нако�
 /** Порядок наборов на экране: «Все» первым. Номера наборов в [PLAN_SETS] не меняются. */
 val PLAN_ORDER = listOf(1, 0, 2, 3, 4, 5)
 const val PLAN_DEFAULT = 1
+/** Ключи наборов для файла данных; порядок как в [PLAN_SETS]. */
+val PLAN_KEYS = listOf("life", "all", "loans", "savings", "capital", "income")
+
+/** Порядок наборов на экране: сохранённый, недостающие — в обычном порядке. */
+fun planOrder(saved: List<String>): List<Int> {
+    val known = saved.mapNotNull { k -> PLAN_KEYS.indexOf(k).takeIf { it >= 0 } }.distinct()
+    return known + PLAN_ORDER.filter { it !in known }
+}
+
+/** Переставить набор с места [from] на место [to]. */
+fun <T> moveItem(list: List<T>, from: Int, to: Int): List<T> {
+    if (from !in list.indices || to !in list.indices || from == to) return list
+    val m = list.toMutableList(); val x = m.removeAt(from); m.add(to, x); return m
+}
 
 /** Тысячи для узких столбцов: «104», «6,9», «0». */
 fun thou(k: Kop): String { val r = k / 100; return when { r >= 10_000 -> "${(r + 500) / 1000}"; r > 0 -> "${r / 1000},${(r % 1000 + 50) / 100 % 10}"; else -> "0" } }
 
 /** Данные плана по месяцам для всех наборов. */
+/** Период таблицы и диаграммы: месяц или год из месяцев плана. */
+class Per(val label: String, val months: List<PlanMonth>) {
+    val first get() = months.first()
+    val last get() = months.last()
+    val income: Kop get() = months.sumOf { it.income }
+    val fixed: Kop get() = months.sumOf { it.fixed }
+    val delta: Kop get() = months.sumOf { it.reserveDelta }
+}
+fun per(pm: PlanMonth) = Per(monthShort(pm.ym), listOf(pm))
+
 class PlanData(val engine: Engine, val now: Now) {
     val plan = engine.plan
     val cur = now.month.ym
     val months = plan.filter { it.ym >= cur }
     val past = plan.filter { it.ym < cur }
-    fun fixedOf(ym: YearMonth) = engine.fixed(ym)
+    private val fixedCache = HashMap<YearMonth, List<Flow>>()
+    fun fixedOf(ym: YearMonth): List<Flow> = fixedCache.getOrPut(ym) { engine.fixed(ym) }
     fun loans(ym: YearMonth) = fixedOf(ym).filter { it.kind == Flow.Kind.LOAN }.sumOf { it.amount }
     fun prepay(ym: YearMonth) = fixedOf(ym).filter { it.kind == Flow.Kind.PREPAY }.sumOf { it.amount }
-    fun bills(ym: YearMonth) = fixedOf(ym).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
+    /** Покупка: своя плановая трата (повторяющаяся, например подарки) или покупка в кредит. Остальные платежи — обязательные. */
+    fun isBuy(f: Flow) = f.kind == Flow.Kind.PAYMENT && (f.ref.startsWith(Recurring.REF) || f.ref.startsWith("loanbuy:"))
+    /** Покупки по плану жизни: повторяющиеся траты и покупка в кредит (они уже в «обязательном»). */
+    fun purchasesFixed(ym: YearMonth) = fixedOf(ym).filter { isBuy(it) }.sumOf { it.amount }
+    /** Записи-покупки с будущей датой (FIN-PLANNED-SPEND): деньги своей части уже отложены, здесь они только показываются. */
+    fun futureBuys(ym: YearMonth): List<Flow> = engine.profile.ops.filter { it.date > now.today && it.date.ym == ym && it.amount < 0 && it.refundOf.isEmpty() }
+        .map { Flow(it.date, it.note.ifEmpty { it.category }.ifEmpty { "Покупка" }, -it.amount, Flow.Kind.PAYMENT, "op:${it.id}") }
+    /** Столбец «Покупки»: свои плановые траты, покупка в кредит и будущие записи-покупки. */
+    fun purchases(ym: YearMonth) = purchasesFixed(ym) + futureBuys(ym).sumOf { it.amount }
+    /** Строки столбца [key] месяца [ym] для перечня «Как посчитано». */
+    fun itemsOf(key: String, ym: YearMonth): List<Flow> = (fixedOf(ym).filter { matches(key, it) } + (if (key == "purchases") futureBuys(ym) else emptyList())).sortedBy { it.date }
+    fun bills(ym: YearMonth) = fixedOf(ym).filter { it.kind == Flow.Kind.PAYMENT && !isBuy(it) }.sumOf { it.amount }
+    /** Строка плана относится к столбцу [key] (кредиты, досрочно, покупки, платежи, цели). */
+    fun matches(key: String, f: Flow) = when (key) {
+        "loans" -> f.kind == Flow.Kind.LOAN
+        "prepay" -> f.kind == Flow.Kind.PREPAY
+        "purchases" -> isBuy(f)
+        "bills" -> f.kind == Flow.Kind.PAYMENT && !isBuy(f)
+        else -> f.kind == Flow.Kind.GOAL
+    }
+    /** Сумма по месяцам периода. */
+    fun sum(per: Per, f: (YearMonth) -> Kop): Kop = per.months.sumOf { f(it.ym) }
+    fun lifeOf(per: Per): Kop = per.months.sumOf { life(it) }
+    /** Доход периода: 0 — зарплата, 1 — аванс, 2 — другое. */
+    fun inc(per: Per, k: Int): Kop = per.months.sumOf { incomeSplit(it.ym)[k] }
     fun goals(ym: YearMonth) = fixedOf(ym).filter { it.kind == Flow.Kind.GOAL }.sumOf { it.amount }
     fun life(pm: PlanMonth) = pm.life + (now.lifeAdj[pm.ym] ?: 0)
     /** Узкие месяцы — где резерв ниже всего на ступеньке (конец ступеньки). */
@@ -74,176 +130,92 @@ class PlanData(val engine: Engine, val now: Now) {
     }
 }
 
-@Composable
-fun PlanScreen(engine: Engine, now: Now, set: Int, onSet: (Int) -> Unit, onMonth: (YearMonth) -> Unit, onStrategy: () -> Unit) {
-    val d = remember(engine, now) { PlanData(engine, now) }
-    var years by remember { mutableStateOf(false) }
-    var open by remember { mutableStateOf<YearMonth?>(null) }
-    var showPast by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        Hdr("План") {
-            Row(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).background(C.raised).padding(2.dp)) {
-                listOf("Месяцы", "Годы").forEachIndexed { i, t ->
-                    val on = (i == 1) == years
-                    Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(10.dp)).background(if (on) C.primary else Color.Transparent).clickable { years = i == 1 },
-                        contentAlignment = Alignment.Center) { T(t, 13, if (on) 700 else 400, if (on) Color.White else C.muted) }
-                }
-            }
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // «Все» — первый набор и открывается по умолчанию (замечание 3.02); выбранный набор всегда виден целиком (3.10).
-            val chips = rememberScrollState()
-            val chipX = remember { mutableStateMapOf<Int, Int>() }
-            LaunchedEffect(set, chipX[set]) { chipX[set]?.let { chips.scrollTo(maxOf(0, it - 40)) } }
-            Row(Modifier.horizontalScroll(chips), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PLAN_ORDER.forEach { i -> val s = PLAN_SETS[i]
-                    Box(Modifier.height(36.dp).onGloballyPositioned { chipX[i] = it.positionInParent().x.toInt() }.clip(RoundedCornerShape(18.dp))
-                        .background(if (i == set) C.primary else C.raised).clickable { onSet(i) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                    T(s, 14, if (i == set) 700 else 400, if (i == set) Color.White else C.text) } }
-            }
-            if (years) { Staircase(d) { onMonth(it) }; YearsTable(d); return@Column }
-            when (set) {
-                1 -> AllTable(d, onMonth)
-                else -> {
-                    when (set) {
-                        0 -> Staircase(d) { onMonth(it) }
-                        2 -> LoansChart(d, onStrategy)
-                        3 -> SavingsChart(d)
-                        4 -> CapitalChart(d)
-                        else -> IncomeChart(d)
-                    }
-                    MonthTable(d, set, open, { open = if (open == it) null else it }, showPast, { showPast = !showPast }, onMonth)
-                }
-            }
-        }
-    }
-}
-
-// ---------- Графики ----------
-
-@Composable
-private fun ChartCard(left: String, right: String = "", onRight: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    CardBox(gap = 4, padV = 12, padH = 12) {
-        Row { Sub(left, Modifier.weight(1f)); if (right.isNotEmpty()) T(right, 13, color = if (onRight != null) C.accent else C.muted, modifier = if (onRight != null) Modifier.clickable(onClick = onRight) else Modifier) }
-        content()
-    }
-}
-
-/** Лесенка денег на жизнь: 12 месяцев, узкий месяц оранжевой точкой, ступеньки — синими. */
-@Composable
-fun Staircase(d: PlanData, onMonth: (YearMonth) -> Unit) {
-    val ms = d.months.take(12)
-    if (ms.isEmpty()) return
-    val lifes = ms.map { d.life(it) }
-    val min = (lifes.minOrNull() ?: 0L) * 85 / 100; val max = maxOf((lifes.maxOrNull() ?: 1L), min + 1)
-    val firstNarrow = ms.indexOfFirst { it.ym in d.narrow }
-    val closed = d.engine.profile.loans.indices.mapNotNull { i -> d.closes(i)?.let { ym -> ms.indexOfFirst { it.ym == ym }.takeIf { it >= 0 }?.let { it to d.engine.profile.loans[i].name } } }
-    ChartCard("На жизнь в месяц", "нажмите на ступеньку") {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(118.dp)) {
-            val w = maxWidth
-            Canvas(Modifier.fillMaxSize().clickable { onMonth(ms.first().ym) }) {
-                val W = size.width; val base = 100.dp.toPx()
-                fun x(i: Int) = 4f + i * (W - 8f) / ms.size
-                fun y(v: Long) = base - (v - min).toFloat() / (max - min) * 88.dp.toPx()
-                drawLine(C.line, Offset(0f, base), Offset(W, base), 1f)
-                val p = Path(); p.moveTo(x(0), y(lifes[0]))
-                lifes.forEachIndexed { i, v -> if (i > 0) { p.lineTo(x(i), y(lifes[i - 1])); p.lineTo(x(i), y(v)) } }
-                p.lineTo(x(ms.size), y(lifes.last()))
-                val area = Path().apply { addPath(p); lineTo(x(ms.size), base); lineTo(x(0), base); close() }
-                drawPath(area, C.green.copy(alpha = .12f))
-                drawPath(p, C.green, style = Stroke(3.dp.toPx()))
-                if (firstNarrow >= 0) drawCircle(C.orange, 5.dp.toPx(), Offset(x(firstNarrow) + (x(1) - x(0)) / 2, y(lifes[firstNarrow])))
-                lifes.indices.drop(1).filter { lifes[it] != lifes[it - 1] }.forEach { drawCircle(Color(0xFF8AA2FF), 4.dp.toPx(), Offset(x(it), y(lifes[it]))) }
-            }
-            fun xd(i: Int) = w * ((i + 0.5f) / ms.size)
-            T("${money(lifes[0])}" + (if (firstNarrow >= 0) " до ${GEN[ms[firstNarrow].ym.m - 1]}" else ""), 11, modifier = Modifier.offset(y = 100.dp * (1f - (lifes[0] - min).toFloat() / (max - min) * 0.88f) - 22.dp))
-            if (firstNarrow >= 0) T("узко: ${monthLow(ms[firstNarrow].ym)}", 10, color = C.orange, modifier = Modifier.offset(x = xd(firstNarrow) - 18.dp, y = 100.dp * (1f - (lifes[firstNarrow] - min).toFloat() / (max - min) * 0.88f) + 6.dp))
-            closed.firstOrNull()?.let { (i, n) -> T("закрыт: $n", 10, color = C.muted, modifier = Modifier.offset(x = (w * (i.toFloat() / ms.size) - 104.dp).coerceAtLeast(0.dp), y = 100.dp * (1f - (lifes[i] - min).toFloat() / (max - min) * 0.88f) - 4.dp)) }
-            if (lifes.last() != lifes.first()) T("${money(lifes.last())} · ${monthShort(ms.last().ym)}", 11, modifier = Modifier.offset(x = (w - 150.dp), y = 100.dp * (1f - (lifes.last() - min).toFloat() / (max - min) * 0.88f) - 18.dp))
-            T(monthShort(ms.first().ym), 10, color = C.muted, modifier = Modifier.offset(y = 104.dp))
-            Box(Modifier.fillMaxWidth().offset(y = 104.dp)) { T(monthShort(ms.last().ym), 10, color = C.muted, modifier = Modifier.align(Alignment.TopEnd)) }
-        }
-    }
-}
-
-internal val LOAN_COLORS = listOf(Color(0xFFFF8A8E), Color(0xFF8FA8FF), Color(0xFFFFC53D), Color(0xFF4CC38A), Color(0xFFB59BFF))
-
-@Composable
-private fun LinesChart(series: List<Pair<Color, List<Long>>>, labels: List<String>, height: Int = 110) {
-    val max = maxOf(1L, series.flatMap { it.second }.maxOrNull() ?: 1L)
-    Canvas(Modifier.fillMaxWidth().height(height.dp)) {
-        val W = size.width; val H = size.height - 16.dp.toPx()
-        drawLine(C.line, Offset(0f, H), Offset(W, H), 1f)
-        series.forEach { (c, v) ->
-            if (v.size < 2) return@forEach
-            val p = Path(); v.forEachIndexed { i, x -> val px = i * W / (v.size - 1); val py = H - x.toFloat() / max * (H - 8.dp.toPx()); if (i == 0) p.moveTo(px, py) else p.lineTo(px, py) }
-            drawPath(p, c, style = Stroke(2.5.dp.toPx()))
-            val z = v.indexOfFirst { it == 0L }
-            if (z > 0) drawCircle(c, 4.dp.toPx(), Offset(z * W / (v.size - 1), H))
-        }
-    }
-    Row(Modifier.fillMaxWidth().offset(y = (-14).dp)) { T(labels.first(), 10, color = C.muted, modifier = Modifier.weight(1f)); T(labels.last(), 10, color = C.muted) }
-}
-
-@Composable
-private fun Legend(items: List<Pair<Color, String>>) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items.forEach { (c, t) -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { Dot(c); T(t, 12, color = C.soft, lines = 1) } } }
-}
-
-@Composable
-private fun LoansChart(d: PlanData, onStrategy: () -> Unit) {
-    val loans = d.engine.profile.loans
-    val ms = d.months.take(12)
-    ChartCard("Долг на конец месяца, ₽", "стратегия ›", onStrategy) {
-        if (d.debtNames.isEmpty()) { Sub("Кредитов нет."); return@ChartCard }
-        LinesChart(d.debtNames.indices.map { i -> LOAN_COLORS[i % LOAN_COLORS.size] to ms.map { d.debt(it.ym)[i] } }, ms.map { monthShort(it.ym) })
-        Legend(loans.mapIndexed { i, l -> LOAN_COLORS[i % LOAN_COLORS.size] to "${l.name} ${l.rateBp / 100},${(l.rateBp % 100 / 10)}%" } +
-            d.cardNames.mapIndexed { k, n -> LOAN_COLORS[(loans.size + k) % LOAN_COLORS.size] to "$n ${d.engine.cards.getValue(n).terms.rateOn(d.now.today).let { "${it / 100},${it % 100 / 10}%" }}" })
-    }
-}
-
-@Composable
-private fun SavingsChart(d: PlanData) {
-    val ms = d.months.take(12)
-    val acc = d.now.accounts.filter { it.kind == Account.Kind.SAVINGS }
-    ChartCard("Накопления на конец месяца, ₽") {
-        if (acc.isEmpty()) { Sub("Счетов накоплений нет, добавьте в «Моих данных»."); return@ChartCard }
-        LinesChart(acc.mapIndexed { i, a -> listOf(C.violet, C.accent, C.green)[i % 3] to ms.map { d.savings(it.ym)[a.name] ?: 0 } }, ms.map { monthShort(it.ym) })
-        Legend(acc.mapIndexed { i, a -> listOf(C.violet, C.accent, C.green)[i % 3] to a.name })
-    }
-}
-
 internal fun capital(d: PlanData, pm: PlanMonth): Triple<Kop, Kop, Kop> {
     val money = pm.reserveEnd + d.savings(pm.ym).values.sum() + d.borrowed(pm.ym)
     val debt = d.debt(pm.ym).sum()
     return Triple(money, debt, money - debt)
 }
 
-@Composable
-private fun CapitalChart(d: PlanData) {
-    val ms = d.months.take(12)
-    ChartCard("Капитал: деньги минус долги, ₽") {
-        val cap = ms.map { capital(d, it) }
-        val shift = -(cap.minOf { it.third }).coerceAtMost(0)
-        LinesChart(listOf(C.green to cap.map { it.third + shift }, C.red to cap.map { it.second }), ms.map { monthShort(it.ym) })
-        Legend(listOf(C.green to "капитал", C.red to "долги"))
-    }
+/** Состояние экрана «План»: живёт в [UiState], снимки задают его напрямую. */
+class PlanState {
+    var years by mutableStateOf(false)
+    /** Месяцы, раскрытые на части (наборы «Все» и «На жизнь»). */
+    var open by mutableStateOf(emptySet<YearMonth>())
+    var showPast by mutableStateOf(false)
+    /** Месяц (в «Годах» — его год), для которого рисуется диаграмма набора «Все». null — текущий. */
+    var month by mutableStateOf<YearMonth?>(null)
+    /** Перетаскивание кнопки набора: номер набора и сдвиг в пикселях; -1 — не тянем. */
+    var dragSet by mutableStateOf(-1)
+    var dragDx by mutableStateOf(0f)
 }
 
 @Composable
-private fun IncomeChart(d: PlanData) {
-    val ms = d.months.take(12)
-    ChartCard("Доходы на руки по месяцам, ₽") {
-        val v = ms.map { d.incomeSplit(it.ym) }
-        val max = maxOf(1L, v.maxOf { it.sum() })
-        Row(Modifier.fillMaxWidth().height(100.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            v.forEach { s ->
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Bottom) {
-                    listOf(C.green.copy(alpha = .5f) to s[2], C.accent to s[1], C.green to s[0]).forEach { (c, x) -> if (x > 0) Box(Modifier.fillMaxWidth().height((96f * x / max).dp).background(c)) }
+fun PlanScreen(
+    engine: Engine, now: Now, set: Int, onSet: (Int) -> Unit, onMonth: (YearMonth) -> Unit, onStrategy: () -> Unit,
+    st: PlanState = remember { PlanState() }, chartOpen: Boolean = true, onChartOpen: (Boolean) -> Unit = {},
+    order: List<Int> = PLAN_ORDER, onOrder: (List<Int>) -> Unit = {}, hidden: List<String> = emptyList(),
+    onCell: (YearMonth, String) -> Unit = { _, _ -> }, onCols: () -> Unit = {},
+) {
+    val d = remember(engine, now) { PlanData(engine, now) }
+    Column(Modifier.fillMaxSize()) {
+        Hdr("План") {
+            Row(Modifier.width(150.dp).clip(RoundedCornerShape(12.dp)).background(C.raised).padding(2.dp)) {
+                listOf("Месяцы", "Годы").forEachIndexed { i, t ->
+                    val on = (i == 1) == st.years
+                    Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(10.dp)).background(if (on) C.primary else Color.Transparent).clickable { st.years = i == 1 },
+                        contentAlignment = Alignment.Center) { T(t, 13, if (on) 700 else 400, if (on) Color.White else C.muted) }
                 }
             }
         }
-        Legend(listOf(C.green to "зарплата", C.accent to "аванс", C.green.copy(alpha = .5f) to "другое"))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SetChips(order, set, onSet, onOrder, st, onCols)
+            PlanChart(d, set, st, chartOpen, onChartOpen, onStrategy)
+            PlanGrid(d, set, st, hidden, onMonth, onCell, onCols)
+        }
+    }
+}
+
+// ---------- Кнопки наборов ----------
+
+/** Кнопки наборов: долгое нажатие и перетаскивание меняют порядок; справа значок настройки столбцов. */
+@Composable
+private fun SetChips(order: List<Int>, set: Int, onSet: (Int) -> Unit, onOrder: (List<Int>) -> Unit, st: PlanState, onCols: () -> Unit) {
+    val chips = rememberScrollState()
+    val chipX = remember { mutableStateMapOf<Int, Int>() }
+    val widths = remember { mutableStateMapOf<Int, Int>() }
+    var local by remember(order) { mutableStateOf(order) }
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.toPx() }
+    LaunchedEffect(set, chipX[set]) { if (st.dragSet < 0) chipX[set]?.let { chips.scrollTo(maxOf(0, it - 40)) } }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.weight(1f).horizontalScroll(chips), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            local.forEach { i ->
+                key(i) {
+                    val dragging = st.dragSet == i
+                    Box(Modifier.height(36.dp).zIndex(if (dragging) 1f else 0f).offset { IntOffset(if (dragging) st.dragDx.toInt() else 0, 0) }
+                        .onGloballyPositioned { chipX[i] = it.positionInParent().x.toInt(); widths[i] = it.size.width }
+                        .clip(RoundedCornerShape(18.dp)).background(if (i == set) C.primary else if (dragging) C.raised2 else C.raised)
+                        .pointerInput(Unit) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { st.dragSet = i; st.dragDx = 0f },
+                                onDrag = { change, delta ->
+                                    change.consume()
+                                    st.dragDx += delta.x
+                                    val at = local.indexOf(i)
+                                    val next = local.getOrNull(at + 1); val prev = local.getOrNull(at - 1)
+                                    if (next != null && st.dragDx > (widths[next] ?: 0) / 2f + gap) { st.dragDx -= (widths[next] ?: 0) + gap; local = moveItem(local, at, at + 1) }
+                                    else if (prev != null && st.dragDx < -((widths[prev] ?: 0) / 2f + gap)) { st.dragDx += (widths[prev] ?: 0) + gap; local = moveItem(local, at, at - 1) }
+                                },
+                                onDragEnd = { st.dragSet = -1; st.dragDx = 0f; onOrder(local) },
+                                onDragCancel = { st.dragSet = -1; st.dragDx = 0f; onOrder(local) },
+                            )
+                        }
+                        .clickable { onSet(i) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                        T(PLAN_SETS[i], 14, if (i == set) 700 else 400, if (i == set) Color.White else C.text, lines = 1)
+                    }
+                }
+            }
+        }
+        IBtn("gear", 36, 16, C.muted, onClick = onCols)
     }
 }
 
@@ -256,94 +228,125 @@ private fun RowScope.Td(t: String, w: Float, c: Color = C.text, weight: Int = 40
 
 internal fun resColor(v: Kop) = if (v >= 0) Color(0xFF8AA2FF) else C.orange
 
-@Composable
-private fun ColumnScope.MonthTable(d: PlanData, set: Int, open: YearMonth?, onOpen: (YearMonth) -> Unit, showPast: Boolean, onPast: () -> Unit, onMonth: (YearMonth) -> Unit) {
-    val loans = d.engine.profile.loans
-    val savAcc = d.now.accounts.filter { it.kind == Account.Kind.SAVINGS }
-    val cols: List<String> = when (set) {
-        2 -> listOf("Месяц", "Платежи, ₽", "Досрочно, ₽") + d.debtNames.take(2).map { "${it.take(8)},\nтыс. ₽" }
-        3 -> listOf("Месяц") + savAcc.take(2).map { it.name } + "Всего"
-        4 -> listOf("Месяц", "Деньги,\nтыс. ₽", "Долги,\nтыс. ₽", "Капитал,\nтыс. ₽")
-        5 -> listOf("Месяц", "Зарплата", "Аванс", "Другое", "Всего, ₽")
-        else -> listOf("Месяц", "Доход, ₽", "Обязат.\nи цели, ₽", "Резерв ±", "Жизнь, ₽")
+/** Часть месяца в таблице: подпись, значения по ключам столбцов и сдвиг резерва. */
+private class PartLine(val label: String, val cells: Map<String, String>, val delta: Kop)
+
+/** Части месяца с теми же числами, что в плане: доход и платежи части, деньги на жизнь части, резерв после неё. */
+private fun partLines(d: PlanData, pm: PlanMonth): List<PartLine> {
+    val parts = splitMonth(pm.ym, d.engine.paydays(pm.ym), d.life(pm))
+    val inc = d.engine.incomes(pm.ym); val fix = d.fixedOf(pm.ym)
+    var bal = pm.reserveStart
+    return parts.map { p ->
+        val i = inc.filter { p.contains(it.date) }.sumOf { it.amount }
+        val inP = fix.filter { p.contains(it.date) }
+        val fut = d.futureBuys(pm.ym).filter { p.contains(it.date) }.sumOf { it.amount }
+        fun sumKey(k: String) = money(inP.filter { d.matches(k, it) }.sumOf { it.amount } + (if (k == "purchases") fut else 0L))
+        val f = inP.sumOf { it.amount }
+        val r = i - f - p.allotted
+        bal += r
+        PartLine(partShort(p), mapOf("life" to money(p.allotted), "delta" to money(r, true), "reserve" to money(bal), "income" to money(i), "fixed" to money(f),
+            "loans" to sumKey("loans"), "prepay" to sumKey("prepay"), "purchases" to sumKey("purchases"), "bills" to sumKey("bills"), "goals" to sumKey("goals")), r)
     }
-    val ws = cols.mapIndexed { i, _ -> if (i == 0) 1.05f else 1f }
-    Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { cols.forEachIndexed { i, c -> Th(c, ws[i], i == 0) } }
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (d.past.isNotEmpty() || true) Row(Modifier.fillMaxWidth().height(40.dp).clickable(onClick = onPast).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Ic(if (showPast) "chevd" else "chev", C.accent, 14)
-                T(if (d.past.isEmpty()) "Прошлые месяцы · план начат в ${PREP[d.plan.first().ym.m - 1]}" else "Прошлые месяцы · ${monthLow(d.past.last().ym)} по учёту", 13, color = C.accent)
+}
+
+/** Узкий столбец: длинное название счёта или кредита в первой строке сокращается, а не рвётся посередине. */
+private fun shortTitle(t: String): String {
+    val a = t.substringBefore('\n'); val b = t.substringAfter('\n', "")
+    val a2 = if (a.length > 9) a.take(7) + "…" + (if (a.endsWith(",")) "," else "") else a
+    return if (b.isEmpty()) a2 else "$a2\n$b"
+}
+
+@Composable
+private fun SmallBtn(text: String, onClick: () -> Unit) =
+    Box(Modifier.height(26.dp).clip(RoundedCornerShape(13.dp)).background(C.raised).clickable(onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        T(text, 11, 600, C.accent, lines = 1)
+    }
+
+/**
+ * Таблица набора: месяцы (или годы) слева закреплены, столбцы листаются вбок.
+ * В «Все» и «На жизнь» нажатие на месяц раскрывает его на части прямо в таблице; в «Все» нажатие на кредиты, покупки, цели и платежи показывает перечень.
+ * В остальных наборах месяц открывает страницу месяца. Долгое нажатие на заголовок столбца — выбор столбцов.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ColumnScope.PlanGrid(d: PlanData, set: Int, st: PlanState, hidden: List<String>, onMonth: (YearMonth) -> Unit, onCell: (YearMonth, String) -> Unit, onCols: () -> Unit) {
+    val cols = planColsShown(d, set, hidden)
+    val years = st.years
+    val expandable = !years && (set == 0 || set == 1)
+    val rows: List<Per> = if (years) d.plan.groupBy { it.ym.y }.map { (y, ms) -> Per("$y", ms) }
+        else ((if (st.showPast) d.past else emptyList()) + d.months).map { per(it) }
+    val sel = st.month ?: d.cur
+    val leftW = if (expandable) 84 else 64
+    val h = rememberScrollState()
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
+        val avail = maxWidth - leftW.dp
+        val fit = cols.size * 64 <= avail.value
+        val colW: (PlanCol) -> Dp = { c -> if (fit) avail / cols.size else c.width.dp }
+        val seen = (avail.value / 88).toInt()
+        Column(Modifier.fillMaxSize()) {
+            if (!fit) Row(Modifier.fillMaxWidth().background(C.selected).padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ic("swap", C.accent, 14); T("Таблица листается вбок: ещё ${maxOf(1, cols.size - seen)} стб.", 12, color = C.soft, modifier = Modifier.weight(1f), lines = 1); Ic("rotate", C.accent, 14)
             }
-            val rows = (if (showPast) d.past else emptyList()) + d.months
-            rows.forEach { pm ->
-                val cur = pm.ym == d.cur
-                val bg = if (cur || open == pm.ym) C.selected else Color.Transparent
-                Row(Modifier.fillMaxWidth().height(40.dp).background(bg).clickable { if (set == 0) onOpen(pm.ym) else onMonth(pm.ym) }.padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(ws[0]), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        T(monthShort(pm.ym), 14, 700, lines = 1)
-                        if (set == 0 && pm.ym == d.months.firstOrNull { it.ym in d.narrow }?.ym) Ic("flag", C.orange, 12)
-                        if (set == 2 && (loans.indices.any { d.closes(it) == pm.ym } || d.cardNames.any { d.cardCloses(it) == pm.ym })) Ic("flag", C.green, 12)
+            Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
+                T(if (years) "Год" else "Месяц", 11, 600, C.muted, Modifier.width(leftW.dp).padding(start = 12.dp))
+                Row(Modifier.weight(1f).horizontalScroll(h)) {
+                    cols.forEach { c -> T(if (fit) shortTitle(c.title) else c.title, 11, 600, C.muted, Modifier.width(colW(c)).combinedClickable(onClick = {}, onLongClick = onCols).padding(end = 8.dp), TextAlign.End, 2) }
+                }
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                if (!years) Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.weight(1f).clickable { st.showPast = !st.showPast }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Ic(if (st.showPast) "chevd" else "chev", C.accent, 14)
+                        T(if (d.past.isEmpty()) "План с ${GEN[d.plan.first().ym.m - 1]}" else "Прошлые месяцы", 13, color = C.accent, lines = 1)
                     }
-                    when (set) {
-                        2 -> { Td(money(d.loans(pm.ym)), 1f); Td(money(d.prepay(pm.ym)), 1f, C.accent); d.debtNames.take(2).forEachIndexed { i, _ -> Td(thou(d.debt(pm.ym)[i]), 1f, LOAN_COLORS[i]) } }
-                        3 -> { val s = d.savings(pm.ym); savAcc.take(2).forEach { Td(thou(s[it.name] ?: 0), 1f, C.violet) }; Td(thou(s.values.sum()), 1f, weight = 700) }
-                        4 -> { val (m, dbt, cap) = capital(d, pm); Td(thou(m), 1f, C.green); Td(thou(dbt), 1f, C.red); Td((if (cap < 0) "−" else "") + thou(kotlin.math.abs(cap)), 1f, weight = 700) }
-                        5 -> { val s = d.incomeSplit(pm.ym); Td(money(s[0]), 1f, C.green); Td(money(s[1]), 1f, C.green); Td(money(s[2]), 1f, C.green); Td(money(s.sum()), 1f, weight = 700) }
-                        else -> {
-                            Td(money(pm.income), 1f, C.green); Td(money(pm.fixed), 1f)
-                            Td(money(pm.reserveDelta, true), 1f, resColor(pm.reserveDelta), 600); Td(money(d.life(pm)), 1f, C.green, 700)
+                    if (expandable) { SmallBtn("Раскрыть все") { st.open = rows.map { it.last.ym }.toSet() }; SmallBtn("Свернуть все") { st.open = emptySet() } }
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.width(leftW.dp)) {
+                        rows.forEach { r ->
+                            val ym = r.last.ym
+                            val on = if (years) r.months.any { it.ym == sel } else ym == sel
+                            val opened = expandable && ym in st.open
+                            Row(Modifier.height(40.dp).fillMaxWidth().background(if (on) C.selected else Color.Transparent).clickable {
+                                st.month = ym
+                                if (expandable) st.open = if (ym in st.open) st.open - ym else st.open + ym else if (!years) onMonth(ym)
+                            }.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (expandable) Ic(if (opened) "chevd" else "chev", C.muted, 12)
+                                T(r.label, 14, 700, lines = 1)
+                                if (!years && set == 0 && ym == d.months.firstOrNull { it.ym in d.narrow }?.ym) Ic("flag", C.orange, 12)
+                                if (!years && set == 2 && (d.engine.profile.loans.indices.any { d.closes(it) == ym } || d.cardNames.any { d.cardCloses(it) == ym })) Ic("flag", C.green, 12)
+                            }
+                            if (opened) partLines(d, r.first).forEach { p -> Box(Modifier.height(34.dp).fillMaxWidth().background(C.bg).padding(start = 30.dp), contentAlignment = Alignment.CenterStart) { T(p.label, 13, color = C.soft, lines = 1) } }
                         }
                     }
-                }
-                if (set == 0 && open == pm.ym) PartRows(d, pm) { onMonth(pm.ym) }
-            }
-        }
-    }
-}
-
-/** Месяц раскрыт по частям (макет PlanLifeOpen). */
-@Composable
-private fun PartRows(d: PlanData, pm: PlanMonth, onMonth: () -> Unit) {
-    val parts = splitMonth(pm.ym, d.engine.paydays(pm.ym), d.life(pm))
-    val inc = d.engine.incomes(pm.ym); val fix = d.engine.fixed(pm.ym)
-    Column(Modifier.background(C.selected)) {
-        var thin: Pair<Part, Kop>? = null
-        parts.forEach { p ->
-            val i = inc.filter { p.contains(it.date) }.sumOf { it.amount }; val f = fix.filter { p.contains(it.date) }.sumOf { it.amount }
-            val r = i - f - p.allotted
-            if (r < 0 && (thin == null || r < thin!!.second)) thin = p to r
-            Row(Modifier.fillMaxWidth().height(34.dp).padding(start = 22.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Td(partShort(p), 1.05f, C.soft, size = 13, first = true); Td(money(i), 1f, C.green, size = 13); Td(money(f), 1f, C.soft, size = 13)
-                Td(money(r, true), 1f, resColor(r), size = 13); Td(money(p.allotted), 1f, C.green, size = 13)
-            }
-        }
-        val note = (thin?.let { (p, _) -> "${partLong(p)} живём из резерва: доход придёт ${parts.getOrNull(parts.indexOf(p) + 1)?.start?.d ?: "позже"}-го. " } ?: "") + "Резерв за месяц ${money(pm.reserveDelta, true)}."
-        Row(Modifier.fillMaxWidth().clickable(onClick = onMonth).padding(start = 22.dp, end = 12.dp, bottom = 6.dp)) { T("$note Подробнее ›", 12, color = C.muted) }
-    }
-}
-
-@Composable
-private fun ColumnScope.AllTable(d: PlanData, onMonth: (YearMonth) -> Unit) {
-    val cols = listOf("Жизнь", "Резерв ±", "Резерв", "Доход", "Кредиты", "Досрочно", "Платежи", "Цели", "Долг", "Накопл.", "Капитал")
-    Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.surface)) {
-        Row(Modifier.fillMaxWidth().background(C.selected).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Ic("swap", C.accent, 16); T("Таблица листается вбок: ещё ${cols.size - 3} столбцов. Или поверните телефон.", 13, color = C.soft, modifier = Modifier.weight(1f)); Ic("rotate", C.accent, 16)
-        }
-        val h = rememberScrollState()
-        Row(Modifier.fillMaxWidth()) {
-            Column(Modifier.width(72.dp)) {
-                T("Месяц", 11, 600, C.muted, Modifier.height(34.dp).padding(start = 12.dp, top = 10.dp))
-                d.months.forEach { pm -> Box(Modifier.height(40.dp).fillMaxWidth().background(if (pm.ym == d.cur) C.selected else Color.Transparent).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) { T(monthShort(pm.ym), 14, 700, lines = 1) } }
-            }
-            Column(Modifier.weight(1f).horizontalScroll(h)) {
-                Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically) { cols.forEach { T(it, 11, 600, C.muted, Modifier.width(76.dp), TextAlign.End) } }
-                d.months.forEach { pm ->
-                    val (mon, debt, cap) = capital(d, pm)
-                    Row(Modifier.height(40.dp).background(if (pm.ym == d.cur) C.selected else Color.Transparent).clickable { onMonth(pm.ym) }, verticalAlignment = Alignment.CenterVertically) {
-                        listOf(money(d.life(pm)) to C.green, money(pm.reserveDelta, true) to resColor(pm.reserveDelta), money(pm.reserveEnd) to C.text, money(pm.income) to C.green,
-                            money(d.loans(pm.ym)) to C.text, money(d.prepay(pm.ym)) to C.accent, money(d.bills(pm.ym)) to C.text, money(d.goals(pm.ym)) to C.violet,
-                            money(debt) to C.red, money(mon - pm.reserveEnd) to C.violet, money(cap) to C.text).forEach { (t, c) -> T(t, 14, 400, c, Modifier.width(76.dp), TextAlign.End, 1) }
+                    Column(Modifier.weight(1f).horizontalScroll(h)) {
+                        rows.forEach { r ->
+                            val ym = r.last.ym
+                            val on = if (years) r.months.any { it.ym == sel } else ym == sel
+                            val opened = expandable && ym in st.open
+                            Row(Modifier.height(40.dp).background(if (on) C.selected else Color.Transparent)) {
+                                cols.forEach { c ->
+                                    Box(Modifier.width(colW(c)).fillMaxHeight().clickable {
+                                        st.month = ym
+                                        if (set == 1 && !years && c.key in LIST_KEYS) onCell(ym, c.key)
+                                        else if (expandable) st.open = if (ym in st.open) st.open - ym else st.open + ym
+                                        else if (!years) onMonth(ym)
+                                    }.padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                                        val txt = c.text(r)
+                                        T(txt, 14, if (c.bold) 700 else 400, if (c.key in LIST_KEYS && txt == money(0)) C.faint else c.color(r), align = TextAlign.End, lines = 1)
+                                    }
+                                }
+                            }
+                            if (opened) partLines(d, r.first).forEach { p ->
+                                Row(Modifier.height(34.dp).background(C.bg)) {
+                                    cols.forEach { c ->
+                                        Box(Modifier.width(colW(c)).fillMaxHeight().padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                                            T(p.cells[c.key].orEmpty().let { if (c.key in LIST_KEYS && it == money(0)) "–" else it }, 13, 400, if (c.key == "delta") resColor(p.delta) else if (c.key == "life" || c.key == "income") C.green else C.soft, align = TextAlign.End, lines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.width(8.dp))
                     }
                 }
@@ -352,24 +355,40 @@ private fun ColumnScope.AllTable(d: PlanData, onMonth: (YearMonth) -> Unit) {
     }
 }
 
+// ---------- Выбор столбцов ----------
+
+/** Лист «Столбцы набора»: галочки показывают и скрывают столбцы таблицы этого набора. Хотя бы один столбец остаётся. */
 @Composable
-private fun YearsTable(d: PlanData) {
-    val years = d.plan.groupBy { it.ym.y }
-    CardBox(gap = 0, padV = 4, padH = 12) {
-        Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) { Th("Год", 0.8f, true); Th("Доход, ₽", 1.2f); Th("Обязат., ₽", 1.2f); Th("Жизнь, ₽", 1.1f); Th("Резерв\nна конец", 1f) }
-        years.forEach { (y, ms) ->
-            Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                Td("$y", 0.8f, weight = 700, first = true); Td(money(ms.sumOf { it.income }), 1.2f, C.green); Td(money(ms.sumOf { it.fixed }), 1.2f)
-                Td(money(ms.sumOf { d.life(it) }), 1.1f, C.green, 700); Td(money(ms.last().reserveEnd), 1f, C.violet)
+fun PlanColsSheet(engine: Engine, now: Now, set: Int, hidden: List<String>, onChange: (List<String>) -> Unit, onClose: () -> Unit) {
+    val d = remember(engine, now) { PlanData(engine, now) }
+    val cols = planCols(d, set)
+    val shown = planColsShown(d, set, hidden).map { it.key }.toSet()
+    Sheet(onClose) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { H1("Столбцы набора «${PLAN_SETS[set]}»"); Sub("Отметьте, что показывать в таблице этого набора.") }
+        Column {
+            cols.forEach { c ->
+                val on = c.key in shown
+                val last = on && shown.size == 1
+                Row(Modifier.fillMaxWidth().height(48.dp).clickable(enabled = !last) {
+                    val off = cols.map { it.key }.filter { it !in shown }
+                    onChange(if (on) off + c.key else off - c.key)
+                }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(if (on) C.primary else Color.Transparent).border(1.5.dp, if (on) C.primary else C.line2, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                        if (on) Ic("check", Color.White, 14, 2.6f)
+                    }
+                    T(c.title.replace('\n', ' '), 15, color = if (last) C.muted else C.text, modifier = Modifier.weight(1f), lines = 1)
+                }
+                Divider()
             }
-            Sub("${monthShort(ms.first().ym)} – ${monthShort(ms.last().ym)} · на жизнь ${ms.map { d.life(it) }.distinct().joinToString(" → ") { money(it) }}", size = 12, modifier = Modifier.padding(bottom = 6.dp))
         }
+        if (shown.size == 1) Sub("Последний столбец скрыть нельзя.", size = 12)
+        if (hidden.isNotEmpty()) Row { Btn2("Показать все") { onChange(emptyList()) } }
     }
 }
 
 // ---------- Месяц ----------
 
-/** Месяц водопадом (макет Month): начало, кредиты, платежи, досрочка, цели, жизнь, конец; периоды; доходы и платежи. */
+/** Страница месяца: периоды, доходы и платежи. Диаграмма месяца теперь наверху набора «Все». */
 @Composable
 fun MonthPlanSheet(engine: Engine, now: Now, ym0: YearMonth, onClose: () -> Unit, onFlow: (Flow) -> Unit) {
     var ym by remember { mutableStateOf(ym0) }
@@ -384,11 +403,10 @@ fun MonthPlanSheet(engine: Engine, now: Now, ym0: YearMonth, onClose: () -> Unit
             T(monthTitle(ym), 22, 800)
             Sub("на жизнь ${money(life)}" + (nowM?.let { " · осталось ${money(it.monthLeft)}" } ?: ""))
         }
-        Waterfall(pm, life, d.loans(ym), d.bills(ym), d.prepay(ym), d.goals(ym), nowM?.monthLeft)
         Lbl("ПО ПЕРИОДАМ, ₽")
         val parts = splitMonth(ym, engine.paydays(ym), life)
         Column {
-            Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) { Th("Период", 1f, true); Th("Доход", 1f); Th("Обязат.\nи цели", 1f); Th("Жизнь", 1f); Th("Резерв ±", 1f) }
+            Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) { Th("Период", 1f, true); Th("Доход", 1f); Th("Расходы\nпо плану", 1f); Th("Жизнь", 1f); Th("Резерв ±", 1f) }
             var bal = pm.reserveStart; var thin: Pair<Date, Kop>? = null
             // Текущий месяц — от свободных денег сегодня: свои деньги минус то, что ещё отложено на жизнь.
             if (nowM != null) {
@@ -422,46 +440,8 @@ fun MonthPlanSheet(engine: Engine, now: Now, ym0: YearMonth, onClose: () -> Unit
         }
         Lbl("ДОХОДЫ ${GEN[ym.m - 1].uppercase()}")
         Column { inc.forEach { f -> FlowOp(f, engine.profile, planned = false, withDate = true) { onFlow(f) } } }
-        Lbl("ОБЯЗАТЕЛЬНОЕ И ЦЕЛИ")
+        Lbl("ПЛАТЕЖИ, ПОКУПКИ И ЦЕЛИ")
         Column { fix.forEach { f -> FlowOp(f, engine.profile, planned = false, withDate = true) { onFlow(f) } } }
     }
 }
 
-@Composable
-private fun Waterfall(pm: PlanMonth, life: Kop, loans: Kop, bills: Kop, prepay: Kop, goals: Kop, left: Kop?) {
-    val start = pm.reserveStart + pm.income
-    val steps = listOf("Кредиты" to loans, "Платежи" to bills, "Досроч." to prepay, "Цели" to goals).filter { it.second > 0 }
-    CardBox(gap = 6, padV = 12, padH = 12, bg = C.bg) {
-        Sub("Деньги ${GEN[pm.ym.m - 1]} · тыс. ₽", size = 12)
-        val n = steps.size + 3
-        val top = maxOf(1L, start)
-        BoxWithConstraints(Modifier.fillMaxWidth().height(140.dp)) {
-            val colW = maxWidth / n
-            Canvas(Modifier.fillMaxSize()) {
-                val H = size.height - 20.dp.toPx(); val cw = size.width / n; val bw = cw * 0.72f
-                fun y(v: Long) = H - v.toFloat() / top * (H - 14.dp.toPx())
-                // Начало: резерв (фиолетовый) + доход (зелёный)
-                drawRect(C.violet, Offset(cw * 0.14f, y(pm.reserveStart)), Size(bw, H - y(pm.reserveStart)))
-                drawRect(C.green, Offset(cw * 0.14f, y(start)), Size(bw, y(pm.reserveStart) - y(start)))
-                var level = start
-                steps.forEachIndexed { k, (_, v) ->
-                    val x = cw * (k + 1) + cw * 0.14f
-                    drawRect(if (k == steps.lastIndex && goals > 0) C.amber else C.muted, Offset(x, y(level)), Size(bw, maxOf(3f, y(level - v) - y(level))))
-                    level -= v
-                }
-                val xl = cw * (steps.size + 1) + cw * 0.14f
-                drawRect(C.green.copy(alpha = .45f), Offset(xl, y(level)), Size(bw, y(level - life) - y(level)))
-                drawRect(C.green, Offset(xl, y(level)), Size(bw, y(level - life) - y(level)), style = Stroke(1.5.dp.toPx()))
-                level -= life
-                val xe = cw * (steps.size + 2) + cw * 0.14f
-                drawRect(C.violet, Offset(xe, y(level)), Size(bw, H - y(level)))
-                if (left != null && left > 0) drawRect(C.green, Offset(xe, y(level + left)), Size(bw, y(level) - y(level + left)), style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))))
-            }
-            val labels = listOf("Начало" to start) + steps + listOf("Жизнь" to life, "Конец" to pm.reserveEnd)
-            Row(Modifier.fillMaxWidth().align(Alignment.BottomStart)) { labels.forEach { (t, _) -> T(t, 10, color = C.muted, modifier = Modifier.width(colW), align = TextAlign.Center, lines = 1) } }
-            Row(Modifier.fillMaxWidth()) { labels.forEach { (_, v) -> T(thou(v), 11, 700, modifier = Modifier.width(colW), align = TextAlign.Center, lines = 1) } }
-        }
-        Legend(listOf(C.violet to "резерв", C.green to "доход") + (if (left != null) listOf(C.green.copy(alpha = .45f) to "сэкономленное") else emptyList()))
-        Sub("Начало: резерв ${money(pm.reserveStart)} + доход ${money(pm.income)}. Конец: резерв ${money(pm.reserveEnd)}, его не трогать" + (if (left != null) "; сверху ляжет всё, что останется из ${money(left)} на жизнь." else "."), size = 12)
-    }
-}
