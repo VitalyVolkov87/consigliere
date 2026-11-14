@@ -87,6 +87,12 @@ object Radar {
                 "Доходов и резерва меньше, чем платежей и денег на жизнь, на ${fmtRub(-pm.reserveEnd)} ₽",
                 "Уменьшите досрочку или взносы в цели в этом месяце")
         }
+        // 3а. Перевод с накоплений больше их прогнозного остатка: предупреждение (задача №20).
+        e.savingsShortfalls.firstOrNull { it.date > today }?.let { s ->
+            out += Risk("savings", s.date, s.wanted - s.got, "С накоплений не хватит",
+                "${fmtDay(s.date)} «${s.name}» берёт ${fmtRub(s.wanted)} ₽ с «${s.account}», а там будет ${fmtRub(s.balance)} ₽: взять можно ${fmtRub(s.got)} ₽, остальное не доход",
+                "Уменьшите перевод или пополните «${s.account}»")
+        }
         // 3б. Кредитки с льготой: ближайшее погашение, после которого начнутся проценты.
         for ((name, run) in e.cards) {
             val soon = run.flows.filter { it.date > today && it.date <= today.plusDays(10) && !it.ref.startsWith("cardmin") && !e.done(it) }

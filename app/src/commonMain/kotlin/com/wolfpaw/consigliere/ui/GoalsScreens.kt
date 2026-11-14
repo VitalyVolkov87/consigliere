@@ -255,7 +255,7 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
             if (l.closedOn == null) Pill("Условия") { edit = !edit } // закрытый рефинансированием кредит не правится: его долг уже перешёл в новый
         }
         if (edit) LoanEdit(model, i, l) { edit = false }
-        if (closed != null) Note("Закрыт ${dayMonth(closed)}: остаток погасил новый кредит.", "info")
+        if (closed != null) Note(if (l.closedByUser) "Закрыт ${dayMonth(closed)} ${closed.y}. Лежит в архиве." else "Закрыт ${dayMonth(closed)}: остаток погасил новый кредит.", "info")
         Well(gap = 4) {
             Row(verticalAlignment = Alignment.CenterVertically) { Sub("Долг на", Modifier.weight(1f), 14); Pill("сегодня, ${dayMonth(today)}", "cal", iconColor = C.accent) }
             T("${money(principal + accrued)} ₽", 30, 800)
@@ -308,6 +308,8 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
         if (closed == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Изменить с даты", onClick = onTerms); Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
         else Row { Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
         if (closed == null) Btn("Погасить досрочно", onClick = onPay)
+        if (closed == null && canRefinance(p, i)) LoanCloseBlock(model, i, onClose)
+        if (closed != null && ArchiveEdits.loanReturnable(p, i)) LoanReturnBlock(model, i, l, onClose)
     }
 }
 

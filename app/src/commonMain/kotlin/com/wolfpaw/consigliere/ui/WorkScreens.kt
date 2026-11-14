@@ -117,6 +117,7 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
                 Ic("chev", C.faint, 16)
             }
         }
+        JobEndBlock(model, job, onClose)
         Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Все настройки работы", "gear", onClick = onAll) }
         Sub("Режим, дни выплат, удержания, отпуск.")

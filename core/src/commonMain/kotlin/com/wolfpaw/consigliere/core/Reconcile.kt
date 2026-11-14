@@ -224,7 +224,7 @@ object Reconcile {
         if (at < 0) return null
         val date = runCatching { Date.parse(key.substring(at + 1)) }.getOrNull() ?: return null
         if (date.ym < e.profile.startMonth || date.ym > e.months.last()) return null
-        return (e.incomes(date.ym) + e.fixed(date.ym)).firstOrNull { markKey(it) == key }
+        return (e.incomes(date.ym) + e.fixed(date.ym) + e.savingsOps(date.ym)).firstOrNull { markKey(it) == key }
     }
 
     /**
@@ -236,7 +236,7 @@ object Reconcile {
         val p = e.profile
         val lo = today.plusDays(-3)
         val flows = listOf(today.ym.prev(), today.ym).filter { it >= p.startMonth }
-            .flatMap { e.incomes(it) + e.fixed(it) }
+            .flatMap { e.incomes(it) + e.fixed(it) + e.savingsOps(it) }
             .filter { it.date >= lo && it.date <= today && it.date > p.balancesAt && !e.done(it) && !e.executed(it) && markKey(it) !in skip }
             .sortedByDescending { it.date }
         val left = resid.toMutableMap()

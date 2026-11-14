@@ -152,6 +152,11 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     /** Исправление данных кредита [i]: ставка и платёж меняются только пока нет истории условий, иначе «Изменить с даты». */
     fun fixLoan(i: Int, balance: Kop, rateBp: Int, payment: Kop, day: Int) =
         save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.corrected(balance, rateBp, payment, day) else l }))
+    // Архив (задача №20): работа и кредит закрываются датой и возвращаются с даты, прошлое не меняется.
+    fun endJob(id: String, last: Date) = save(ArchiveEdits.endJob(profile, id, last, today))
+    fun returnJob(id: String, from: Date) = save(ArchiveEdits.returnJob(profile, id, from, today))
+    fun closeLoan(i: Int, date: Date) = save(ArchiveEdits.closeLoan(profile, i, date))
+    fun returnLoan(i: Int, from: Date, balance: Kop) = save(ArchiveEdits.returnLoan(profile, i, from, balance))
     fun deleteLoan(i: Int) = save(profile.copy(loans = profile.loans.filterIndexed { k, _ -> k != i },
         prepayOnce = profile.prepayOnce.filter { it.loan != i }.map { if (it.loan > i) it.copy(loan = it.loan - 1) else it }))
     fun addLoan(l: Loan) = save(profile.copy(loans = profile.loans + l))

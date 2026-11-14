@@ -311,11 +311,14 @@ class RecurringTest {
     }
 
     @Test fun transferFromSavingsRaisesLife() {
-        // Перевод 5 000 в месяц с накопительного «Вклад» на карту — плановый доход: чистыми 100 000 + 5 000 − 12 000 = 93 000,
-        // (120 000 + 24 · 93 000) / 24 = 2 352 000 / 24 = 98 000.
+        // Перевод 5 000 в месяц с накопительного «Вклад» (10 000 на 1 ноября) на карту — плановый доход, но не больше остатка «Вклада»:
+        // 10 ноября берётся 5 000 (остаток 10 000 → 5 000), 10 декабря 5 000 (→ 0), дальше остаток 0 и деньги на жизнь не растут.
+        // Всего приходит 2 · 5 000 = 10 000 сверх чистых 100 000 − 12 000 = 88 000 в месяц:
+        // (120 000 + 24 · 88 000 + 10 000) / 24 = 2 242 000 / 24 = 93 416,67, вниз до 100: 93 400.
+        // было 98 000: перевод сверх остатка накоплений (решение тим-лида, №20)
         val back = Recurring("back", "Из накоплений", RecKind.TRANSFER, rub(5_000), Date(2026, 11, 10), account = "Вклад", to = "Карта")
         val p = profile(rent, sub, back)
-        assertEquals(all(rub(98_000)), life(p))
+        assertEquals(all(rub(93_400)), life(p))
         assertEquals(listOf(Flow(Date(2026, 11, 10), "Из накоплений", rub(5_000), Flow.Kind.INCOME, "rec:back:2026-11-10")),
             Engine(p).incomes(nov).filter { it.ref.startsWith("rec:back") })
         assertTrue(Engine(p).transfers(nov).isEmpty())
@@ -369,16 +372,19 @@ class RecurringTest {
 
     @Test fun savingsForecastSeesTransfersFromSavings() {
         // Перевод 5 000 в месяц с «Вклада» на карту, сегодня 12 ноября: 10 ноября уже снято, на Вкладе 5 000.
-        // Конец ноября 5 000, конец декабря 5 000 − 5 000 = 0, конец января −5 000 (расчёт не обрезает остаток).
+        // Конец ноября 5 000, конец декабря 5 000 − 5 000 = 0, конец января 0: 10 января брать нечего, перевод не идёт.
+        // было −5 000: перевод сверх остатка накоплений (решение тим-лида, №20)
         val back = Recurring("back", "Из накоплений", RecKind.TRANSFER, rub(5_000), Date(2026, 11, 10), account = "Вклад", to = "Карта")
         val p = profile(rent, sub, back)
         val e = Engine(p)
         val today = Date(2026, 11, 12)
         val acc = e.balances(today)
-        assertEquals(listOf(rub(5_000), 0L, -rub(5_000)), listOf(nov, YearMonth(2026, 12), YearMonth(2027, 1)).map { e.savings(acc, today, nov, it)["Вклад"] })
-        // Накопления уменьшаются, а деньги на жизнь растут: жизнь 98 000, резерв −5 000 в месяц, накопления −5 000 в месяц.
-        // Капитал в ноябре 115 000 + 5 000 = 120 000, в декабре 110 000 + 0 = 110 000: падает на 10 000 в месяц, в базе на 5 000.
-        assertEquals(listOf(rub(120_000), rub(110_000)), e.plan.take(2).map { it.reserveEnd + e.savings(acc, today, nov, it.ym).values.sum() })
+        assertEquals(listOf(rub(5_000), 0L, 0L), listOf(nov, YearMonth(2026, 12), YearMonth(2027, 1)).map { e.savings(acc, today, nov, it)["Вклад"] })
+        // Накопления уменьшаются, а деньги на жизнь растут на взятое: жизнь 93 400 (см. transferFromSavingsRaisesLife),
+        // резерв на конец ноября 120 000 + 93 000 − 93 400 = 119 600, декабря 119 600 + 93 000 − 93 400 = 119 200.
+        // Капитал в ноябре 119 600 + 5 000 = 124 600, в декабре 119 200 + 0 = 119 200.
+        // было 120 000 и 110 000: жизнь 98 000, перевод сверх остатка накоплений (решение тим-лида, №20)
+        assertEquals(listOf(rub(124_600), rub(119_200)), e.plan.take(2).map { it.reserveEnd + e.savings(acc, today, nov, it.ym).values.sum() })
         // Между двумя накопительными счетами: с «Вклада» на «Запас» итог не меняется, деньги переходят со счёта на счёт.
         val reserve = Account("Запас", Account.Kind.SAVINGS, rub(1_000))
         val shift = Recurring("shift", "На запас", RecKind.TRANSFER, rub(2_000), Date(2026, 11, 20), account = "Вклад", to = "Запас")

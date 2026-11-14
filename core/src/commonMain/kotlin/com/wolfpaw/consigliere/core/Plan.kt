@@ -8,11 +8,18 @@ package com.wolfpaw.consigliere.core
  * остаток после них гасит новый кредит, платёж больше не освобождается.
  */
 data class Loan(val name: String, val balance: Kop, val rateBp: Int, val payment: Kop, val day: Int = 25,
-                val terms: List<LoanTerms> = emptyList(), val startsOn: Date? = null, val closedOn: Date? = null)
+                val terms: List<LoanTerms> = emptyList(), val startsOn: Date? = null, val closedOn: Date? = null,
+                /** Закрыт самим человеком датой в «Моих данных» (не рефинансированием): его можно вернуть из архива (задача №20). */
+                val closedByUser: Boolean = false)
 
-/** Месяц погашения: всего и по каждому кредиту ([pays] — по графику, [prepays] — досрочно). */
+/**
+ * Месяц погашения: всего и по каждому кредиту ([pays] — по графику, [prepays] — досрочно).
+ * [repaid] — кредиты, закрытые самим человеком датой в этом месяце: остаток долга перед закрытием (после платежа и разовых досрочек),
+ * который гасится целиком; в [balances] такой кредит уже ноль.
+ */
 data class LoanMonth(val ym: YearMonth, val payments: Kop, val prepay: Kop, val balances: List<Kop>, val interest: Kop,
-                     val pays: List<Kop> = emptyList(), val prepays: List<Kop> = emptyList(), val ints: List<Kop> = emptyList())
+                     val pays: List<Kop> = emptyList(), val prepays: List<Kop> = emptyList(), val ints: List<Kop> = emptyList(),
+                     val repaid: List<Kop> = emptyList())
 
 /**
  * Погашение (FIN-PAYOFF): каждый месяц — проценты и обязательные платежи, затем досрочка [extra]
@@ -26,7 +33,7 @@ fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<Yea
     return months.map { ym ->
         var pays = 0L; var freed = 0L; var interest = 0L
         val closing = ArrayList<Int>()   // закрываются рефинансированием в этом месяце: обнуляем после досрочек до даты
-        val each = LongArray(loans.size); val eachPre = LongArray(loans.size); val eachInt = LongArray(loans.size)
+        val each = LongArray(loans.size); val eachPre = LongArray(loans.size); val eachInt = LongArray(loans.size); val repaid = LongArray(loans.size)
         loans.forEachIndexed { i, l ->
             val payDate = ym.day(l.day)
             val opens = l.startsOn?.ym
@@ -54,7 +61,9 @@ fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<Yea
         once[ym]?.forEach { (i, amt) -> if (i in loans.indices) { val x = minOf(amt, bal[i]); bal[i] -= x; prep += x; eachPre[i] += x } }
         // Закрытый рефинансированием кредит: всё, что осталось после платежа и досрочек до даты, гасит новый кредит.
         // Ежемесячная досрочка датирована 20-м числом (см. Engine.fixed): кредит, закрытый в этот день или позже, ещё принимает её.
-        val takesExtra = closing.filter { i -> loans[i].closedOn?.let { it >= ym.day(20) } == true }
+        // Кредит, который человек закрыл датой, гасится целиком отдельной строкой (Engine.loanClosing): досрочка идёт в другие кредиты.
+        val takesExtra = closing.filter { i -> !loans[i].closedByUser && loans[i].closedOn?.let { it >= ym.day(20) } == true }
+        closing.filter { loans[it].closedByUser }.forEach { repaid[it] = bal[it] }
         closing.filter { it !in takesExtra }.forEach { bal[it] = 0 }
         var budget = extra + freed
         for (i in order) {
@@ -63,7 +72,7 @@ fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<Yea
             val x = minOf(budget, bal[i]); bal[i] -= x; budget -= x; prep += x; eachPre[i] += x
         }
         takesExtra.forEach { bal[it] = 0 }
-        LoanMonth(ym, pays, prep, bal.toList(), interest, each.toList(), eachPre.toList(), eachInt.toList())
+        LoanMonth(ym, pays, prep, bal.toList(), interest, each.toList(), eachPre.toList(), eachInt.toList(), repaid.toList())
     }
 }
 

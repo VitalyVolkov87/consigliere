@@ -1,6 +1,8 @@
 package com.wolfpaw.consigliere
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -12,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.wolfpaw.consigliere.ui.App
+import com.wolfpaw.consigliere.ui.AppLock
+import com.wolfpaw.consigliere.ui.LockScreen
 import com.wolfpaw.consigliere.ui.AppModel
 import com.wolfpaw.consigliere.ui.Backup
 import com.wolfpaw.consigliere.ui.FileStorage
@@ -58,6 +62,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Блокировка входа: экран блокировки телефона (PIN, ключ, отпечаток). Включена ли она, помнит только этот телефон.
+    private val unlockAsk = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) AppLock.locked = false
+    }
+
+    private fun askUnlock() {
+        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        val i = km.createConfirmDeviceCredentialIntent("Консильери", "Подтвердите, что это вы")
+        // Блокировку экрана сняли: закрывать нечем, чтобы не запереть человека.
+        if (i == null) AppLock.locked = false else unlockAsk.launch(i)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (AppLock.enabled && !AppLock.locked && System.currentTimeMillis() - stoppedAt > 30_000) { AppLock.locked = true; askUnlock() }
+    }
+
+    override fun onStop() { stoppedAt = System.currentTimeMillis(); super.onStop() }
+
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,6 +88,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val model = holder?.takeIf { it.backup != null } ?: AppModel(FileStorage(filesDir) { BalanceWidget.update(applicationContext) }, backup = Relay).also { holder = it }
         Relay.target = backup
+        val prefs = getSharedPreferences("lock", MODE_PRIVATE)
+        AppLock.supported = (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isDeviceSecure
+        AppLock.enabled = AppLock.supported && prefs.getBoolean("on", false)
+        AppLock.onToggle = { on -> AppLock.enabled = on; prefs.edit().putBoolean("on", on).apply() }
+        AppLock.onUnlock = { askUnlock() }
         // Системная «Назад» закрывает верхний лист или экран приложения; если закрывать нечего — обычное поведение.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -84,7 +112,7 @@ class MainActivity : ComponentActivity() {
                     asked = true; askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            App(model, ui)
+            if (AppLock.locked) LockScreen() else App(model, ui)
         }
     }
 
@@ -97,5 +125,9 @@ class MainActivity : ComponentActivity() {
         override fun open(done: (String?) -> Unit) { target?.open(done) ?: done(null) }
     }
 
-    private companion object { var holder: AppModel? = null }
+    private companion object {
+        var holder: AppModel? = null
+        /** Когда приложение ушло с экрана. Хранится вне экземпляра: при повороте экран пересоздаётся, а блокировка после него не нужна. */
+        var stoppedAt = 0L
+    }
 }

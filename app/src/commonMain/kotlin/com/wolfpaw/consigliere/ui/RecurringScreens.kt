@@ -95,13 +95,14 @@ fun RepeatPicker(st: RepeatState, first: Date, today: Date, withOnce: Boolean) {
 }
 
 /** Что сказать под формой, когда выбран повтор. */
-fun repeatNote(st: RepeatState, first: Date, kind: RecKind, life: Int = 0): String = "Повторяется ${repeatText(st, first)}. " + when (kind) {
-    RecKind.SPEND -> "Уйдёт из денег на жизнь заранее, как коммуналка."
-    RecKind.INCOME -> "Войдёт в план как плановый доход."
+fun repeatNote(st: RepeatState, first: Date, kind: RecKind, life: Int = 0, onSavings: Boolean = false): String = "Повторяется ${repeatText(st, first)}. " + when (kind) {
+    // [onSavings]: доход и трата на накопительном счёте меняют только накопления (задача №20).
+    RecKind.SPEND -> if (onSavings) "Уменьшит накопления, деньги на жизнь не изменятся." else "Уйдёт из денег на жизнь заранее, как коммуналка."
+    RecKind.INCOME -> if (onSavings) "Увеличит накопления, деньги на жизнь не изменятся." else "Войдёт в план как плановый доход."
     // [life]: -1 на накопления, 1 с накоплений, 0 между счетами одного рода (см. Engine.transferLife).
     RecKind.TRANSFER -> when (life) {
         -1 -> "Уйдёт из денег на жизнь заранее, как взнос в цель."
-        1 -> "Войдёт в план как плановый доход."
+        1 -> "Войдёт в план как плановый доход, но не больше остатка накоплений."
         else -> "Деньги на жизнь не изменятся, поменяются остатки счетов."
     }
 }
