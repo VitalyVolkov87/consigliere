@@ -6,7 +6,11 @@ package com.wolfpaw.consigliere.core
  * (замечание Виталия, 14.11.2026), поэтому они в [life] — сколько потрачено на жизнь с завтрашнего дня по этот день.
  */
 data class DayCash(val date: Date, val byAccount: Map<String, Kop>, val life: Kop = 0) {
-    val own: Kop get() = byAccount.values.sum() - life
+    /**
+     * Свои деньги по датированным доходам и платежам. Деньги на жизнь сюда не входят: когда их тратить — решает человек
+     * (может закупиться в начале месяца), поэтому радар не предполагает равных трат по дням (решение Виталия, 14.11.2026).
+     */
+    val own: Kop get() = byAccount.values.sum()
 }
 
 /**
