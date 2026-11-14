@@ -154,17 +154,17 @@ private fun CloseChart(run: CardRun, today: Date) {
 private fun ChangesTab(model: AppModel, name: String, t: CardTerms, today: Date, onChange: () -> Unit) {
     fun line(rate: Int, pctBp: Int, fixed: Kop) = "${cardPct(rate)} · минимум ${cardPct(pctBp)}" + (if (fixed > 0) ", не меньше ${money(fixed)} ₽" else "")
     Sub("Банк меняет ставку или минимальный платёж: впишите новое с даты, прошлое не изменится.")
-    Well(gap = 6) {
-        Row(verticalAlignment = Alignment.CenterVertically) { T("С начала", 14, color = C.muted, modifier = Modifier.weight(1f)); T(line(t.rateBp, t.minPctBp, t.minFixed), 14, 700) }
+    Well(gap = 8) {
+        Column { T("С начала", 14, 700, C.muted); Sub(line(t.rateBp, t.minPctBp, t.minFixed), size = 13) }
         t.changes.sortedBy { it.from }.forEach { c ->
             val future = c.from > today
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
-                    T("С ${dayMonth(c.from)} ${c.from.y}", 14, color = if (future) C.text else C.muted)
-                    c.cashRateBp?.let { Sub("снятие и переводы ${cardPct(it)}", size = 12) }
+                    T("С ${dayMonth(c.from)} ${c.from.y}", 14, 700, if (future) C.text else C.muted)
+                    Sub(line(c.rateBp, c.minPctBp, c.minFixed), size = 13)
+                    c.cashRateBp?.let { Sub("снятие и переводы ${cardPct(it)}", size = 13) }
                 }
                 if (future) Tag("будет", C.accent, C.selected)
-                T(line(c.rateBp, c.minPctBp, c.minFixed), 13, 700)
                 if (future) IBtn("trash", 32, 16, C.red) { model.removeCardChange(name, c.from) }
             }
         }

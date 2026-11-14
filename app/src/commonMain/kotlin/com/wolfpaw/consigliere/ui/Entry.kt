@@ -507,15 +507,15 @@ private fun ColumnScope.CardCashCost(card: Account, amount: Kop, date: Date, toS
         else -> {
             val c = t.cash
             InfoBox {
-                T("Это заём, деньги на жизнь не изменятся.", 14, 700)
+                T("Это заём: сумма перевода деньги на жизнь не меняет.", 14, 700)
                 val rows = ArrayList<Pair<String, String>>()
                 rows += "Долг карты вырастет на" to money(q.amount + q.fee) + " ₽"
                 rows += (if (c != null && c.feePctBp > 0) "Комиссия ${pctShort(c.feePctBp)}" + (if (c.feeMin > 0) ", не меньше ${money(c.feeMin)} ₽" else "") else "Комиссия") to money(q.fee) + " ₽"
-                rows += (q.graceUntil?.let { "Проценты ${pctShort(q.rateBp)}, без них до ${dayMonth(it)}" } ?: "Проценты ${pctShort(q.rateBp)}, льготы нет") to
+                rows += (q.graceUntil?.let { "Без процентов до ${dayMonth(it)}" } ?: "Проценты ${pctShort(q.rateBp)}") to
                     (if (q.graceUntil != null) "0 ₽" else "≈ ${money(q.monthInterest)} ₽ в месяц")
                 rows += "Обойдётся в первый месяц" to money(q.firstMonth) + " ₽"
                 Kv(rows, total = true)
-                Sub("Комиссия уменьшит деньги на жизнь сегодняшней части." + (if (toSavings) " Деньги пойдут на накопления: на жизнь их не прибавится." else ""), size = 12)
+                Sub("Комиссия уменьшит деньги на жизнь части." + (if (q.graceUntil != null) " После срока проценты ${pctShort(q.rateBp)}." else "") + (if (toSavings) " Деньги пойдут на накопления: на жизнь их не прибавится." else ""), size = 12)
             }
         }
     }
