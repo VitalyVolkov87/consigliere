@@ -65,6 +65,15 @@ class PurchasesShotsTest {
         shotTall("RefundPurchase", direct { OpSheet(mr, refunded.ops.first { it.id == "b" }, {}) })
         shot("RefundRow", direct { OpSheet(mr, refunded.ops.first { it.id == "r1" }, {}) })
 
+        // Правка суммы чека с разбивкой: строки остаются для правки, сохранить нельзя, пока сумма строк не равна сумме записи.
+        shotTall("PurchaseEditSplitChanged", direct { OpSheet(mr, refunded.ops.first { it.id == "b" }, {}, text0 = "3 500") })
+        // Возврат больше, чем осталось вернуть (покупка 3 000, возвращено 400): ошибка под формой, «Сохранить» недоступно.
+        shot("RefundEditOverLimit", direct { OpSheet(mr, refunded.ops.first { it.id == "r1" }, {}, text0 = "3 100") })
+        // Покупка меньше возвратов: куртка 2 000, возвращено 800, правка до 500.
+        val jacket = demo.copy(ops = demo.ops + Op("j", Date(2026, 11, 5), -rub(2_000), "Карта", "Одежда", "Куртка"))
+        val jr = Purchases.refund(jacket, "j", rub(800), Demo.today, "jr") ?: jacket
+        shot("PurchaseEditBelowRefunds", direct { OpSheet(model(jr), jr.ops.first { it.id == "j" }, {}, text0 = "500") })
+
         // Лента: будущая покупка в части 25–30 и возврат в части 10–24.
         val future = bought.copy(ops = bought.ops + Op("f", Date(2026, 11, 28), -rub(3_000), "Карта", "Одежда", "Куртка"))
         shot("PurchaseMainFuture") { App(model(future), UiState(part = 2)) }

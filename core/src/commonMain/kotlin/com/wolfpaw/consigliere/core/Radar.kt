@@ -15,7 +15,7 @@ data class Risk(val kind: String, val date: Date?, val amount: Kop, val title: S
 /**
  * Деньги по дням и радар (пункты 4 и 6 из docs/roadmap.md).
  * Прогноз: остатки на сегодня + плановые доходы и платежи в свои даты + деньги на жизнь, которые тратятся
- * равномерно по дням своей части с основного счёта. Это осторожная оценка: тратить можно и иначе,
+ * равномерно по дням своей части с основного счёта; записи с будущей датой (покупки заранее, возвраты) — в свой день. Это осторожная оценка: тратить можно и иначе,
  * радар лишь показывает дни, где денег на счетах может не хватить.
  */
 object Radar {
@@ -43,10 +43,14 @@ object Radar {
         }
         val flows = generateSequence(today.ym) { it.next() }.takeWhile { it <= last.ym }
             .flatMap { e.incomes(it) + e.fixed(it) + e.cardCash(it) + e.transfers(it) }.filter { it.date > today && it.date <= last && !e.done(it) }.groupBy { it.date }
+        // Записи с будущей датой (покупка заранее, возврат): деньги части уже уменьшены, поэтому со счёта они уходят в свой день,
+        // а возврат приходит в свой (задача №19). Остаток сегодня их не включает.
+        val ahead = p.ops.filter { !it.inBalance && it.date > today && it.date <= last && it.account in own }.groupBy { it.date }
         val out = ArrayList<DayCash>()
         var d = today.plusDays(1)
         while (d <= last) {
             flows[d]?.forEach { f -> e.moves(f).forEach { (acc, k) -> if (acc in own) bal[acc] = (bal[acc] ?: 0L) + k } }
+            ahead[d]?.forEach { o -> bal[o.account] = (bal[o.account] ?: 0L) + o.amount }
             life[d]?.let { bal[main] = (bal[main] ?: 0L) - it }
             out += DayCash(d, HashMap(bal))
             d = d.plusDays(1)

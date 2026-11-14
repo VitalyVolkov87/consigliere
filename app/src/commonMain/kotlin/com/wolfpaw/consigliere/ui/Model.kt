@@ -134,7 +134,8 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         save(profile.copy(prepayOnce = profile.prepayOnce + OncePrepay("p${date.epochDay}-${seq++}-${profile.prepayOnce.size}", date, loan, amount, account)))
     fun newKey(prefix: String) = "$prefix${today.epochDay}-${profile.ops.size}-${seq++}"
 
-    fun updateOp(op: Op) = save(Purchases.replace(engine, op))
+    /** Правка записи; если ядро её не пропускает (возврат больше остатка, разбивка не сошлась), данные не меняются. */
+    fun updateOp(op: Op) { Purchases.replace(engine, op)?.let { save(it) } }
 
     /** Как разнести перерасход части, начинающейся [partStart]: next / spread / reserve; null — по правилу. */
     fun setChoice(partStart: Date, mode: String?) =

@@ -30,11 +30,11 @@ object Purchases {
 
     /**
      * Возврат [amount] по покупке [id] в день [date] на счёт покупки. Категория — [category] или категория покупки.
-     * null, если покупки нет или сумма больше, чем осталось вернуть.
+     * null, если покупки нет, сумма больше, чем осталось вернуть, или дата возврата раньше даты покупки.
      */
     fun refund(p: Profile, id: String, amount: Kop, date: Date, newId: String, category: String? = null): Profile? {
         val buy = p.ops.firstOrNull { it.id == id && it.amount < 0 } ?: return null
-        if (amount <= 0L || amount > remaining(p, id)) return null
+        if (amount <= 0L || amount > remaining(p, id) || date < buy.date) return null
         val cat = category ?: buy.category
         return p.copy(ops = p.ops + Op(newId, date, amount, buy.account, cat, "Возврат: ${buy.note.ifBlank { buy.category }}", refundOf = id))
     }
@@ -42,13 +42,17 @@ object Purchases {
     /** Разбивка верна: не меньше двух строк, каждая больше нуля, сумма равна [total] (без знака). */
     fun splitValid(total: Kop, lines: List<SplitLine>): Boolean = lines.size >= 2 && lines.all { it.amount > 0L } && lines.sumOf { it.amount } == abs(total)
 
-    /** Сколько потрачено по каждой категории (с разбивкой чеков), возвраты вычтены. Без переводов и сверки. */
+    /**
+     * Сколько потрачено по каждой категории (с разбивкой чеков), возвраты вычтены. Без переводов и сверки.
+     * Запись «уже в остатке» (плюс «Без категории») вычитается: трата уже названа своей категорией, а недостача сверки
+     * в «Без категории» не должна считаться второй раз.
+     */
     fun byCategory(ops: List<Op>): Map<String, Kop> {
         val out = LinkedHashMap<String, Kop>()
         for (o in ops) {
             if (o.category == OpCat.TRANSFER || o.category == OpCat.RECON) continue
             if (o.amount < 0) o.lines().forEach { out[it.category] = (out[it.category] ?: 0L) + it.amount }
-            else if (o.refundOf.isNotEmpty()) out[o.category] = (out[o.category] ?: 0L) - o.amount
+            else if (o.refundOf.isNotEmpty() || o.id.endsWith(TAKEOVER)) out[o.category] = (out[o.category] ?: 0L) - o.amount
         }
         return out
     }
@@ -62,43 +66,68 @@ object Purchases {
         return date <= today && date <= r
     }
 
-    private fun partOf(e: Engine, d: Date): Part? {
-        val from = e.profile.planFrom?.takeIf { it.ym == d.ym } ?: d.ym.first
-        return splitMonth(d.ym, e.paydays(d.ym), 0L, from).firstOrNull { it.contains(d) }
+    /** Запись сверки: недостача на счёте, «Без категории» с пометкой сверки. */
+    private fun isShortfall(o: Op, account: String) = o.account == account && o.category == OpCat.NONE && o.note == Reconcile.NOTE && o.amount < 0L
+
+    /**
+     * Недостача первой сверки счёта [account] с датой не раньше [from] (FIN-SPEND-NEAR-RECONCILE): день и сколько из неё ещё
+     * не забрано другими тратами «уже в остатке» (кроме записи [skip]). Дата сверки известна по её записи недостачи.
+     * null, если такой недостачи нет.
+     */
+    private fun shortfall(p: Profile, account: String, from: Date, skip: String): Pair<Date, Kop>? {
+        val taken = p.ops.filter { it.id.endsWith(TAKEOVER) && it.id != skip + TAKEOVER && it.account == account }.groupBy { it.date }
+        return p.ops.filter { isShortfall(it, account) && it.date >= from }.groupBy { it.date }.entries.sortedBy { it.key.epochDay }
+            .firstNotNullOfOrNull { (day, list) ->
+                (list.sumOf { -it.amount } - (taken[day]?.sumOf { it.amount } ?: 0L)).takeIf { it > 0L }?.let { day to it }
+            }
     }
 
-    /** Недостача сверки счёта в части даты [d], которую ещё не забрала ни одна трата «уже в остатке». */
-    private fun shortfall(e: Engine, account: String, d: Date, skip: String): Kop {
-        val part = partOf(e, d) ?: return 0L
-        val ops = e.profile.ops.filter { it.account == account && part.contains(it.date) && it.id != skip + TAKEOVER }
-        val short = ops.filter { it.category == OpCat.NONE && it.note == Reconcile.NOTE && it.amount < 0 }.sumOf { -it.amount }
-        val taken = ops.filter { it.id.endsWith(TAKEOVER) }.sumOf { it.amount }
-        return maxOf(0L, short - taken)
-    }
+    /** Запись, которая возвращает [take] в «Без категории» в день недостачи [day]: общая трата части не удваивается. */
+    private fun takeover(op: Op, day: Date, take: Kop) = Op(op.id + TAKEOVER, day, take, op.account, OpCat.NONE, TAKEOVER_NOTE, inBalance = true)
 
     /**
      * Записать трату [op] рядом со сверкой. [inBalance] = true («да, уже в остатке»): остаток не меняется, а запись забирает
-     * на себя недостачу сверки того же счёта и части (не больше своей суммы): плюс «Без категории» с тем же признаком,
-     * так что общая трата части не удваивается. false («ещё не списалась»): остаток уменьшается один раз.
+     * на себя недостачу первой сверки этого счёта с датой не раньше даты траты, в части этой недостачи и не больше её суммы:
+     * плюс «Без категории» с тем же признаком, так что общая трата не удваивается. Остальное — обычная трата.
+     * false («ещё не списалась»): остаток уменьшается один раз.
      */
     fun addAtRecon(e: Engine, op: Op, inBalance: Boolean): Profile {
         val p = e.profile
         if (!inBalance) return p.copy(ops = p.ops + op.copy(inBalance = false))
-        val take = minOf(-op.amount, shortfall(e, op.account, op.date, op.id))
-        val ops = p.ops + op.copy(inBalance = true) +
-            (if (take > 0L) listOf(Op(op.id + TAKEOVER, op.date, take, op.account, OpCat.NONE, TAKEOVER_NOTE, inBalance = true)) else emptyList())
+        val sf = if (op.amount < 0L) shortfall(p, op.account, op.date, op.id) else null
+        val ops = p.ops + op.copy(inBalance = true) + (sf?.let { (day, free) -> listOf(takeover(op, day, minOf(-op.amount, free))) } ?: emptyList())
         return p.copy(ops = ops)
     }
 
-    /** Правка записи: у траты «уже в остатке» забранная недостача пересчитывается. */
-    fun replace(e: Engine, op: Op): Profile {
+    /**
+     * Почему правку записи [op] нельзя сохранить; null, если можно. Возврат не больше «осталось вернуть + своя сумма» и не раньше
+     * покупки; покупку нельзя уменьшить ниже суммы возвратов и сдвинуть позже возврата; сумма строк разбивки равна сумме записи.
+     */
+    fun editError(p: Profile, op: Op): String? {
+        if (p.ops.none { it.id == op.id }) return "Записи нет"
+        if (op.split.isNotEmpty() && !splitValid(op.amount, op.split)) return "Сумма строк чека должна равняться сумме записи"
+        if (op.refundOf.isNotEmpty()) {
+            val buy = p.ops.firstOrNull { it.id == op.refundOf && it.amount < 0L } ?: return null
+            val limit = -buy.amount - p.ops.filter { it.refundOf == buy.id && it.id != op.id }.sumOf { it.amount }
+            if (op.amount > limit) return "Можно вернуть не больше ${fmtRub(limit)} ₽"
+            if (op.date < buy.date) return "Возврат не может быть раньше покупки"
+        } else if (op.amount < 0L) {
+            val back = p.ops.filter { it.refundOf == op.id }
+            if (-op.amount < back.sumOf { it.amount }) return "Уже возвращено ${fmtRub(back.sumOf { it.amount })} ₽, покупка не может быть меньше"
+            if (back.any { it.date < op.date }) return "Покупка не может быть позже возврата"
+        }
+        return null
+    }
+
+    /** Правка записи: у траты «уже в остатке» забранная недостача пересчитывается. null, если правка не проходит ([editError]). */
+    fun replace(e: Engine, op: Op): Profile? {
         val p = e.profile
+        if (editError(p, op) != null) return null
         val had = p.ops.any { it.id == op.id + TAKEOVER }
         val clean = p.copy(ops = p.ops.filterNot { it.id == op.id + TAKEOVER }.map { if (it.id == op.id) op else it })
         if (!had || op.amount >= 0L) return clean
-        val take = minOf(-op.amount, shortfall(Engine(clean, e.cal, e.horizon), op.account, op.date, op.id))
-        if (take <= 0L) return clean
-        return clean.copy(ops = clean.ops + Op(op.id + TAKEOVER, op.date, take, op.account, OpCat.NONE, TAKEOVER_NOTE, inBalance = true))
+        val (day, free) = shortfall(clean, op.account, op.date, op.id) ?: return clean
+        return clean.copy(ops = clean.ops + takeover(op, day, minOf(-op.amount, free)))
     }
 
     /** Удаление записи: вместе с её недостачей «уже в остатке» и возвратами по ней. */

@@ -87,6 +87,83 @@ class PurchasesTest {
         assertEquals(base.ops, Purchases.delete(p, "b").ops)
     }
 
+    @Test fun refundCannotBeEarlierThanPurchase() {
+        val p0 = base.copy(ops = base.ops + purchase)
+        // Покупка 5 ноября: возврат 4 ноября не записывается, 5 ноября и позже — да.
+        assertNull(Purchases.refund(p0, "b", rub(800), Date(2026, 11, 4), "r1"))
+        assertNotNull(Purchases.refund(p0, "b", rub(800), Date(2026, 11, 5), "r1"))
+        assertNotNull(Purchases.refund(p0, "b", rub(800), Date(2026, 11, 20), "r1"))
+    }
+
+    @Test fun refundEditIsLimitedByRemainingPlusOwnAmount() {
+        // Покупка 2 000, возвраты 800 и 500: осталось вернуть 700.
+        val p0 = base.copy(ops = base.ops + purchase)
+        val p1 = assertNotNull(Purchases.refund(p0, "b", rub(800), today, "r1"))
+        val p = assertNotNull(Purchases.refund(p1, "b", rub(500), today, "r2"))
+        assertEquals(rub(700), Purchases.remaining(p, "b"))
+        val r1 = p.ops.first { it.id == "r1" }
+        // Первый возврат можно увеличить до 800 + 700 = 1 500, но не больше.
+        assertNotNull(Purchases.replace(Engine(p), r1.copy(amount = rub(1_500))))
+        assertNull(Purchases.replace(Engine(p), r1.copy(amount = rub(1_501))))
+        assertEquals("Можно вернуть не больше ${fmtRub(rub(1_500))} ₽", Purchases.editError(p, r1.copy(amount = rub(1_501))))
+        // Уменьшить можно всегда; без правки сумма та же.
+        assertNotNull(Purchases.replace(Engine(p), r1.copy(amount = rub(100))))
+        assertNotNull(Purchases.replace(Engine(p), r1))
+        // Дату возврата раньше покупки поставить нельзя.
+        assertNull(Purchases.replace(Engine(p), r1.copy(date = Date(2026, 11, 4))))
+    }
+
+    @Test fun purchaseCannotBeLowerThanRefunds() {
+        val p0 = base.copy(ops = base.ops + purchase)
+        val p1 = assertNotNull(Purchases.refund(p0, "b", rub(800), today, "r1"))
+        val p = assertNotNull(Purchases.refund(p1, "b", rub(500), today, "r2"))
+        val b = p.ops.first { it.id == "b" }
+        // Возвращено 1 300: покупка не меньше 1 300.
+        assertNull(Purchases.replace(Engine(p), b.copy(amount = -rub(1_299))))
+        assertNotNull(Purchases.replace(Engine(p), b.copy(amount = -rub(1_300))))
+        assertEquals(0L, Purchases.remaining(assertNotNull(Purchases.replace(Engine(p), b.copy(amount = -rub(1_300)))), "b"))
+        // Покупку нельзя сдвинуть позже возврата (возвраты сегодня, 18 ноября).
+        assertNull(Purchases.replace(Engine(p), b.copy(date = Date(2026, 11, 19))))
+        assertNotNull(Purchases.replace(Engine(p), b.copy(date = Date(2026, 11, 18))))
+    }
+
+    @Test fun splitEditNeedsMatchingSum() {
+        val lines = listOf(SplitLine("Продукты", rub(2_000)), SplitLine("Бытовое", rub(1_000)))
+        val p = base.copy(ops = base.ops + buy("s", Date(2026, 11, 14), 3_000, "Продукты", split = lines))
+        val s = p.ops.first { it.id == "s" }
+        // Сумму чека поменяли, строки нет: правка не проходит. Строки сошлись — проходит.
+        assertNull(Purchases.replace(Engine(p), s.copy(amount = -rub(3_500))))
+        val fixed = listOf(SplitLine("Продукты", rub(2_500)), SplitLine("Бытовое", rub(1_000)))
+        val q = assertNotNull(Purchases.replace(Engine(p), s.copy(amount = -rub(3_500), split = fixed)))
+        assertEquals(rub(8_900), left(q))
+        assertEquals(rub(3_500), q.ops.first { it.id == "s" }.split.sumOf { it.amount })
+    }
+
+    // ---------- Радар ----------
+
+    private fun cash(p: Profile, day: Date) = Radar.cash(Engine(p), today).first { it.date == day }.own
+
+    @Test fun radarTakesFuturePurchaseOnItsDay() {
+        // Покупка 3 000 28 ноября: деньги части 25–30 уменьшены (9 000 → 6 000), то есть на жизнь по дням 1 000 вместо 1 500.
+        // 27 ноября (3 дня части): на 3 × 500 = 1 500 больше, чем без покупки. 28 ноября: 4 × 500 − 3 000 = −1 000.
+        // 30 ноября: 6 × 500 − 3 000 = 0, то есть потоки сходятся; без вычитания покупки радар на 3 000 оптимистичнее.
+        val p = base.copy(ops = base.ops + buy("f", Date(2026, 11, 28), 3_000))
+        assertEquals(cash(base, Date(2026, 11, 27)) + rub(1_500), cash(p, Date(2026, 11, 27)))
+        assertEquals(cash(base, Date(2026, 11, 28)) - rub(1_000), cash(p, Date(2026, 11, 28)))
+        assertEquals(cash(base, Date(2026, 11, 30)), cash(p, Date(2026, 11, 30)))
+        // Карта и общий остаток: покупка со счёта «Карта».
+        val d = Radar.cash(Engine(p), today).first { it.date == Date(2026, 11, 28) }
+        assertEquals(Radar.cash(Engine(base), today).first { it.date == Date(2026, 11, 28) }.byAccount.getValue("Карта") - rub(1_000), d.byAccount.getValue("Карта"))
+    }
+
+    @Test fun radarAddsFutureRefundOnItsDay() {
+        // Покупка 5 ноября 2 000, возврат 800 на 25 ноября: деньги части не меняются (возврат в будущем), на счёт 800 приходят 25-го.
+        val p0 = base.copy(ops = base.ops + purchase)
+        val p = assertNotNull(Purchases.refund(p0, "b", rub(800), Date(2026, 11, 25), "r1"))
+        assertEquals(cash(p0, Date(2026, 11, 24)), cash(p, Date(2026, 11, 24)))
+        assertEquals(cash(p0, Date(2026, 11, 25)) + rub(800), cash(p, Date(2026, 11, 25)))
+    }
+
     // ---------- Разбивка чека ----------
 
     @Test fun splitReceiptIsOneRecord() {
@@ -169,10 +246,64 @@ class PurchasesTest {
         val p1 = reconciled()
         val p = spend(p1, 1_200, true)
         // Правка до 800: забирает 800; 12 400 − 1 200 − 800 + 800 = 11 200.
-        val e = Purchases.replace(Engine(p), p.ops.first { it.id == "x" }.copy(amount = -rub(800)))
+        val e = assertNotNull(Purchases.replace(Engine(p), p.ops.first { it.id == "x" }.copy(amount = -rub(800))))
         assertEquals(rub(800), e.ops.first { it.id == "x~nc" }.amount)
         assertEquals(rub(11_200), left(e))
         assertEquals(p1.ops, Purchases.delete(p, "x").ops)
+    }
+
+    @Test fun spendBeforeReconDayTakesShortfallOfAnotherPart() {
+        // Сверка 18 ноября: недостача 1 200 в части 10–24. Трата 8 ноября (часть 1–9) на 1 200 «уже в остатке» забирает эту
+        // недостачу в её части: плюс 1 200 «Без категории» 18 ноября. Часть 1–9: 13 500 + 1 200 = 14 700, перерасход 1 200 уходит
+        // в часть 10–24: 22 500 − 1 200 − (10 100 + 1 200 − 1 200) = 11 200, как и до траты (без двойного учёта); карта 30 700.
+        val p1 = reconciled()
+        val p = Purchases.addAtRecon(Engine(p1), buy("e", Date(2026, 11, 8), 1_200, "Кафе"), true)
+        val t = p.ops.first { it.id == "e~nc" }
+        assertEquals(Date(2026, 11, 18), t.date)
+        assertEquals(rub(1_200), t.amount)
+        assertEquals(rub(14_700), now(p).spent[0])
+        assertEquals(rub(11_200), left(p))
+        assertEquals(rub(30_700), bal(p))
+        // Удаление и правка идут вместе с забранной недостачей.
+        assertEquals(p1.ops, Purchases.delete(p, "e").ops)
+        val e = assertNotNull(Purchases.replace(Engine(p), p.ops.first { it.id == "e" }.copy(amount = -rub(700))))
+        assertEquals(rub(700), e.ops.first { it.id == "e~nc" }.amount)
+        assertEquals(Date(2026, 11, 18), e.ops.first { it.id == "e~nc" }.date)
+    }
+
+    @Test fun spendAfterEarlierShortfallDoesNotTakeIt() {
+        // Недостача 500 записана 10 ноября (более ранняя сверка), позже сверок не было. Трата 12 ноября «уже в остатке» её не забирает:
+        // обычная трата 800. Часть 10–24: 22 500 − (10 100 + 500 + 800) = 11 100; карта 31 900 − 500 = 31 400.
+        val short = Op("rc", Date(2026, 11, 10), -rub(500), "Карта", OpCat.NONE, Reconcile.NOTE)
+        val p0 = base.copy(ops = base.ops + short)
+        val p = Purchases.addAtRecon(Engine(p0), buy("x", Date(2026, 11, 12), 800, "Кафе"), true)
+        assertTrue(p.ops.none { it.id.endsWith(Purchases.TAKEOVER) })
+        assertEquals(rub(11_100), left(p))
+        assertEquals(rub(31_400), bal(p))
+        // А трата 9 ноября (до этой сверки) её забирает: 500 из 800.
+        val q = Purchases.addAtRecon(Engine(p0), buy("y", Date(2026, 11, 9), 800, "Кафе"), true)
+        assertEquals(rub(500), q.ops.first { it.id == "y~nc" }.amount)
+        assertEquals(Date(2026, 11, 10), q.ops.first { it.id == "y~nc" }.date)
+    }
+
+    @Test fun twoSpendsShareOneShortfall() {
+        // Недостача 1 200: первая трата 1 000 забирает 1 000, вторая 500 — только оставшиеся 200.
+        val p1 = spend(reconciled(), 1_000, true, "a")
+        val p = spend(p1, 500, true, "b")
+        assertEquals(rub(1_000), p.ops.first { it.id == "a~nc" }.amount)
+        assertEquals(rub(200), p.ops.first { it.id == "b~nc" }.amount)
+        // Часть 10–24: 22 500 − (10 100 + 1 200 − 1 200 + 1 000 + 500 − 0) = 10 900: после обеих трат недостача целиком объяснена.
+        assertEquals(rub(10_900), left(p))
+    }
+
+    @Test fun byCategorySubtractsTakenShortfall() {
+        // Недостача 1 200 «Без категории» и трата «Кафе» 1 200 «уже в остатке»: «Без категории» 1 200 − 1 200 = 0, не удваивается.
+        // Кафе: 1 300 + 980 + 860 + 1 200 = 4 340.
+        val by = Purchases.byCategory(spend(reconciled(), 1_200, true).ops)
+        assertEquals(0L, by[OpCat.NONE])
+        assertEquals(rub(4_340), by["Кафе"])
+        // Без траты «уже в остатке» недостача остаётся в «Без категории».
+        assertEquals(rub(1_200), Purchases.byCategory(reconciled().ops)[OpCat.NONE])
     }
 
     @Test fun questionOnlyWhenNotAfterReconDay() {
