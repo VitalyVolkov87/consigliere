@@ -179,9 +179,34 @@ fun WorkHistorySheet(model: AppModel, job: Job, onClose: () -> Unit, onChange: (
     }
 }
 
+/**
+ * Прошлая дата: что придёт строкой «Перерасчёт» и когда (задача №28). Считает ядро на копии данных: новое сравнивается с тем,
+ * что к выплате уже стояло, поэтому показывается только разница от этой правки.
+ */
+@Composable
+private fun RecalcEffect(model: AppModel, job: Job, changed: Job) {
+    val after = Engine(model.profile.copy(jobs = model.profile.jobs.map { if (it.id == job.id) changed else it }))
+    val before = model.engine.recalcPayments(job).flatMap { p -> p.recalc.map { (p.ref to it.ym) to it.gross } }.toMap()
+    val rows = after.recalcPayments(changed).flatMap { p -> p.recalc.map { r -> Triple(p, r, r.gross - (before[p.ref to r.ym] ?: 0L)) } }.filter { it.third > 0 }
+    InfoBox {
+        if (rows.isEmpty()) {
+            T("Перерасчёта нет", 14, 700)
+            Sub("Выплаты, которые уже пришли, остаются как были. По этой правке ничего не добавится.", size = 12)
+        } else {
+            rows.groupBy { it.first.ref }.values.forEach { g ->
+                val pay = g.first().first
+                T("Перерасчёт за ${g.joinToString(", ") { monthLow(it.second.ym) }}", 14, 700)
+                Kv(g.map { "Доплата за ${monthLow(it.second.ym)} до НДФЛ" to ruble(it.third) } + listOf("НДФЛ с доплаты" to ruble(-g.sumOf { it.second.ndfl }), "На руки" to ruble(g.sumOf { it.second.net })), total = true)
+                Sub("Придёт ${dateFull(pay.date)} вместе с выплатой «${pay.title.lowercase()}». Выплаты за прошлые месяцы остаются как были.", size = 12)
+            }
+        }
+    }
+}
+
 /** Было и станет начислено за месяц даты изменения; если дата внутри месяца, месяц делится по дням. */
 @Composable
 private fun MonthEffect(model: AppModel, job: Job, changed: Job, date: Date) {
+    if (date < model.today) { RecalcEffect(model, job, changed); return }
     val ym = date.ym
     val was = model.engine.slip(job, ym).gross
     val now = Engine(model.profile.copy(jobs = model.profile.jobs.map { if (it.id == job.id) changed else it })).slip(changed, ym).gross
@@ -195,8 +220,9 @@ private fun MonthEffect(model: AppModel, job: Job, changed: Job, date: Date) {
 /** Общие подсказки к дате: прошлое, запись на эту дату, записи после неё. */
 @Composable
 private fun DateNotes(model: AppModel, job: Job, date: Date) {
-    if (date < model.today.ym.first) Note("Дата в прошлом: расчёт тех месяцев обновится. Записанные траты и сверки не меняются.")
-    if (job.terms.any { it.from == date }) Note("На эту дату запись уже есть, она заменится.", "info")
+    if (model.pastRecordAt(job.id, date)) Note("На эту дату запись уже есть, а прошлое не меняется. Выберите другую дату.")
+    else if (date < model.today) Note("Дата в прошлом: выплаты, которые уже пришли, остаются как были. Разница придёт отдельной строкой «Перерасчёт» с ближайшей выплатой.", "info")
+    else if (job.terms.any { it.from == date }) Note("На эту дату запись уже есть, она заменится.", "info")
     job.laterThan(date).minByOrNull { it.from }?.let { Note("Дальше уже есть запись с ${dateFull(it.from)}. Она останется со своими значениями.", "info") }
 }
 
@@ -224,7 +250,7 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
     val bonusBp = bonus.map { bpOf(it) }
     val valid = newSalary > 0 && coefBp != null && northBp != null && bonusBp.all { it != null }
     val raise = newSalary > base.salary
-    val changed = valid && (newSalary != base.salary || coefBp != base.districtBp || northBp != base.northBp ||
+    val changed = valid && !model.pastRecordAt(job.id, date) && (newSalary != base.salary || coefBp != base.districtBp || northBp != base.northBp ||
         bonusBp.indices.any { bonusBp[it] != base.bonuses[it].bp })
     val edit: (JobTerms) -> JobTerms = { t ->
         t.copy(
@@ -242,7 +268,7 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
 
     Sheet(onClose) {
         H1("Изменить с даты")
-        Sub("${job.name}. Новая запись действует с выбранного дня, прошлое не меняется.")
+        Sub("${job.name}. Новая запись действует с выбранного дня. Выплаты, которые уже пришли, не меняются.")
         DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты", year = true) { date = it; calOpen = false }
         AmountInput(salary, { salary = it }, label = "Оклад в месяц", focus = false)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,7 +288,7 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
             }
         }
         DateNotes(model, job, date)
-        if (changed) MonthEffect(model, job, job.changedFrom(date, edit), date)
+        if (changed) MonthEffect(model, job, job.changedFrom(date, today, edit), date)
         Spacer(Modifier.weight(1f))
         Btn("Сохранить", changed) { model.changeJobFrom(job.id, date, edit); onClose() }
     }
@@ -284,7 +310,7 @@ fun WorkIndexSheet(model: AppModel, job: Job, onClose: () -> Unit, pct0: String 
         DateField(date, today, calOpen, { calOpen = !calOpen }, "С какой даты", year = true) { date = it; calOpen = false }
         DateNotes(model, job, date)
         if (bp != null) {
-            val indexed = job.indexedFrom(date, bp)
+            val indexed = job.indexedFrom(date, bp, today)
             InfoBox {
                 T("Оклад с ${dateFull(date)}", 14, 700)
                 Kv(listOf("Сейчас" to ruble(job.termsAt(date).salary), "Станет, +${fmtBp(bp)}" to ruble(indexed.termsAt(date).salary)))
@@ -292,6 +318,6 @@ fun WorkIndexSheet(model: AppModel, job: Job, onClose: () -> Unit, pct0: String 
             MonthEffect(model, job, indexed, date)
         }
         Spacer(Modifier.weight(1f))
-        Btn("Проиндексировать", bp != null) { bp?.let { model.indexJob(job.id, date, it); onClose() } }
+        Btn("Проиндексировать", bp != null && !model.pastRecordAt(job.id, date)) { bp?.let { model.indexJob(job.id, date, it); onClose() } }
     }
 }

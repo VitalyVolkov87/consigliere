@@ -192,11 +192,24 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     private fun editJob(id: String, edit: (Job) -> Job) = save(profile.copy(jobs = profile.jobs.map { if (it.id == id) edit(it) else it }))
 
-    /** Новая запись условий с даты [from]; прошлые записи не меняются. */
-    fun changeJobFrom(id: String, from: Date, edit: (JobTerms) -> JobTerms) = editJob(id) { it.changedFrom(from, edit) }
+    /**
+     * Новая запись условий с даты [from]; прошлые записи не меняются. Дата раньше сегодняшней — задним числом (задача №28):
+     * выплаты, которые уже пришли, остаются как были, разница приходит строкой «Перерасчёт» со следующей выплатой.
+     * Запись, уже стоящая на прошлой дате, не заменяется: это было бы исправлением прошлого.
+     */
+    fun changeJobFrom(id: String, from: Date, edit: (JobTerms) -> JobTerms) {
+        if (pastRecordAt(id, from)) return
+        editJob(id) { it.changedFrom(from, today, edit) }
+    }
 
-    /** Индексация: оклад × (1 + [bp] / 10 000) с даты [from]. */
-    fun indexJob(id: String, from: Date, bp: Int) = editJob(id) { it.indexedFrom(from, bp) }
+    /** Индексация: оклад × (1 + [bp] / 10 000) с даты [from], в том числе задним числом. */
+    fun indexJob(id: String, from: Date, bp: Int) {
+        if (pastRecordAt(id, from)) return
+        editJob(id) { it.indexedFrom(from, bp, today) }
+    }
+
+    /** На прошлой дате [date] у работы уже есть запись условий: заменить её значит переписать прошлые выплаты. */
+    fun pastRecordAt(id: String, date: Date): Boolean = date < today && profile.jobs.firstOrNull { it.id == id }?.terms?.any { it.from == date } == true
 
     /** Доход работы с 1 января до начала учёта: основная и районная база для НДФЛ по накопленной базе (задача №27). */
     fun setYearBase(id: String, main: Kop, district: Kop) = editJob(id) { it.copy(yearBaseMain = main, yearBaseDistrict = district) }
@@ -225,20 +238,26 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     // ---------- Работа: удержания (задача №4) ----------
 
     /**
-     * Новая строка удержаний с даты [Withhold.from] ([w]); у строки появляется свой номер. Дата раньше сегодняшнего дня не принимается:
-     * прошлые выплаты уже пришли и не пересчитываются.
+     * Новая строка удержаний с даты [Withhold.from] ([w]); у строки появляется свой номер. Дата раньше сегодняшнего дня — задним числом
+     * (задача №28): выплаты, которые уже пришли, остаются как были, недоудержанное приходит строкой «Перерасчёт» со следующей выплатой.
      */
     fun addWithhold(jobId: String, w: Withhold) {
         val from = w.from ?: today
-        if (from < today) return
-        editJob(jobId) { it.withholdAdded(w.copy(id = newKey("w"), from = from)) }
+        editJob(jobId) { it.withholdAdded(w.copy(id = newKey("w"), from = from), today) }
     }
 
-    /** Правка строки [key] с даты [from] (не раньше сегодня): прошлые выплаты считаются по прежней записи. */
+    /**
+     * Правка строки [key] с даты [from], в том числе прошлой: прошлые выплаты считаются по прежней записи, разница приходит
+     * со следующей выплатой. Запись, уже стоящая на прошлой дате, не заменяется: это было бы исправлением прошлого.
+     */
     fun changeWithholdFrom(jobId: String, key: String, from: Date, w: Withhold) {
-        if (from < today) return
-        editJob(jobId) { it.withholdChangedFrom(key, from, w) }
+        if (pastWithholdAt(jobId, key, from)) return
+        editJob(jobId) { it.withholdChangedFrom(key, from, w, today) }
     }
+
+    /** У строки [key] уже есть запись, которая начинается на прошлой дате [date]. */
+    fun pastWithholdAt(jobId: String, key: String, date: Date): Boolean =
+        date < today && profile.jobs.firstOrNull { it.id == jobId }?.withholds?.any { it.key == key && it.from == date } == true
 
     /** Закончить строку [key]: последняя выплата с удержанием — по дату [last] включительно, не раньше вчерашнего дня. */
     fun endWithhold(jobId: String, key: String, last: Date) {
