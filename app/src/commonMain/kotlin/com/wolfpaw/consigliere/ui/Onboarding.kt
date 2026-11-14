@@ -117,7 +117,12 @@ class OnbState(val today: Date, base: Profile?) {
     var prepay by mutableStateOf("")
     var prepayFrom by mutableStateOf<YearMonth?>(null)
     /** Первый месяц плана: от него считается остаток кредита, введённого с даты выдачи (задача №33). */
-    val planStart: YearMonth = base?.takeIf { !it.demo }?.startMonth ?: today.ym
+    private val keep: Profile? = base?.takeIf { !it.demo }
+    /** Первый запуск: точку отсчёта ещё можно выбрать (при правке своих данных она меняется в «Моих данных»). */
+    val fresh: Boolean = keep == null
+    /** Точка отсчёта «Считать с» (задача №36): по умолчанию сегодня, можно в прошлом. */
+    var point by mutableStateOf(today)
+    val planStart: YearMonth get() = keep?.startMonth ?: point.ym
     /** Свои счета по умолчанию для первого запуска: нужны уже в шаге кредитов (счёт списания). */
     fun ensureAccounts() { if (accounts.isEmpty()) { accounts += Account("Карта", Account.Kind.OWN, 0); accounts += Account("Наличные", Account.Kind.OWN, 0) } }
     init {
@@ -145,16 +150,18 @@ class OnbState(val today: Date, base: Profile?) {
         }
     }
     fun profile(base: Profile?): Profile {
-        val from = today.ym.first
+        val p = base?.takeIf { !it.demo }
+        val from = if (p == null) point.ym.first else today.ym.first
         val cardAccs = loans.filter { cards.containsKey(it.name) }.map { Account(it.name, Account.Kind.CARD, -it.balance, cards[it.name] ?: 0) }
         val accs = accounts.toList() + cardAccs
         val own = accs.filter { it.kind == Account.Kind.OWN }.sumOf { it.balance }
-        val p = base?.takeIf { !it.demo }
-        return (p ?: Profile(demo = false, startMonth = today.ym, reserveStart = own, planFrom = today, balancesAt = today)).copy(
+        val built = (p ?: Profile(demo = false, startMonth = today.ym, reserveStart = own, planFrom = today, balancesAt = today)).copy(
             demo = false, jobs = jobs.map { it.job(from) }, side = sides.mapIndexed { k, s -> s.side(today.ym, k) }, bills = bills.toList(), loans = loans.toList(),
             prepay = parseRub(prepay.replace(" ", "")) ?: 0, prepayFrom = prepayFrom, accounts = if (p == null) accs else accs.map { a -> p.accounts.firstOrNull { it.name == a.name && it.kind == a.kind }?.copy(limit = a.limit) ?: a },
             setup = -1, strategy = p?.strategy ?: "rate",
         )
+        // Точка в прошлом: остатки счетов введены на неё, кредиты пересчитываются назад по графику, резерв = свои деньги на эту дату.
+        return if (p == null && point < today) StartPoint.set(built, point, today, accounts.associate { it.name to it.balance }) else built
     }
 }
 
@@ -165,9 +172,9 @@ class OnbState(val today: Date, base: Profile?) {
  * записанные операции, цели и счета сохраняются.
  */
 @Composable
-fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: Int = 0, preset: Profile? = null, onDone: () -> Unit) {
+fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: Int = 0, preset: Profile? = null, point0: Date? = null, onDone: () -> Unit) {
     val today = if (edit || preset != null) model.today else model.realToday
-    val st = remember { OnbState(today, if (edit) model.profile else preset) }
+    val st = remember { OnbState(today, if (edit) model.profile else preset).also { s -> point0?.let { s.point = it } } }
     var step by remember { mutableStateOf(startStep) }
     var sub by remember { mutableStateOf("") }   // подшаг проверки: "", "actual", "withhold"
     // Шаги: доходы → по каждой работе 5 шагов → по каждому доходу 1 → платежи → кредиты → счета → готово.
@@ -206,7 +213,7 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (kind) {
-                "incomes" -> StepIncomes(st)
+                "incomes" -> { StepIncomes(st); if (st.fresh) StepPoint(st) }
                 "mode" -> StepMode(st.jobs[idx], idx, st.jobs.size, today)
                 "salary" -> StepSalary(st.jobs[idx], idx, st.jobs.size)
                 "bonus" -> StepBonus(st.jobs[idx], idx, st.jobs.size, today)
@@ -270,6 +277,15 @@ private fun StepIncomes(st: OnbState) {
             }
         }) { if (n == 0) st.counts[k] = 1 }
     }
+}
+
+/** «Считать с» (задача №36): точка отсчёта, по умолчанию сегодня; можно в прошлом, например 1 января. */
+@Composable
+internal fun StepPoint(st: OnbState) {
+    var open by remember { mutableStateOf(false) }
+    DateField(st.point, st.today, open, { open = !open }, "Считать с", year = true, max = st.today) { st.point = it; open = false }
+    Sub(if (st.point == st.today) "Можно выбрать день в прошлом, например 1 января: тогда посчитаем и прошедшие месяцы."
+        else "Месяцы, зарплата и платежи по кредитам считаются с этого дня. Остатки счетов вводите на эту дату.", size = 13)
 }
 
 @Composable
@@ -549,13 +565,18 @@ private fun StepLoans(st: OnbState) {
     if (editing != null) LoanForm(st, draft, editing!!, onDone = { editing = null })
     else Row(Modifier.clickable { start(null) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 18); T("Добавить", 15, 600, C.accent) }
     if (st.loans.isNotEmpty()) Column { Lbl("Досрочно в месяц, сверх платежей"); Spacer(Modifier.height(6.dp)); TextIn(st.prepay, { st.prepay = it }, "0", true, suffix = "₽") }
+    if (st.loans.isNotEmpty() && st.point < st.today) Sub("Остаток долга введите на сегодня: на ${dayMonth(st.point)} приложение пересчитает его по платежам.", size = 13)
     if (st.loans.isNotEmpty()) Column { Lbl("Начать с"); Spacer(Modifier.height(6.dp)); PrepayMonths(st.today.ym, st.prepayFrom, emptySet(), { st.prepayFrom = it }) }
     InfoBox { T("Достаточно остатка долга, ставки и платежа, график посчитается сам. Можно взять цифры из приложения банка.", 13, color = C.soft) }
 }
 
 @Composable
 private fun StepAccounts(st: OnbState) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { T("Сколько денег сейчас", 28, 800); T("На картах, в кошельке, на вкладах. Кредитки уже добавлены.", 15, color = C.muted) }
+    val past = st.point != st.today
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        T(if (past) "Остатки на ${dateYear(st.point)}" else "Сколько денег сейчас", 28, 800)
+        T(if (past) "Сколько было на картах, в кошельке, на вкладах в этот день. Кредитки уже добавлены." else "На картах, в кошельке, на вкладах. Кредитки уже добавлены.", 15, color = C.muted)
+    }
     st.ensureAccounts()
     var editing by remember { mutableStateOf<Int?>(null) }
     var name by remember { mutableStateOf("") }; var amt by remember { mutableStateOf("") }; var sav by remember { mutableStateOf(false) }
@@ -572,7 +593,7 @@ private fun StepAccounts(st: OnbState) {
     if (editing != null) Well(gap = 8) {
         Seg(listOf("Свои деньги", "Накопления"), if (sav) 1 else 0) { sav = it == 1 }
         TextIn(name, { name = it }, "Название")
-        AmountInput(amt, { amt = it }, label = "Сколько сейчас", focus = true)
+        AmountInput(amt, { amt = it }, label = if (past) "Остаток на ${dayMonth(st.point)}" else "Сколько сейчас", focus = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (editing!! >= 0) Btn2("Удалить", red = true, height = 42, size = 14) { st.dropAccountRef(st.accounts[editing!!].name, null); st.accounts.removeAt(editing!!); editing = null }
             Btn2("Сохранить", height = 42, size = 14) {

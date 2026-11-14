@@ -28,6 +28,13 @@ data class Job(
      */
     val yearBaseMain: Kop = 0,
     val yearBaseDistrict: Kop = 0,
+    /**
+     * К какому месяцу начала учёта относится введённая база НДФЛ ([yearBaseMain], [yearBaseDistrict]); null — к нынешнему [Profile.startMonth] (задача №36).
+     * Когда точку отсчёта сдвигают, введённое не теряется: база на новую точку считается от введённой по выплатам между точками.
+     */
+    val beforeAt: YearMonth? = null,
+    /** К какому месяцу начала учёта относится [earningsBefore]; null — к нынешнему [Profile.startMonth]: заработок остаётся за свои месяцы при сдвиге точки (задача №36). */
+    val earningsAt: YearMonth? = null,
     /** Последний рабочий день (включительно): с этой даты работа закончилась и ушла в архив, выплаты за дни после неё не приходят (задача №20). null — работаю. */
     val endedOn: Date? = null,
     /**
@@ -188,6 +195,11 @@ data class Profile(
     val overspendThresholdBp: Int = 2500,
     /** План начат с этого дня (первый запуск в середине месяца): резерв на начало = свои деньги в этот день. */
     val planFrom: Date? = null,
+    /**
+     * Сколько месяцев прошло от точки отсчёта до дня, когда её выбрали (задача №36): горизонт плана длиннее на них, чтобы вперёд оставалось
+     * те же 24 месяца. 0 — точка выбрана сегодня, как раньше.
+     */
+    val pastMonths: Int = 0,
     /** Первый запуск не закончен: номер шага; -1 — план готов. */
     val setup: Int = -1,
     /** Как направлять досрочку: rate / small / free / custom (порядок списка). */
@@ -265,7 +277,7 @@ data class CalendarSettings(val region: String = "", val regional: Set<Date> = e
 data class NdflYear(val mainFrom: Kop, val mainTo: Kop, val districtFrom: Kop, val districtTo: Kop)
 
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */
-class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calendar.build(), val horizon: Int = 24) {
+class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calendar.build(), val horizon: Int = 24 + profile.pastMonths) {
 
     val months: List<YearMonth> = generateSequence(profile.startMonth) { it.next() }.take(horizon).toList()
 
@@ -377,10 +389,25 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         return NdflYear(if (sameYear) adv.fromMain else sal.fromMain, sal.toMain, if (sameYear) adv.fromDistrict else sal.fromDistrict, sal.toDistrict)
     }
 
-    /** Введённая база с начала года до начала учёта; работа, начатая с начала учёта или позже, её не имеет. */
-    private fun manualBase(job: Job): Pair<Kop, Kop> {
+    /**
+     * База с 1 января до начала учёта (задача №36). Работа, начатая с начала учёта или позже, её не имеет; точка отсчёта на 1 января — тоже:
+     * до неё в этом году дохода нет. Введённая база относится к месяцу [Job.beforeAt] (null — к нынешнему началу учёта): если точку сдвинули,
+     * база на новую точку — введённая плюс выплаты между точками (точка раньше: минус, не меньше нуля). Введённая в прошлом году к этому
+     * году не относится: база считается от 1 января по выплатам. [pays] — все выплаты работы года начала учёта.
+     */
+    private fun manualBase(job: Job, pays: List<BasePay>): Pair<Kop, Kop> {
+        val start = profile.startMonth
         val s = job.startedAt
-        return if (s != null && s >= profile.startMonth.first) 0L to 0L else job.yearBaseMain to job.yearBaseDistrict
+        if ((s != null && s >= start.first) || start.m == 1) return 0L to 0L
+        val at = job.beforeAt
+        if (at == null || at == start) return job.yearBaseMain to job.yearBaseDistrict
+        fun between(a: Date, b: Date) = pays.filter { it.date >= a && it.date < b }
+        return when {
+            at.y < start.y -> between(Date(start.y, 1, 1), start.first).let { l -> l.sumOf { it.main } to l.sumOf { it.district } }
+            at.y > start.y -> 0L to 0L
+            at < start -> between(at.first, start.first).let { l -> (job.yearBaseMain + l.sumOf { it.main }) to (job.yearBaseDistrict + l.sumOf { it.district }) }
+            else -> between(start.first, at.first).let { l -> maxOf(0L, job.yearBaseMain - l.sumOf { it.main }) to maxOf(0L, job.yearBaseDistrict - l.sumOf { it.district }) }
+        }
     }
 
     /** Выплата работы, входящая в годовую базу: [key] — какая, [main] и [district] — сколько в основную и районную базу, [order] — порядок в один день. */
@@ -467,7 +494,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         pays.sortWith(compareBy<BasePay>({ it.date }, { it.order }))
 
         val startYear = y == profile.startMonth.y
-        val (manualMain, manualDistrict) = if (startYear) manualBase(job) else 0L to 0L
+        val (manualMain, manualDistrict) = if (startYear) manualBase(job, pays) else 0L to 0L
         val before = if (startYear) pays.count { it.date < profile.startMonth.first } else 0
         val tax = HashMap<String, PayTax>()
         fun put(p: BasePay, main: Kop, district: Kop) {
@@ -583,10 +610,11 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
      */
     fun priorMonths(job: Job): List<YearMonth> {
         if (job.earningsBefore <= 0) return emptyList()
-        val first = generateSequence(profile.startMonth.prev()) { it.prev() }.take(12).last()
+        val at = job.earningsAt ?: profile.startMonth
+        val first = generateSequence(at.prev()) { it.prev() }.take(12).last()
         val since = job.startedAt?.ym
         val from = if (since != null && since > first) since else first
-        return generateSequence(from) { it.next() }.takeWhile { it < profile.startMonth }.toList()
+        return generateSequence(from) { it.next() }.takeWhile { it < at }.toList()
     }
 
     /** Календарные дни месяца [m], которые входят во введённый заработок: в месяце начала работы — с этой даты. */
