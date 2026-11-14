@@ -252,7 +252,7 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
     Sheet(onClose, gap = 10) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { T(l.name, 20, 800); Sub("${pctText(l.rateOn(today))} · платёж ${money(l.paymentOn(today))} ₽ ${l.day}-го") }
-            Pill("Условия") { edit = !edit }
+            if (l.closedOn == null) Pill("Условия") { edit = !edit } // закрытый рефинансированием кредит не правится: его долг уже перешёл в новый
         }
         if (edit) LoanEdit(model, i, l) { edit = false }
         if (closed != null) Note("Закрыт ${dayMonth(closed)}: остаток погасил новый кредит.", "info")

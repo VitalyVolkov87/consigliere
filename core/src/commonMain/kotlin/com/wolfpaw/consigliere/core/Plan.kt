@@ -84,13 +84,13 @@ private fun periodInterest(l: Loan, ym: YearMonth, bal: Kop): Kop {
         while (d < pay) { sum += l.rateOn(d); d = d.plusDays(1) }
         return divRound(bal * sum, 3_650_000)
     }
-    val first = prev.plusDays(1)
-    if (l.terms.any { it.from > first && it.from < pay }) {
+    // Период — со дня прошлого платежа до дня перед новым (как в loanDebtAt); смена ставки внутри — по дням.
+    if (l.terms.any { it.from > prev && it.from < pay }) {
         var sum = 0L; var days = 0L; var d = prev
         while (d < pay) { sum += l.rateOn(d); days++; d = d.plusDays(1) }
         return divRound(bal * sum, 120_000 * days)
     }
-    return divRound(bal * l.rateOn(first), 120_000)
+    return divRound(bal * l.rateOn(prev), 120_000)
 }
 
 /** Месяц плана: всё, что пришло и ушло, и резерв на начало и на конец (FIN-RESERVE). */

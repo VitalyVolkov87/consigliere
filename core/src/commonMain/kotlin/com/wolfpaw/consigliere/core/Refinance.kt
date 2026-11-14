@@ -44,7 +44,8 @@ fun compareRefinance(p: Profile, i: Int, o: RefiOffer): RefiCompare {
     val sched = p.copy(prepayOnce = kept).loanSchedule(generateSequence(p.startMonth) { it.next() }.takeWhile { it <= upTo }.toList())
     val debt = loanDebtAt(l, i, sched, o.date, kept)
     // Как есть: тот же кредит со своими условиями, платежи строго после даты.
-    val rest = Loan(l.name, debt.principal, l.rateOn(o.date), l.paymentOn(o.date), l.day, terms = l.terms.filter { it.from > o.date })
+    // Все условия: смена ставки внутри текущего периода, но до даты, делит его проценты по дням.
+    val rest = Loan(l.name, debt.principal, l.rateBp, l.payment, l.day, terms = l.terms)
     val old = runAlone(rest, if (l.payAfter(o.date)) o.date.ym else o.date.ym.next(), l.paymentOn(o.date))
     val newDebt = debt.total + o.fee + (if (o.insuranceMonthly) 0 else o.insurance)
     val shell = Loan(l.name, newDebt, o.rateBp, 0, l.day, startsOn = o.date)
