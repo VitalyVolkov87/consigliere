@@ -176,6 +176,10 @@ data class Profile(
     val bills: List<Bill> = emptyList(),
     val loans: List<Loan> = emptyList(),
     val prepay: Kop = 0,
+    /** Досрочка идёт с этого месяца; null — с начала плана (задача №32). До него ни суммы, ни платежей закрытых кредитов в досрочку нет. */
+    val prepayFrom: YearMonth? = null,
+    /** Месяцы без досрочки (отпуск и т. п.): деньги остаются на жизнь, снежный ком в них тоже не идёт. */
+    val prepaySkip: Set<YearMonth> = emptySet(),
     val goals: List<Goal> = emptyList(),
     /** Остатки счетов на дату [balancesAt] (последняя сверка). */
     val accounts: List<Account> = emptyList(),
