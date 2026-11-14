@@ -186,8 +186,8 @@ fun WorkHistorySheet(model: AppModel, job: Job, onClose: () -> Unit, onChange: (
 @Composable
 private fun RecalcEffect(model: AppModel, job: Job, changed: Job) {
     val after = Engine(model.profile.copy(jobs = model.profile.jobs.map { if (it.id == job.id) changed else it }))
-    val before = model.engine.recalcPayments(job).flatMap { p -> p.recalc.map { (p.ref to it.ym) to it.gross } }.toMap()
-    val rows = after.recalcPayments(changed).flatMap { p -> p.recalc.map { r -> Triple(p, r, r.gross - (before[p.ref to r.ym] ?: 0L)) } }.filter { it.third > 0 }
+    val before = model.engine.recalcPayments(job).flatMap { p -> p.recalc.map { (p.ref to it.key) to it.gross } }.toMap()
+    val rows = after.recalcPayments(changed).flatMap { p -> p.recalc.map { r -> Triple(p, r, r.gross - (before[p.ref to r.key] ?: 0L)) } }.filter { it.third > 0 }
     InfoBox {
         if (rows.isEmpty()) {
             T("Перерасчёта нет", 14, 700)
@@ -195,8 +195,8 @@ private fun RecalcEffect(model: AppModel, job: Job, changed: Job) {
         } else {
             rows.groupBy { it.first.ref }.values.forEach { g ->
                 val pay = g.first().first
-                T("Перерасчёт за ${g.joinToString(", ") { monthLow(it.second.ym) }}", 14, 700)
-                Kv(g.map { "Доплата за ${monthLow(it.second.ym)} до НДФЛ" to ruble(it.third) } + listOf("НДФЛ с доплаты" to ruble(-g.sumOf { it.second.ndfl }), "На руки" to ruble(g.sumOf { it.second.net })), total = true)
+                T("Перерасчёт ${g.joinToString(", ") { recalcFor(it.second) }}", 14, 700)
+                Kv(g.map { "Доплата ${recalcFor(it.second)} до НДФЛ" to ruble(it.third) } + listOf("НДФЛ с доплаты" to ruble(-g.sumOf { it.second.ndfl }), "На руки" to ruble(g.sumOf { it.second.net })), total = true)
                 Sub("Придёт ${dateFull(pay.date)} вместе с выплатой «${pay.title.lowercase()}». Выплаты за прошлые месяцы остаются как были.", size = 12)
             }
         }
@@ -221,7 +221,7 @@ private fun MonthEffect(model: AppModel, job: Job, changed: Job, date: Date) {
 @Composable
 private fun DateNotes(model: AppModel, job: Job, date: Date) {
     if (model.pastRecordAt(job.id, date)) Note("На эту дату запись уже есть, а прошлое не меняется. Выберите другую дату.")
-    else if (date < model.today) Note("Дата в прошлом: выплаты, которые уже пришли, остаются как были. Разница придёт отдельной строкой «Перерасчёт» с ближайшей выплатой.", "info")
+    else if (date < model.today) Note("Дата в прошлом: выплаты, которые уже пришли, остаются как были. Разница придёт отдельной строкой «Перерасчёт» с ближайшей зарплатой.", "info")
     else if (job.terms.any { it.from == date }) Note("На эту дату запись уже есть, она заменится.", "info")
     job.laterThan(date).minByOrNull { it.from }?.let { Note("Дальше уже есть запись с ${dateFull(it.from)}. Она останется со своими значениями.", "info") }
 }

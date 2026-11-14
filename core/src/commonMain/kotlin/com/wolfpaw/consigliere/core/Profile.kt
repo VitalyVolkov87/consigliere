@@ -194,7 +194,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     // Запись условий, введённая задним числом ([JobTerms.enteredOn] = день ввода e), не меняет выплаты, которые уже пришли
     // (дата выплаты не позже e): они считаются по условиям, какими те были до ввода. «Вид k» — условия, известные после k-го
     // ввода (вид 0 — до первого, последний вид — все записи, то есть сама работа). Выплата идёт по самому раннему виду, после
-    // которого она уже пришла; разницу между последним видом и выплаченным [recalcOf] приносит со следующей выплатой.
+    // которого она уже пришла; разницу между последним видом и выплаченным [termRecalcs] приносит первая зарплата после дня ввода (не аванс, не отпускные).
     // Без записей с днём ввода всё это не работает: выплаты считаются по работе, как раньше.
 
     /** Дни, когда условия вводились задним числом, по возрастанию. */
@@ -307,8 +307,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         }
         rawVacationPays(job).filter { it.date.y == y }.forEach { pays += BasePay("vac:${it.vacation.start}", it.date, 2, it.gross, 0) }
         rawSickPays(job).filter { it.employerDate.y == y }.forEach { pays += BasePay("sick:${it.leave.start}", it.employerDate, 3, it.employerGross, 0) }
-        // Перерасчёт за прошлые месяцы входит в базу в день выплаты, с которой приходит, после остальных выплат этого дня.
-        termRecalcs(job).values.flatten().filter { it.date.y == y }.forEach { pays += BasePay("rc:${it.payKey}:${it.part.ym}", it.date, 4, it.part.main, it.part.district) }
+        // Перерасчёт за прошлые месяцы входит в базу в день зарплаты, с которой приходит, после остальных выплат этого дня.
+        termRecalcs(job).values.flatten().filter { it.date.y == y }.forEach { pays += BasePay("rc:${it.payKey}:${it.part.key}", it.date, 4, it.part.main, it.part.district) }
         pays.sortWith(compareBy<BasePay>({ it.date }, { it.order }))
 
         val startYear = y == profile.startMonth.y
@@ -333,10 +333,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /** Условия, по которым выплачены отпускные [v]: выплата, которая уже пришла до ввода задним числом, остаётся прежней. */
     private fun vacationView(job: Job, v: Vacation): Job = paidView(job) { payroll(it, v.start.ym).vacationDate(v) }
 
-    private fun rawVacationPays(job: Job): List<VacationPay> = job.vacations.map { v ->
-        val vj = vacationView(job, v)
-        payroll(vj, v.start.ym).vacationPay(v, vj.earnings12, avgDaily = average(vj, v).first)
-    }
+    private fun rawVacationPays(job: Job): List<VacationPay> = job.vacations.map { v -> vacationPayIn(vacationView(job, v), v) }
+
+    /** Отпускные [v] по условиям [vj] (вид условий или сама работа), до НДФЛ по годовой базе. */
+    private fun vacationPayIn(vj: Job, v: Vacation): VacationPay = payroll(vj, v.start.ym).vacationPay(v, vj.earnings12, avgDaily = average(vj, v).first)
 
     /** Отпускные с НДФЛ по накопленной годовой базе на день выплаты. */
     fun vacationPays(job: Job): List<VacationPay> = rawVacationPays(job).map { p ->
@@ -453,41 +453,35 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     fun sickPays(job: Job): List<SickPay> = rawSickPays(job).map { withYearTax(job, it) }
 
-    /** Выплата работодателя, которая получает перерасчёт: ключ как у [BasePay], ссылка как у [JobPay]. */
-    private class PayEvent(val date: Date, val order: Int, val ref: String, val key: String)
+    /** Зарплата (вторая выплата месяца), которая получает перерасчёт: ключ как у [BasePay], ссылка как у [JobPay]. */
+    private class PayEvent(val date: Date, val ref: String, val key: String)
 
-    /** Аванс, вторая часть зарплаты и отпускные, которые приходят в месяце [ym] (без сумм: только дата и ключи). Порядок как в [BasePay]. */
-    private fun payEvents(job: Job, ym: YearMonth): List<PayEvent> {
-        val out = ArrayList<PayEvent>()
+    /** Вторые выплаты зарплаты, которые приходят в месяце [ym] (без сумм: только дата и ключи). Аванс и отпускные перерасчёт не получают. */
+    private fun salaryEvents(job: Job, ym: YearMonth): List<PayEvent> {
         val start = job.startedAt
-        for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
-            if (start != null && x.last < start) continue
-            val p = paidSlip(job, x)
-            if (p.salaryDate.ym == ym) out += PayEvent(p.salaryDate, 0, "salary:${job.id}:$x", "sal:$x")
-            if (p.advanceDate.ym == ym) out += PayEvent(p.advanceDate, 1, "advance:${job.id}:$x", "adv:$x")
-        }
-        rawVacationPays(job).filter { it.date.ym == ym }.forEach { out += PayEvent(it.date, 2, "vacation:${job.id}:${it.vacation.start}", "vac:${it.vacation.start}") }
-        return out
+        return listOf(ym.prev().prev(), ym.prev(), ym).filter { x -> start == null || x.last >= start }
+            .mapNotNull { x -> paidSlip(job, x).salaryDate.takeIf { it.ym == ym }?.let { PayEvent(it, "salary:${job.id}:$x", "sal:$x") } }
     }
 
     /**
-     * Первая выплата работодателя после дня [e] (дата строго позже [e]). Больничное пособие не берётся: перерасчёт приходит
-     * с зарплатой, авансом или отпускными. null — выплат дальше нет.
+     * Первая выплата зарплаты после дня [e] (дата строго позже [e]): с ней приходит перерасчёт и доудержание (FIN-RECALC).
+     * Не аванс, не отпускные и не больничное пособие. null — зарплат дальше нет.
      */
-    private fun nextPayAfter(job: Job, e: Date): PayEvent? =
-        generateSequence(e.ym.prev()) { it.next() }.take(4).flatMap { payEvents(job, it).asSequence() }.filter { it.date > e }
-            .minWithOrNull(compareBy<PayEvent>({ it.date }, { it.order }))
+    private fun nextSalaryAfter(job: Job, e: Date): PayEvent? =
+        generateSequence(e.ym.prev()) { it.next() }.take(4).flatMap { salaryEvents(job, it).asSequence() }.filter { it.date > e }.minByOrNull { it.date }
 
-    /** Перерасчёт [part] в выплате с ключом [payKey] (дата [date], ссылка [ref]). */
+    /** Перерасчёт [part] в зарплате с ключом [payKey] (дата [date], ссылка [ref]). */
     private class RecalcItem(val payKey: String, val ref: String, val date: Date, val part: PayRecalc)
 
     private val termRecalcCache = HashMap<String, Map<String, List<RecalcItem>>>()
 
     /**
-     * Перерасчёт за прошлые месяцы по ключам выплат: после каждого ввода задним числом (день e) за каждый месяц, зарплата за который
-     * уже пришла (не позже e), набегает разница между новыми условиями и прежними, а приходит она с первой выплатой после e.
-     * Разница считается по каждой базе отдельно, не меньше нуля: понижение задним числом ничего не забирает назад (вопрос тим-лиду).
-     * Отпускные и больничные уже выплаченные не пересчитываются.
+     * Перерасчёт за прошлые месяцы по ключам зарплат: после каждого ввода задним числом (день e) за каждый месяц, зарплата за который
+     * уже пришла (не позже e), набегает разница между новыми условиями и прежними, а приходит она с первой зарплатой после e.
+     * Разница месяца — общая по основной и районной базе: меньше или равна нулю — не выплачивается (понижение задним числом
+     * ничего не забирает назад), больше — приходит, а части по базам сохраняют свой знак (оклад повысили, северную снизили).
+     * Отпускные, которые уже пришли, пересчитываются, если повышение задним числом попало в их расчётный период
+     * (ПП № 922, п. 16): разница отпускных тоже строка перерасчёта, с тем же правилом про знак. Больничные не пересчитываются.
      */
     private fun termRecalcs(job: Job): Map<String, List<RecalcItem>> {
         val cuts = termCuts(job)
@@ -496,34 +490,42 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val out = LinkedHashMap<String, MutableList<RecalcItem>>()
             for ((i, e) in cuts.withIndex()) {
                 val k = i + 1
-                val target = nextPayAfter(job, e) ?: continue
+                val target = nextSalaryAfter(job, e) ?: continue
+                fun add(part: PayRecalc) {
+                    val list = out.getOrPut(target.key) { ArrayList() }
+                    val at = list.indexOfFirst { it.part.key == part.key }
+                    if (at >= 0) list[at] = RecalcItem(target.key, target.ref, target.date, part.copy(main = list[at].part.main + part.main, district = list[at].part.district + part.district))
+                    else list += RecalcItem(target.key, target.ref, target.date, part)
+                }
                 var m = profile.startMonth.prev().prev()
                 while (m <= e.ym) {
                     val salary = paidSlip(job, m).salaryDate
                     if (salary >= profile.startMonth.first && paidIndex(job) { rawSlip(it, m).salaryDate } < k) {
                         val before = rawSlip(termsView(job, k - 1), m)
                         val after = rawSlip(termsView(job, k), m)
-                        val main = maxOf(0L, after.mainBase - before.mainBase)
-                        val district = maxOf(0L, after.districtBase - before.districtBase)
-                        if (main + district > 0) {
-                            val list = out.getOrPut(target.key) { ArrayList() }
-                            val at = list.indexOfFirst { it.part.ym == m }
-                            if (at >= 0) list[at] = RecalcItem(target.key, target.ref, target.date, PayRecalc(m, list[at].part.main + main, list[at].part.district + district))
-                            else list += RecalcItem(target.key, target.ref, target.date, PayRecalc(m, main, district))
-                        }
+                        val main = after.mainBase - before.mainBase
+                        val district = after.districtBase - before.districtBase
+                        if (main + district > 0) add(PayRecalc(m, main, district))
                     }
                     m = m.next()
                 }
+                for (v in job.vacations) {
+                    val paidOn = payroll(vacationView(job, v), v.start.ym).vacationDate(v)
+                    if (paidOn < profile.startMonth.first || paidIndex(job) { payroll(it, v.start.ym).vacationDate(v) } >= k) continue
+                    val diff = vacationPayIn(termsView(job, k), v).gross - vacationPayIn(termsView(job, k - 1), v).gross
+                    if (diff > 0) add(PayRecalc(v.start.ym, diff, 0, vacation = v.start))
+                }
             }
-            out
+            // Порядок один и для листка, и для НДФЛ в базе: по месяцам, в месяце зарплата, потом отпускные.
+            out.mapValues { (_, list) -> list.sortedWith(compareBy<RecalcItem>({ it.part.ym }, { it.part.vacation != null })) }
         }
     }
 
-    /** Выплата [pay] с перерасчётом, который приходит с ней (ключ выплаты [key]): сумма и НДФЛ выплаты растут на него. */
+    /** Зарплата [pay] с перерасчётом, который приходит с ней (ключ выплаты [key]): сумма и НДФЛ выплаты растут на него. */
     private fun withRecalc(job: Job, key: String, pay: JobPay): JobPay {
         val items = termRecalcs(job)[key] ?: return pay
         val tax = yearTax(job, pay.date.y).tax
-        val parts = items.sortedBy { it.part.ym }.map { r -> tax["rc:$key:${r.part.ym}"].let { t -> if (t == null) r.part else r.part.copy(ndfl = t.main + t.district) } }
+        val parts = items.map { r -> tax["rc:$key:${r.part.key}"].let { t -> if (t == null) r.part else r.part.copy(ndfl = t.main + t.district) } }
         return pay.copy(gross = pay.gross + parts.sumOf { it.gross }, ndfl = pay.ndfl + parts.sumOf { it.ndfl }, recalc = parts)
     }
 
@@ -541,9 +543,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             if (start != null && x.last < start) continue
             val p = slip(job, x)
             if (p.salaryDate.ym == ym) out += withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.gross - p.advanceGross, p.ndfl - p.advanceNdfl, period = x))
-            if (p.advanceDate.ym == ym) out += withRecalc(job, "adv:$x", JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x))
+            if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x)
         }
-        vacationPays(job).filter { it.date.ym == ym }.forEach { out += withRecalc(job, "vac:${it.vacation.start}", JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl, period = it.vacation.start.ym)) }
+        vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl, period = it.vacation.start.ym) }
         sickPays(job).forEach { p ->
             val ref = "sick:${job.id}:${p.leave.start}"
             if (p.employerDate.ym == ym) out += JobPay(p.employerDate, "Больничный, работодатель", ref, p.employerGross, p.employerNdfl, period = p.leave.start.ym)
@@ -573,7 +575,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /**
      * Доудержание за прошлые месяцы: запись удержания введена или изменена задним числом (день ввода e). Выплаты не позже e уже
      * пришли без неё; сколько с них положено по новой записи сверх прежней (по их собственной сумме после НДФЛ, без их предела),
-     * набегает за месяц выплаты и удерживается с первой выплаты после e, вместе с остальными удержаниями и в их пределе (ст. 138 ТК).
+     * набегает за месяц выплаты и удерживается с первой зарплаты после e (FIN-RECALC), вместе с остальными удержаниями и в их пределе (ст. 138 ТК).
      * То, что в предел не поместилось, уходит долгом на следующие выплаты, как и всё остальное. Меньше нуля не бывает:
      * если запись задним числом уменьшили, назад ничего не возвращается (вопрос тим-лиду). Ключ: ссылка и дата выплаты → ключ строки → месяцы.
      */
@@ -583,7 +585,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         return whRecalcCache.getOrPut(job.id) {
             val out = LinkedHashMap<Pair<String, Date>, LinkedHashMap<String, LinkedHashMap<YearMonth, Kop>>>()
             for (e in cuts) {
-                val target = nextPayAfter(job, e) ?: continue
+                val target = nextSalaryAfter(job, e) ?: continue
                 val was = job.withholdsKnownAt(e.plusDays(-1))
                 val now = job.withholdsKnownAt(e)
                 // (ключ строки, месяц) → сколько добавилось по выплатам, которые пришли не позже e

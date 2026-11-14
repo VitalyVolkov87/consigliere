@@ -108,18 +108,26 @@ private fun Expand(title: String, value: String, dot: Color, open: Boolean, onCl
     }
 }
 
+/** К чему относится строка перерасчёта: «за октябрь» (зарплата) или «отпускных за ноябрь». */
+fun recalcFor(r: PayRecalc): String = if (r.vacation != null) "отпускных за ${monthLow(r.ym)}" else "за ${monthLow(r.ym)}"
+
 /** Строки перерасчёта за прошлые месяцы для таблицы листка: «Перерасчёт за октябрь 4 080» и НДФЛ с него. */
 private fun recalcRows(rc: List<PayRecalc>): List<Pair<String, String>> {
     if (rc.isEmpty()) return emptyList()
     val ndfl = rc.sumOf { it.ndfl }
-    return rc.map { "Перерасчёт за ${monthLow(it.ym)}" to money(it.gross) } + (if (ndfl > 0) listOf("НДФЛ с перерасчёта" to money(-ndfl)) else emptyList())
+    return rc.map { "Перерасчёт ${recalcFor(it)}" to money(it.gross) } + (if (ndfl > 0) listOf("НДФЛ с перерасчёта" to money(-ndfl)) else emptyList())
 }
 
 /** Почему в выплате есть перерасчёт. */
 @Composable
 private fun RecalcNote(rc: List<PayRecalc>) {
     if (rc.isEmpty()) return
-    Sub("Перерасчёт за ${rc.joinToString(", ") { monthLow(it.ym) }}: условия изменены задним числом, а выплаты за ${if (rc.size > 1) "эти месяцы" else "этот месяц"} уже пришли по прежним. Разница вошла в базу НДФЛ в день этой выплаты.", size = 12)
+    val what = when {
+        rc.all { it.vacation != null } -> "отпускные уже пришли"
+        rc.any { it.vacation != null } -> "выплаты за эти месяцы и отпускные уже пришли"
+        else -> "выплаты за ${if (rc.size > 1) "эти месяцы" else "этот месяц"} уже пришли"
+    }
+    Sub("Перерасчёт ${rc.joinToString(", ") { recalcFor(it) }}: условия изменены задним числом, а $what по прежним. Разница вошла в базу НДФЛ в день этой выплаты.", size = 12)
 }
 
 /** Строка про накопленную базу и ставку: «Основная база с начала года: было …, стало …. Ставка 13%.» */

@@ -363,7 +363,7 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
 
         DateField(from, today, fromOpen, { fromOpen = !fromOpen }, if (isNew) "Удерживать с даты" else "Изменить с даты", year = true) { from = it; fromOpen = false }
         if (blocked) Note("На эту дату запись уже есть, а прошлое не меняется. Выберите другую дату.")
-        else if (from < today) Note("Дата в прошлом: выплаты, которые уже пришли, остаются как были. Недоудержанное придёт отдельной строкой «Перерасчёт» с ближайшей выплатой, в пределе ст. 138 ТК вместе с остальными удержаниями.", "info")
+        else if (from < today) Note("Дата в прошлом: выплаты, которые уже пришли, остаются как были. Недоудержанное придёт отдельной строкой «Перерасчёт» с ближайшей зарплатой, в пределе ст. 138 ТК вместе с остальными удержаниями.", "info")
         else if (!isNew) Sub("Прошлые выплаты останутся как были, новое условие действует с этой даты.", size = 12)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {

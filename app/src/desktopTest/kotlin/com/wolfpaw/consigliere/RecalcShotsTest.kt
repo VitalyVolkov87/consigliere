@@ -17,7 +17,7 @@ import kotlin.test.Test
 /**
  * Снимки задачи №28 «Изменения задним числом»: 390×844 dp, плотность 2. Макеты 4.06, 2.22.
  * «Сегодня» — 18 ноября 2026. Индексация 5% с 1 октября введена сегодня: октябрьские выплаты прежние, разница 4 080
- * (НДФЛ 530) приходит с авансом 25 ноября строкой «Перерасчёт за октябрь». Файлы — папка app/build/shots, имена начинаются с Recalc.
+ * (НДФЛ 531) приходит с первой зарплатой после ввода, 10 декабря, строкой «Перерасчёт за октябрь»; аванс 25 ноября уже по новым условиям. Файлы — папка app/build/shots, имена начинаются с Recalc.
  */
 class RecalcShotsTest {
     private val out = File("build/shots").apply { mkdirs() }
@@ -61,25 +61,31 @@ class RecalcShotsTest {
         // Запись уже стоит на прошлой дате: заменить её нельзя, кнопка не работает.
         shot("RecalcChangePastTaken", direct { WorkChangeSheet(model(base), job, {}, date0 = Date(2026, 3, 1), salary0 = "52 500") })
 
-        // Листок аванса 25 ноября со строкой «Перерасчёт за октябрь»; второй кадр — листок второй части за октябрь, он прежний.
+        // Листок зарплаты за ноябрь 10 декабря со строкой «Перерасчёт за октябрь»; второй кадр — листок второй части за октябрь, он прежний.
         val indexed = job.indexedFrom(oct1, 500, today)
         val m = model(withJob(indexed))
         val nov = YearMonth(2026, 11)
+        val dec = YearMonth(2026, 12)
         val flows = m.engine.incomes(nov)
-        shotTall("RecalcAdvance") { App(m, UiState(sheet = SheetReq("flow", flow = flows.first { it.ref.startsWith("advance") }))) }
+        shotTall("RecalcSalaryNovember") { App(m, UiState(sheet = SheetReq("flow", flow = m.engine.incomes(dec).first { it.ref.startsWith("salary") }))) }
         shotTall("RecalcSalaryOctober") { App(m, UiState(sheet = SheetReq("flow", flow = flows.first { it.ref.startsWith("salary") }))) }
+
+        // Отпускные 16–22 ноября пришли 13 ноября по прежним условиям: разница идёт отдельной строкой рядом с перерасчётом зарплаты.
+        val onVacation = job.copy(vacations = listOf(Vacation(Date(2026, 11, 16), Date(2026, 11, 22)))).indexedFrom(oct1, 500, today)
+        val mv = model(withJob(onVacation))
+        shotTall("RecalcVacation") { App(mv, UiState(sheet = SheetReq("flow", flow = mv.engine.incomes(dec).first { it.ref.startsWith("salary") }))) }
 
         // Удержание задним числом: форма с прошлой датой и листок, где доудержание идёт отдельной строкой.
         val alimony = Withhold("alimony", "Алименты", bp = 2500, afterTax = true, id = "w-al", from = Date(2026, 10, 1))
         shotTall("RecalcWithholdForm", direct { WithholdSheet(model(base), "job", "new:alimony", {}, from0 = oct1) })
         val held = withJob(job.withholdAdded(alimony, today))
         val mh = model(held)
-        val advFlow = mh.engine.incomes(nov).first { it.ref.startsWith("advance") }
-        shotTall("RecalcWithholdAdvance") { App(mh, UiState(sheet = SheetReq("flow", flow = advFlow))) }
+        val salFlow = mh.engine.incomes(dec).first { it.ref.startsWith("salary") }
+        shotTall("RecalcWithholdSalary") { App(mh, UiState(sheet = SheetReq("flow", flow = salFlow))) }
         // Предел ст. 138 ТК: доудержание не помещается, остаток идёт долгом на следующие выплаты.
         val big = alimony.copy(bp = 0, law = true, children = listOf(Child("Ребёнок", Date(2015, 5, 5))), id = "w-big")
         val mb = model(withJob(job.withholdAdded(big, today).withholdAdded(Withhold("writ", "Исполнительный лист", fixed = rub(30_000), afterTax = true, id = "w-wr", from = oct1), today)))
-        val bigFlow = mb.engine.incomes(nov).first { it.ref.startsWith("advance") }
+        val bigFlow = mb.engine.incomes(dec).first { it.ref.startsWith("salary") }
         shotTall("RecalcWithholdCut") { App(mb, UiState(sheet = SheetReq("flow", flow = bigFlow))) }
     }
 }
