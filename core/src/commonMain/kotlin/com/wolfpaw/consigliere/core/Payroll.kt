@@ -1,6 +1,9 @@
 package com.wolfpaw.consigliere.core
 
-/** Премия (FIN-BONUS). [bp] — доля оклада за отработанные дни. */
+/**
+ * Премия (FIN-BONUS). Размер: процент [bp] или сумма [fixed] (если больше 0, процент не используется).
+ * Срок: [payDate] — разовая премия, выплата в эту дату отдельно от зарплаты; иначе по [months] с зарплатой за месяц начисления.
+ */
 data class Bonus(
     val name: String,
     val bp: Int,
@@ -8,13 +11,21 @@ data class Bonus(
     val guaranteed: Boolean = true,
     /** Начисляются ли на премию районный коэффициент и северная надбавка. */
     val withCoefficients: Boolean = true,
-    /** Месяцы начисления (1–12); пусто — каждый месяц. Квартальная — 3, 6, 9, 12. */
+    /** Месяцы начисления (1–12); пусто — каждый месяц. Квартальная — 3, 6, 9, 12 (или со сдвигом: 1, 4, 7, 10). */
     val months: List<Int> = emptyList(),
-    /** База: true — оклад за отработанные дни, false — полный оклад. */
+    /** База процента: true — оклад за отработанные дни, false — полный оклад. */
     val onWorked: Boolean = true,
+    /** Сумма до НДФЛ; 0 — премия процентом от оклада. */
+    val fixed: Kop = 0,
+    /** Разовая премия: дата выплаты. Месяцы [months] тогда не используются, в зарплату она не входит. */
+    val payDate: Date? = null,
 ) {
-    fun due(ym: YearMonth) = months.isEmpty() || ym.m in months
+    /** Начисляется ли премия с зарплатой за месяц [ym]: разовая нет, она выплачивается в свою дату. */
+    fun due(ym: YearMonth) = payDate == null && (months.isEmpty() || ym.m in months)
 }
+
+/** Премия в расчётном листке: [amount] — начислено по ней за месяц без районного и северной (они в листке отдельно). */
+data class BonusLine(val bonus: Bonus, val amount: Kop)
 
 /** Условия одной работы по найму на дату [from] (история условий — список таких записей). */
 data class JobTerms(
@@ -142,6 +153,8 @@ data class Payslip(
     val advanceBase: Kop = 0,
     /** Надбавка за дни вахты: без НДФЛ, в начислено не входит, приходит со второй выплатой. */
     val watch: Kop = 0,
+    /** Премии месяца по названиям: сколько начислено по каждой (в сумме они дают [bonus]). */
+    val bonusLines: List<BonusLine> = emptyList(),
 ) {
     val gross: Kop get() = base + bonus + overtime + district + north
     val ndfl: Kop get() = ndflMain + ndflDistrict
@@ -206,6 +219,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
         var overtimeSum = 0L; var overtimeMinutes = 0
         var advBase = 0L; var advExtra = 0L; var watchSum = 0L
         val pieces = ArrayList<Pair<JobTerms, Kop>>()
+        val bonusLines = LinkedHashMap<String, BonusLine>()
         for ((t, ds) in days.groupBy { termsAt(history, it) }) {
             // Каждый кусок округляется до копейки отдельно.
             val part = if (sch.paidByHours) sch.pay(cal, t, ds.filter { worked(it) }, normHours) else divRound(t.salary * ds.count { worked(it) }, norm)
@@ -215,7 +229,9 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             val calWork = ds.count { sch.scheduled(cal, it) }
             // При почасовой оплате оклада нет: полный оклад куска — начисление за все дни графика куска (ставка × часы).
             val fullPart = if (sch.hourly) sch.pay(cal, t, ds.filter { sch.scheduled(cal, it) }, normHours) else 0L
+            // Сумма делится по рабочим дням куска, как оклад с базой «полный оклад»: отпуск и больничный её не уменьшают.
             fun bonusOf(b: Bonus) = when {
+                b.fixed > 0 -> divRound(b.fixed * calWork, norm)
                 b.onWorked -> pct(part, b.bp)
                 sch.hourly -> pct(fullPart, b.bp)
                 else -> divRound(t.salary * b.bp * calWork, 10_000L * norm)
@@ -226,6 +242,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             val partOvertime = ot.sumOf { overtimePay(otSalary, it.minutes, normHours) }
             val coefBase = part + partOvertime + due.filter { it.withCoefficients }.sumOf { bonusOf(it) }
             val partBonus = due.sumOf { bonusOf(it) }
+            due.forEach { b -> bonusLines[b.name] = BonusLine(b, (bonusLines[b.name]?.amount ?: 0L) + bonusOf(b)) }
             val partDistrict = pct(coefBase, t.districtBp)
             val partNorth = pct(coefBase, t.northBp)
             base += part
@@ -269,7 +286,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             advanceGross = advBase + advExtra, advanceNdfl = advNdfl,
             advanceDate = advanceDate, salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
             pieces = pieces, sickDays = sickDays, unpaidDays = unpaidDays, overtime = overtimeSum, overtimeMinutes = overtimeMinutes,
-            advanceBase = advBase, watch = watchSum,
+            advanceBase = advBase, watch = watchSum, bonusLines = bonusLines.values.toList(),
         )
     }
 

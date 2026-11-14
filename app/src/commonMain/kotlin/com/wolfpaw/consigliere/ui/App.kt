@@ -99,7 +99,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
                 val leave = job?.sick?.firstOrNull { it.start.toString() == parts.getOrNull(2) }
                 if (job != null && leave != null) SickSheet(model, job, leave, close) { ui.sheet = SheetReq("work", id = job.id) } else close()
             }
-            else if (f.ref.startsWith("salary") || f.ref.startsWith("advance") || f.ref.startsWith("vacation"))
+            else if (f.ref.startsWith("salary") || f.ref.startsWith("advance") || f.ref.startsWith("vacation") || f.ref.startsWith("bonus:"))
                 SalarySheet(model, f, close, onSick = { j, l -> ui.sheet = SheetReq("worksick", id = j.id, date = l.start) }) { ui.sheet = SheetReq("data") }
             else if (f.ref.startsWith(Recurring.REF)) engine.recOf(f.ref)?.let { RecurringSheet(model, f, it, close) } ?: close()
             else FlowSheet(model, f, close) { ui.sheet = SheetReq("flow", flow = it) }

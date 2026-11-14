@@ -370,6 +370,41 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
     /** НДФЛ каждой выплаты года: ключ выплаты → налог и базы. */
     private class YearTax(val job: Job, val tax: Map<String, PayTax>)
 
+    /** Разовая премия (FIN-BONUS): выплата в свою дату, [main] в основную базу НДФЛ, [district] (районный и северная) в районную. */
+    class OncePay(val bonus: Bonus, val date: Date, val main: Kop, val district: Kop) {
+        val key: String get() = "bonus:${bonus.name}:$date"
+        val gross: Kop get() = main + district
+    }
+
+    /**
+     * Разовые премии работы: суммой, с датой выплаты, гарантированные. Выплата идёт, если в условиях на её дату премия есть, а работа
+     * на эту дату идёт: до «Работаю с» и после последнего дня премия не приходит. Районный и северная — по ставкам на дату выплаты.
+     * Сумма разовой премии процентом не считается (правило не утверждено).
+     */
+    fun onceBonuses(job: Job): List<OncePay> =
+        job.terms.flatMap { t -> t.bonuses.filter { it.payDate != null && it.guaranteed && it.fixed > 0 } }
+            .distinctBy { it.name to it.payDate }
+            .mapNotNull { b ->
+                val d = b.payDate ?: return@mapNotNull null
+                val t = job.termsAt(d)
+                val tb = t.bonuses.firstOrNull { it.name == b.name && it.payDate == d && it.guaranteed && it.fixed > 0 } ?: return@mapNotNull null
+                if (job.startedAt?.let { d < it } == true || job.endedOn?.let { d > it } == true) return@mapNotNull null
+                val extra = if (tb.withCoefficients) pct(tb.fixed, t.districtBp) + pct(tb.fixed, t.northBp) else 0L
+                // Дата выплаты на выходной — накануне в рабочий день, как зарплата (ст. 136 ТК), если у работы включён перенос.
+                OncePay(tb, if (t.shiftPayday) cal.shiftBack(d) else d, tb.fixed, extra)
+            }.sortedWith(compareBy<OncePay>({ it.date }, { it.bonus.name }))
+
+    /** Ссылка выплаты разовой премии (ключ плановой строки). */
+    fun onceRef(job: Job, o: OncePay) = "bonus:${job.id}:${o.date}:${o.bonus.name}"
+
+    /** НДФЛ разовой премии по основной и районной базе и накопленные базы до и после неё: для пояснения «как посчитано». */
+    class OnceTax(val main: Kop, val district: Kop, val year: NdflYear)
+
+    fun onceTax(job: Job, o: OncePay): OnceTax {
+        val t = yearTax(job, o.date.y).tax[o.key] ?: NO_TAX
+        return OnceTax(t.main, t.district, NdflYear(t.fromMain, t.toMain, t.fromDistrict, t.toDistrict))
+    }
+
     private val yearTaxes = HashMap<Pair<String, Int>, YearTax>()
 
     private fun yearTax(job: Job, y: Int): YearTax = yearTaxes[job.id to y]?.takeIf { it.job == job } ?: buildYearTax(job, y).also { yearTaxes[job.id to y] = it }
@@ -395,6 +430,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         }
         rawVacationPays(job).filter { it.date.y == y }.forEach { pays += BasePay("vac:${it.vacation.start}", it.date, 2, it.gross, 0) }
         rawSickPays(job).filter { it.employerDate.y == y }.forEach { pays += BasePay("sick:${it.leave.start}", it.employerDate, 3, it.employerGross, 0) }
+        // Разовая премия входит в базу в день выплаты, после остальных выплат этого дня (ст. 223 п. 2 НК).
+        onceBonuses(job).filter { it.date.y == y }.forEach { pays += BasePay(it.key, it.date, 7, it.main, it.district) }
         // Перерасчёт за прошлые месяцы входит в базу в день зарплаты, с которой приходит, после остальных выплат этого дня.
         termRecalcs(job).values.flatten().filter { it.date.y == y }.forEach { pays += BasePay("rc:${it.payKey}:${it.part.key}", it.date, 4, it.part.main, it.part.district) }
         // Компенсация отпуска и облагаемая часть выходного пособия идут в основную базу в день последней зарплаты, после перерасчёта.
@@ -809,6 +846,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
             val p = slip(job, x)
             if (p.salaryDate.ym == ym) out += withSettlement(job, x, withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.salaryGross, maxOf(0L, p.ndfl - p.advanceNdfl), period = x)))
             if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x)
+        }
+        onceBonuses(job).filter { it.date.ym == ym }.forEach { o ->
+            val tax = onceTax(job, o)
+            out += JobPay(o.date, "Премия «${o.bonus.name}»", onceRef(job, o), o.gross, tax.main + tax.district, period = o.date.ym)
         }
         vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl, period = it.vacation.start.ym) }
         sickPays(job).forEach { p ->

@@ -28,7 +28,8 @@ object ProfileJson {
                         "enteredOn" to t.enteredOn?.let { d(it) },
                         "hourlyRate" to t.hourlyRate.takeIf { it != 0L }, "watchDaily" to t.watchDaily.takeIf { it != 0L },
                         "bonuses" to t.bonuses.map { b -> obj("name" to b.name, "bp" to b.bp, "guaranteed" to b.guaranteed, "withCoefficients" to b.withCoefficients,
-                            "months" to b.months, "onWorked" to b.onWorked) })
+                            "months" to b.months, "onWorked" to b.onWorked,
+                            "fixed" to b.fixed.takeIf { it != 0L }, "payDate" to b.payDate?.let { d(it) }) })
                 },
                 "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) },
                 "mode" to j.mode,
@@ -155,7 +156,8 @@ object ProfileJson {
                     j.objs("terms").map { t ->
                         JobTerms(pd(t.string("from")), t.long("salary"),
                             t.objs("bonuses").map { b -> Bonus(b.string("name"), b.int("bp"), b.bool("guaranteed", true), b.bool("withCoefficients", true),
-                                b.array("months").mapNotNull { (it as? JsonNumber)?.value?.toInt() }, b.bool("onWorked", true)) },
+                                b.array("months").mapNotNull { (it as? JsonNumber)?.value?.toInt() }, b.bool("onWorked", true),
+                                b.longOrNull("fixed") ?: 0, b.stringOrNull("payDate")?.let { pd(it) }) },
                             t.int("districtBp"), t.int("northBp"), t.int("advanceDay"), t.int("salaryDay"), t.bool("shiftPayday", true),
                             t.longOrNull("advancePctBp")?.toInt() ?: 0, t.longOrNull("advanceFixed") ?: 0, t.bool("raiseForAll", false),
                             enteredOn = t.stringOrNull("enteredOn")?.let { pd(it) },

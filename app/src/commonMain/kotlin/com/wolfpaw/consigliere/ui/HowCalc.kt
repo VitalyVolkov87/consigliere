@@ -196,7 +196,8 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                 if (a.salaryDate > v.date && b.salaryNet > a.salaryNet) LessSalary(a.salaryDate, a.salaryNet, b.salaryNet, n, v.vacation.start.m, v.date) else null
             }
         }
-        if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник, в рабочий день до него.")
+        if (f.ref.startsWith("bonus")) Sub("Разовая премия приходит в дату, которую вы выбрали, отдельно от зарплаты.")
+        else if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник, в рабочий день до него.")
         Well(gap = 6) {
             when {
                 f.ref.startsWith("salary") -> {
@@ -208,10 +209,13 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     Kv(buildList {
                         add("Оклад за ${s.workedDays} рабочих ${plural(s.workedDays, "день", "дня", "дней")}" to money(s.base))
                         if (s.overtime > 0) add("Сверхурочные ${hoursText(s.overtimeMinutes)} ч" to money(s.overtime))
-                        if (s.bonus > 0) add("Премия ${(ta.bonuses.firstOrNull()?.bp ?: 0) / 100}% от оклада" to money(s.bonus))
+                        addAll(bonusRows(s))
                         if (s.district > 0) add("Районный коэффициент ${1 + ta.districtBp / 10000},${(ta.districtBp % 10000 / 100).toString().trimEnd('0').ifEmpty { "0" }}" to money(s.district))
                         if (s.north > 0) add("Северная надбавка ${ta.northBp / 100}%" to money(s.north))
                     })
+                    // Формула каждой премии и подсказка про негарантированные: они в план не входят, пока не придут.
+                    s.bonusLines.filter { it.amount > 0 }.forEach { Sub("«${it.bonus.name}»: ${bonusFormula(it.bonus, bonusBaseOf(it, s), ta.districtBp > 0 || ta.northBp > 0)}", size = 12) }
+                    ta.bonuses.filter { !it.guaranteed && it.due(ym) }.forEach { Sub("Премия «${it.name}» не гарантирована: в план не входит, пока не придёт.", size = 12) }
                     if (s.sickDays > 0) Sub("Больничный: ${s.sickDays} ${plural(s.sickDays, "рабочий день", "рабочих дня", "рабочих дней")} окладом не оплачиваются.", size = 12)
                     if (s.unpaidDays > 0) Sub("Без сохранения: ${s.unpaidDays} ${plural(s.unpaidDays, "рабочий день", "рабочих дня", "рабочих дней")} не оплачиваются.", size = 12)
                     Divider()
@@ -254,6 +258,32 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                             }
                             T(money(sp.net), 15, 700); Ic("chev", C.faint, 16)
                         }
+                    }
+                }
+                f.ref.startsWith("bonus") -> {
+                    val once = engine.onceBonuses(job).firstOrNull { engine.onceRef(job, it) == f.ref }
+                    if (once == null) Sub("Премия больше не входит в условия работы.")
+                    else {
+                        val b = once.bonus
+                        val tx = engine.onceTax(job, once)
+                        val held = engine.withholdOf(job, f.ref, f.date)
+                        Row { T("Премия «${b.name}»", 15, 700, modifier = Modifier.weight(1f)); Sub("разовая, ${dayMonth(f.date)} ${f.date.y}") }
+                        Kv(buildList {
+                            add("Премия, сумма" to money(once.main))
+                            if (once.district > 0) add("Районный и северная" to money(once.district))
+                        })
+                        Divider()
+                        Kv(buildList {
+                            add("Начислено" to money(once.gross))
+                            add((if (Ndfl.rates(tx.year.mainFrom, tx.year.mainTo, Ndfl.MAIN).size > 1) "НДФЛ" else "НДФЛ ${fmtBp(Ndfl.rates(tx.year.mainFrom, tx.year.mainTo, Ndfl.MAIN).first())}") to money(-tx.main))
+                            if (once.district > 0) add("НДФЛ, районная база" to money(-tx.district))
+                            addAll(withholdRows(held))
+                            add("К выплате" to money(held?.left ?: (once.gross - tx.main - tx.district)))
+                        }, total = true)
+                        Sub(baseLine("Основная база", tx.year.mainFrom, tx.year.mainTo, Ndfl.MAIN), size = 12)
+                        if (once.district > 0) Sub(baseLine("Районная база", tx.year.districtFrom, tx.year.districtTo, Ndfl.DISTRICT), size = 12)
+                        Sub("Налог считается по накопленной с 1 января базе на день выплаты. ${if (b.withCoefficients) "Районный коэффициент и северная надбавка начислены на премию." else "Районный и северная на премию не начисляются."}", size = 12)
+                        WithholdCutNote(held)
                     }
                 }
                 f.ref.startsWith("advance") -> {
