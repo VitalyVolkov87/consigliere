@@ -125,3 +125,42 @@ internal class GoalFeed(
         cur = null
     }
 }
+
+/** Правки порядка целей (задача №40): одна функция — один новый [Profile]. */
+object GoalEdits {
+    /** Порядок по умолчанию: подушка (если настроена), досрочка кредитов, потом накопления по сроку. */
+    fun defaultOrder(p: Profile): List<String> = buildList {
+        if (p.cushionMonths > 0 || p.cushionTarget > 0) add(GoalKey.CUSHION)
+        add(GoalKey.PREPAY)
+        p.goals.sortedBy { it.until }.forEach { add(GoalKey.goal(it.id)) }
+    }
+
+    /** Суммы режимов, которых ещё нет: «На цели» — прежняя досрочка и взносы целей, «Жизнь» — сколько на жизнь сейчас ([lifeNow], до 100 ₽ вниз). */
+    private fun seeded(p: Profile, lifeNow: Kop): Profile = p.copy(
+        goalsBudget = if (p.goalsBudget > 0) p.goalsBudget else p.prepay + p.goals.sumOf { it.monthly },
+        lifeTarget = if (p.lifeTarget > 0) p.lifeTarget else lifeNow / 10_000 * 10_000,
+    )
+
+    /** Выбрать режим [mode]. Порядок целей пуст — он создаётся: подушка, досрочка, накопления. */
+    fun setMode(p: Profile, mode: String, lifeNow: Kop): Profile {
+        val s = seeded(p, lifeNow).copy(allocMode = mode)
+        return if (s.goalOrder.isEmpty()) s.copy(goalOrder = defaultOrder(s)) else s
+    }
+
+    /** Сумма режима: [Profile.lifeTarget] или [Profile.goalsBudget] по текущему режиму. */
+    fun setAmount(p: Profile, k: Kop): Profile = if (p.allocMode == AllocMode.LIFE) p.copy(lifeTarget = k) else p.copy(goalsBudget = k)
+
+    /** Сдвинуть цель [key] на [delta] мест (−1 выше, +1 ниже); на краю ничего не меняется. */
+    fun move(p: Profile, key: String, delta: Int): Profile {
+        val i = p.goalOrder.indexOf(key)
+        val j = i + delta
+        if (i < 0 || j !in p.goalOrder.indices) return p
+        val l = p.goalOrder.toMutableList(); l.removeAt(i); l.add(j, key)
+        return p.copy(goalOrder = l)
+    }
+
+    /** Новая цель встаёт в конец очереди, если порядок уже задан. */
+    fun add(p: Profile, key: String): Profile = if (p.goalOrder.isEmpty() || key in p.goalOrder) p else p.copy(goalOrder = p.goalOrder + key)
+
+    fun remove(p: Profile, key: String): Profile = if (key in p.goalOrder) p.copy(goalOrder = p.goalOrder - key) else p
+}

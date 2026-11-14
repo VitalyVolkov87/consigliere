@@ -208,4 +208,54 @@ class GoalOrderTest {
         // Режим «goals» тоже переживает запись, а «life» отличается от него.
         assertNotEquals(ProfileJson.read(ProfileJson.write(life)).allocMode, ProfileJson.read(ProfileJson.write(life.copy(allocMode = AllocMode.GOALS))).allocMode)
     }
+
+    @Test fun editsBuildAndMoveTheOrder() {
+        val demo = Demo.profile.copy(demo = false)
+        // Старый профиль: досрочка 15 000, цель «Отпуск» 7 000 в месяц, подушка на 3 месяца. Порядок по умолчанию: подушка, досрочка, отпуск.
+        val goals = GoalEdits.setMode(demo, AllocMode.GOALS, rub(45_050))
+        assertEquals(listOf(GoalKey.CUSHION, GoalKey.PREPAY, "goal:vac"), goals.goalOrder)
+        // Суммы: на цели 15 000 + 7 000 = 22 000; на жизнь 45 050 до 100 ₽ вниз = 45 000.
+        assertEquals(rub(22_000), goals.goalsBudget)
+        assertEquals(rub(45_000), goals.lifeTarget)
+        assertEquals(AllocMode.GOALS, goals.allocMode)
+        // Смена режима порядок и суммы не трогает.
+        val life = GoalEdits.setMode(goals, AllocMode.LIFE, rub(1))
+        assertEquals(goals.goalOrder, life.goalOrder)
+        assertEquals(rub(45_000), life.lifeTarget)
+        assertEquals(AllocMode.LIFE, life.allocMode)
+        // Сумма режима: в «жизнь» идёт lifeTarget, в «цели» goalsBudget.
+        assertEquals(rub(40_000), GoalEdits.setAmount(life, rub(40_000)).lifeTarget)
+        assertEquals(rub(10_000), GoalEdits.setAmount(goals, rub(10_000)).goalsBudget)
+        // Перемещение: «Досрочка» выше «Подушки»; на краях ничего не меняется.
+        val moved = GoalEdits.move(goals, GoalKey.PREPAY, -1)
+        assertEquals(listOf(GoalKey.PREPAY, GoalKey.CUSHION, "goal:vac"), moved.goalOrder)
+        assertEquals(moved, GoalEdits.move(moved, GoalKey.PREPAY, -1))
+        assertEquals(moved, GoalEdits.move(moved, "goal:vac", 1))
+        assertEquals(listOf(GoalKey.PREPAY, "goal:vac", GoalKey.CUSHION), GoalEdits.move(moved, GoalKey.CUSHION, 1).goalOrder)
+        // Новая цель встаёт в конец; без порядка ничего не добавляется; удаление убирает ключ.
+        assertEquals(goals.goalOrder + "goal:car", GoalEdits.add(goals, "goal:car").goalOrder)
+        assertEquals(demo, GoalEdits.add(demo, "goal:car"))
+        assertEquals(listOf(GoalKey.CUSHION, "goal:vac"), GoalEdits.remove(goals, GoalKey.PREPAY).goalOrder)
+    }
+
+    @Test fun orderChangesWhoGetsMoneyFirst() {
+        // Деньги на цели 30 000 в месяц, подушка 50 000, кредит 100 000. Подушка первой: январь 30 000 в подушку, досрочки нет.
+        val p = base.copy(loans = listOf(Loan("К", rub(100_000), 0, rub(10_000))), cushionTarget = rub(50_000),
+            goalOrder = listOf(GoalKey.CUSHION, GoalKey.PREPAY), allocMode = AllocMode.GOALS, goalsBudget = rub(30_000))
+        val a = Engine(p)
+        assertEquals(rub(30_000), a.share(jan, GoalKey.CUSHION))
+        assertEquals(0, a.share(jan, GoalKey.PREPAY))
+        assertEquals(ym(2027, 2), a.goalCloses(GoalKey.CUSHION))
+        // Досрочка первой: январь все 30 000 в досрочку; долг 100 − 10 − 30 = 60; закроется раньше, подушка набирается позже.
+        val b = Engine(GoalEdits.move(p, GoalKey.PREPAY, -1))
+        assertEquals(rub(30_000), b.share(jan, GoalKey.PREPAY))
+        assertEquals(0, b.share(jan, GoalKey.CUSHION))
+        assertEquals(rub(60_000), b.loanMonths.first().balances[0])
+        // Февраль: 60 − 10 − 30 = 20. Март: 20 − 10 = 10, досрочка 10 000, остальные 20 000 в подушку. Апрель: подушка ещё 30 000: набрана (50 000).
+        assertEquals(rub(10_000), b.share(ym(2027, 3), GoalKey.PREPAY))
+        assertEquals(rub(20_000), b.share(ym(2027, 3), GoalKey.CUSHION))
+        assertEquals(ym(2027, 3), b.goalCloses(GoalKey.PREPAY))
+        assertEquals(ym(2027, 4), b.goalCloses(GoalKey.CUSHION))
+        assertEquals(rub(30_000), b.share(ym(2027, 4), GoalKey.CUSHION))
+    }
 }
