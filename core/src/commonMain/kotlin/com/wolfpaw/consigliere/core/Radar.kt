@@ -1,8 +1,12 @@
 package com.wolfpaw.consigliere.core
 
 /** Остатки своих счетов на конец дня по прогнозу. */
-data class DayCash(val date: Date, val byAccount: Map<String, Kop>) {
-    val own: Kop get() = byAccount.values.sum()
+/**
+ * [byAccount] — счета только по датированным доходам и платежам; деньги на жизнь ни к какому счёту не привязаны
+ * (замечание Виталия, 14.11.2026), поэтому они в [life] — сколько потрачено на жизнь с завтрашнего дня по этот день.
+ */
+data class DayCash(val date: Date, val byAccount: Map<String, Kop>, val life: Kop = 0) {
+    val own: Kop get() = byAccount.values.sum() - life
 }
 
 /**
@@ -48,11 +52,12 @@ object Radar {
         val ahead = p.ops.filter { !it.inBalance && it.date > today && it.date <= last && it.account in own }.groupBy { it.date }
         val out = ArrayList<DayCash>()
         var d = today.plusDays(1)
+        var spent = 0L
         while (d <= last) {
             flows[d]?.forEach { f -> e.moves(f).forEach { (acc, k) -> if (acc in own) bal[acc] = (bal[acc] ?: 0L) + k } }
             ahead[d]?.forEach { o -> bal[o.account] = (bal[o.account] ?: 0L) + o.amount }
-            life[d]?.let { bal[main] = (bal[main] ?: 0L) - it }
-            out += DayCash(d, HashMap(bal))
+            spent += life[d] ?: 0L
+            out += DayCash(d, HashMap(bal), spent)
             d = d.plusDays(1)
         }
         return out
