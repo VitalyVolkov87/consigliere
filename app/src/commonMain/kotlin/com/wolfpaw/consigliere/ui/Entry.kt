@@ -153,7 +153,7 @@ fun CatPicker(sel: String, onPick: (String) -> Unit, onBack: () -> Unit) {
 
 /** Поле даты (класс field) и календарь под ним. */
 @Composable
-fun DateField(date: Date, today: Date, open: Boolean, onToggle: () -> Unit, label: String = "Дата", year: Boolean = false, min: Date? = null, onPick: (Date) -> Unit) {
+fun DateField(date: Date, today: Date, open: Boolean, onToggle: () -> Unit, label: String = "Дата", year: Boolean = false, min: Date? = null, max: Date? = null, onPick: (Date) -> Unit) {
     Column {
         Lbl(label); Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(C.bg)
@@ -161,12 +161,12 @@ fun DateField(date: Date, today: Date, open: Boolean, onToggle: () -> Unit, labe
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Ic("cal", C.accent, 18); T(dateLong(date, today) + if (year) " ${date.y}" else "", 15, modifier = Modifier.weight(1f), lines = 1); Ic(if (open) "chevu" else "chevd", C.muted, 16)
         }
-        if (open) { Spacer(Modifier.height(8.dp)); CalendarGrid(date, today, onPick, min) }
+        if (open) { Spacer(Modifier.height(8.dp)); CalendarGrid(date, today, onPick, min, max) }
     }
 }
 
 @Composable
-fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = null) {
+fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = null, max: Date? = null) {
     var ym by remember { mutableStateOf(sel.ym) }
     Well(gap = 4) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -182,8 +182,8 @@ fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = nu
                 week.forEach { d ->
                     Box(Modifier.weight(1f).height(36.dp).padding(2.dp).clip(RoundedCornerShape(10.dp))
                         .background(if (d == sel) C.primary else Color.Transparent).then(if (d == today && d != sel) Modifier.border(1.dp, C.accent, RoundedCornerShape(10.dp)) else Modifier)
-                        .then(if (d != null && (min == null || d >= min)) Modifier.clickable { onPick(d) } else Modifier), contentAlignment = Alignment.Center) {
-                        if (d != null) T("${d.d}", 14, if (d == sel) 700 else 400, if (d == sel) Color.White else if (min != null && d < min) C.faint else if (d.isWeekend) C.red else C.text)
+                        .then(if (d != null && (min == null || d >= min) && (max == null || d <= max)) Modifier.clickable { onPick(d) } else Modifier), contentAlignment = Alignment.Center) {
+                        if (d != null) T("${d.d}", 14, if (d == sel) 700 else 400, if (d == sel) Color.White else if ((min != null && d < min) || (max != null && d > max)) C.faint else if (d.isWeekend) C.red else C.text)
                     }
                 }
                 repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }

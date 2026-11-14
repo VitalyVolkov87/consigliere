@@ -204,6 +204,7 @@ fun ReconcileSheet(model: AppModel, now: Now, onClose: () -> Unit, preset: Recon
                         ReconLine.Kind.REFUND -> rows += "Вернули в «Без категории», $sp" to money(l.amount, true)
                         ReconLine.Kind.INCOME -> rows += "Доход при сверке, $sp" to money(l.amount, true)
                         ReconLine.Kind.CAPITAL -> {}
+                        ReconLine.Kind.INITIAL -> rows += "Поправка начальных остатков" to money(l.amount, true)
                     }
                 }
                 // В снимках сверка не сохраняется: считаем так, как будто записи уже добавлены.

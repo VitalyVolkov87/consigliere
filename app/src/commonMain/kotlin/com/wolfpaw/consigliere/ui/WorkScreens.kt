@@ -91,10 +91,14 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
         val tracking = model.profile.startMonth.first
         Well(gap = 6) {
             T("Доход с 1 января до начала учёта", 15, 700)
-            Sub("Всё, что выплачено с 1 января до ${dayMonth(tracking)}: зарплата, отпускные, пособия. От этой суммы зависит ставка НДФЛ.")
-            AmountInput(yMain, { yMain = it; commitYearBase() }, label = "Основная база: оклад, премии, отпускные, пособия", focus = false)
-            AmountInput(yDistrict, { yDistrict = it; commitYearBase() }, label = "Районная база: районный коэффициент и северная надбавка", focus = false)
-            if (start != null && start >= tracking) Sub("Вы работаете с ${dateFull(start)}, это не раньше начала учёта: эти суммы не берутся.", size = 12)
+            if (model.profile.startMonth.m == 1) Sub("Учёт идёт с 1 января: до него в этом году дохода нет, вводить нечего.")
+            else {
+                Sub("Всё, что выплачено с 1 января до ${dayMonth(tracking)}: зарплата, отпускные, пособия. От этой суммы зависит ставка НДФЛ.")
+                AmountInput(yMain, { yMain = it; commitYearBase() }, label = "Основная база: оклад, премии, отпускные, пособия", focus = false)
+                AmountInput(yDistrict, { yDistrict = it; commitYearBase() }, label = "Районная база: районный коэффициент и северная надбавка", focus = false)
+                job.beforeAt?.takeIf { it != model.profile.startMonth }?.let { Sub("Введено на ${monthLow(it)} ${it.y}: на точку отсчёта база пересчитана по выплатам между ними.", size = 12) }
+                if (start != null && start >= tracking) Sub("Вы работаете с ${dateFull(start)}, это не раньше начала учёта: эти суммы не берутся.", size = 12)
+            }
         }
 
         // Заработок за месяцы до начала учёта: нужен среднему заработку отпусков, пока приложение не накопило свои расчёты (задача №16).

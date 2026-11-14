@@ -43,7 +43,10 @@ object AccountEdits {
         val acc = a.copy(name = a.name.trim())
         val probe = p.copy(accounts = p.accounts + acc.copy(balance = 0))
         val drift = Engine(probe).balances(today).first { it.name == acc.name }.balance
-        return p.copy(accounts = p.accounts + acc.copy(balance = acc.balance - drift))
+        val stored = acc.balance - drift
+        // Учёт ещё не прошёл ни одной части (задача №31): свои деньги нового счёта — часть резерва на начало, а не доход.
+        val reserve = if (acc.kind == Account.Kind.OWN && StartPoint.initial(Engine(p), today)) stored else 0L
+        return p.copy(accounts = p.accounts + acc.copy(balance = stored), reserveStart = p.reserveStart + reserve)
     }
 
     /** Закрыть счёт: он уходит в архив, записи остаются. Цели и подушка, которые на нём лежали, остаются без счёта. */

@@ -228,6 +228,17 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     // ---------- «Мои данные» ----------
 
+    /**
+     * Точка отсчёта (задача №36): день, с которого считаются месяцы, зарплата и платежи; не позже сегодняшнего. [balances] — остатки на этот день
+     * (имя счёта → сумма); остальное пересчитывает ядро ([StartPoint.set]). Записи и сверки остаются.
+     */
+    fun setStartPoint(point: Date, balances: Map<String, Kop> = emptyMap()) {
+        if (profile.demo || point > today) return
+        // Назад без остатков на новую точку нельзя: нынешние числа записались бы как прошлые.
+        if (StartPoint.missing(profile, point, balances).isNotEmpty()) return
+        save(StartPoint.set(profile, point, today, balances))
+    }
+
     fun setThreshold(bp: Int) = save(profile.copy(overspendThresholdBp = bp))
     fun setHideSums(on: Boolean) = save(profile.copy(hideSums = on))
     fun setRemind(on: Boolean) = save(profile.copy(remindReconcile = on))
@@ -270,10 +281,10 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun pastRecordAt(id: String, date: Date): Boolean = date < today && profile.jobs.firstOrNull { it.id == id }?.terms?.any { it.from == date } == true
 
     /** Доход работы с 1 января до начала учёта: основная и районная база для НДФЛ по накопленной базе (задача №27). */
-    fun setYearBase(id: String, main: Kop, district: Kop) = editJob(id) { it.copy(yearBaseMain = main, yearBaseDistrict = district) }
+    fun setYearBase(id: String, main: Kop, district: Kop) = editJob(id) { it.copy(yearBaseMain = main, yearBaseDistrict = district, beforeAt = null) }
 
     /** Заработок за месяцы до начала учёта для среднего заработка отпускных (задача №16); 0 — не введён. */
-    fun setEarningsBefore(id: String, amount: Kop) = editJob(id) { it.copy(earningsBefore = amount) }
+    fun setEarningsBefore(id: String, amount: Kop) = editJob(id) { it.copy(earningsBefore = amount, earningsAt = null) }
 
     /** Дней отпуска в год и сколько уже использовано до начала учёта: от них зависит компенсация при окончании работы (ст. 127 ТК). */
     fun setVacationDays(id: String, perYear: Int, usedBefore: Int) = editJob(id) { it.copy(vacationDaysYear = perYear, vacationUsedBefore = usedBefore) }

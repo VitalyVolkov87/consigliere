@@ -86,6 +86,8 @@ data class ReconDraft(
     val open: List<String>,
     /** Отметки «ожидается», строк которых больше нет в плане: снимаются. */
     val stale: Set<String> = emptySet(),
+    /** Учёт ещё не прошёл ни одной части ([StartPoint.initial]): разница правит начальные остатки и резерв, а не пишется тратой или доходом. */
+    val initial: Boolean = false,
 ) {
     val ownDiff: Kop get() = entries.filter { it.kind == Account.Kind.OWN }.sumOf { it.diff }
     /** Часть по умолчанию для счёта: где с его прошлой сверки прошло больше дней. */
@@ -93,7 +95,7 @@ data class ReconDraft(
     /** Есть ли у счёта выбор: его промежуток захватывает больше одной части. */
     fun multi(account: String): Boolean = (days[account]?.count { it > 0 } ?: 0) > 1
     /** Нужно ли задавать вопросы: перевод, плановая строка или выбор части. */
-    val ask: Boolean get() = transfer != null || pending.isNotEmpty() || open.any { multi(it) }
+    val ask: Boolean get() = if (initial) pending.isNotEmpty() else transfer != null || pending.isNotEmpty() || open.any { multi(it) }
 }
 
 /**
@@ -105,7 +107,7 @@ data class ReconAnswers(val transfer: Boolean = true, val pending: Map<Int, Pend
 
 /** Строка итога сверки. [title] — счёт или название плановой строки; [span] — часть для трат и дохода. */
 data class ReconLine(val kind: Kind, val amount: Kop, val title: String = "", val span: ReconSpan? = null) {
-    enum class Kind { TRANSFER, PENDING, CANCEL, SPEND, REFUND, INCOME, CAPITAL }
+    enum class Kind { TRANSFER, PENDING, CANCEL, SPEND, REFUND, INCOME, CAPITAL, INITIAL }
 }
 
 /**
@@ -120,6 +122,8 @@ data class ReconResult(
     val addMarks: Set<String> = emptySet(),
     val dropMarks: Set<String> = emptySet(),
     val cancel: List<Flow> = emptyList(),
+    /** Первая сверка до конца первой части (задача №31): на сколько поправить начальные остатки счетов (имя → разница). Записей и дохода нет. */
+    val initial: Map<String, Kop> = emptyMap(),
 )
 
 /**
@@ -322,7 +326,8 @@ object Reconcile {
         }
         val ownAll = entries.filter { it.kind == Account.Kind.OWN }
         val own = ownAll.filter { it.diff != 0L }
-        val tr = transfer(own)
+        val initial = StartPoint.initial(e, today)
+        val tr = if (initial) null else transfer(own)
         val resid = own.associate { it.name to it.diff }.toMutableMap()
         if (tr != null) {
             resid[tr.from] = resid.getValue(tr.from) + tr.amount
@@ -356,7 +361,7 @@ object Reconcile {
         val gap = (own + growth).ifEmpty { ownAll }.minByOrNull { it.since }
         val parts = gap?.let { spans(e, it.since, today) } ?: emptyList()
         val days = (ownAll + growth).associate { it.name to daysIn(parts, minOf(it.since, today)) }
-        return ReconDraft(today, entries, tr, pending, parts, days, parts.map { noCategory(p, it) }, resid.values.sum(), open, stale)
+        return ReconDraft(today, entries, tr, pending, parts, days, parts.map { noCategory(p, it) }, resid.values.sum(), open, stale, initial)
     }
 
     /** С какими весами делить разницу счёта [name]: по ответам; части, где его промежуток не проходил, не берутся. */
@@ -399,16 +404,18 @@ object Reconcile {
         val ops = ArrayList<Op>()
         val lines = ArrayList<ReconLine>()
         val resid = LinkedHashMap<String, Kop>()
+        val fix = LinkedHashMap<String, Kop>()
         for (en in d.entries) {
             if (en.diff == 0L) continue
             if (en.kind == Account.Kind.OWN || en.cardGrowth) resid[en.name] = en.diff
+            else if (d.initial) fix[en.name] = en.diff
             else {
                 ops += Op(newId(), d.today, en.diff, en.name, OpCat.RECON, NOTE)
                 lines += ReconLine(ReconLine.Kind.CAPITAL, en.diff, en.name)
             }
         }
         val t = d.transfer
-        if (t != null && a.transfer) {
+        if (t != null && a.transfer && !d.initial) {
             val note = "Сверка: ${t.from} → ${t.to}"
             ops += Op(newId(), d.today, -t.amount, t.from, OpCat.TRANSFER, note)
             ops += Op(newId(), d.today, t.amount, t.to, OpCat.TRANSFER, note)
@@ -441,6 +448,13 @@ object Reconcile {
             }
         }
         val rest = resid.filterValues { it != 0L }
+        if (d.initial) {
+            // Первая часть ещё не прошла: разница — поправка введённых остатков, как если бы их ввели верно с самого начала (задача №31).
+            rest.forEach { (name, x) -> fix[name] = (fix[name] ?: 0L) + x }
+            val own = d.entries.filter { it.kind == Account.Kind.OWN }.sumOf { fix[it.name] ?: 0L }
+            if (fix.values.any { it != 0L }) lines += ReconLine(ReconLine.Kind.INITIAL, own)
+            return ReconResult(emptyList(), lines, 0L, emptyMap(), add, drop, cancel, fix.filterValues { it != 0L })
+        }
         if (rest.isNotEmpty() && d.spans.isNotEmpty()) {
             val n = d.spans.size
             val pieces = pieces(d, rest, a)
@@ -488,7 +502,11 @@ object Reconcile {
     fun apply(p: Profile, today: Date, entered: Set<String>, r: ReconResult): Profile {
         if (entered.isEmpty()) return p
         val overrides = r.cancel.fold(p.overrides) { m, f -> cancelKey(f)?.let { k -> m + (k to 0L) } ?: m }
+        // Начальные остатки поправлены: резерв на начало растёт на разницу своих денег (задача №31).
+        val own = p.accounts.filter { it.kind == Account.Kind.OWN }.sumOf { r.initial[it.name] ?: 0L }
         return p.copy(
+            accounts = if (r.initial.isEmpty()) p.accounts else p.accounts.map { a -> a.copy(balance = a.balance + (r.initial[a.name] ?: 0L)) },
+            reserveStart = p.reserveStart + own,
             ops = p.ops + r.ops,
             overrides = overrides,
             awaiting = p.awaiting + r.addMarks - r.dropMarks,

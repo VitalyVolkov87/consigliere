@@ -25,6 +25,8 @@ class UiState(tab: Int = 0, part: Int? = null, sheet: SheetReq? = null, screen: 
     var topOpen = false
     var onbStep = 0
     var onbPreset: Profile? = null
+    /** Для снимков: точка отсчёта «Считать с» в мастере (задача №36). */
+    var onbPoint: Date? = null
 }
 
 @Composable
@@ -59,7 +61,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         }
     }
     when (val s = ui.screen) {
-        "setup" -> { Onboarding(model, false, onCancel = { ui.screen = null }, startStep = ui.onbStep, preset = ui.onbPreset) { ui.screen = null; ui.tab = 0; ui.part = null }; return }
+        "setup" -> { Onboarding(model, false, onCancel = { ui.screen = null }, startStep = ui.onbStep, preset = ui.onbPreset, point0 = ui.onbPoint) { ui.screen = null; ui.tab = 0; ui.part = null }; return }
         // Правка из «Моих данных» возвращает туда же.
         "edit" -> { Onboarding(model, true, onCancel = { ui.screen = "data" }, startStep = ui.onbStep) { ui.screen = "data" }; return }
         else -> {}
@@ -157,6 +159,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
         sh.kind == "cats" -> CategoriesSheet(model, close, onEdit = { ui.sheet = SheetReq("cat", id = it) }, onNew = { ui.sheet = SheetReq("cat") })
         sh.kind == "cat" -> CategoryEditSheet(model, sh.id, onClose = { ui.sheet = SheetReq("cats") })
+        sh.kind == "startpoint" -> StartPointSheet(model, close, openCalendar = sh.edit, preset = sh.date)
         sh.kind == "account" -> AccountSheet(model, now, sh.account, close, onCard = { ui.sheet = SheetReq(if (profile.accounts.any { a -> a.name == it && a.card != null }) "card" else "cardterms", account = it) }) { ui.sheet = SheetReq("reconcile") }
         sh.kind == "withholds" -> WithholdsSheet(model, close,
             onOpen = { jobId, key -> ui.sheet = SheetReq("withhold", id = jobId, account = key) },
