@@ -574,7 +574,7 @@ private fun StepLoans(st: OnbState) {
 private fun StepAccounts(st: OnbState) {
     val past = st.point != st.today
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        T(if (past) "Остатки на ${dateYear(st.point)}" else "Сколько денег сейчас", 28, 800)
+        T(if (past) "Остатки на ${pointDate(st.point)}" else "Сколько денег сейчас", 28, 800)
         T(if (past) "Сколько было на картах, в кошельке, на вкладах в этот день. Кредитки уже добавлены." else "На картах, в кошельке, на вкладах. Кредитки уже добавлены.", 15, color = C.muted)
     }
     st.ensureAccounts()

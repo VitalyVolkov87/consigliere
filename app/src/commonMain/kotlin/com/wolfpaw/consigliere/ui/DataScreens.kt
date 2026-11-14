@@ -48,7 +48,7 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                 CardBox(gap = 0, padV = 2, padH = 12) {
                     Li(56, divider = false, onClick = { act.sheet(SheetReq("startpoint")) }) {
                         Ic("cal", C.accent, 20)
-                        Column(Modifier.weight(1f)) { T("Считать с", 15, 600); Sub("${dateYear(StartPoint.of(p))} · остатки на эту дату") }
+                        Column(Modifier.weight(1f)) { T("Считать с", 15, 600); Sub("${pointDate(StartPoint.of(p))} · остатки на эту дату") }
                         Ic("chev", C.faint, 16)
                     }
                 }

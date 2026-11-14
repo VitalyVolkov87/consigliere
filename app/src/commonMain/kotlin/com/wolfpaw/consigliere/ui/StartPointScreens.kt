@@ -1,10 +1,11 @@
 package com.wolfpaw.consigliere.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import com.wolfpaw.consigliere.core.*
 
 /** «15 ноября 2026». */
-internal fun dateYear(d: Date) = "${d.d} ${GEN[d.m - 1]} ${d.y}"
+internal fun pointDate(d: Date) = "${d.d} ${GEN[d.m - 1]} ${d.y}"
 
 /**
  * «Считать с» в «Моих данных» (задача №36): точка отсчёта и остатки счетов на неё. Месяцы, зарплата и платежи по кредитам считаются от неё,
@@ -23,7 +24,7 @@ fun StartPointSheet(model: AppModel, onClose: () -> Unit, openCalendar: Boolean 
         DateField(date, today, open, { open = !open }, "Считать с", year = true, max = today) { date = it; open = false }
         Sub("Месяцы, зарплата и платежи по кредитам считаются от этого дня. Что с тех пор должно было прийти и уйти по плану, считается случившимся. Траты берутся из записей и сверок.", size = 13)
         if (accounts.isNotEmpty()) {
-            Lbl("ОСТАТКИ НА ${dateYear(date).uppercase()}")
+            Lbl("ОСТАТКИ НА ${pointDate(date).uppercase()}")
             accounts.forEach { a ->
                 AmountInput(values[a.name].orEmpty(), { values[a.name] = it }, label = a.name + if (a.kind == Account.Kind.SAVINGS) ", накопления" else "", focus = false)
             }
