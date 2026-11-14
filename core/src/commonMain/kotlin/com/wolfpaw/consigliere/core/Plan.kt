@@ -80,7 +80,7 @@ private fun periodInterest(l: Loan, ym: YearMonth, bal: Kop): Kop {
     val prev = ym.prev().day(l.day); val pay = ym.day(l.day)
     val open = l.startsOn
     if (open != null && open > prev && ym == l.firstPayMonth()) {
-        var sum = 0L; var d = open
+        var sum = 0L; var d: Date = open
         while (d < pay) { sum += l.rateOn(d); d = d.plusDays(1) }
         return divRound(bal * sum, 3_650_000)
     }
