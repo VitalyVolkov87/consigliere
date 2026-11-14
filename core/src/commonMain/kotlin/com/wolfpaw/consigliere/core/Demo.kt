@@ -30,6 +30,8 @@ data class Now(
     val incoming: Kop = 0,
     /** Поправки денег на жизнь будущих месяцев. */
     val lifeAdj: Map<YearMonth, Kop> = emptyMap(),
+    /** Экономия закрытых частей этого месяца, которая ждёт сверки и пока никуда не перенесена. */
+    val waiting: Kop = 0,
 ) {
     val spentMonth: Kop get() = spent.sum()
     val partIndex: Int get() = parts.indexOfFirst { it.contains(today) }.let { if (it >= 0) it else if (today < parts.first().start) 0 else parts.lastIndex }
@@ -41,7 +43,7 @@ data class Now(
     /** Осталось в части: выделено (с переносами) − потрачено. */
     fun partLeft(i: Int): Kop = parts[i].allotted - spent[i]
     /** Осталось на жизнь до конца месяца: открытые части. */
-    val monthLeft: Kop get() = parts.indices.filterNot { closed(it) }.sumOf { partLeft(it) }
+    val monthLeft: Kop get() = parts.indices.filterNot { closed(it) }.sumOf { partLeft(it) } + waiting
     /** Деньги на жизнь месяца с учётом пришедшего из прошлых. */
     val monthLife: Kop get() = month.life + incoming
     val ownMoney: Kop get() = accounts.filter { it.kind == Account.Kind.OWN }.sumOf { it.balance }
