@@ -25,6 +25,7 @@ object ProfileJson {
                     obj("from" to d(t.from), "salary" to t.salary, "districtBp" to t.districtBp, "northBp" to t.northBp,
                         "advanceDay" to t.advanceDay, "salaryDay" to t.salaryDay, "shiftPayday" to t.shiftPayday,
                         "advancePctBp" to t.advancePctBp, "advanceFixed" to t.advanceFixed, "raiseForAll" to t.raiseForAll.takeIf { it },
+                        "enteredOn" to t.enteredOn?.let { d(it) },
                         "bonuses" to t.bonuses.map { b -> obj("name" to b.name, "bp" to b.bp, "guaranteed" to b.guaranteed, "withCoefficients" to b.withCoefficients,
                             "months" to b.months, "onWorked" to b.onWorked) })
                 },
@@ -41,6 +42,7 @@ object ProfileJson {
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax,
                     "id" to w.id.takeIf { it.isNotEmpty() }, "from" to w.from?.let { d(it) }, "until" to w.until?.let { d(it) },
                     "payee" to w.payee.takeIf { it.isNotEmpty() }, "law" to w.law.takeIf { it }, "severe" to w.severe.takeIf { it }, "self" to w.self.takeIf { it }, "payDay" to w.payDay.takeIf { it > 0 }, "onSfr" to w.onSfr.takeIf { it },
+                    "enteredOn" to w.enteredOn?.let { d(it) }, "cuts" to w.cuts.map { c -> obj("on" to d(c.on), "was" to c.was?.let { d(it) }) }.takeIf { it.isNotEmpty() },
                     "children" to w.children.map { c -> obj("name" to c.name, "birth" to d(c.birth)) }.takeIf { it.isNotEmpty() }) })
         },
         "side" to p.side.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "rateBp" to it.rateBp,
@@ -126,7 +128,8 @@ object ProfileJson {
                             t.objs("bonuses").map { b -> Bonus(b.string("name"), b.int("bp"), b.bool("guaranteed", true), b.bool("withCoefficients", true),
                                 b.array("months").mapNotNull { (it as? JsonNumber)?.value?.toInt() }, b.bool("onWorked", true)) },
                             t.int("districtBp"), t.int("northBp"), t.int("advanceDay"), t.int("salaryDay"), t.bool("shiftPayday", true),
-                            t.longOrNull("advancePctBp")?.toInt() ?: 0, t.longOrNull("advanceFixed") ?: 0, t.bool("raiseForAll", false))
+                            t.longOrNull("advancePctBp")?.toInt() ?: 0, t.longOrNull("advanceFixed") ?: 0, t.bool("raiseForAll", false),
+                            enteredOn = t.stringOrNull("enteredOn")?.let { pd(it) })
                     },
                     j.objs("vacations").map { Vacation(pd(it.string("start")), pd(it.string("end"))) },
                     j.longOrNull("earnings12") ?: 0, j.stringOrNull("mode") ?: "5",
@@ -134,7 +137,8 @@ object ProfileJson {
                         id = w.stringOrNull("id") ?: "", from = w.stringOrNull("from")?.let { pd(it) }, until = w.stringOrNull("until")?.let { pd(it) },
                         payee = w.stringOrNull("payee") ?: "", children = w.objs("children").map { c -> Child(c.string("name"), pd(c.string("birth"))) },
                         law = w.bool("law", false), severe = w.bool("severe", false), self = w.bool("self", false),
-                        payDay = w.longOrNull("payDay")?.toInt() ?: 0, onSfr = w.bool("onSfr", false)) },
+                        payDay = w.longOrNull("payDay")?.toInt() ?: 0, onSfr = w.bool("onSfr", false),
+                        enteredOn = w.stringOrNull("enteredOn")?.let { pd(it) }, cuts = w.objs("cuts").map { c -> WithholdCut(pd(c.string("on")), c.stringOrNull("was")?.let { pd(it) }) }) },
                     j.stringOrNull("startedAt")?.let { pd(it) },
                     sick = j.objs("sick").map { SickLeave(pd(it.string("start")), pd(it.string("end"))) },
                     unpaid = j.objs("unpaid").map { UnpaidLeave(pd(it.string("start")), pd(it.string("end"))) },

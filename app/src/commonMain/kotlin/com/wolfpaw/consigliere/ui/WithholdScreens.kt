@@ -141,7 +141,7 @@ private fun defaultBirth(today: Date) = Date(today.y - 5, today.m, minOf(today.d
 /** Процент из ввода в базисных пунктах: «25» → 2500, «1,5» → 150; пусто или мусор → null. */
 private fun pctBp(s: String): Int? = parseRub(s)?.toInt()
 
-private data class PreviewRow(val label: String, val date: Date, val taken: Kop, val cut: Kop)
+private data class PreviewRow(val label: String, val date: Date, val taken: Kop, val cut: Kop, val recalc: List<RecalcPart> = emptyList())
 
 private fun payWord(ref: String) = when {
     ref.startsWith("advance") -> "С аванса"
@@ -154,10 +154,10 @@ private fun payWord(ref: String) = when {
  * Что удержится в ближайшем месяце с удержаниями при выбранных настройках: считается ядром на копии данных.
  * [key] — строка, которую правят с даты [from]; null — новая строка.
  */
-private fun withholdPreview(p: Profile, jobId: String, key: String?, w: Withhold, from: Date): Pair<YearMonth, List<PreviewRow>>? {
+private fun withholdPreview(p: Profile, jobId: String, key: String?, w: Withhold, from: Date, today: Date): Pair<YearMonth, List<PreviewRow>>? {
     val job = p.jobs.firstOrNull { it.id == jobId } ?: return null
     val id = key ?: "preview"
-    val changed = if (key == null) job.withholdAdded(w.copy(id = id, from = from)) else job.withholdChangedFrom(key, from, w)
+    val changed = if (key == null) job.withholdAdded(w.copy(id = id, from = from), today) else job.withholdChangedFrom(key, from, w, today)
     val e = Engine(p.copy(jobs = p.jobs.map { if (it.id == jobId) changed else it }))
     var ym = from.ym
     for (step in 0 until 4) {
@@ -170,7 +170,7 @@ private fun withholdPreview(p: Profile, jobId: String, key: String?, w: Withhold
         val pays = e.jobPayments(changed, ym).sortedBy { it.date }
         val rows = pays.mapNotNull { pay ->
             val line = e.withhold(changed, pay, pays).lines.firstOrNull { it.withhold.key == id }
-            if (line == null || pay.date < from || line.taken <= 0) null else PreviewRow(payWord(pay.ref), pay.date, line.taken, line.cut)
+            if (line == null || (pay.date < from && line.recalc.isEmpty()) || line.taken <= 0) null else PreviewRow(payWord(pay.ref), pay.date, line.taken, line.cut, line.recalc)
         }
         if (rows.isNotEmpty()) return ym to rows
         ym = ym.next()
@@ -222,7 +222,7 @@ private fun KidEditor(index: Int, c: Child, today: Date, onChange: (Child) -> Un
  * [open0] — какой ребёнок раскрыт сразу, [ask0] — сразу спросить «Закончить?» (для снимков).
  */
 @Composable
-fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Unit, open0: Int? = null, ask0: Boolean = false) {
+fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Unit, open0: Int? = null, ask0: Boolean = false, from0: Date? = null) {
     val p = model.profile
     val today = model.today
     val isNew = key.startsWith("new:")
@@ -256,7 +256,7 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
     var severe by remember { mutableStateOf(line?.severe ?: false) }
     val kids = remember { mutableStateListOf<Child>().apply { addAll(line?.children ?: if (kind == "alimony") listOf(Child("Ребёнок", defaultBirth(today))) else emptyList()) } }
     var openKid by remember { mutableStateOf(open0) }
-    var from by remember { mutableStateOf(today) }
+    var from by remember { mutableStateOf(from0 ?: today) }
     var fromOpen by remember { mutableStateOf(false) }
     var hasUntil by remember { mutableStateOf(line?.until?.let { it >= today } == true) }
     var until by remember { mutableStateOf(line?.until?.takeIf { it >= today } ?: today.plusDays(365)) }
@@ -283,7 +283,8 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
         children = if (kind == "alimony") kids.toList() else emptyList(), law = byLaw, severe = kind == "writ" && severe,
         self = isSelf, payDay = if (isSelf) payDay ?: 0 else 0, onSfr = canSfr && !isSelf && onSfr,
     )
-    val preview = remember(candidate, from, jid, valid) { if (valid) withholdPreview(p, jid, line?.key, candidate, from) else null }
+    val blocked = !isNew && model.pastWithholdAt(jid, key, from)
+    val preview = remember(candidate, from, jid, valid, blocked) { if (valid && !blocked) withholdPreview(p, jid, line?.key, candidate, from, today) else null }
 
     Sheet(onClose) {
         H1(if (isNew) whTitle(kind) else (line?.name ?: whTitle(kind)))
@@ -360,8 +361,10 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
             }
         }
 
-        DateField(from, today, fromOpen, { fromOpen = !fromOpen }, if (isNew) "Удерживать с даты" else "Изменить с даты", year = true, min = today) { from = it; fromOpen = false }
-        if (!isNew) Sub("Прошлые выплаты останутся как были, новое условие действует с этой даты.", size = 12)
+        DateField(from, today, fromOpen, { fromOpen = !fromOpen }, if (isNew) "Удерживать с даты" else "Изменить с даты", year = true) { from = it; fromOpen = false }
+        if (blocked) Note("На эту дату запись уже есть, а прошлое не меняется. Выберите другую дату.")
+        else if (from < today) Note("Дата в прошлом: выплаты, которые уже пришли, остаются как были. Недоудержанное придёт отдельной строкой «Перерасчёт» с ближайшей зарплатой, в пределе ст. 138 ТК вместе с остальными удержаниями.", "info")
+        else if (!isNew) Sub("Прошлые выплаты останутся как были, новое условие действует с этой даты.", size = 12)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f)) {
                 T("До даты", 15, 700)
@@ -376,6 +379,7 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
             Well(gap = 6) {
                 T("В ${PREP[ym.m - 1]}", 15, 700)
                 Kv(rows.map { "${it.label} ${dayMonth(it.date)}" to money(-it.taken) } + listOf("Всего в ${PREP[ym.m - 1]}" to money(-rows.sumOf { it.taken })), total = true)
+                rows.filter { it.recalc.isNotEmpty() }.forEach { r -> Sub("В том числе перерасчёт: ${r.recalc.joinToString(", ") { "за ${monthLow(it.ym)} ${money(it.amount)}" }}.", size = 12) }
                 Sub(if (isSelf) "Выплаты работы не меняются, это платёж в плане." else "Удержанное уже вычтено из выплат в плане, отдельной траты нет.", size = 12)
                 if (rows.any { it.cut > 0 }) Sub("В какой-то выплате удержано меньше положенного: мешает предел ст. 138 ТК.", size = 12, color = C.amber)
             }
@@ -391,7 +395,7 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
             }
         }
         else {
-            Btn(if (isNew) "Добавить удержание" else "Сохранить с этой даты", valid) {
+            Btn(if (isNew) "Добавить удержание" else "Сохранить с этой даты", valid && !blocked) {
                 if (isNew) model.addWithhold(jid, candidate.copy(from = from)) else model.changeWithholdFrom(jid, key, from, candidate)
                 onClose()
             }
@@ -404,7 +408,11 @@ fun WithholdSheet(model: AppModel, jobId: String, key: String, onClose: () -> Un
 
 /** Строки удержаний для таблицы листка: «Алименты −10 353». */
 fun withholdRows(res: WithholdResult?): List<Pair<String, String>> =
-    res?.lines?.filter { it.taken > 0 }?.map { it.withhold.name to money(-it.taken) } ?: emptyList()
+    res?.lines?.filter { it.taken > 0 }?.flatMap { l ->
+        // Доудержание за прошлые месяцы (запись введена задним числом) — отдельной строкой, если предел его не урезал.
+        if (l.recalc.isEmpty() || l.cut > 0) listOf(l.withhold.name to money(-l.taken))
+        else listOf(l.withhold.name to money(-(l.taken - l.recalcSum))) + l.recalc.map { "Перерасчёт за ${monthLow(it.ym)}, ${l.withhold.name.lowercase()}" to money(-it.amount) }
+    } ?: emptyList()
 
 /** Если предел ст. 138 ТК урезал удержания: сколько положено, сколько удержано и в каком порядке. */
 @Composable
@@ -412,7 +420,8 @@ fun WithholdCutNote(res: WithholdResult?) {
     if (res == null || res.cut <= 0) return
     Note("Удержания урезаны по ст. 138 ТК: предел ${res.limitBp / 100}% от суммы после НДФЛ, это ${money(res.limit)}.")
     Well(gap = 6) {
-        Kv(res.lines.filter { it.cut > 0 }.map { "${it.withhold.name}: положено ${money(it.wanted + it.carried)}" to "удержано ${money(it.taken)}" })
+        Kv(res.lines.filter { it.cut > 0 }.map { "${it.withhold.name}: положено ${money(it.wanted + it.carried + it.recalcSum)}" to "удержано ${money(it.taken)}" })
+        res.lines.filter { it.cut > 0 && it.recalc.isNotEmpty() }.forEach { l -> Sub("${l.withhold.name}: в положенное входит перерасчёт ${l.recalc.joinToString(", ") { "за ${monthLow(it.ym)} ${money(it.amount)}" }}.", size = 12) }
         Sub("Порядок по ст. 111 закона 229-ФЗ: сначала алименты и особые листы, потом остальные листы, потом заём. Внутри очереди пропорционально суммам. Не удержанное остаётся долгом и берётся из следующих выплат в пределе.", size = 12)
     }
 }

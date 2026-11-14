@@ -108,6 +108,28 @@ private fun Expand(title: String, value: String, dot: Color, open: Boolean, onCl
     }
 }
 
+/** К чему относится строка перерасчёта: «за октябрь» (зарплата) или «отпускных за ноябрь». */
+fun recalcFor(r: PayRecalc): String = if (r.vacation != null) "отпускных за ${monthLow(r.ym)}" else "за ${monthLow(r.ym)}"
+
+/** Строки перерасчёта за прошлые месяцы для таблицы листка: «Перерасчёт за октябрь 4 080» и НДФЛ с него. */
+private fun recalcRows(rc: List<PayRecalc>): List<Pair<String, String>> {
+    if (rc.isEmpty()) return emptyList()
+    val ndfl = rc.sumOf { it.ndfl }
+    return rc.map { "Перерасчёт ${recalcFor(it)}" to money(it.gross) } + (if (ndfl > 0) listOf("НДФЛ с перерасчёта" to money(-ndfl)) else emptyList())
+}
+
+/** Почему в выплате есть перерасчёт. */
+@Composable
+private fun RecalcNote(rc: List<PayRecalc>) {
+    if (rc.isEmpty()) return
+    val what = when {
+        rc.all { it.vacation != null } -> "отпускные уже пришли"
+        rc.any { it.vacation != null } -> "выплаты за эти месяцы и отпускные уже пришли"
+        else -> "выплаты за ${if (rc.size > 1) "эти месяцы" else "этот месяц"} уже пришли"
+    }
+    Sub("Перерасчёт ${rc.joinToString(", ") { recalcFor(it) }}: условия изменены задним числом, а $what по прежним. Разница вошла в базу НДФЛ в день этой выплаты.", size = 12)
+}
+
 /** Строка про накопленную базу и ставку: «Основная база с начала года: было …, стало …. Ставка 13%.» */
 private fun baseLine(name: String, from: Kop, to: Kop, scale: List<Pair<Kop, Int>>): String {
     val rates = Ndfl.rates(from, to, scale)
@@ -137,13 +159,16 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
         SalaryDate(model, f, onClose, moveTo0)
         if (job == null) { Btn("Закрыть", onClick = onClose); return@Sheet }
         val t = job.termsAt(f.date)
+        // Перерасчёт за прошлые месяцы (условия изменены задним числом, задача №28): он уже входит в сумму выплаты.
+        val rc = engine.jobPayments(job, f.date.ym).firstOrNull { it.ref == f.ref && it.date == f.date }?.recalc ?: emptyList()
+        val rcRows = recalcRows(rc)
         if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник, в рабочий день до него.")
         Well(gap = 6) {
             when {
                 f.ref.startsWith("salary") -> {
                     val ym = parts.getOrNull(2)?.split('-')?.let { YearMonth(it[0].toInt(), it[1].toInt()) } ?: f.date.ym.prev()
                     val s = engine.slip(job, ym)
-                    val ta = job.termsAt(ym.last)   // ставки месяца начисления, а не дня выплаты
+                    val ta = engine.paidTermsAt(job, ym, ym.last)   // ставки месяца начисления, а не дня выплаты; после записи задним числом прежние
                     Row { T("Расчётный листок", 15, 700, modifier = Modifier.weight(1f)); Sub("${monthLow(ym)}, ${s.workedDays} из ${s.normDays} дней") }
                     val pct = { a: Kop, b: Kop -> if (b > 0) "${(a * 100 + b / 2) / b}%" else "" }
                     Kv(buildList {
@@ -169,6 +194,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                         add((if (mainRates.size > 1) "НДФЛ" else "НДФЛ ${pct(s.ndflMain, s.base + s.bonus + s.overtime)}") to money(-s.ndflMain))
                         if (s.ndflDistrict > 0) add((if (districtRates.size > 1) "НДФЛ, районная база" else "НДФЛ ${pct(s.ndflDistrict, s.district + s.north)}, районная база") to money(-s.ndflDistrict))
                         add((if (advHeld > 0) "Аванс ${dayMonth(s.advanceDate)} до удержаний" else "Аванс ${dayMonth(s.advanceDate)} на руки") to money(-s.advanceNet))
+                        addAll(rcRows)
                         addAll(withholdRows(held))
                         add("К выплате" to money(held?.left ?: s.salaryNet))
                     }, total = true)
@@ -176,6 +202,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     Sub(baseLine("Основная база", yr.mainFrom, yr.mainTo, Ndfl.MAIN), size = 12)
                     if (s.ndflDistrict > 0) Sub(baseLine("Районная база", yr.districtFrom, yr.districtTo, Ndfl.DISTRICT), size = 12)
                     if (advHeld > 0) Sub("Из аванса уже удержано ${money(advHeld)} (${heldAdv?.lines?.filter { it.taken > 0 }?.joinToString { it.withhold.name }}), здесь это второй раз не вычитается.", size = 12)
+                    RecalcNote(rc)
                     WithholdCutNote(held)
                     // Пособие по больничному приходит отдельными выплатами: здесь только ссылка на расчёт.
                     job.sick.filter { it.start.ym <= ym && it.end.ym >= ym }.forEach { l ->
@@ -195,9 +222,10 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     val s = engine.slip(job, ym)
                     Row { T("Аванс", 15, 700, modifier = Modifier.weight(1f)); Sub("${monthLow(ym)}, дни 1–15") }
                     val held = engine.withholdOf(job, f.ref, f.date)
-                    Kv(listOf("Оклад и надбавки за 1–15 число" to money(s.advanceGross), "НДФЛ при выплате" to money(-s.advanceNdfl)) + withholdRows(held) +
+                    Kv(listOf("Оклад и надбавки за 1–15 число" to money(s.advanceGross), "НДФЛ при выплате" to money(-s.advanceNdfl)) + rcRows + withholdRows(held) +
                         listOf("К выплате" to money(held?.left ?: s.advanceNet)), total = true)
                     Sub("Премия начисляется в зарплату за месяц, в аванс не входит.", size = 12)
+                    RecalcNote(rc)
                     WithholdCutNote(held)
                 }
                 else -> {
@@ -205,8 +233,9 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     if (v != null) {
                         T("Отпускные", 15, 700)
                         val held = engine.withholdOf(job, f.ref, f.date)
-                        Kv(listOf("Средний дневной заработок" to money(v.avgDaily), "× ${days(v.days)} отпуска" to money(v.gross), "НДФЛ" to money(-v.ndfl)) + withholdRows(held) +
+                        Kv(listOf("Средний дневной заработок" to money(v.avgDaily), "× ${days(v.days)} отпуска" to money(v.gross), "НДФЛ" to money(-v.ndfl)) + rcRows + withholdRows(held) +
                             listOf("К выплате" to money(held?.left ?: v.net)), total = true)
+                        RecalcNote(rc)
                         WithholdCutNote(held)
                         Sub(when (engine.avgBasis(job, v.vacation)) {
                             Engine.AvgBasis.MANUAL -> "Средний дневной = начислено за 12 месяцев до отпуска ${money(engine.earnings12(job, v.vacation))} / 12 / 29,3 (введено вручную)"

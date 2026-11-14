@@ -38,6 +38,12 @@ data class JobTerms(
      * заработок для отпускных повышается на коэффициент (ПП № 922, п. 16). «Индексация» ставит true.
      */
     val raiseForAll: Boolean = false,
+    /**
+     * День, когда запись введена задним числом (дата [from] раньше этого дня; задача №28). Выплаты, которые пришли не позже
+     * этого дня, остались как были: разницу движок ([Engine]) приносит строкой «Перерасчёт» с первой зарплатой после дня ввода.
+     * null — запись введена вовремя (или исправляет прошлое): выплаты считаются по ней целиком.
+     */
+    val enteredOn: Date? = null,
 )
 
 /** Условия на дату: последняя запись с from ≤ даты; до первой записи действуют первые условия. */
@@ -243,9 +249,12 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
         val avg = avgDaily ?: divRound(earnings12 * 10, 12L * 293)
         val gross = avg * days
         val ndfl = Ndfl.tax(ytdMain, gross, Ndfl.MAIN)
-        val date = v.start.plusDays(-daysBefore.toLong()).let { if (termsAt(history, v.start).shiftPayday) cal.shiftBack(it) else it }
-        return VacationPay(v, days, avg, gross, ndfl, date)
+        return VacationPay(v, days, avg, gross, ndfl, vacationDate(v, daysBefore))
     }
+
+    /** Когда приходят отпускные: за [daysBefore] дней до начала отпуска, выходной или праздник — в рабочий день до него. */
+    fun vacationDate(v: Vacation, daysBefore: Int = 3): Date =
+        v.start.plusDays(-daysBefore.toLong()).let { if (termsAt(history, v.start).shiftPayday) cal.shiftBack(it) else it }
 }
 
 /** Самозанятость (FIN-NPD): приход в день оплаты, налог отдельным платежом 28-го следующего месяца. */
