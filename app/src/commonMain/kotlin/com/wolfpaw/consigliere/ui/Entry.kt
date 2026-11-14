@@ -490,7 +490,7 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
     }
 }
 
-private fun titleOf(f: Flow) = if (CardLedger.isCard(f) || f.ref.startsWith(Recurring.REF)) f.title else when (f.kind) {
+private fun titleOf(f: Flow) = if (CardLedger.isCard(f) || f.ref.startsWith(Recurring.REF) || f.ref.startsWith("loanclose:")) f.title else when (f.kind) {
     Flow.Kind.PREPAY -> "Досрочно в «${f.title.substringAfter(": ")}»"
     Flow.Kind.LOAN -> "Обязательный платёж «${f.title.substringAfter(": ")}»"
     Flow.Kind.GOAL -> "В цель «${f.title.removePrefix("Цель «").removeSuffix("»")}»"
@@ -654,6 +654,7 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
                     Row { Btn2("Как посчитано", "info") { onSalary(f) } }
                 }
                 CardLedger.isCard(f) -> Note("Платёж по условиям кредитки. Условия и строки банка: «Цели» → кредитная карта. Если платёж не прошёл, ответьте на вопрос при сверке.", "info")
+                f.ref.startsWith("loanclose:") -> Note("Кредит закрыт этой датой: гасится весь долг на неё. Вернуть кредит можно из архива в «Моих данных».", "info")
                 f.kind == Flow.Kind.PREPAY || f.kind == Flow.Kind.LOAN -> Note("Сумма из графика погашения. Поменять досрочку можно в «Целях» → «Кредиты».", "info")
                 f.kind == Flow.Kind.GOAL -> Note("Взнос в цель. Поменять сумму и срок можно в «Целях».", "info")
                 else -> Note("Налог считается сам по сумме подработки.", "info")

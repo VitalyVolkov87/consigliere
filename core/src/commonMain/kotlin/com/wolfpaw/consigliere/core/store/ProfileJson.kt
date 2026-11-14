@@ -33,6 +33,7 @@ object ProfileJson {
                 "mode" to j.mode,
                 "startedAt" to j.startedAt?.let { d(it) },
                 "endedOn" to j.endedOn?.let { d(it) },
+                "endedEnteredOn" to j.endedEnteredOn?.let { d(it) },
                 "sick" to j.sick.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
                 "unpaid" to j.unpaid.map { obj("start" to d(it.start), "end" to d(it.end)) }.takeIf { it.isNotEmpty() },
                 "overtime" to j.overtime.map { obj("date" to d(it.date), "minutes" to it.minutes) }.takeIf { it.isNotEmpty() },
@@ -149,7 +150,8 @@ object ProfileJson {
                     seniorityMonths = j.longOrNull("seniorityMonths")?.toInt(),
                     earningsByYear = j.objs("earningsByYear").associate { it.int("year") to it.long("amount") },
                     yearBaseMain = j.longOrNull("yearBaseMain") ?: 0, yearBaseDistrict = j.longOrNull("yearBaseDistrict") ?: 0,
-                    endedOn = j.stringOrNull("endedOn")?.let { pd(it) })
+                    endedOn = j.stringOrNull("endedOn")?.let { pd(it) },
+                    endedEnteredOn = j.stringOrNull("endedEnteredOn")?.let { pd(it) })
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },

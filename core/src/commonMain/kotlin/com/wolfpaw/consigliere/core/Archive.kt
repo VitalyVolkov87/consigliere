@@ -6,26 +6,33 @@ package com.wolfpaw.consigliere.core
  */
 object ArchiveEdits {
 
-    /** Работа закончилась: [last] — последний рабочий день включительно. Выплаты за дни после него не приходят. */
-    fun endJob(p: Profile, id: String, last: Date): Profile =
-        p.copy(jobs = p.jobs.map { if (it.id == id && it.endedOn == null) it.copy(endedOn = last) else it })
+    /**
+     * Работа закончилась: [last] — последний рабочий день включительно. Выплаты за дни после него не приходят, отпуска и больничные
+     * после него отбрасываются, идущие обрезаются по него. [today] — день записи: аванс, который уже пришёл к этому дню, не пересчитывается.
+     */
+    fun endJob(p: Profile, id: String, last: Date, today: Date): Profile =
+        p.copy(jobs = p.jobs.map { if (it.id == id && it.endedOn == null) it.copy(endedOn = last, endedEnteredOn = today) else it })
 
     /** Работа в архиве на день [today]: последний рабочий день уже прошёл. */
     fun jobArchived(j: Job, today: Date): Boolean = j.endedOn?.let { it < today } == true
 
     /**
-     * Вернуть работу из архива с даты [from] (позже последнего рабочего дня). Дни между ними не оплачиваются:
-     * они ставятся как отпуск без сохранения, поэтому выплаты прошлого и промежутка не меняются.
+     * Вернуть работу из архива с даты [from]: позже последнего рабочего дня и не раньше [today] (прошлое не переписывается).
+     * Дни между ними не оплачиваются: они ставятся как отпуск без сохранения, поэтому выплаты прошлого и промежутка не меняются.
      */
-    fun returnJob(p: Profile, id: String, from: Date): Profile {
+    fun returnJob(p: Profile, id: String, from: Date, today: Date): Profile {
         val j = p.jobs.firstOrNull { it.id == id } ?: return p
         val end = j.endedOn ?: return p
         require(from > end) { "возврат должен быть позже последнего рабочего дня" }
+        require(from >= today) { "возврат не раньше сегодняшнего дня: прошлое не меняется" }
         val gap = if (from > end.plusDays(1)) listOf(UnpaidLeave(end.plusDays(1), from.plusDays(-1))) else emptyList()
-        return p.copy(jobs = p.jobs.map { if (it.id == id) it.copy(endedOn = null, unpaid = it.unpaid + gap) else it })
+        return p.copy(jobs = p.jobs.map { if (it.id == id) it.copy(endedOn = null, endedEnteredOn = null, unpaid = it.unpaid + gap) else it })
     }
 
-    /** Закрыть кредит [i] датой: платежи по дату идут как обычно, после неё кредита нет. Кредитка и уже закрытый кредит не закрываются. */
+    /**
+     * Закрыть кредит [i] датой: платежи по дату идут как обычно, а остаток долга на эту дату гасится целиком — строкой плана
+     * «Погашение «кредит»» в день закрытия ([Engine.loanClosing]). После даты кредита нет. Кредитка и уже закрытый кредит не закрываются.
+     */
     fun closeLoan(p: Profile, i: Int, date: Date): Profile {
         if (!canRefinance(p, i)) return p
         return p.copy(
@@ -51,4 +58,8 @@ object ArchiveEdits {
         val fresh = Loan(name, balance, old.rateOn(closed), old.paymentOn(closed), old.day, startsOn = from)
         return p.copy(loans = p.loans + fresh)
     }
+
+    /** Сколько нужно заплатить, чтобы закрыть кредит [i] датой [date]: долг на эту дату. null — кредит закрыть нельзя. */
+    fun closingDebt(p: Profile, i: Int, date: Date): Kop? =
+        closeLoan(p, i, date).takeIf { it !== p }?.let { Engine(it).loanClosing(i)?.total }
 }

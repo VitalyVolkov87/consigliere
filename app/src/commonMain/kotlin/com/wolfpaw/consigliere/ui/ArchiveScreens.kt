@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.*
 
@@ -15,9 +16,10 @@ private fun full(d: Date) = "${d.d} ${GEN[d.m - 1]} ${d.y}"
 fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = false) {
     val today = model.today
     val end = job.endedOn
-    val min = end?.plusDays(1) ?: today
+    // Возврат: позже последнего рабочего дня и не раньше сегодня, прошлое не переписывается.
+    val min = if (end == null) today else maxOf(today, end.plusDays(1))
     var open by remember { mutableStateOf(open0) }
-    var day by remember { mutableStateOf(maxOf(today, min)) }
+    var day by remember { mutableStateOf(min) }
     Well(gap = 8) {
         if (end == null) {
             T("Закончить работу", 15, 700)
@@ -34,7 +36,7 @@ fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = 
     }
 }
 
-/** Закрыть кредит датой: платежи до неё идут как обычно, после неё кредита нет. Кредит уходит в архив. */
+/** Закрыть кредит датой: платежи до неё идут как обычно, долг на эту дату гасится целиком, после неё кредита нет. Кредит уходит в архив. */
 @Composable
 fun LoanCloseBlock(model: AppModel, i: Int, onDone: () -> Unit, open0: Boolean = false) {
     val today = model.today
@@ -42,8 +44,10 @@ fun LoanCloseBlock(model: AppModel, i: Int, onDone: () -> Unit, open0: Boolean =
     var day by remember { mutableStateOf(today) }
     Well(gap = 8) {
         T("Закрыть кредит", 15, 700)
-        Sub("Платежи до этой даты остаются, после неё не будет. Кредит уйдёт в архив, его можно вернуть.")
+        Sub("Платежи до этой даты остаются, долг на эту дату гасится целиком, после неё платежей не будет. Кредит уйдёт в архив, его можно вернуть.")
         DateField(day, today, open, { open = !open }, "Закрыт с", year = true, min = today) { day = it; open = false }
+        val debt = remember(day, model.profile) { ArchiveEdits.closingDebt(model.profile, i, day) }
+        if (debt != null) Row { T("Погашение ${dayMonth(day)}", 14, modifier = Modifier.weight(1f)); T(money(debt), 14, 700) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Закрыть кредит", "check") { model.closeLoan(i, day); onDone() } }
     }
 }

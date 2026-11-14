@@ -30,6 +30,12 @@ data class Job(
     val yearBaseDistrict: Kop = 0,
     /** Последний рабочий день (включительно): с этой даты работа закончилась и ушла в архив, выплаты за дни после неё не приходят (задача №20). null — работаю. */
     val endedOn: Date? = null,
+    /**
+     * День, когда окончание записано в приложении ([endedOn] введён). Аванс месяца, который пришёл не позже этого дня и не позже
+     * [endedOn], остаётся таким, каким был до окончания: прошлая выплата не пересчитывается, переплата уходит в зарплату
+     * за последний месяц (зарплата не ниже 0, остаток не взыскивается, ст. 137 ТК). null — день не известен, аванс считается по окончанию.
+     */
+    val endedEnteredOn: Date? = null,
 ) {
     /** Условия, действующие на дату: последние с from ≤ даты. */
     fun termsAt(d: Date): JobTerms = com.wolfpaw.consigliere.core.termsAt(terms, d)
@@ -198,7 +204,27 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /** Листок без налога по годовой базе (налог с нуля): начислено и даты те же, что в [slip]. Нужен для сумм и дат и чтобы расчёт налога не ходил по кругу. */
     private val rawSlips = HashMap<Pair<String, YearMonth>, Payslip>()
     private fun rawSlip(job: Job, ym: YearMonth): Payslip =
-        rawSlips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime) }
+        rawSlips.getOrPut(job.id to ym) {
+            val s = payroll(job, ym).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime)
+            val end = job.endedOn
+            val entered = job.endedEnteredOn
+            // Аванс пришёл до того, как записали окончание, и при работающем человеке: он такой, каким был без окончания.
+            if (end == null || entered == null || s.advanceDate > entered || s.advanceDate > end) s
+            else Payroll(cal, job.terms, job.startedAt).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime)
+                .let { b -> s.copy(advanceGross = b.advanceGross, advanceNdfl = b.advanceNdfl, advanceBase = b.advanceBase) }
+        }
+
+    /** Отпуска, за которые приходят отпускные: после последнего рабочего дня отпуск не начавшийся отбрасывается, идущий обрезается по него. */
+    private fun vacationsOf(job: Job): List<Vacation> {
+        val e = job.endedOn ?: return job.vacations
+        return job.vacations.filter { it.start <= e }.map { if (it.end > e) it.copy(end = e) else it }
+    }
+
+    /** Больничные, по которым приходит пособие: так же обрезаются по последний рабочий день. */
+    private fun sickOf(job: Job): List<SickLeave> {
+        val e = job.endedOn ?: return job.sick
+        return job.sick.filter { it.start <= e }.map { if (it.end > e) it.copy(end = e) else it }
+    }
 
     // ---------- Изменения задним числом (задача №28) ----------
     //
@@ -313,7 +339,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val s = paidSlip(job, m)
             val advDistrict = s.advanceGross - s.advanceBase
             if (s.advanceDate.y == y) pays += BasePay("adv:$m", s.advanceDate, 1, s.advanceBase, advDistrict)
-            if (s.salaryDate.y == y) pays += BasePay("sal:$m", s.salaryDate, 0, s.mainBase - s.advanceBase, s.districtBase - advDistrict)
+            if (s.salaryDate.y == y) pays += BasePay("sal:$m", s.salaryDate, 0, s.salaryMain, s.salaryDistrict)
             m = m.next()
         }
         rawVacationPays(job).filter { it.date.y == y }.forEach { pays += BasePay("vac:${it.vacation.start}", it.date, 2, it.gross, 0) }
@@ -344,7 +370,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /** Условия, по которым выплачены отпускные [v]: выплата, которая уже пришла до ввода задним числом, остаётся прежней. */
     private fun vacationView(job: Job, v: Vacation): Job = paidView(job) { payroll(it, v.start.ym).vacationDate(v) }
 
-    private fun rawVacationPays(job: Job): List<VacationPay> = job.vacations.map { v -> vacationPayIn(vacationView(job, v), v) }
+    private fun rawVacationPays(job: Job): List<VacationPay> = vacationsOf(job).map { v -> vacationPayIn(vacationView(job, v), v) }
 
     /** Отпускные [v] по условиям [vj] (вид условий или сама работа), до НДФЛ по годовой базе. */
     private fun vacationPayIn(vj: Job, v: Vacation): VacationPay = payroll(vj, v.start.ym).vacationPay(v, vj.earnings12, avgDaily = average(vj, v).first)
@@ -396,7 +422,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     /** День [d] занят другим отпуском, больничным или отпуском без сохранения: такие дни исключаются из расчётного периода (ПП № 922, п. 5). */
     private fun otherLeave(job: Job, d: Date, v: Vacation) =
-        job.vacations.any { it != v && it.contains(d) } || job.sick.any { it.contains(d) } || job.unpaid.any { it.contains(d) }
+        job.vacations.any { it.start != v.start && it.contains(d) } || job.sick.any { it.contains(d) } || job.unpaid.any { it.contains(d) }
 
     /** Начислено за месяц для среднего заработка: куски до повышения «для всех» умножены на коэффициент (п. 16). */
     private fun earnedFor(job: Job, m: YearMonth, v: Vacation): Kop {
@@ -454,7 +480,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         return Sick.pay(leave, sickYearsOf(job, vj, leave), vj.termsAt(leave.start).districtBp, job.seniorityMonths, employerPayday(vj, leave.end), sfr)
     }
 
-    private fun rawSickPays(job: Job): List<SickPay> = job.sick.map { rawSickPay(job, it) }
+    private fun rawSickPays(job: Job): List<SickPay> = sickOf(job).map { rawSickPay(job, it) }
 
     /** Пособие: часть работодателя идёт в основную базу года (НДФЛ по накопленной базе на день выплаты), часть СФР — 13% с выплаты. */
     fun sickPay(job: Job, leave: SickLeave): SickPay = withYearTax(job, rawSickPay(job, leave))
@@ -521,7 +547,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                     }
                     m = m.next()
                 }
-                for (v in job.vacations) {
+                for (v in vacationsOf(job)) {
                     val paidOn = payroll(vacationView(job, v), v.start.ym).vacationDate(v)
                     if (paidOn < profile.startMonth.first || paidIndex(job) { payroll(it, v.start.ym).vacationDate(v) } >= k) continue
                     val diff = vacationPayIn(termsView(job, k), v).gross - vacationPayIn(termsView(job, k - 1), v).gross
@@ -556,7 +582,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             if (start != null && x.last < start) continue
             if (end != null && x.first > end) continue
             val p = slip(job, x)
-            if (p.salaryDate.ym == ym) out += withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.gross - p.advanceGross, p.ndfl - p.advanceNdfl, period = x))
+            if (p.salaryDate.ym == ym) out += withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.salaryGross, maxOf(0L, p.ndfl - p.advanceNdfl), period = x))
             if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x)
         }
         vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl, period = it.vacation.start.ym) }
@@ -888,6 +914,20 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /** Долг кредита [i] на день [d]: остаток после последнего платежа и проценты по дням. */
     fun loanDebt(i: Int, d: Date): LoanDebt = loanDebtAt(profile.loans[i], i, loanMonths, d, profile.prepayOnce)
 
+    /**
+     * Погашение кредита [i], который человек закрыл датой (не рефинансированием): долг на эту дату — остаток после последнего платежа
+     * и разовых досрочек до даты плюс проценты по дням ([loanDebtAt]). Он гасится целиком в день закрытия. null — кредит не закрыт
+     * человеком или его месяц вне плана.
+     */
+    fun loanClosing(i: Int): LoanDebt? {
+        val l = profile.loans.getOrNull(i)?.takeIf { it.closedByUser } ?: return null
+        val d = l.closedOn ?: return null
+        // В графике закрытый кредит в месяц закрытия уже обнулён: остаток до закрытия лежит в [LoanMonth.repaid].
+        if (loanMonths.none { it.ym == d.ym }) return null
+        val lm = loanMonths.map { m -> if (m.ym == d.ym) m.copy(balances = m.balances.mapIndexed { k, b -> if (k == i) m.repaid.getOrElse(i) { 0L } else b }) else m }
+        return loanDebtAt(l, i, lm, d, profile.prepayOnce)
+    }
+
     fun fixed(ym: YearMonth): List<Flow> {
         val out = ArrayList<Flow>()
         profile.bills.filter { it.active(ym) }.forEach { b ->
@@ -905,6 +945,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 val once = profile.prepayOnce.filter { it.loan == i && it.date.ym == ym }
                 once.forEach { o -> out += Flow(o.date, "Досрочно: ${l.name}", o.amount, Flow.Kind.PREPAY, "once:${o.id}") }
                 lm.prepays.getOrNull(i)?.let { it - once.sumOf { o -> o.amount } }?.takeIf { it > 0 }?.let { out += Flow(ym.day(20), "Досрочно: ${l.name}", it, Flow.Kind.PREPAY, "prepay:$i") }
+                // Кредит закрыт датой: весь долг на эту дату гасится одной строкой в день закрытия.
+                l.closedOn?.takeIf { it.ym == ym }?.let { d -> loanClosing(i)?.total?.takeIf { it > 0 }?.let { out += Flow(d, "Погашение «${l.name}»", it, Flow.Kind.LOAN, "loanclose:$i") } }
             }
         }
         profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL, "goal:${it.id}") }

@@ -143,8 +143,15 @@ data class Payslip(
     val mainBase: Kop get() = base + bonus + overtime
     val districtBase: Kop get() = district + north
     val advanceNet: Kop get() = advanceGross - advanceNdfl
-    /** Вторая выплата: начислено − весь НДФЛ месяца − аванс на руки. */
-    val salaryNet: Kop get() = gross - ndfl - advanceNet
+    /**
+     * Вторая выплата до НДФЛ: начислено минус выплаченный аванс, по каждой базе не ниже 0. Если работа закончилась раньше, чем
+     * начислено авансом, переплата не взыскивается (ст. 137 ТК): зарплата за месяц нулевая, остаток переплаты пропадает.
+     */
+    val salaryMain: Kop get() = maxOf(0L, mainBase - advanceBase)
+    val salaryDistrict: Kop get() = maxOf(0L, districtBase - (advanceGross - advanceBase))
+    val salaryGross: Kop get() = salaryMain + salaryDistrict
+    /** Вторая выплата: начислено за вычетом аванса − НДФЛ второй выплаты, не ниже 0. */
+    val salaryNet: Kop get() = salaryGross - maxOf(0L, ndfl - advanceNdfl)
 }
 
 /** Отпускные (FIN-VACATION-PAY): средний дневной заработок × календарные дни, приходят за 3 дня до начала. */
@@ -220,24 +227,28 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
                 advExtra += pct(a, t.districtBp) + pct(a, t.northBp)
             }
         }
-        // Аванс долей оклада или суммой: надбавки не добавляются; если работа началась позже 15-го, аванса нет.
+        // Аванс долей оклада или суммой: надбавки не добавляются; если работа началась позже 15-го или все дни до 16-го
+        // в отпуске без сохранения, аванса нет.
         if (!advByDays) {
             advBase = when {
-                days.none { it.d <= 15 } -> 0L
+                days.none { it.d <= 15 && !onUnpaid(it) } -> 0L
                 tAdv.advanceFixed > 0 -> tAdv.advanceFixed
                 else -> pct(tAdv.salary, tAdv.advancePctBp)
             }
         }
+        fun pay(d: Date, shift: Boolean) = if (shift) cal.shiftBack(d) else d
+        val advanceDate = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday)
+        // Работа закончилась раньше дня аванса (последний день — [until] − 1): аванса нет, заработанное приходит с зарплатой.
+        if (until != null && advanceDate >= until) { advBase = 0L; advExtra = 0L }
         // НДФЛ — при выплате аванса и по итогам месяца.
         val advNdfl = Ndfl.tax(ytdMain, advBase, Ndfl.MAIN) + Ndfl.tax(ytdDistrict, advExtra, Ndfl.DISTRICT)
         val ndflMain = Ndfl.tax(ytdMain, base + bonus + overtimeSum, Ndfl.MAIN)
         val ndflDistrict = Ndfl.tax(ytdDistrict, district + north, Ndfl.DISTRICT)
 
-        fun pay(d: Date, shift: Boolean) = if (shift) cal.shiftBack(d) else d
         return Payslip(
             ym, norm.toInt(), w, base, bonus, district, north, ndflMain, ndflDistrict,
             advanceGross = advBase + advExtra, advanceNdfl = advNdfl,
-            advanceDate = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday), salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
+            advanceDate = advanceDate, salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
             pieces = pieces, sickDays = sickDays, unpaidDays = unpaidDays, overtime = overtimeSum, overtimeMinutes = overtimeMinutes,
             advanceBase = advBase,
         )

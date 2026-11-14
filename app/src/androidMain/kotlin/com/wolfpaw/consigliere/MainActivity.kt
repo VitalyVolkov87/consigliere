@@ -63,7 +63,6 @@ class MainActivity : ComponentActivity() {
     }
 
     // Блокировка входа: экран блокировки телефона (PIN, ключ, отпечаток). Включена ли она, помнит только этот телефон.
-    private var stoppedAt = 0L
     private val unlockAsk = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) AppLock.locked = false
     }
@@ -126,5 +125,9 @@ class MainActivity : ComponentActivity() {
         override fun open(done: (String?) -> Unit) { target?.open(done) ?: done(null) }
     }
 
-    private companion object { var holder: AppModel? = null }
+    private companion object {
+        var holder: AppModel? = null
+        /** Когда приложение ушло с экрана. Хранится вне экземпляра: при повороте экран пересоздаётся, а блокировка после него не нужна. */
+        var stoppedAt = 0L
+    }
 }
