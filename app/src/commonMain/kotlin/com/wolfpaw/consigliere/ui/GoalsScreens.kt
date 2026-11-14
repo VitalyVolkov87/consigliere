@@ -600,7 +600,9 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
     val shared = acc != null && (model.profile.goals.any { it.account == acc && it.id != g?.id } || model.profile.cushionAccount == acc)
     val own = parseRub(haveT.replace(" ", "")) ?: 0L
     val accBal = now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L
-    val have = if (acc == null) own else if (shared && own > 0) minOf(own, accBal) else accBal
+    // Цель уже в порядке целей на этом счёте: её доля счёта, как считает расчёт (подушка и другие цели забирают своё первыми).
+    val share = remember(g?.id, acc, shared) { if (shared && g != null && g.account == acc && GoalKey.goal(g.id) in model.profile.goalOrder) model.engine.goalHaveStart(GoalKey.goal(g.id)) else null }
+    val have = if (acc == null) own else if (shared && own > 0) minOf(own, accBal) else if (shared && share != null) share else accBal
     val start = now.month.ym.let { if (now.today.d > 10) it.next() else it }
     val untilYm = until?.ym
     val n = if (untilYm == null) 0 else maxOf(0, (untilYm.y - start.y) * 12 + untilYm.m - start.m + 1)
