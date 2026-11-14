@@ -17,6 +17,7 @@ import com.wolfpaw.consigliere.ui.Backup
 import com.wolfpaw.consigliere.ui.FileStorage
 import com.wolfpaw.consigliere.ui.SheetReq
 import com.wolfpaw.consigliere.ui.UiState
+import com.wolfpaw.consigliere.sys.BalanceWidget
 import com.wolfpaw.consigliere.sys.Reminders
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -62,7 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val model = holder?.takeIf { it.backup != null } ?: AppModel(FileStorage(filesDir), backup = Relay).also { holder = it }
+        val model = holder?.takeIf { it.backup != null } ?: AppModel(FileStorage(filesDir) { BalanceWidget.update(applicationContext) }, backup = Relay).also { holder = it }
         Relay.target = backup
         // Системная «Назад» закрывает верхний лист или экран приложения; если закрывать нечего — обычное поведение.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
