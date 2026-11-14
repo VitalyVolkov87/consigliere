@@ -117,6 +117,7 @@ class OnbState(val today: Date, base: Profile?) {
     val cards = mutableStateMapOf<String, Kop>()   // кредитка → лимит
     val accounts = mutableStateListOf<Account>()
     var prepay by mutableStateOf("")
+    var prepayFrom by mutableStateOf<YearMonth?>(null)
     init {
         if (base != null && !base.demo) {
             jobs.addAll(base.jobs.map { JobDraft.from(it, today) }); counts["job"] = jobs.size
@@ -125,6 +126,7 @@ class OnbState(val today: Date, base: Profile?) {
             bills.addAll(base.bills); loans.addAll(base.loans); accounts.addAll(base.accounts.filter { it.kind != Account.Kind.CARD })
             base.accounts.filter { it.kind == Account.Kind.CARD }.forEach { cards[it.name] = it.limit }
             prepay = if (base.prepay > 0) amountText(base.prepay) else ""
+            prepayFrom = base.prepayFrom
         }
     }
     /** Подогнать черновики под отмеченные доходы. */
@@ -146,7 +148,7 @@ class OnbState(val today: Date, base: Profile?) {
         val p = base?.takeIf { !it.demo }
         return (p ?: Profile(demo = false, startMonth = today.ym, reserveStart = own, planFrom = today, balancesAt = today)).copy(
             demo = false, jobs = jobs.map { it.job(from) }, side = sides.mapIndexed { k, s -> s.side(today.ym, k) }, bills = bills.toList(), loans = loans.toList(),
-            prepay = parseRub(prepay.replace(" ", "")) ?: 0, accounts = if (p == null) accs else accs.map { a -> p.accounts.firstOrNull { it.name == a.name && it.kind == a.kind }?.copy(limit = a.limit) ?: a },
+            prepay = parseRub(prepay.replace(" ", "")) ?: 0, prepayFrom = prepayFrom, accounts = if (p == null) accs else accs.map { a -> p.accounts.firstOrNull { it.name == a.name && it.kind == a.kind }?.copy(limit = a.limit) ?: a },
             setup = -1, strategy = p?.strategy ?: "rate",
         )
     }
@@ -574,6 +576,7 @@ private fun StepLoans(st: OnbState) {
         }
     } else Row(Modifier.clickable { start(null) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 18); T("Добавить", 15, 600, C.accent) }
     if (st.loans.isNotEmpty()) Column { Lbl("Досрочно в месяц, сверх платежей"); Spacer(Modifier.height(6.dp)); TextIn(st.prepay, { st.prepay = it }, "0", true, suffix = "₽") }
+    if (st.loans.isNotEmpty()) Column { Lbl("Начать с"); Spacer(Modifier.height(6.dp)); PrepayFromChips(st.today.ym, st.prepayFrom) { st.prepayFrom = it } }
     InfoBox { T("Достаточно остатка долга, ставки и платежа, график посчитается сам. Можно взять цифры из приложения банка.", 13, color = C.soft) }
 }
 

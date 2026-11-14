@@ -55,6 +55,11 @@ fun HowCalcMonth(engine: Engine, now: Now, onClose: () -> Unit, onPlan: () -> Un
             add(Triple("Доходы за ${monthLow(ym)}", money(pm.income), C.green))
             if (loans > 0) add(Triple("Кредиты: платежи по графику", money(-loans), C.text))
             if (bills > 0) add(Triple("Обязательные платежи" + if (flows.any { it.ref.startsWith("npd:") }) " и налог НПД" else "", money(-bills), C.text))
+            // Досрочки нет по правилу месяца (задача №32): говорим об этом, чтобы не искать пропавшую строку.
+            val p = engine.profile
+            if (p.prepay > 0 && p.noPrepayIn(ym)) {
+                add(Triple(if (ym in p.prepaySkip) "Досрочки нет: месяц исключён" else "Досрочка с ${p.prepayFrom?.let { f -> "${GEN[f.m - 1]} ${f.y}" }}", money(0), C.muted))
+            }
             flows.filter { it.kind == Flow.Kind.PREPAY }.forEach { add(Triple("Досрочно: ${it.title.substringAfter(": ")}", money(-it.amount), C.text)) }
             flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple(if (it.ref.startsWith(Recurring.REF)) "Перевод на накопления «${it.title}»" else "Цель «${it.title}»", money(-it.amount), C.text)) }
             add(Triple("Резерв на $reserveFor, не трогать", money(-pm.reserveEnd), C.violet))

@@ -161,6 +161,8 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     fun setStrategy(s: String) = save(profile.copy(strategy = s))
     fun setPrepay(k: Kop) = save(profile.copy(prepay = k))
+    /** Досрочка целиком (задача №32): сумма, месяц начала (null — сразу) и месяцы без досрочки. */
+    fun setPrepayPlan(k: Kop, from: YearMonth?, skip: Set<YearMonth>) = save(profile.copy(prepay = k, prepayFrom = from, prepaySkip = skip))
     fun updateLoan(i: Int, l: Loan) = save(profile.copy(loans = profile.loans.mapIndexed { k, x -> if (k == i) l else x }))
     /** Исправление данных кредита [i]: ставка и платёж меняются только пока нет истории условий, иначе «Изменить с даты». */
     fun fixLoan(i: Int, balance: Kop, rateBp: Int, payment: Kop, day: Int) =

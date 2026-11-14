@@ -38,7 +38,10 @@ private fun monthsBetween(a: YearMonth, b: YearMonth) = (b.y - a.y) * 12 + b.m -
 
 /** Расчёт погашения по профилю на месяцы [months]: то же, что [Engine.loanMonths]. [ext] — снятие кредиток без льготы в очереди досрочки. */
 fun Profile.loanSchedule(months: List<YearMonth>, ext: List<ExtDebt> = emptyList()): List<LoanMonth> =
-    payoff(loans, prepay, months, prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } }, payoffOrder(loans, strategy, ext), ext)
+    payoff(loans, prepay, months, prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } }, payoffOrder(loans, strategy, ext), ext) { noPrepayIn(it) }
+
+/** Месяц без досрочки (задача №32): раньше [Profile.prepayFrom] или среди [Profile.prepaySkip]. */
+fun Profile.noPrepayIn(ym: YearMonth): Boolean = (prepayFrom?.let { ym < it } == true) || ym in prepaySkip
 
 private fun Profile.monthsThrough(last: YearMonth): List<YearMonth> = generateSequence(startMonth) { it.next() }.takeWhile { it <= last }.toList()
 

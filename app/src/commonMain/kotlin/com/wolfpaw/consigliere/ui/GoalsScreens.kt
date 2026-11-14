@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -188,10 +191,12 @@ private fun Todo(icon: String, title: String, sub: String, onClick: () -> Unit) 
 fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
     val p = model.profile
     val months = engine.months
-    fun run(s: String, extra: Kop = p.prepay) = payoff(p.loans, extra, months, emptyMap(), payoffOrder(p.loans, s))
+    fun run(s: String, extra: Kop = p.prepay) = payoff(p.loans, extra, months, emptyMap(), payoffOrder(p.loans, s), noExtra = { p.noPrepayIn(it) })
     val res = listOf("rate", "small", "free", "custom").associateWith { s -> run(s).let { lm -> (lm.firstOrNull { m -> m.balances.all { it == 0L } }?.ym) to lm.sumOf { it.interest } } }
     val best = res.minByOrNull { it.value.second }?.key
     var prepay by remember { mutableStateOf(amountText(p.prepay)) }
+    var from by remember { mutableStateOf(p.prepayFrom) }
+    var skip by remember { mutableStateOf(p.prepaySkip) }
     Sheet(onClose, gap = 10) {
         Column { H1("Как гасить кредиты"); Sub("в каком порядке направлять деньги сверх обычных платежей") }
         listOf(Triple("rate", "Сначала дорогие", "досрочка идёт в кредит с самой высокой ставкой"), Triple("small", "Сначала маленькие", "закрываем самый маленький долг, быстрая победа"),
@@ -227,7 +232,36 @@ fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Ic("gear", C.accent, 18); T("Сколько направлять досрочно", 15, 700) }
             TextIn(prepay, { prepay = it }, "в месяц", number = true, suffix = "₽ в месяц")
             Sub("Платёж закрытого кредита идёт в следующий, срок сокращается.", size = 12)
-            Row { Btn2("Сохранить", height = 42, size = 14) { model.setPrepay(parseRub(prepay.replace(" ", "")) ?: 0) } }
+            Lbl("Начать с")
+            PrepayFromChips(model.today.ym, from) { from = it }
+            Lbl("Без досрочки в")
+            PrepaySkipChips(model.today.ym, skip) { m -> skip = if (m in skip) skip - m else skip + m }
+            Sub("В этих месяцах и до начала в досрочку не идёт ничего, и платежи закрытых кредитов тоже. Деньги остаются на жизнь.", size = 12)
+            Row { Btn2("Сохранить", height = 42, size = 14) { model.setPrepayPlan(parseRub(prepay.replace(" ", "")) ?: 0, from, skip) } }
+        }
+    }
+}
+
+/** «Начать с»: «Сразу» или месяц из ближайших 24 (задача №32); повторное нажатие на выбранный месяц снимает выбор. */
+@Composable
+fun PrepayFromChips(today: YearMonth, sel: YearMonth?, onPick: (YearMonth?) -> Unit) {
+    val list = generateSequence(today) { it.next() }.take(24).toList().let { if (sel != null && sel !in it) listOf(sel) + it else it }
+    // Выбранный месяц сразу виден: прокрутка начинается чуть раньше него.
+    val chipPx = with(LocalDensity.current) { 76.dp.toPx() }.toInt()
+    val scroll = rememberScrollState(maxOf(0, list.indexOf(sel)) * chipPx)
+    Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Chip("Сразу", sel == null) { onPick(null) }
+        list.forEach { m -> Chip(monthShort(m), sel == m) { onPick(if (sel == m) null else m) } }
+    }
+}
+
+/** «Без досрочки в»: чипы на 24 месяца вперёд, нажатие включает и снимает месяц. */
+@Composable
+fun PrepaySkipChips(today: YearMonth, skip: Set<YearMonth>, onToggle: (YearMonth) -> Unit) {
+    val list = (generateSequence(today) { it.next() }.take(24).toList() + skip.filter { it >= today.prev() }).distinct().sorted()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        list.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { m -> Chip(monthShort(m), m in skip, Modifier.weight(1f), pad = 4) { onToggle(m) } }; repeat(4 - row.size) { Spacer(Modifier.weight(1f)) } }
         }
     }
 }
