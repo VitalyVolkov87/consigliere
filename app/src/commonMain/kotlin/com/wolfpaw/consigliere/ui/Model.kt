@@ -164,7 +164,7 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun fixLoan(i: Int, balance: Kop, rateBp: Int, payment: Kop, day: Int) =
         save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.corrected(balance, rateBp, payment, day) else l }))
     // Архив (задача №20): работа и кредит закрываются датой и возвращаются с даты, прошлое не меняется.
-    fun endJob(id: String, last: Date) = save(ArchiveEdits.endJob(profile, id, last, today))
+    fun endJob(id: String, last: Date, severanceSum: Kop = 0, severanceDays: Int = 0) = save(ArchiveEdits.endJob(profile, id, last, today, severanceSum, severanceDays))
     fun returnJob(id: String, from: Date) = save(ArchiveEdits.returnJob(profile, id, from, today))
     fun closeLoan(i: Int, date: Date) = save(ArchiveEdits.closeLoan(profile, i, date))
     fun returnLoan(i: Int, from: Date, balance: Kop) = save(ArchiveEdits.returnLoan(profile, i, from, balance))
@@ -245,6 +245,12 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     /** Доход работы с 1 января до начала учёта: основная и районная база для НДФЛ по накопленной базе (задача №27). */
     fun setYearBase(id: String, main: Kop, district: Kop) = editJob(id) { it.copy(yearBaseMain = main, yearBaseDistrict = district) }
+
+    /** Заработок за месяцы до начала учёта для среднего заработка отпускных (задача №16); 0 — не введён. */
+    fun setEarningsBefore(id: String, amount: Kop) = editJob(id) { it.copy(earningsBefore = amount) }
+
+    /** Дней отпуска в год и сколько уже использовано до начала учёта: от них зависит компенсация при окончании работы (ст. 127 ТК). */
+    fun setVacationDays(id: String, perYear: Int, usedBefore: Int) = editJob(id) { it.copy(vacationDaysYear = perYear, vacationUsedBefore = usedBefore) }
 
     /** «Работаю с»: null — дата не указана. */
     fun setWorkStart(id: String, date: Date?) = editJob(id) { it.copy(startedAt = date) }

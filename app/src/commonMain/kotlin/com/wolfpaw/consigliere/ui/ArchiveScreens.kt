@@ -8,18 +8,30 @@ import com.wolfpaw.consigliere.core.*
 
 private fun full(d: Date) = "${d.d} ${GEN[d.m - 1]} ${d.y}"
 
+/** Дни в сотых долях: «7 дней», «9,33 дня». */
+internal fun daysH(h: Long): String =
+    if (h % 100 == 0L) days((h / 100).toInt()) else "${h / 100},${(h % 100).toString().padStart(2, '0').trimEnd('0')} дня"
+
 /**
  * Окончание работы (задача №20): последний рабочий день, после него выплат нет, работа уходит в архив «Моих данных».
  * Из архива работа возвращается с даты; дни между окончанием и возвратом не оплачиваются. Прошлые выплаты не меняются.
+ * Задача №16: с последней зарплатой приходят компенсация неиспользованного отпуска (ст. 127 ТК) и выходное пособие (ст. 178 ТК);
+ * здесь они видны заранее и после окончания. [sevMode0] и [sevText0] — начальный ввод пособия (0 нет, 1 суммой, 2 средний × дни).
  */
 @Composable
-fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = false) {
+fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = false, sevMode0: Int = 0, sevText0: String = "") {
     val today = model.today
     val end = job.endedOn
     // Возврат: позже последнего рабочего дня и не раньше сегодня, прошлое не переписывается.
     val min = if (end == null) today else maxOf(today, end.plusDays(1))
     var open by remember { mutableStateOf(open0) }
     var day by remember { mutableStateOf(min) }
+    var sevMode by remember { mutableStateOf(sevMode0) }
+    var sevText by remember { mutableStateOf(sevText0) }
+    var vacDays by remember(job.id) { mutableStateOf(job.vacationDaysYear.toString()) }
+    var vacUsed by remember(job.id) { mutableStateOf(if (job.vacationUsedBefore > 0) job.vacationUsedBefore.toString() else "") }
+    val sum = if (sevMode == 1) parseRub(sevText) ?: 0L else 0L
+    val sevDays = if (sevMode == 2) sevText.toIntOrNull() ?: 0 else 0
     Well(gap = 8) {
         if (end == null) {
             T("Закончить работу", 15, 700)
@@ -29,8 +41,49 @@ fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = 
             Sub("Лежит в архиве. Вернуть можно с даты: дни между ними не оплачиваются.")
         }
         DateField(day, today, open, { open = !open }, if (end == null) "Последний день" else "Вернуться с", year = true, min = min) { day = it; open = false }
+        if (end == null) {
+            Lbl("Отпуск в году")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) { TextIn(vacDays, { x -> vacDays = x.filter(Char::isDigit).take(3); model.setVacationDays(job.id, (vacDays.toIntOrNull() ?: 28).coerceIn(0, 120), vacUsed.toIntOrNull() ?: 0) }, "28", number = true, suffix = "дней") }
+                Column(Modifier.weight(1f)) { TextIn(vacUsed, { x -> vacUsed = x.filter(Char::isDigit).take(3); model.setVacationDays(job.id, (vacDays.toIntOrNull() ?: 28).coerceIn(0, 120), vacUsed.toIntOrNull() ?: 0) }, "0", number = true, suffix = "уже были") }
+            }
+            Sub("Сколько дней отпуска положено в год и сколько вы уже отгуляли до начала учёта: остаток оплатят при окончании работы.", size = 12)
+            Lbl("Выходное пособие")
+            Seg(listOf("Нет", "Суммой", "Средний × дни"), sevMode) { sevMode = it; sevText = "" }
+            if (sevMode == 1) AmountInput(sevText, { sevText = it }, label = "Сумма пособия", focus = false)
+            if (sevMode == 2) TextIn(sevText, { x -> sevText = x.filter(Char::isDigit).take(3) }, "сколько дней", number = true, suffix = "дней")
+        }
+        // Что придёт с последней зарплатой: считаем так, будто работа закончена в выбранный день (или уже закончилась).
+        val shown = end ?: day
+        val p2 = remember(shown, sevMode, sevText, vacDays, vacUsed, model.profile) {
+            if (end == null) ArchiveEdits.endJob(model.profile, job.id, shown, today, sum, sevDays) else model.profile
+        }
+        val j2 = p2.jobs.firstOrNull { it.id == job.id } ?: job
+        val calc = remember(p2) {
+            val e = Engine(p2)
+            val st = e.settlement(j2)
+            val date = e.slip(j2, shown.ym).salaryDate
+            val extras = e.jobPayments(j2, date.ym).firstOrNull { it.ref == "salary:${j2.id}:${shown.ym}" }?.extras ?: emptyList()
+            Triple(st, date, extras)
+        }
+        val (st, payDate, extras) = calc
+        if (st != null && (end == null || st.gross > 0)) {
+            Divider()
+            if (j2.startedAt == null) Sub("Укажите, с какой даты вы работаете: без неё компенсацию отпуска не посчитать.", size = 12)
+            Kv(buildList {
+                add("Компенсация отпуска" to money(st.compensation))
+                if (st.severance > 0) add("Выходное пособие" to money(st.severance))
+                val ndfl = extras.sumOf { it.ndfl }
+                if (ndfl > 0) add("НДФЛ" to money(-ndfl))
+            })
+            if (st.compensation > 0) Sub("Не использовано ${daysH(st.unusedHundredths)} из ${daysH(st.earnedHundredths)}, положенных за ${st.months} ${plural(st.months, "месяц", "месяца", "месяцев")} работы. Средний заработок ${money(st.avgDaily)} в день.", size = 12)
+            if (st.severance > 0) Sub(
+                if (st.severanceTaxable > 0) "Без НДФЛ в пределах трёх средних месячных заработков, ${money(st.severanceLimit)}. Облагается ${money(st.severanceTaxable)}."
+                else "Без НДФЛ: в пределах трёх средних месячных заработков, ${money(st.severanceLimit)}.", size = 12)
+            Sub("Придут ${dayMonth(payDate)} с последней зарплатой.", size = 12)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (end == null) Btn2("Закончить работу", "check") { model.endJob(job.id, day); onDone() }
+            if (end == null) Btn2("Закончить работу", "check") { model.endJob(job.id, day, sum, sevDays); onDone() }
             else Btn2("Вернуть из архива", "history") { model.returnJob(job.id, day); onDone() }
         }
     }
