@@ -529,7 +529,7 @@ private fun ColumnScope.CardCashCost(card: Account, amount: Kop, date: Date, toS
 /** Ставка: 5990 → «59,9%». */
 private fun pctShort(bp: Int): String = "${bp / 100}" + (if (bp % 100 == 0) "" else "," + (bp % 100).toString().padStart(2, '0').trimEnd('0')) + "%"
 
-private fun titleOf(f: Flow) = if (CardLedger.isCard(f) || f.ref.startsWith(Recurring.REF) || f.ref.startsWith("loanclose:")) f.title else when (f.kind) {
+private fun titleOf(f: Flow) = if (CardLedger.isCard(f) || f.ref.startsWith(Recurring.REF) || f.ref.startsWith("loanclose:") || f.ref.startsWith("loanin:") || f.ref.startsWith("loanbuy:")) f.title else when (f.kind) {
     Flow.Kind.PREPAY -> "Досрочно в «${f.title.substringAfter(": ")}»"
     Flow.Kind.LOAN -> "Обязательный платёж «${f.title.substringAfter(": ")}»"
     Flow.Kind.GOAL -> "В цель «${f.title.removePrefix("Цель «").removeSuffix("»")}»"
@@ -678,6 +678,7 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
                 Sub(when {
                     bill != null -> "каждый месяц ${bill.day}-го · ${bill.category}"
                     side != null -> "каждый месяц ${side.day}-го · доход" + if (side.rateBp > 0) " · налог ${side.rateBp / 100}%" else ""
+                    f.ref.startsWith("loanin:") || f.ref.startsWith("loanbuy:") -> "новый кредит"
                     f.kind == Flow.Kind.INCOME -> "по расчёту из данных о работе"
                     else -> "по плану"
                 })
@@ -694,6 +695,8 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
                     Row { Btn2("Как посчитано", "info") { onSalary(f) } }
                 }
                 CardLedger.isCard(f) -> Note("Платёж по условиям кредитки. Условия и строки банка: «Цели» → кредитная карта. Если платёж не прошёл, ответьте на вопрос при сверке.", "info")
+                f.ref.startsWith("loanin:") -> Note("Деньги нового кредита придут в день получения. Сумма и дата заданы в кредите: «Цели» → кредит.", "info")
+                f.ref.startsWith("loanbuy:") -> Note("Покупка на деньги нового кредита в тот же день: деньги на жизнь не меняются. Сумма и категория заданы в кредите.", "info")
                 f.ref.startsWith("loanclose:") -> Note("Кредит закрыт этой датой: гасится весь долг на неё. Вернуть кредит можно из архива в «Моих данных».", "info")
                 f.kind == Flow.Kind.PREPAY || f.kind == Flow.Kind.LOAN -> Note("Сумма из графика погашения. Поменять досрочку можно в «Целях» → «Кредиты».", "info")
                 f.kind == Flow.Kind.GOAL -> Note("Взнос в цель. Поменять сумму и срок можно в «Целях».", "info")

@@ -172,7 +172,10 @@ private fun Upcoming(now: Now, profile: Profile, act: NowActions) {
 @Composable
 fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = false, onClick: (() -> Unit)? = null) {
     val rule = Recurring.idOf(f.ref)?.let { id -> profile.recurring.firstOrNull { it.id == id } }
+    // Покупка на деньги нового кредита (задача №33): категория хранится в кредите.
+    val buyCat = if (f.ref.startsWith("loanbuy:")) f.ref.removePrefix("loanbuy:").toIntOrNull()?.let { profile.loans.getOrNull(it) }?.purposeCategory?.takeIf { it.isNotEmpty() } else null
     val cat = when {
+        buyCat != null -> catOf(buyCat, profile.cats)
         rule != null && rule.kind == RecKind.SPEND && rule.category.isNotEmpty() -> catOf(rule.category, profile.cats)
         rule != null && rule.kind == RecKind.TRANSFER -> catOf("Перевод", profile.cats)
         else -> flowCat(f)
