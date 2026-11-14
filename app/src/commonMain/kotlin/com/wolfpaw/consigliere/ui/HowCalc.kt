@@ -235,7 +235,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                     RecalcNote(rc)
                     if (extras.isNotEmpty()) engine.settlement(job)?.let { st ->
                         if (st.compensation > 0) Sub("Компенсация отпуска: не использовано ${daysH(st.unusedHundredths)}, средний заработок ${money(st.avgDaily)} в день.", size = 12)
-                        if (st.severance > 0) Sub("Выходное пособие без НДФЛ в пределах трёх средних месячных заработков, ${money(st.severanceLimit)}; сверх этого налог удержан.", size = 12)
+                        if (st.severance > 0) Sub("Выходное пособие без НДФЛ в пределах ${freeMonthsText(st.freeMonths)}, ${money(st.severanceLimit)}; сверх этого налог удержан.", size = 12)
                     }
                     WithholdCutNote(held)
                     // Пособие по больничному приходит отдельными выплатами: здесь только ссылка на расчёт.

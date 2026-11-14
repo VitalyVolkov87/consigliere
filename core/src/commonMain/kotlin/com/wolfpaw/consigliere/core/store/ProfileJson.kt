@@ -50,6 +50,7 @@ object ProfileJson {
                 "vacationUsedBefore" to j.vacationUsedBefore.takeIf { it != 0 },
                 "severanceSum" to j.severanceSum.takeIf { it != 0L },
                 "severanceDays" to j.severanceDays.takeIf { it != 0 },
+                "farNorth" to j.farNorth,
                 "withholds" to j.withholds.map { w -> obj("kind" to w.kind, "name" to w.name, "bp" to w.bp, "fixed" to w.fixed, "afterTax" to w.afterTax,
                     "id" to w.id.takeIf { it.isNotEmpty() }, "from" to w.from?.let { d(it) }, "until" to w.until?.let { d(it) },
                     "payee" to w.payee.takeIf { it.isNotEmpty() }, "law" to w.law.takeIf { it }, "severe" to w.severe.takeIf { it }, "self" to w.self.takeIf { it }, "payDay" to w.payDay.takeIf { it > 0 }, "onSfr" to w.onSfr.takeIf { it },
@@ -171,6 +172,7 @@ object ProfileJson {
                     vacationUsedBefore = j.longOrNull("vacationUsedBefore")?.toInt() ?: 0,
                     severanceSum = j.longOrNull("severanceSum") ?: 0,
                     severanceDays = j.longOrNull("severanceDays")?.toInt() ?: 0,
+                    farNorth = j.boolOrNull("farNorth"),
                     hourly = j.bool("hourly", false),
                     cycle = j.objOrNull("cycle")?.let { c -> Cycle(c.int("on"), c.int("off"), c.int("shiftMinutes"), c.int("nightMinutes"), c.int("nightBp"), c.stringOrNull("start")?.let { pd(it) }) } ?: Cycle())
             },

@@ -14,6 +14,7 @@ import kotlin.test.assertTrue
  */
 class AvgEarningsTest {
     private val nov = YearMonth(2026, 11)
+    private companion object { const val SHIFT_AVG_HOUR = 41_758L }
     private val vac = Vacation(Date(2026, 11, 23), Date(2026, 11, 29))
     private fun engine(vararg jobs: Job) = Engine(Profile(false, nov, 0, jobs = jobs.toList()))
 
@@ -122,11 +123,10 @@ class AvgEarningsTest {
     // Компенсация = 341 297 × 7 = 2 389 079 коп (23 890,79).
     // НДФЛ: база года с начала учёта до этой выплаты: зарплата за октябрь 60 000 + аванс ноября 40 000 + зарплата за ноябрь 60 000 = 160 000.
     // Налог с 183 890,79 = 23 905,80 → 23 906, с 160 000 = 20 800, разница 3 106 (310 600 коп). На руки 20 784,79.
-    // Выплата приходит с последней зарплатой 10 декабря 2026: 60 000 + 23 890,79 = 83 890,79.
+    // Окончательный расчёт приходит в последний рабочий день, 30 ноября 2026 (ст. 140 ТК), а не 10 декабря: 60 000 + 23 890,79 = 83 890,79.
     private val ended = Job("j", "Работа", listOf(JobTerms(Date(2025, 1, 1), rub(100_000), advanceFixed = rub(40_000))),
         listOf(Vacation(Date(2025, 6, 2), Date(2025, 6, 15))), startedAt = Date(2025, 3, 1), endedOn = Date(2026, 11, 30), vacationUsedBefore = 28)
-    private val dec = YearMonth(2026, 12)
-    private fun lastPay(job: Job) = engine(job).jobPayments(job, dec).single { it.ref == "salary:j:2026-11" }
+    private fun lastPay(job: Job) = engine(job).jobPayments(job, nov).single { it.ref == "salary:j:2026-11" }
 
     @Test fun compensationForUnusedVacation() {
         val e = engine(ended)
@@ -144,11 +144,11 @@ class AvgEarningsTest {
         assertEquals("Компенсация отпуска", comp.title)
         assertEquals(2_389_079L, comp.gross)
         assertEquals(310_600L, comp.ndfl)
-        assertEquals(Date(2026, 12, 10), pay.date)
+        assertEquals(Date(2026, 11, 30), pay.date)
         assertEquals(6_000_000L + 2_389_079L, pay.gross)
         assertEquals(780_000L + 310_600L, pay.ndfl)       // НДФЛ зарплаты за ноябрь 7 800 + с компенсации 3 106
         assertEquals(6_000_000L - 780_000L + 2_389_079L - 310_600L, pay.net)
-        assertEquals(pay.net, e.incomes(dec).single { it.ref == pay.ref }.amount)
+        assertEquals(pay.net, e.incomes(nov).single { it.ref == pay.ref }.amount)
         assertEquals(6_000_000L, pay.ownGross)
     }
 
@@ -185,67 +185,217 @@ class AvgEarningsTest {
 
     // ---------- Окончание работы: выходное пособие ----------
 
-    // Средний месячный = 341 297 × 29,3 = 100 000 021 / 10 → 10 000 002 коп (100 000,02); три средних = 30 000 006 коп (300 000,06).
-    // Пособие 400 000: без НДФЛ 300 000,06, облагается 99 999,94. База до выплаты 160 000: налог с 259 999,94 = 33 799,99 → 33 800, с 160 000 = 20 800, НДФЛ 13 000.
-    @Test fun severanceOverThreeAverages() {
-        val job = ended.copy(vacationDaysYear = 0, severanceSum = rub(400_000))
-        val e = engine(job)
-        val st = e.settlement(job)!!
-        assertEquals(0L, st.compensation)
-        assertEquals(30_000_006L, st.severanceLimit)
-        assertEquals(30_000_006L, st.severanceFree)
-        assertEquals(9_999_994L, st.severanceTaxable)
-        val pay = lastPay(job)
-        val sev = pay.extras.single()
-        assertEquals("Выходное пособие", sev.title)
-        assertEquals(40_000_000L, sev.gross)
-        assertEquals(1_300_000L, sev.ndfl)
-        assertEquals(46_000_000L, pay.gross)
-        assertEquals(780_000L + 1_300_000L, pay.ndfl)
+    // Работа без отпуска в календаре (14 дней июня 2025 вынесены в «уже были»: использовано по-прежнему 42), чтобы заработок 2025 года
+    // был ровно 10 месяцев × 100 000 = 1 000 000 (март – декабрь 2025).
+    private val plain = ended.copy(vacations = emptyList(), vacationUsedBefore = 42, vacationDaysYear = 0)
+
+    // Предел без НДФЛ по ПП 1540: заработок за 2 года до года окончания (2024 и 2025) ÷ 730 × 30,4, не меньше МРОТ; × 3.
+    // 2024: работы ещё не было, 0; 2025: 1 000 000. Средний месячный = 100 000 000 коп × 304 / (10 × 730) = 4 164 383,56 коп (41 643,84).
+    // Три средних: 100 000 000 × 304 × 3 / 7 300 = 12 493 150,68 → 12 493 151 коп = 124 931,51 (одно округление на всю сумму).
+    // Средний за рабочий день (п. 9 ПП 922): за 12 месяцев ноябрь 2025 – октябрь 2026 начислено 12 × 100 000 = 120 000 000 коп,
+    // рабочих дней 247 (ноя 19, дек 23, янв 15, фев 19, мар 21, апр 22, май 19, июн 21, июл 23, авг 21, сен 22, окт 22).
+    // 120 000 000 / 247 = 485 829,96 → 485 830 коп (4 858,30). Это не 29,3: 341 297.
+    @Test fun severanceLimitByAverageOfTwoYears() {
+        val job = plain.copy(severanceDays = 22)
+        val st = engine(job).settlement(job)!!
+        assertEquals(12_493_151L, st.severanceLimit)
+        assertEquals(4_164_384L, st.limitMonthly)
+        assertEquals(3, st.freeMonths)
+        // Пособие 22 рабочих дня (с 1 по 30 декабря 2026 по графику: 22 дня, 31 декабря — праздник) = 22 × 485 830 = 10 688 260 (106 882,60): в пределе, НДФЛ нет.
+        assertEquals(485_830L, st.severanceAvg)
+        assertEquals(22, st.severanceDays)
+        assertEquals(22, engine(job).severanceDefaultDays(job, Date(2026, 11, 30)))
+        assertEquals(10_688_260L, st.severance)
+        assertEquals(0L, st.severanceTaxable)
+        assertEquals(0L, lastPay(job).extras.single().ndfl)
     }
 
-    // Пособие в пределах трёх средних не облагается: 60 дней × 3 412,97 = 204 778,20 (20 477 820 коп) — НДФЛ 0.
-    // 120 дней = 40 955 640 коп: облагается 40 955 640 − 30 000 006 = 10 955 634; налог с 269 556,34 = 35 042,32 → 35 042, минус 20 800 = 14 242.
-    @Test fun severanceByAverageDays() {
-        val within = ended.copy(vacationDaysYear = 0, severanceDays = 60)
-        assertEquals(20_477_820L, engine(within).settlement(within)!!.severance)
-        assertEquals(0L, engine(within).settlement(within)!!.severanceTaxable)
-        assertEquals(0L, lastPay(within).extras.single().ndfl)
-
-        val over = ended.copy(vacationDaysYear = 0, severanceDays = 120)
-        val st = engine(over).settlement(over)!!
-        assertEquals(40_955_640L, st.severance)
-        assertEquals(10_955_634L, st.severanceTaxable)
-        assertEquals(1_424_200L, lastPay(over).extras.single().ndfl)
-
+    // Пособие 60 рабочих дней = 60 × 485 830 = 29 149 800 (291 498,00): облагается 29 149 800 − 12 493 151 = 16 656 649 (166 566,49).
+    // База до выплаты 160 000: налог с 326 566,49 = 42 453,64 → 42 454, с 160 000 = 20 800, НДФЛ 21 654 = 2 165 400 коп.
+    @Test fun severanceByAverageWorkDaysOverLimit() {
+        val job = plain.copy(severanceDays = 60)
+        val st = engine(job).settlement(job)!!
+        assertEquals(29_149_800L, st.severance)
+        assertEquals(16_656_649L, st.severanceTaxable)
+        assertEquals(2_165_400L, lastPay(job).extras.single().ndfl)
         // Сумма важнее дней.
-        val both = ended.copy(vacationDaysYear = 0, severanceSum = rub(100_000), severanceDays = 120)
+        val both = plain.copy(severanceSum = rub(100_000), severanceDays = 60)
         assertEquals(rub(100_000), engine(both).settlement(both)!!.severance)
     }
 
+    // Пособие суммой 400 000: без НДФЛ 124 931,51, облагается 275 068,49. База 160 000 → 435 068,49: налог 56 558,90 → 56 559 − 20 800 = 35 759.
+    @Test fun severanceSumOverThreeAveragesOfTwoYears() {
+        val job = plain.copy(severanceSum = rub(400_000))
+        val st = engine(job).settlement(job)!!
+        assertEquals(12_493_151L, st.severanceFree)
+        assertEquals(27_506_849L, st.severanceTaxable)
+        val pay = lastPay(job)
+        assertEquals(40_000_000L, pay.extras.single().gross)
+        assertEquals(3_575_900L, pay.extras.single().ndfl)
+        assertEquals(46_000_000L, pay.gross)
+    }
+
     // Компенсация и пособие вместе: обе строки в последней зарплате, налог по накопленной базе подряд.
-    // База 160 000 → компенсация 23 890,79 (НДФЛ 3 106) → база 183 890,79; пособие 400 000: облагается 99 999,94, база 283 890,73:
-    // налог с 283 890,73 = 36 905,79 → 36 906, с 183 890,79 = 23 906 → 13 000.
+    // База 160 000 → компенсация 23 890,79 (НДФЛ 3 106) → база 183 890,79; пособие 400 000: облагается 275 068,49, база 458 959,28:
+    // налог 59 664,71 → 59 665, с 183 890,79 = 23 906 → 35 759.
     @Test fun compensationAndSeveranceTogether() {
-        val job = ended.copy(severanceSum = rub(400_000))
+        val job = plain.copy(vacationDaysYear = 28, severanceSum = rub(400_000))
         val pay = lastPay(job)
         assertEquals(listOf("Компенсация отпуска", "Выходное пособие"), pay.extras.map { it.title })
-        assertEquals(listOf(310_600L, 1_300_000L), pay.extras.map { it.ndfl })
+        assertEquals(listOf(310_600L, 3_575_900L), pay.extras.map { it.ndfl })
         assertEquals(6_000_000L + 2_389_079L + 40_000_000L, pay.gross)
+    }
+
+    // Предел не меньше МРОТ: работа с 1 января 2026, окончание 30 ноября 2026 — в 2024 и 2025 заработка нет, берётся МРОТ 2026 27 093 × 3 = 81 279.
+    // Район Крайнего Севера или приравненный (отметка работы, а без неё — северная надбавка): × 6 = 162 558.
+    @Test fun severanceLimitMinimumWageAndFarNorth() {
+        val job = plain.copy(startedAt = Date(2026, 1, 1), severanceSum = rub(100_000))
+        fun limit(j: Job) = engine(j).settlement(j)!!.severanceLimit
+        assertEquals(rub(81_279), limit(job))
+        assertEquals(rub(162_558), limit(job.copy(farNorth = true)))
+        assertEquals(6, engine(job.copy(farNorth = true)).settlement(job.copy(farNorth = true))!!.freeMonths)
+        // Не отмечено, но есть северная надбавка: шесть. Отмечено «нет» — три, даже с надбавкой.
+        val north = job.copy(terms = listOf(job.terms[0].copy(northBp = 5000)))
+        assertEquals(rub(162_558), limit(north))
+        assertEquals(rub(81_279), limit(north.copy(farNorth = false)))
+        // Облагается сверх предела: 100 000 − 81 279 = 18 721; с отметкой «Север» пособие 100 000 меньше 162 558 — не облагается.
+        assertEquals(rub(18_721), engine(job).settlement(job)!!.severanceTaxable)
+        assertEquals(0L, engine(job.copy(farNorth = true)).settlement(job.copy(farNorth = true))!!.severanceTaxable)
+        assertEquals(Settle.freeMonths(true), 6)
+        assertEquals(Settle.freeMonths(false), 3)
+    }
+
+    // Больничные и отпуска без сохранения исключаются из 730 дней. Заработок 2025 введён вручную 1 000 000, больничный 1–30 апреля 2025 (30 дней),
+    // без сохранения 29 апреля – 3 мая 2025 (5 дней, из них 2 пересекаются с больничным: всего 33 дня): делитель 730 − 33 = 697.
+    // Три средних: 100 000 000 × 304 × 3 / (10 × 697) = 91 200 000 000 / 6 970 = 13 084 648,49 → 13 084 648 коп (130 846,48).
+    // Заработок выше предельной базы режется: 2025 — 2 759 000, при 3 000 000 за год считается 2 759 000.
+    @Test fun severanceLimitExcludesSickAndUnpaidDays() {
+        val job = plain.copy(earningsByYear = mapOf(2025 to rub(1_000_000)), severanceSum = rub(1),
+            sick = listOf(SickLeave(Date(2025, 4, 1), Date(2025, 4, 30))), unpaid = listOf(UnpaidLeave(Date(2025, 4, 29), Date(2025, 5, 3))))
+        assertEquals(13_084_648L, engine(job).settlement(job)!!.severanceLimit)
+        val big = job.copy(earningsByYear = mapOf(2025 to rub(3_000_000)))
+        assertEquals(36_100_545L, engine(big).settlement(big)!!.severanceLimit)   // 275 900 000 × 304 × 3 / 6 970
+    }
+
+    // Вахта (суммированный учёт, п. 13 ПП 922): средний часовой × часы смен пособия. Ставка 400 ₽/час, смена 12 часов, цикл 2 через 2 с 1 октября 2026,
+    // праздничные смены оплачиваются вдвое.
+    // За 12 месяцев ноябрь 2025 – октябрь 2026 смен 182, из них праздничных 8 (4 ноября, 1–8 января без выходных цикла, 23 февраля, 8 марта, 1 и 9 мая, 12 июня — те, что попали на рабочие дни цикла).
+    // Начислено 400 × 12 × (182 + 8) = 912 000 ₽ = 91 200 000 коп; часов 182 × 12 = 2 184 (131 040 минут). Средний часовой = 91 200 000 / 2 184 = 41 758,24 → 41 758 коп (417,58).
+    // Пособие 5 смен с 1 декабря 2026 = 60 часов: 41 758 × 60 = 2 505 480 коп (25 054,80).
+    @Test fun severanceByAverageHourForShiftWork() {
+        val job = Job("j", "Смены", listOf(JobTerms(Date(2025, 1, 1), 0, hourlyRate = rub(400))), mode = "shift", hourly = true,
+            cycle = Cycle(2, 2, 720, 0, 2000, Date(2026, 10, 1)), startedAt = Date(2025, 1, 1), endedOn = Date(2026, 11, 30), severanceDays = 5, vacationDaysYear = 0)
+        val st = engine(job).settlement(job)!!
+        assertTrue(st.severanceByHours)
+        assertEquals(5, st.severanceDays)
+        assertEquals(5 * 720L, st.severanceMinutes)
+        assertEquals(SHIFT_AVG_HOUR, st.severanceAvg)
+        assertEquals(divRound(SHIFT_AVG_HOUR * 3_600, 60), st.severance)
+    }
+
+    // ---------- Окончательный расчёт в последний рабочий день ----------
+
+    // Увольнение в пятницу 5 декабря 2025, оклад 100 000, аванс 40 000 (25-го), работа с 1 марта 2025, учёт с ноября 2025.
+    // Зарплата за ноябрь (обычно 10 декабря) приходит 5 декабря: 100 000 − аванс 40 000 = 60 000. Зарплата за декабрь: 1–5 декабря, 5 рабочих дней
+    // из 23, 100 000 × 5 / 23 = 21 739,13, аванса нет. Компенсация: 9 месяцев (Mar–Dec 5: 9 мес. и 5 дней из 31 — меньше половины), 28 × 9 / 12 = 21 день,
+    // использован 1, 20 дней × средний 3 412,97 (900 000 / (9 × 29,3) = 341 297 коп) = 6 825 940 (68 259,40). Всё в один день, 5 декабря.
+    // НДФЛ по накопленной базе (зарплата за октябрь 60 000 + аванс 40 000 + зарплата за ноябрь 60 000 = 160 000):
+    // за ноябрь: 20 800 − 13 000 = 7 800; за декабрь: с 181 739,13 налог 23 626,09 → 23 626 − 20 800 = 2 826; компенсация: с 249 998,53 налог 32 499,81 → 32 500 − 23 626 = 8 874.
+    @Test fun finalSettlementOnLastWorkingDay() {
+        val job = Job("j", "Работа", listOf(JobTerms(Date(2025, 1, 1), rub(100_000), advanceFixed = rub(40_000))), startedAt = Date(2025, 3, 1),
+            endedOn = Date(2025, 12, 5), vacationUsedBefore = 1)
+        val e = Engine(Profile(false, YearMonth(2025, 11), 0, jobs = listOf(job)))
+        val dec5 = Date(2025, 12, 5)
+        val pays = e.jobPayments(job, YearMonth(2025, 12))
+        val nov = pays.single { it.ref == "salary:j:2025-11" }
+        val dec = pays.single { it.ref == "salary:j:2025-12" }
+        assertEquals(dec5, nov.date)
+        assertEquals(6_000_000L, nov.gross)
+        assertEquals(780_000L, nov.ndfl)
+        assertEquals(dec5, dec.date)
+        assertEquals(2_173_913L + 6_825_940L, dec.gross)
+        assertEquals(282_600L + 887_400L, dec.ndfl)
+        assertEquals(listOf(6_825_940L), dec.extras.map { it.gross })
+        assertEquals(887_400L, dec.extras.single().ndfl)
+        assertEquals(dec5, e.settlement(job)!!.lastDay)
+        assertEquals(2, pays.count { it.gross > 0 })   // аванс за декабрь есть, но с нулём
+        // В январе выплат нет: остальное уже пришло 5 декабря.
+        assertTrue(e.jobPayments(job, YearMonth(2026, 1)).isEmpty())
+        // Выплаты и их налог по дате: расчёт в плане декабря, в нём же НДФЛ с накопленной базы (их разбор в слипе).
+        assertEquals(dec5, e.slip(job, YearMonth(2025, 11)).salaryDate)
+        assertEquals(dec5, e.slip(job, YearMonth(2025, 12)).salaryDate)
+        assertEquals(520_000L + 780_000L, e.slip(job, YearMonth(2025, 11)).ndfl)   // аванс 25 ноября 5 200 и зарплата 5 декабря 7 800
+        assertEquals(282_600L, e.slip(job, YearMonth(2025, 12)).ndfl)
+        // Без окончания зарплата за ноябрь приходит как обычно 10 декабря.
+        val open = job.copy(endedOn = null, endedEnteredOn = null)
+        assertEquals(Date(2025, 12, 10), Engine(Profile(false, YearMonth(2025, 11), 0, jobs = listOf(open))).slip(open, YearMonth(2025, 11)).salaryDate)
+    }
+
+    // ---------- Стаж для компенсации: дни без сохранения сверх 14 ----------
+
+    // Работа с 1 марта 2025 (рабочие годы 1 марта – 28 февраля), последний день 30 ноября 2026. Без сохранения 1–30 сентября 2025 (30 дней) —
+    // сверх 14 дней 16 не входят в стаж: конец стажа 30 ноября − 16 = 14 ноября. Месяцы: 20 полных (по 31 октября) и 14 дней из 30 — меньше половины: 20.
+    // Положено 28 × 20 / 12 = 46,67 дня (4 667 сотых), использовано 42, не использовано 4,67 (467 сотых).
+    // Компенсация = 341 297 × 467 / 100 = 1 593 856,99 → 1 593 857 коп (15 938,57). Без этой правки: 21 месяц и 7 дней.
+    @Test fun seniorityWithoutUnpaidOver14Days() {
+        val job = ended.copy(unpaid = listOf(UnpaidLeave(Date(2025, 9, 1), Date(2025, 9, 30))))
+        val st = engine(job).settlement(job)!!
+        assertEquals(16, st.unpaidExcess)
+        assertEquals(20, st.months)
+        assertEquals(467L, st.unusedHundredths)
+        assertEquals(1_593_857L, st.compensation)
+        // 14 дней и меньше — стаж целиком.
+        val short = ended.copy(unpaid = listOf(UnpaidLeave(Date(2025, 9, 1), Date(2025, 9, 14))))
+        assertEquals(0, engine(short).settlement(short)!!.unpaidExcess)
+        assertEquals(21, engine(short).settlement(short)!!.months)
+        // 14 и 10 дней в разных рабочих годах, 30 в одном: считается по каждому году отдельно.
+        val start = Date(2025, 3, 1)
+        assertEquals(0, Settle.unpaidExcess(start, Date(2026, 11, 30), listOf(UnpaidLeave(Date(2025, 12, 1), Date(2025, 12, 14)), UnpaidLeave(Date(2026, 3, 1), Date(2026, 3, 10)))))
+        // 14 дней в декабре и 9 дней с 20 по 28 февраля — один рабочий год (по 28 февраля 2026), 23 дня, сверх 14 девять; 1–9 марта уже следующий год.
+        assertEquals(9, Settle.unpaidExcess(start, Date(2026, 11, 30), listOf(UnpaidLeave(Date(2025, 12, 1), Date(2025, 12, 14)), UnpaidLeave(Date(2026, 2, 20), Date(2026, 3, 9)))))
+        assertEquals(0, Settle.unpaidExcess(start, Date(2026, 11, 30), emptyList()))
+        // Пересекающиеся периоды не задваиваются; дни после последнего и до начала работы не считаются.
+        assertEquals(1, Settle.unpaidExcess(start, Date(2026, 11, 30), listOf(UnpaidLeave(Date(2025, 9, 1), Date(2025, 9, 10)), UnpaidLeave(Date(2025, 9, 5), Date(2025, 9, 15)))))
+        assertEquals(0, Settle.unpaidExcess(start, Date(2026, 11, 30), listOf(UnpaidLeave(Date(2025, 1, 1), Date(2025, 3, 10)), UnpaidLeave(Date(2026, 12, 1), Date(2026, 12, 31)))))
+    }
+
+    // ---------- Повышение для всех и введённый заработок до начала учёта ----------
+
+    // Оклад 50 000, с 1 апреля 2026 — 60 000 для всех. Работаю с июня 2025, учёт с ноября 2026, введено 365 000 за ноябрь 2025 – октябрь 2026:
+    // по 1 000 ₽ за календарный день (365 дней): ноябрь 30 000, декабрь 31 000, январь 31 000, февраль 28 000, март 31 000 = 151 000 до повышения,
+    // дальше 214 000. С коэффициентом 60/50 (п. 16 ПП 922) первые пять месяцев × 1,2: 151 000 × 1,2 = 181 200, вместе 181 200 + 214 000 = 395 200.
+    // Средний дневной = 39 520 000 коп × 100 / 35 160 = 112 400,45 → 112 400 коп (1 124,00); отпускные 7 дней = 786 800 коп (7 868,00).
+    // Без повышения «для всех» — 365 000 и 36 500 000 × 100 / 35 160 = 103 811,15 → 103 811.
+    @Test fun raiseCoefficientAppliesToEnteredEarnings() {
+        val terms = listOf(JobTerms(Date(2025, 1, 1), rub(50_000)), JobTerms(Date(2026, 4, 1), rub(60_000), raiseForAll = true))
+        val job = Job("j", "Работа", terms, listOf(vac), startedAt = Date(2025, 6, 1), earningsBefore = rub(365_000))
+        val e = engine(job)
+        assertEquals(rub(365_000), e.priorMonths(job).sumOf { e.priorShare(job, it) })
+        assertEquals(rub(395_200), e.earnings12(job, vac))
+        assertEquals(112_400L, e.avgDaily(job, vac))
+        assertEquals(Engine.AvgBasis.PERIOD, e.avgBasis(job, vac))
+        assertEquals(786_800L, e.vacationPays(job).single().gross)
+        // Введённая сумма в расчётном периоде остаётся той, что ввели.
+        assertEquals(rub(365_000), e.earningsBeforeIn(job, vac))
+        val personal = job.copy(terms = terms.map { it.copy(raiseForAll = false) })
+        assertEquals(rub(365_000), engine(personal).earnings12(personal, vac))
+        assertEquals(103_811L, engine(personal).avgDaily(personal, vac))
     }
 
     // ---------- Файл данных ----------
 
     @Test fun newFieldsRoundTrip() {
-        val job = ended.copy(earningsBefore = rub(760_000), vacationDaysYear = 35, vacationUsedBefore = 14, severanceSum = rub(400_000), severanceDays = 10)
+        val job = ended.copy(earningsBefore = rub(760_000), vacationDaysYear = 35, vacationUsedBefore = 14, severanceSum = rub(400_000), severanceDays = 10, farNorth = true)
         val p = Profile(false, nov, 0, jobs = listOf(job))
         val json = ProfileJson.write(p)
         assertEquals(p, ProfileJson.read(json))
-        assertTrue(json.contains("earningsBefore") && json.contains("vacationDaysYear") && json.contains("severanceSum") && json.contains("severanceDays"))
+        assertTrue(json.contains("earningsBefore") && json.contains("vacationDaysYear") && json.contains("severanceSum") && json.contains("severanceDays") && json.contains("farNorth"))
+        assertEquals(false, ProfileJson.read(ProfileJson.write(p.copy(jobs = listOf(job.copy(farNorth = false))))).jobs[0].farNorth)
         // Значения по умолчанию в файл не пишутся, старый файл читается.
         val plain = Profile(false, nov, 0, jobs = listOf(ended.copy(vacationUsedBefore = 0)))
         val text = ProfileJson.write(plain)
-        assertFalse(text.contains("earningsBefore") || text.contains("vacationDaysYear") || text.contains("vacationUsedBefore") || text.contains("severance"))
+        assertFalse(text.contains("earningsBefore") || text.contains("vacationDaysYear") || text.contains("vacationUsedBefore") || text.contains("severance") || text.contains("farNorth"))
+        assertNull(ProfileJson.read(text).jobs[0].farNorth)
         assertEquals(plain, ProfileJson.read(text))
         assertEquals(28, ProfileJson.read(text).jobs[0].vacationDaysYear)
     }

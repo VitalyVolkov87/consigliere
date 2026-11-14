@@ -48,6 +48,9 @@ class JobDraft(var name: String) {
     val withholds = mutableStateListOf<Withhold>()
     var vacStart by mutableStateOf(""); var vacEnd by mutableStateOf("")
     var vacDays by mutableStateOf("28")
+    /** Район Крайнего Севера или приравненный: null — не отмечено, считается по северной надбавке. */
+    var farNorth by mutableStateOf<Boolean?>(null)
+    fun farNorthOn() = farNorth ?: (bp(north) > 0)
     var id = "job"; var earnings12 = 0L; var keepTerms: List<JobTerms> = emptyList(); var vacations: List<Vacation> = emptyList()
     /** Условия, показанные в мастере, и дата начала работы: без правок история и «Работаю с» остаются как есть. */
     var baseTerms: JobTerms? = null; var startedAt: Date? = null
@@ -75,7 +78,7 @@ class JobDraft(var name: String) {
         val gross = Payroll(ProductionCalendar.russia(), t).month(from.ym).gross
         val terms = if (same) keepTerms else keepTerms.filter { it.from < from } + t + keepTerms.filter { it.from > from }
         return (original ?: Job(id, name, terms)).copy(id = id, name = name, terms = terms, vacations = vacations, earnings12 = earnings12, mode = mode, withholds = withholds.toList(), startedAt = startedAt, hourly = hourly, cycle = cycle(),
-            vacationDaysYear = (vacDays.toIntOrNull() ?: 28).coerceIn(0, 120))
+            vacationDaysYear = (vacDays.toIntOrNull() ?: 28).coerceIn(0, 120), farNorth = farNorth)
     }
     companion object {
         fun from(j: Job, today: Date) = JobDraft(j.name).apply {
@@ -85,7 +88,7 @@ class JobDraft(var name: String) {
             t.bonuses.forEach { b -> when { b.months.isEmpty() -> { monthly = true; monthlyPct = bpText(b.bp) }; b.months.size == 4 -> { quarterly = true; quarterlyPct = bpText(b.bp) }; else -> { annual = true; annualPct = bpText(b.bp); annualMonth = b.months.first() } }; onWorked = b.onWorked }
             advDay = t.advanceDay; salDay = t.salaryDay; shift = t.shiftPayday
             advMode = if (t.advanceFixed > 0) 2 else if (t.advancePctBp > 0) 1 else 0; advValue = if (t.advanceFixed > 0) amountText(t.advanceFixed) else if (t.advancePctBp > 0) bpText(t.advancePctBp) else ""
-            withholds.addAll(j.withholds); vacDays = "${j.vacationDaysYear}"
+            withholds.addAll(j.withholds); vacDays = "${j.vacationDaysYear}"; farNorth = j.farNorth
             hourly = j.hourly; hourlyRate = if (t.hourlyRate > 0) amountText(t.hourlyRate) else ""; watchDaily = if (t.watchDaily > 0) amountText(t.watchDaily) else ""
             j.cycle.let { c -> cycOn = "${c.on}"; cycOff = "${c.off}"; shiftH = "${c.shiftMinutes / 60}"; nightH = "${c.nightMinutes / 60}"; cycStart = c.start }
         }
@@ -359,6 +362,10 @@ internal fun StepDates(j: JobDraft, i: Int, n: Int, today: Date) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { T("Выходной или праздник: платить раньше", 15, 700); Sub("в ближайший рабочий день до него") }
         Toggle(j.shift) { j.shift = !j.shift }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { T("Район Крайнего Севера или приравненный", 15, 700); Sub("Нужно для выходного пособия: без налога шесть средних месячных заработков вместо трёх") }
+        Toggle(j.farNorthOn()) { j.farNorth = !j.farNorthOn() }
     }
     Lbl("Отпуск в году")
     TextIn(j.vacDays, { s -> j.vacDays = s.filter(Char::isDigit).take(3) }, "28", number = true, suffix = "дней")

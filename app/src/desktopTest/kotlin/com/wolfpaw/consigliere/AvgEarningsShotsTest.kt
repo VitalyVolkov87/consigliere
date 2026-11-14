@@ -75,10 +75,14 @@ class AvgEarningsShotsTest {
 
         // 4.07: «Когда платят» с полем «Отпуск в году».
         shotTall("AvgWizardDates", direct { Column(Modifier.padding(16.dp)) { StepDates(JobDraft.from(own, today), 0, 1, today) } })
+        // Отметка «Район Крайнего Севера или приравненный» включена: пособие без налога в пределах шести средних месячных.
+        shotTall("AvgWizardDatesNorth", direct { Column(Modifier.padding(16.dp)) { StepDates(JobDraft.from(own.copy(farNorth = true), today), 0, 1, today) } })
 
         // Окончание работы: без пособия, с суммой сверх трёх средних, со «средний × дни», и закончившаяся работа.
         shotTall("AvgJobEndNone", direct { Column(Modifier.padding(16.dp)) { JobEndBlock(model(withJob(leaving)), leaving, {}) } })
         shotTall("AvgJobEndSum", direct { Column(Modifier.padding(16.dp)) { JobEndBlock(model(withJob(leaving)), leaving, {}, sevMode0 = 1, sevText0 = "400 000") } })
+        // Дни пособия не введены: подставлены рабочие дни месяца после последнего дня.
+        shotTall("AvgJobEndDaysDefault", direct { Column(Modifier.padding(16.dp)) { JobEndBlock(model(withJob(leaving)), leaving, {}, sevMode0 = 2) } })
         shotTall("AvgJobEndDays", direct { Column(Modifier.padding(16.dp)) { JobEndBlock(model(withJob(leaving)), leaving, {}, sevMode0 = 2, sevText0 = "60") } })
         val ended = leaving.copy(endedOn = Date(2026, 11, 30), endedEnteredOn = today, severanceSum = rub(400_000))
         shotLong("AvgWorkEnded") { App(model(withJob(ended)), UiState(tab = 2, sheet = SheetReq("work", id = "job"))) }

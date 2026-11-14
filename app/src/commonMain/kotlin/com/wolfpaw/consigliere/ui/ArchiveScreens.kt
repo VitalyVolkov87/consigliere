@@ -8,6 +8,9 @@ import com.wolfpaw.consigliere.core.*
 
 private fun full(d: Date) = "${d.d} ${GEN[d.m - 1]} ${d.y}"
 
+/** «трёх средних месячных заработков» или «шести» для района Крайнего Севера. */
+internal fun freeMonthsText(n: Int) = if (n == 6) "шести средних месячных заработков" else "трёх средних месячных заработков"
+
 /** Дни в сотых долях: «7 дней», «9,33 дня». */
 internal fun daysH(h: Long): String =
     if (h % 100 == 0L) days((h / 100).toInt()) else "${h / 100},${(h % 100).toString().padStart(2, '0').trimEnd('0')} дня"
@@ -31,7 +34,9 @@ fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = 
     var vacDays by remember(job.id) { mutableStateOf(job.vacationDaysYear.toString()) }
     var vacUsed by remember(job.id) { mutableStateOf(if (job.vacationUsedBefore > 0) job.vacationUsedBefore.toString() else "") }
     val sum = if (sevMode == 1) parseRub(sevText) ?: 0L else 0L
-    val sevDays = if (sevMode == 2) sevText.toIntOrNull() ?: 0 else 0
+    // Рабочие дни пособия по умолчанию: рабочие дни по графику за месяц после последнего дня.
+    val defaultDays = remember(job, day) { Engine(model.profile).severanceDefaultDays(job, day) }
+    val sevDays = if (sevMode == 2) sevText.toIntOrNull() ?: defaultDays else 0
     Well(gap = 8) {
         if (end == null) {
             T("Закончить работу", 15, 700)
@@ -50,8 +55,9 @@ fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = 
             Sub("Сколько дней отпуска положено в год и сколько вы уже отгуляли до начала учёта: остаток оплатят при окончании работы.", size = 12)
             Lbl("Выходное пособие")
             Seg(listOf("Нет", "Суммой", "Средний × дни"), sevMode) { sevMode = it; sevText = "" }
+            if (sevMode == 2) Sub("Рабочие дни, за которые платят пособие. По умолчанию рабочие дни по графику за месяц после последнего дня: $defaultDays.", size = 12)
             if (sevMode == 1) AmountInput(sevText, { sevText = it }, label = "Сумма пособия", focus = false)
-            if (sevMode == 2) TextIn(sevText, { x -> sevText = x.filter(Char::isDigit).take(3) }, "сколько дней", number = true, suffix = "дней")
+            if (sevMode == 2) TextIn(sevText, { x -> sevText = x.filter(Char::isDigit).take(3) }, "$defaultDays", number = true, suffix = "дней")
         }
         // Что придёт с последней зарплатой: считаем так, будто работа закончена в выбранный день (или уже закончилась).
         val shown = end ?: day
@@ -77,10 +83,11 @@ fun JobEndBlock(model: AppModel, job: Job, onDone: () -> Unit, open0: Boolean = 
                 if (ndfl > 0) add("НДФЛ" to money(-ndfl))
             })
             if (st.compensation > 0) Sub("Не использовано ${daysH(st.unusedHundredths)} из ${daysH(st.earnedHundredths)}, положенных за ${st.months} ${plural(st.months, "месяц", "месяца", "месяцев")} работы. Средний заработок ${money(st.avgDaily)} в день.", size = 12)
+            if (st.severance > 0 && st.severanceDays > 0) Sub("Средний заработок ${money(st.severanceAvg)} за ${if (st.severanceByHours) "час" else "рабочий день"} × ${days(st.severanceDays)}.", size = 12)
             if (st.severance > 0) Sub(
-                if (st.severanceTaxable > 0) "Без НДФЛ в пределах трёх средних месячных заработков, ${money(st.severanceLimit)}. Облагается ${money(st.severanceTaxable)}."
-                else "Без НДФЛ: в пределах трёх средних месячных заработков, ${money(st.severanceLimit)}.", size = 12)
-            Sub("Придут ${dayMonth(payDate)} с последней зарплатой.", size = 12)
+                if (st.severanceTaxable > 0) "Без НДФЛ в пределах ${freeMonthsText(st.freeMonths)}, ${money(st.severanceLimit)}. Облагается ${money(st.severanceTaxable)}."
+                else "Без НДФЛ: в пределах ${freeMonthsText(st.freeMonths)}, ${money(st.severanceLimit)}.", size = 12)
+            Sub("Придут ${dayMonth(payDate)}, в последний рабочий день.", size = 12)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (end == null) Btn2("Закончить работу", "check") { model.endJob(job.id, day, sum, sevDays); onDone() }
