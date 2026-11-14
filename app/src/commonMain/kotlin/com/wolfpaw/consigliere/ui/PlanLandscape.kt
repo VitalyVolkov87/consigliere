@@ -17,7 +17,10 @@ import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.*
 
 /** Столбец альбомной таблицы плана: [key] нужен листу «как посчитано». */
-class PlanCol(val key: String, val title: String, val text: (PlanMonth) -> String, val color: (PlanMonth) -> Color = { C.text }, val bold: Boolean = false)
+class PlanCol(val key: String, val title: String, val text: (PlanMonth) -> String, val color: (PlanMonth) -> Color = { C.text }, val bold: Boolean = false) {
+    /** Ширина: столбцы с длинным названием счёта или кредита шире, чтобы подпись не рвалась. */
+    val width = if (title.substringBefore('\n').length > 10) 116 else 88
+}
 
 private fun signed(k: Kop) = (if (k < 0) "−" else "") + thou(kotlin.math.abs(k))
 
@@ -59,7 +62,6 @@ fun PlanLandscape(engine: Engine, now: Now, set: Int, onSet: (Int) -> Unit, onCe
     val h = rememberScrollState()
     // Для снимков: начальная прокрутка вбок.
     LaunchedEffect(scrollX) { if (scrollX > 0) h.scrollTo(scrollX) }
-    val colW = 88.dp
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             T("План · ${PLAN_SETS[set].lowercase()}", 18, 800, lines = 1)
@@ -72,9 +74,9 @@ fun PlanLandscape(engine: Engine, now: Now, set: Int, onSet: (Int) -> Unit, onCe
             }
         }
         Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.surface)) {
-            Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(38.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
                 T("Месяц", 11, 600, C.muted, Modifier.width(80.dp).padding(start = 12.dp), lines = 1)
-                Row(Modifier.weight(1f).horizontalScroll(h)) { cols.forEach { T(it.title, 11, 600, C.muted, Modifier.width(colW).padding(end = 8.dp), TextAlign.End, 2) } }
+                Row(Modifier.weight(1f).horizontalScroll(h)) { cols.forEach { T(it.title, 11, 600, C.muted, Modifier.width(it.width.dp).padding(end = 8.dp), TextAlign.End, 2) } }
             }
             Row(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Column(Modifier.width(80.dp)) {
@@ -86,7 +88,7 @@ fun PlanLandscape(engine: Engine, now: Now, set: Int, onSet: (Int) -> Unit, onCe
                     d.months.forEach { pm ->
                         Row(Modifier.height(40.dp).background(if (pm.ym == d.cur) C.selected else Color.Transparent)) {
                             cols.forEach { c ->
-                                Box(Modifier.width(colW).fillMaxHeight().clickable { onCell(pm.ym, c.key) }.padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                                Box(Modifier.width(c.width.dp).fillMaxHeight().clickable { onCell(pm.ym, c.key) }.padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
                                     T(c.text(pm), 14, if (c.bold) 700 else 400, c.color(pm), align = TextAlign.End, lines = 1)
                                 }
                             }
