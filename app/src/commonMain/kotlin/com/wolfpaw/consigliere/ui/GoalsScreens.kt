@@ -247,7 +247,7 @@ fun prepaySummary(from: YearMonth?, skip: Set<YearMonth>): String {
     val tail = when {
         sk.isEmpty() -> ""
         sk.size == 1 -> " · без ${GEN[sk[0].m - 1]} ${sk[0].y}"
-        else -> " · без ${sk.size} ${plural(sk.size, "месяц", "месяца", "месяцев")}"
+        else -> " · без ${sk.size} ${"месяцев"}"
     }
     return head + tail
 }

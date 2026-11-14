@@ -46,7 +46,7 @@ class PickersShotsTest {
         shotTall("PickersMonthsCollapsed") { App(model(set), UiState(tab = 2, sheet = SheetReq("strategy"))) }
         shotTall("PickersMonthsManySkips") { App(model(many), UiState(tab = 2, sheet = SheetReq("strategy"))) }
         shotTall("PickersMonthsOpen", opened { App(model(set), UiState(tab = 2, sheet = SheetReq("strategy"))) })
-        shot("PickersMonthsWizardOpen", opened { App(model(demo), UiState(screen = "setup").also { it.onbStep = 8; it.onbPreset = demo.copy(prepayFrom = YearMonth(2027, 2)) }) })
+        shotTall("PickersMonthsWizardOpen", opened { App(model(demo), UiState(screen = "setup").also { it.onbStep = 8; it.onbPreset = demo.copy(prepayFrom = YearMonth(2027, 2)) }) })
         // №41: выпадающие списки вместо рядов кнопок.
         shot("PickersCoefClosed") { App(model(demo), UiState(screen = "setup").also { it.onbStep = 2; it.onbPreset = demo }) }
         shot("PickersCoefOpen", opened { App(model(demo), UiState(screen = "setup").also { it.onbStep = 2; it.onbPreset = demo }) })
