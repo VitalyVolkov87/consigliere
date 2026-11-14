@@ -240,6 +240,13 @@ private fun partLines(d: PlanData, pm: PlanMonth): List<PartLine> {
     }
 }
 
+/** Узкий столбец: длинное название счёта или кредита в первой строке сокращается, а не рвётся посередине. */
+private fun shortTitle(t: String): String {
+    val a = t.substringBefore('\n'); val b = t.substringAfter('\n', "")
+    val a2 = if (a.length > 9) a.take(7) + "…" + (if (a.endsWith(",")) "," else "") else a
+    return if (b.isEmpty()) a2 else "$a2\n$b"
+}
+
 @Composable
 private fun SmallBtn(text: String, onClick: () -> Unit) =
     Box(Modifier.height(26.dp).clip(RoundedCornerShape(13.dp)).background(C.raised).clickable(onClick = onClick).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
@@ -269,12 +276,12 @@ private fun ColumnScope.PlanGrid(d: PlanData, set: Int, st: PlanState, hidden: L
         val seen = (avail.value / 88).toInt()
         Column(Modifier.fillMaxSize()) {
             if (!fit) Row(Modifier.fillMaxWidth().background(C.selected).padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Ic("swap", C.accent, 14); T("Таблица листается вбок: ещё ${maxOf(1, cols.size - seen)} стб. Или поверните телефон.", 12, color = C.soft, modifier = Modifier.weight(1f), lines = 1); Ic("rotate", C.accent, 14)
+                Ic("swap", C.accent, 14); T("Таблица листается вбок: ещё ${maxOf(1, cols.size - seen)} стб.", 12, color = C.soft, modifier = Modifier.weight(1f), lines = 1); Ic("rotate", C.accent, 14)
             }
             Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically) {
                 T(if (years) "Год" else "Месяц", 11, 600, C.muted, Modifier.width(leftW.dp).padding(start = 12.dp))
                 Row(Modifier.weight(1f).horizontalScroll(h)) {
-                    cols.forEach { c -> T(c.title, 11, 600, C.muted, Modifier.width(colW(c)).combinedClickable(onClick = {}, onLongClick = onCols).padding(end = 8.dp), TextAlign.End, 2) }
+                    cols.forEach { c -> T(if (fit) shortTitle(c.title) else c.title, 11, 600, C.muted, Modifier.width(colW(c)).combinedClickable(onClick = {}, onLongClick = onCols).padding(end = 8.dp), TextAlign.End, 2) }
                 }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -316,7 +323,8 @@ private fun ColumnScope.PlanGrid(d: PlanData, set: Int, st: PlanState, hidden: L
                                         else if (expandable) st.open = if (ym in st.open) st.open - ym else st.open + ym
                                         else if (!years) onMonth(ym)
                                     }.padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                                        T(c.text(r), 14, if (c.bold) 700 else 400, c.color(r), align = TextAlign.End, lines = 1)
+                                        val txt = c.text(r)
+                                        T(txt, 14, if (c.bold) 700 else 400, if (c.key in LIST_KEYS && txt == money(0)) C.faint else c.color(r), align = TextAlign.End, lines = 1)
                                     }
                                 }
                             }
@@ -324,7 +332,7 @@ private fun ColumnScope.PlanGrid(d: PlanData, set: Int, st: PlanState, hidden: L
                                 Row(Modifier.height(34.dp).background(C.bg)) {
                                     cols.forEach { c ->
                                         Box(Modifier.width(colW(c)).fillMaxHeight().padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                                            T(p.cells[c.key].orEmpty(), 13, 400, if (c.key == "delta") resColor(p.delta) else if (c.key == "life" || c.key == "income") C.green else C.soft, align = TextAlign.End, lines = 1)
+                                            T(p.cells[c.key].orEmpty().let { if (c.key in LIST_KEYS && it == money(0)) "–" else it }, 13, 400, if (c.key == "delta") resColor(p.delta) else if (c.key == "life" || c.key == "income") C.green else C.soft, align = TextAlign.End, lines = 1)
                                         }
                                     }
                                 }
@@ -347,7 +355,7 @@ fun PlanColsSheet(engine: Engine, now: Now, set: Int, hidden: List<String>, onCh
     val cols = planCols(d, set)
     val shown = planColsShown(d, set, hidden).map { it.key }.toSet()
     Sheet(onClose) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { H1("Столбцы · ${PLAN_SETS[set].lowercase()}"); Sub("Отметьте, что показывать в таблице этого набора.") }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { H1("Столбцы набора «${PLAN_SETS[set]}»"); Sub("Отметьте, что показывать в таблице этого набора.") }
         Column {
             cols.forEach { c ->
                 val on = c.key in shown

@@ -86,7 +86,7 @@ private fun ticksOf(labels: List<String>): List<Pair<Int, String>> {
     val n = labels.size
     if (n <= 5) return labels.indices.map { it to labels[it] }
     val idx = (0 until n step 3).toMutableList()
-    if (n - 1 - idx.last() < 2) idx.removeAt(idx.lastIndex)
+    if (n - 1 - idx.last() < 3) idx.removeAt(idx.lastIndex)
     idx += n - 1
     return idx.map { it to labels[it] }
 }
@@ -235,7 +235,7 @@ private fun ColumnScope.WaterfallChart(d: PlanData, per: Per) {
         Row(Modifier.fillMaxWidth().align(Alignment.BottomStart)) { labels.forEach { (t, _) -> T(t, 9, color = C.muted, modifier = Modifier.width(colW), align = TextAlign.Center, lines = 1) } }
         Row(Modifier.fillMaxWidth()) { labels.forEach { (_, v) -> T(ax(v), 11, 700, modifier = Modifier.width(colW), align = TextAlign.Center, lines = 1) } }
     }
-    Legend(listOf(C.violet to "резерв", C.green to "доход") + (if (left != null) listOf(C.green.copy(alpha = .45f) to "сэкономленное") else emptyList()))
+    Box(Modifier.padding(top = 4.dp)) { Legend(listOf(C.violet to "резерв", C.green to "доход") + (if (left != null) listOf(C.green.copy(alpha = .45f) to "сэкономленное") else emptyList())) }
 }
 
 @Composable

@@ -56,7 +56,7 @@ class PlanSetsShotsTest {
         shot("PlanHowPurchases", { App(model(), UiState(tab = 1, sheet = SheetReq("howcell", id = "2026-12", account = "purchases")).also { it.planSet = 1 }) })
         shot("PlanHowGoals", { App(model(), UiState(tab = 1, sheet = SheetReq("howcell", id = "2026-12", account = "goals")).also { it.planSet = 1 }) })
         // Порядок наборов: во время перетаскивания и после (сохранён в профиле).
-        shot("PlanDragging", plan(3) { plan.dragSet = 3; plan.dragDx = 120f })
+        shot("PlanDragging", plan(1) { plan.dragSet = 0; plan.dragDx = 90f })
         shot("PlanDragAfter", plan(3, p = demo.copy(planSetOrder = listOf("savings", "all", "life"))))
         // Лист выбора столбцов набора.
         shot("PlanColsSheet", { App(model(demo.copy(planHidden = mapOf("all" to listOf("reserve", "debt")))), UiState(tab = 1, sheet = SheetReq("plancols", id = "all")).also { it.planSet = 1 }) })
