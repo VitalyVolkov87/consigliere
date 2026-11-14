@@ -31,7 +31,10 @@ class LandscapeShotsTest {
         // Набор «Все»: 11 столбцов, колонка месяцев слева, нижней панели нет.
         shot("LandscapeAll") { App(model(), UiState(tab = 1).also { it.planSet = 1 }) }
         // Прокрутка вбок: месяцы закреплены, видны правые столбцы.
-        shot("LandscapeAllScrolled") { App(model(), UiState(tab = 1).also { it.planSet = 1; it.planScrollX = 5000 }) }
+        // Прокрутка ровно на два столбца (2 × 88 dp × 2): левый столбец целый, колонка месяцев на месте.
+        shot("LandscapeAllScrolled") { App(model(), UiState(tab = 1).also { it.planSet = 1; it.planScrollX = 352 }) }
+        // До упора вправо: виден последний столбец «Капитал».
+        shot("LandscapeAllEnd") { App(model(), UiState(tab = 1).also { it.planSet = 1; it.planScrollX = 5000 }) }
         // Нажатие на ячейку: «как посчитано».
         shot("LandscapeHowCell") { App(model(), UiState(tab = 1, sheet = SheetReq("howcell", id = "2026-12", account = "life")).also { it.planSet = 1 }) }
         shot("LandscapeHowCellDebt") { App(model(), UiState(tab = 1, sheet = SheetReq("howcell", id = "2026-12", account = "cap")).also { it.planSet = 1 }) }
