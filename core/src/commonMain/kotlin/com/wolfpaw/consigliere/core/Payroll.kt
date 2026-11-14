@@ -44,6 +44,10 @@ data class JobTerms(
      * null — запись введена вовремя (или исправляет прошлое): выплаты считаются по ней целиком.
      */
     val enteredOn: Date? = null,
+    /** Ставка в час при почасовой оплате ([Job.hourly]); оклад тогда не используется (задача №15). */
+    val hourlyRate: Kop = 0,
+    /** Вахта: надбавка за каждый день на вахте, без НДФЛ, приходит со второй выплатой. */
+    val watchDaily: Kop = 0,
 )
 
 /** Условия на дату: последняя запись с from ≤ даты; до первой записи действуют первые условия. */
@@ -136,6 +140,8 @@ data class Payslip(
     val overtimeMinutes: Int = 0,
     /** Часть аванса, которая идёт в основную базу (оклад); остальное — районная база. */
     val advanceBase: Kop = 0,
+    /** Надбавка за дни вахты: без НДФЛ, в начислено не входит, приходит со второй выплатой. */
+    val watch: Kop = 0,
 ) {
     val gross: Kop get() = base + bonus + overtime + district + north
     val ndfl: Kop get() = ndflMain + ndflDistrict
@@ -150,8 +156,8 @@ data class Payslip(
     val salaryMain: Kop get() = maxOf(0L, mainBase - advanceBase)
     val salaryDistrict: Kop get() = maxOf(0L, districtBase - (advanceGross - advanceBase))
     val salaryGross: Kop get() = salaryMain + salaryDistrict
-    /** Вторая выплата: начислено за вычетом аванса − НДФЛ второй выплаты, не ниже 0. */
-    val salaryNet: Kop get() = salaryGross - maxOf(0L, ndfl - advanceNdfl)
+    /** Вторая выплата: начислено за вычетом аванса − НДФЛ второй выплаты, не ниже 0; плюс вахтовая надбавка (без НДФЛ, №15). */
+    val salaryNet: Kop get() = salaryGross - maxOf(0L, ndfl - advanceNdfl) + watch
 }
 
 /** Отпускные (FIN-VACATION-PAY): средний дневной заработок × календарные дни, приходят за 3 дня до начала. */
@@ -165,9 +171,10 @@ data class VacationPay(val vacation: Vacation, val days: Int, val avgDaily: Kop,
  * премии и надбавки по ставкам куска), куски складываются. [since] — день начала работы: дни до него не оплачиваются;
  * [until] — считать только дни до этой даты (не включая её).
  */
-class Payroll(private val cal: ProductionCalendar, private val history: List<JobTerms>, private val since: Date? = null, private val until: Date? = null) {
+class Payroll(private val cal: ProductionCalendar, private val history: List<JobTerms>, private val since: Date? = null, private val until: Date? = null,
+              private val sch: WorkSchedule = WorkSchedule()) {
 
-    constructor(cal: ProductionCalendar, terms: JobTerms) : this(cal, listOf(terms))
+    constructor(cal: ProductionCalendar, terms: JobTerms, sch: WorkSchedule = WorkSchedule()) : this(cal, listOf(terms), sch = sch)
 
     /**
      * Месяц: [vacations], [sick] и [unpaid] уменьшают отработанные дни (оклад, премии «за отработанное», районный и северные
@@ -177,17 +184,18 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
         ym: YearMonth, vacations: List<Vacation> = emptyList(), ytdMain: Kop = 0, ytdDistrict: Kop = 0,
         sick: List<SickLeave> = emptyList(), unpaid: List<UnpaidLeave> = emptyList(), overtime: List<Overtime> = emptyList(),
     ): Payslip {
-        val norm = cal.workdays(ym).toLong()
-        val normHours = cal.normHours(ym)
+        val norm = maxOf(1, ym.dates().count { sch.scheduled(cal, it) }).toLong()
+        // Норма часов по графику: шестидневка — 40-часовая неделя (7 часов в будни, 5 в субботу).
+        val normHours = cal.normHours(ym, sch.mode == WorkMode.SIX)
         val days = ym.dates().filter { (since == null || it >= since) && (until == null || it < until) }
         fun onVacation(d: Date) = vacations.any { v -> v.contains(d) }
         fun onSick(d: Date) = sick.any { it.contains(d) }
         fun onUnpaid(d: Date) = unpaid.any { it.contains(d) }
-        fun worked(d: Date) = cal.isWorkday(d) && !onVacation(d) && !onSick(d) && !onUnpaid(d)
+        fun worked(d: Date) = sch.scheduled(cal, d) && !onVacation(d) && !onSick(d) && !onUnpaid(d)
         val w = days.count { worked(it) }
         // Больничный и «без сохранения» в отпуске не считаются: за этот день оклад и так не платится.
-        val sickDays = days.count { cal.isWorkday(it) && !onVacation(it) && onSick(it) }
-        val unpaidDays = days.count { cal.isWorkday(it) && !onVacation(it) && !onSick(it) && onUnpaid(it) }
+        val sickDays = days.count { sch.scheduled(cal, it) && !onVacation(it) && onSick(it) }
+        val unpaidDays = days.count { sch.scheduled(cal, it) && !onVacation(it) && !onSick(it) && onUnpaid(it) }
 
         // Условия на 15-е задают аванс: день выплаты, доля или сумма. Условия на последний день месяца — день зарплаты.
         val tAdv = termsAt(history, ym.day(15))
@@ -196,24 +204,32 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
 
         var base = 0L; var bonus = 0L; var district = 0L; var north = 0L
         var overtimeSum = 0L; var overtimeMinutes = 0
-        var advBase = 0L; var advExtra = 0L
+        var advBase = 0L; var advExtra = 0L; var watchSum = 0L
         val pieces = ArrayList<Pair<JobTerms, Kop>>()
         for ((t, ds) in days.groupBy { termsAt(history, it) }) {
             // Каждый кусок округляется до копейки отдельно.
-            val part = divRound(t.salary * ds.count { worked(it) }, norm)
+            val part = if (sch.paidByHours) sch.pay(cal, t, ds.filter { worked(it) }, normHours) else divRound(t.salary * ds.count { worked(it) }, norm)
             val due = t.bonuses.filter { it.guaranteed && it.due(ym) }
             // База «полный оклад»: делится по рабочим дням куска по производственному календарю, как оклад
             // (отпуск дни не уменьшает); весь месяц — полная премия.
-            val calWork = ds.count { cal.isWorkday(it) }
-            fun bonusOf(b: Bonus) = if (b.onWorked) pct(part, b.bp) else divRound(t.salary * b.bp * calWork, 10_000L * norm)
+            val calWork = ds.count { sch.scheduled(cal, it) }
+            // При почасовой оплате оклада нет: полный оклад куска — начисление за все дни графика куска (ставка × часы).
+            val fullPart = if (sch.hourly) sch.pay(cal, t, ds.filter { sch.scheduled(cal, it) }, normHours) else 0L
+            fun bonusOf(b: Bonus) = when {
+                b.onWorked -> pct(part, b.bp)
+                sch.hourly -> pct(fullPart, b.bp)
+                else -> divRound(t.salary * b.bp * calWork, 10_000L * norm)
+            }
             // Сверхурочные дней куска: часовая ставка по окладу куска; районный и северные начисляются и на них.
             val ot = overtime.filter { o -> o.date in ds }
-            val partOvertime = ot.sumOf { overtimePay(t.salary, it.minutes, normHours) }
+            val otSalary = if (sch.hourly) t.hourlyRate * normHours else t.salary
+            val partOvertime = ot.sumOf { overtimePay(otSalary, it.minutes, normHours) }
             val coefBase = part + partOvertime + due.filter { it.withCoefficients }.sumOf { bonusOf(it) }
             val partBonus = due.sumOf { bonusOf(it) }
             val partDistrict = pct(coefBase, t.districtBp)
             val partNorth = pct(coefBase, t.northBp)
             base += part
+            if (sch.mode == WorkMode.WATCH) watchSum += t.watchDaily * ds.count { worked(it) }
             bonus += partBonus
             overtimeSum += partOvertime
             overtimeMinutes += ot.sumOf { it.minutes }
@@ -222,17 +238,20 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             pieces += t to (part + partOvertime + partBonus + partDistrict + partNorth)
             // Аванс: оклад за отработанные дни 1–15 с районным и северной, без премии.
             if (advByDays) {
-                val a = divRound(t.salary * ds.count { it.d <= 15 && worked(it) }, norm)
+                val a = if (sch.paidByHours) sch.pay(cal, t, ds.filter { it.d <= 15 && worked(it) }, normHours)
+                else divRound(t.salary * ds.count { it.d <= 15 && worked(it) }, norm)
                 advBase += a
                 advExtra += pct(a, t.districtBp) + pct(a, t.northBp)
             }
         }
         // Аванс долей оклада или суммой: надбавки не добавляются; если работа началась позже 15-го или все дни до 16-го
         // в отпуске без сохранения, аванса нет.
+        // При почасовой оплате доля берётся от начисления за весь месяц по графику (ставка × часы или смены), а не от нулевого оклада.
         if (!advByDays) {
             advBase = when {
                 days.none { it.d <= 15 && !onUnpaid(it) } -> 0L
                 tAdv.advanceFixed > 0 -> tAdv.advanceFixed
+                sch.hourly -> pct(sch.pay(cal, tAdv, ym.dates().filter { sch.scheduled(cal, it) }, normHours), tAdv.advancePctBp)
                 else -> pct(tAdv.salary, tAdv.advancePctBp)
             }
         }
@@ -250,7 +269,7 @@ class Payroll(private val cal: ProductionCalendar, private val history: List<Job
             advanceGross = advBase + advExtra, advanceNdfl = advNdfl,
             advanceDate = advanceDate, salaryDate = pay(ym.next().day(tLast.salaryDay), tLast.shiftPayday),
             pieces = pieces, sickDays = sickDays, unpaidDays = unpaidDays, overtime = overtimeSum, overtimeMinutes = overtimeMinutes,
-            advanceBase = advBase,
+            advanceBase = advBase, watch = watchSum,
         )
     }
 

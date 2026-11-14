@@ -39,6 +39,19 @@ private fun periodText(l: SickLeave): String = when {
 
 private class DayLook(val bg: Color, val fg: Color, val label: String?)
 
+/** День производственного календаря (макет 4.11): праздник, региональный день, сокращённый день, правка пользователя. */
+private fun prodLook(cal: ProductionCalendar, d: Date): DayLook {
+    val edit = cal.userEdits[d]
+    return when {
+        edit != null -> DayLook(C.raised2, if (edit) C.green else C.red, "правка")
+        d in cal.regional -> DayLook(C.violet.copy(alpha = 0.18f), C.violet, "рег")
+        cal.isHolidayOff(d) && !cal.isWorkday(d) -> DayLook(C.redBg, C.red, "празд")
+        cal.isWorkday(d) && cal.dayHours(d) < 8 -> DayLook(C.raised, C.text, "−1 ч")
+        cal.isWorkday(d) -> DayLook(C.raised, C.text, null)
+        else -> DayLook(Color.Transparent, C.faint, null)
+    }
+}
+
 private fun lookOf(job: Job, cal: ProductionCalendar, d: Date): DayLook {
     val ot = job.overtime.firstOrNull { it.date == d }
     return when {
@@ -46,8 +59,8 @@ private fun lookOf(job: Job, cal: ProductionCalendar, d: Date): DayLook {
         job.unpaid.any { it.contains(d) } -> DayLook(C.raised2, C.soft, "б/с")
         job.vacations.any { it.contains(d) } -> DayLook(C.bannerBg, C.amber, "отп")
         ot != null -> DayLook(C.selected, C.accent, "+${hoursText(ot.minutes)}ч")
-        cal.isWorkday(d) -> DayLook(C.okBg, C.green, null)
-        d.isWeekend -> DayLook(Color.Transparent, C.faint, null)
+        job.schedule.scheduled(cal, d) -> DayLook(C.okBg, C.green, null)
+        d.isWeekend || job.schedule.byCycle -> DayLook(Color.Transparent, C.faint, null)
         else -> DayLook(Color.Transparent, C.red, "празд")
     }
 }
@@ -72,16 +85,20 @@ private fun Legend(color: Color, text: String) {
 
 /** «Мой календарь»: месяц с отметками, итоги месяца и ссылки на расчёт больничных. Нажатие на день открывает выбор. */
 @Composable
-fun WorkCalSheet(model: AppModel, job: Job, onClose: () -> Unit, onSick: (SickLeave) -> Unit = {}, month0: YearMonth? = null, pick0: Date? = null) {
+fun WorkCalSheet(model: AppModel, job: Job, onClose: () -> Unit, onSick: (SickLeave) -> Unit = {}, month0: YearMonth? = null, pick0: Date? = null,
+                 prod0: Boolean = false, onProdCal: () -> Unit = {}) {
     val today = model.today
     var month by remember { mutableStateOf(month0 ?: today.ym) }
     var picked by remember { mutableStateOf(pick0) }
+    var prod by remember { mutableStateOf(prod0) }
+    var pickedProd by remember { mutableStateOf<Date?>(null) }
     val engine = remember(model.profile) { model.engine }
     val cal = engine.cal
     val s = engine.slip(job, month)
     Sheet(onClose, gap = 10) {
         H1("Календарь")
-        Sub("${job.name}. Отметьте больничный, дни без сохранения и сверхурочные: зарплата пересчитается.")
+        Sub(if (prod) "${job.name}. Праздники, переносы и ваши правки: от них зависят норма и день выплаты." else "${job.name}. Отметьте больничный, дни без сохранения и сверхурочные: зарплата пересчитается.")
+        Seg(listOf("Мой график", "Производственный"), if (prod) 1 else 0) { prod = it == 1 }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IBtn("back") { month = month.prev() }
             T(monthTitle(month), 17, 700, modifier = Modifier.weight(1f), align = TextAlign.Center)
@@ -97,14 +114,28 @@ fun WorkCalSheet(model: AppModel, job: Job, onClose: () -> Unit, onSick: (SickLe
                     for (i in 0 until 7) {
                         val d = week.getOrNull(i)
                         if (d == null) Spacer(Modifier.weight(1f).height(44.dp))
+                        else if (prod) DayCell(d, prodLook(cal, d), d == today) { pickedProd = d }
                         else DayCell(d, lookOf(job, cal, d), d == today) { picked = d }
                     }
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (prod) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Legend(C.red, "праздник РФ"); Legend(C.violet, "региональный") }
+            Sub("−1 ч: сокращённый день. Правка: ваша отметка, обновление календаря её не затрёт.", size = 12)
+            val mine = (cal.userEdits.keys + cal.regional).filter { it.ym == month }.sorted()
+            mine.forEach { d ->
+                CardBox(bg = C.selected, gap = 6, radius = 16) {
+                    T("${dayMonth(d)}: " + (cal.userEdits[d]?.let { if (it) "рабочий день по вашей правке" else "нерабочий день по вашей правке" } ?: "региональный нерабочий день"), 14, 700)
+                    Row { Btn2("Убрать правку") { model.editDay(d, null) } }
+                }
+            }
+            Sub((if (cal.isForecast(month.y)) "${month.y}: прогноз по ст. 112 ТК." else "${month.y}: постановление Правительства РФ.") + " Календарь общий для всех работ.", size = 12)
+            Row { Btn2("Регион и источник календаря", onClick = onProdCal) }
+        } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Legend(C.green, "работа"); Legend(C.faint, "выходной"); Legend(C.amber, "отпуск")
         }
+        if (!prod) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Legend(C.red, "больничный"); Legend(C.muted, "без сохранения"); Legend(C.accent, "сверхурочные")
         }
@@ -112,7 +143,7 @@ fun WorkCalSheet(model: AppModel, job: Job, onClose: () -> Unit, onSick: (SickLe
         val calUnpaid = month.dates().count { d -> job.unpaid.any { it.contains(d) } }
         Well(gap = 6) {
             Kv(buildList {
-                add("Рабочих по календарю" to "${s.normDays}")
+                add("Рабочих по графику" to "${s.normDays}")
                 add("Отработано" to "${s.workedDays}")
                 if (calSick > 0) add("Больничный" to days(calSick))
                 if (calUnpaid > 0) add("Без сохранения" to days(calUnpaid))
@@ -131,9 +162,71 @@ fun WorkCalSheet(model: AppModel, job: Job, onClose: () -> Unit, onSick: (SickLe
                 }
             }
         }
-        Sub("Больничные и дни без сохранения уменьшают оклад, премию «за отработанное», районный и северные. Праздники и переносы здесь не меняются.", size = 12)
+        Sub("Больничные и дни без сохранения уменьшают оклад, премию «за отработанное», районный и северные. Праздники и переносы меняются на вкладке «Производственный».", size = 12)
+        }
     }
     picked?.let { d -> DayDialog(model, job, d) { picked = null } }
+    pickedProd?.let { d -> ProdDayDialog(model, d) { pickedProd = null } }
+}
+
+/** Правка производственного дня (макет 4.11): как в календаре, рабочий, нерабочий, региональный праздник. */
+@Composable
+private fun ProdDayDialog(model: AppModel, d: Date, onClose: () -> Unit) {
+    val cal = model.engine.cal
+    val cur = when { d in cal.regional -> 3; cal.userEdits[d] == true -> 1; cal.userEdits[d] == false -> 2; else -> 0 }
+    val official = cal.officialWorkday(d)
+    Dialog(onClose) {
+        T(dateLong(d, model.today), 18, 700)
+        Sub("По календарю: " + if (official) "рабочий день" else if (d.isWeekend) "выходной" else "праздник", size = 14)
+        OptRow(C.muted, "Как в календаре", null, cur == 0) { model.editDay(d, null); onClose() }
+        OptRow(C.green, "Рабочий день", null, cur == 1) { model.editDay(d, true); onClose() }
+        OptRow(C.red, "Нерабочий день", null, cur == 2) { model.editDay(d, false); onClose() }
+        OptRow(C.violet, "Региональный праздник", if (cur == 3) "Свой слой: меняет норму и день выплаты" else null, cur == 3) { model.markRegional(d); onClose() }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Закрыть", onClick = onClose) }
+    }
+}
+
+/** Производственный календарь (макет 4.12): откуда праздники и переносы, регион и региональные дни. */
+@Composable
+fun ProdCalSheet(model: AppModel, onBack: () -> Unit) {
+    val cal = model.engine.cal
+    val c = model.profile.calendar
+    val years = cal.official.sorted()
+    Sheet(onBack, gap = 12) {
+        H1("Производственный календарь")
+        Sub("откуда приложение знает праздники и переносы")
+        Well(gap = 10) {
+            years.forEach { y ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Ic("check", C.green, 20)
+                    Column(Modifier.weight(1f)) {
+                        T("$y", 16, 700)
+                        Sub("постановление Правительства РФ · официально" + if (y == 2027) " · 2 и 3 января перенесены на 5 ноября и 31 декабря, 20 февраля (суббота) рабочий, 22 февраля выходной" else "", size = 13)
+                    }
+                }
+                Divider()
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Ic("info", C.amber, 20)
+                Column(Modifier.weight(1f)) {
+                    T("${(years.maxOrNull() ?: 2026) + 1} и дальше · прогноз", 16, 700)
+                    Sub("праздники по ст. 112 ТК; выпавший на выходной праздник переносится на следующий рабочий день", size = 13)
+                }
+            }
+        }
+        InfoBox { T("Прогноз помечен значком. Когда выйдет постановление на следующий год, календарь обновится вместе с приложением, без интернета и сервера. Месяцы, где прогноз поменялся, приложение покажет.", 13, color = C.soft) }
+        Lbl("Регион")
+        TextIn(c.region, { model.setRegion(it.take(60)) }, "например, Республика Татарстан")
+        if (c.regional.isEmpty()) Sub("Региональных нерабочих дней нет. Отметьте день на вкладке «Производственный»: нажмите на число и выберите «Региональный праздник». Готового списка по регионам в приложении нет, даты вносятся вручную.", size = 13)
+        c.regional.sorted().forEach { d ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Dot(C.violet)
+                T(dateLong(d, model.today), 15, modifier = Modifier.weight(1f))
+                Btn2("Убрать") { model.editDay(d, null) }
+            }
+        }
+        Sub("Ваши правки производственного календаря хранятся отдельно и при обновлении не затираются.", size = 13)
+    }
 }
 
 @Composable
@@ -170,13 +263,13 @@ private fun DayDialog(model: AppModel, job: Job, d: Date, onClose: () -> Unit) {
     val end = d.plusDays((count - 1).toLong())
     Dialog(onClose) {
         T(dateLong(d, model.today), 18, 700)
-        Sub("По календарю: " + if (cal.isWorkday(d)) "рабочий день" else if (d.isWeekend) "выходной" else "праздник", size = 14)
+        Sub("По графику: " + if (job.schedule.scheduled(cal, d)) "рабочий день" else if (job.schedule.byCycle) "выходной по циклу" else if (d.isWeekend) "выходной" else "праздник", size = 14)
         if (job.vacations.any { it.contains(d) }) Note("Этот день в отпуске. Отпуск и отпускные меняются в «Все настройки работы».", "info")
         OptRow(C.green, "Обычный день", null, kind == 0) { kind = 0 }
         OptRow(C.red, "Больничный", if (kind == 1) "Первые 3 дня платит работодатель, дальше СФР" else null, kind == 1) { kind = 1 }
         OptRow(C.muted, "Без сохранения", if (kind == 2) "Оклад и надбавки за эти дни не начисляются" else null, kind == 2) { kind = 2 }
         // Сверхурочные только в рабочий день вне отпуска и больничного; работа в выходной — отдельная задача.
-        val canOvertime = cal.isWorkday(d) && sickAt == null && job.vacations.none { it.contains(d) }
+        val canOvertime = job.schedule.scheduled(cal, d) && sickAt == null && job.vacations.none { it.contains(d) }
         if (canOvertime || kind == 3) OptRow(C.accent, "Сверхурочные", if (kind == 3) "Первые 2 часа ×1,5, дальше ×2" else null, kind == 3) { kind = 3 }
         if (kind == 3) {
             Row(verticalAlignment = Alignment.CenterVertically) {

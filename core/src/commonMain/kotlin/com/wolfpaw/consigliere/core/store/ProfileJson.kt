@@ -26,11 +26,15 @@ object ProfileJson {
                         "advanceDay" to t.advanceDay, "salaryDay" to t.salaryDay, "shiftPayday" to t.shiftPayday,
                         "advancePctBp" to t.advancePctBp, "advanceFixed" to t.advanceFixed, "raiseForAll" to t.raiseForAll.takeIf { it },
                         "enteredOn" to t.enteredOn?.let { d(it) },
+                        "hourlyRate" to t.hourlyRate.takeIf { it != 0L }, "watchDaily" to t.watchDaily.takeIf { it != 0L },
                         "bonuses" to t.bonuses.map { b -> obj("name" to b.name, "bp" to b.bp, "guaranteed" to b.guaranteed, "withCoefficients" to b.withCoefficients,
                             "months" to b.months, "onWorked" to b.onWorked) })
                 },
                 "vacations" to j.vacations.map { v -> obj("start" to d(v.start), "end" to d(v.end)) },
                 "mode" to j.mode,
+                "hourly" to j.hourly.takeIf { it },
+                "cycle" to j.cycle.takeIf { it != Cycle() }?.let { c ->
+                    obj("on" to c.on, "off" to c.off, "shiftMinutes" to c.shiftMinutes, "nightMinutes" to c.nightMinutes, "nightBp" to c.nightBp, "start" to c.start?.let { d(it) }) },
                 "startedAt" to j.startedAt?.let { d(it) },
                 "endedOn" to j.endedOn?.let { d(it) },
                 "endedEnteredOn" to j.endedEnteredOn?.let { d(it) },
@@ -83,6 +87,10 @@ object ProfileJson {
         "remindReconcile" to p.remindReconcile.takeIf { !it },
         "incomeAccount" to p.incomeAccount.entries.sortedBy { it.key }.map { obj("key" to it.key, "account" to it.value) }.takeIf { it.isNotEmpty() },
         "cats" to p.cats.takeIf { it.isNotEmpty() }?.map { obj("name" to it.name, "group" to it.group, "icon" to it.icon, "color" to it.color, "hidden" to it.hidden.takeIf { h -> h }, "base" to it.base) },
+        "calendar" to p.calendar.takeIf { it != CalendarSettings() }?.let { c ->
+            obj("region" to c.region.takeIf { it.isNotEmpty() }, "regional" to c.regional.sorted().map { d(it) }.takeIf { it.isNotEmpty() },
+                "edits" to c.edits.entries.sortedBy { it.key }.map { obj("date" to d(it.key), "work" to it.value) }.takeIf { it.isNotEmpty() })
+        },
         // Значения по умолчанию не пишем: старые файлы читаются так же.
         "recurring" to p.recurring.takeIf { it.isNotEmpty() }?.map { r ->
             obj("id" to r.id, "name" to r.name, "kind" to r.kind.name, "amount" to r.amount, "start" to d(r.start),
@@ -133,7 +141,8 @@ object ProfileJson {
                                 b.array("months").mapNotNull { (it as? JsonNumber)?.value?.toInt() }, b.bool("onWorked", true)) },
                             t.int("districtBp"), t.int("northBp"), t.int("advanceDay"), t.int("salaryDay"), t.bool("shiftPayday", true),
                             t.longOrNull("advancePctBp")?.toInt() ?: 0, t.longOrNull("advanceFixed") ?: 0, t.bool("raiseForAll", false),
-                            enteredOn = t.stringOrNull("enteredOn")?.let { pd(it) })
+                            enteredOn = t.stringOrNull("enteredOn")?.let { pd(it) },
+                            hourlyRate = t.longOrNull("hourlyRate") ?: 0, watchDaily = t.longOrNull("watchDaily") ?: 0)
                     },
                     j.objs("vacations").map { Vacation(pd(it.string("start")), pd(it.string("end"))) },
                     j.longOrNull("earnings12") ?: 0, j.stringOrNull("mode") ?: "5",
@@ -151,7 +160,9 @@ object ProfileJson {
                     earningsByYear = j.objs("earningsByYear").associate { it.int("year") to it.long("amount") },
                     yearBaseMain = j.longOrNull("yearBaseMain") ?: 0, yearBaseDistrict = j.longOrNull("yearBaseDistrict") ?: 0,
                     endedOn = j.stringOrNull("endedOn")?.let { pd(it) },
-                    endedEnteredOn = j.stringOrNull("endedEnteredOn")?.let { pd(it) })
+                    endedEnteredOn = j.stringOrNull("endedEnteredOn")?.let { pd(it) },
+                    hourly = j.bool("hourly", false),
+                    cycle = j.objOrNull("cycle")?.let { c -> Cycle(c.int("on"), c.int("off"), c.int("shiftMinutes"), c.int("nightMinutes"), c.int("nightBp"), c.stringOrNull("start")?.let { pd(it) }) } ?: Cycle())
             },
             side = o.objs("side").map { SideIncome(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.int("rateBp"),
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) }, it.longOrNull("amountMax") ?: 0) },
@@ -193,6 +204,10 @@ object ProfileJson {
                     r.stringOrNull("period")?.let { RecPeriod.valueOf(it) } ?: RecPeriod.MONTH, r.longOrNull("days")?.toInt() ?: 0,
                     r.stringOrNull("until")?.let { pd(it) }, r.stringOrNull("account"), r.stringOrNull("to"), r.stringOrNull("category") ?: "", r.longOrNull("amountMax") ?: 0)
             },
+            calendar = o.objOrNull("calendar")?.let { c ->
+                CalendarSettings(c.stringOrNull("region") ?: "", c.array("regional").mapNotNull { (it as? JsonString)?.value?.let { s -> pd(s) } }.toSet(),
+                    c.objs("edits").associate { pd(it.string("date")) to it.bool("work", true) })
+            } ?: CalendarSettings(),
         )
     }
 }

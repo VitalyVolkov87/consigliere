@@ -36,6 +36,14 @@ class JobDraft(var name: String) {
     var salDay by mutableStateOf(10)
     var advMode by mutableStateOf(0); var advValue by mutableStateOf("")
     var shift by mutableStateOf(true)
+    /** График (задача №15): оплата по часам, цикл смен или вахты, надбавка за день вахты. */
+    var hourly by mutableStateOf(false); var hourlyRate by mutableStateOf("")
+    var cycOn by mutableStateOf("2"); var cycOff by mutableStateOf("2"); var shiftH by mutableStateOf("12"); var nightH by mutableStateOf("0")
+    var watchDaily by mutableStateOf(""); var cycStart by mutableStateOf<Date?>(null)
+    fun cycle() = Cycle(
+        (cycOn.toIntOrNull() ?: 2).coerceIn(1, 90), (cycOff.toIntOrNull() ?: 2).coerceIn(1, 90),
+        (shiftH.toIntOrNull() ?: 12).coerceIn(1, 24) * 60, (nightH.toIntOrNull() ?: 0).coerceIn(0, (shiftH.toIntOrNull() ?: 12).coerceIn(1, 24)) * 60, 2000, cycStart)
+    fun schedule() = WorkSchedule(WorkMode.of(mode), hourly, cycle())
     var actual by mutableStateOf("")
     val withholds = mutableStateListOf<Withhold>()
     var vacStart by mutableStateOf(""); var vacEnd by mutableStateOf("")
@@ -56,6 +64,8 @@ class JobDraft(var name: String) {
         },
         districtBp(), bp(north), advDay, salDay, shift,
         advancePctBp = if (advMode == 1) bp(advValue) else 0, advanceFixed = if (advMode == 2) parseRub(advValue.replace(" ", "")) ?: 0 else 0,
+        hourlyRate = if (hourly) parseRub(hourlyRate.replace(" ", "")) ?: 0 else 0,
+        watchDaily = if (mode == "watch") parseRub(watchDaily.replace(" ", "")) ?: 0 else 0,
     )
     fun job(from: Date): Job {
         val t = terms(from)
@@ -63,7 +73,7 @@ class JobDraft(var name: String) {
         val same = baseTerms?.let { it.copy(from = t.from, raiseForAll = false) == t } == true
         val gross = Payroll(ProductionCalendar.russia(), t).month(from.ym).gross
         val terms = if (same) keepTerms else keepTerms.filter { it.from < from } + t + keepTerms.filter { it.from > from }
-        return (original ?: Job(id, name, terms)).copy(id = id, name = name, terms = terms, vacations = vacations, earnings12 = earnings12, mode = mode, withholds = withholds.toList(), startedAt = startedAt)
+        return (original ?: Job(id, name, terms)).copy(id = id, name = name, terms = terms, vacations = vacations, earnings12 = earnings12, mode = mode, withholds = withholds.toList(), startedAt = startedAt, hourly = hourly, cycle = cycle())
     }
     companion object {
         fun from(j: Job, today: Date) = JobDraft(j.name).apply {
@@ -74,6 +84,8 @@ class JobDraft(var name: String) {
             advDay = t.advanceDay; salDay = t.salaryDay; shift = t.shiftPayday
             advMode = if (t.advanceFixed > 0) 2 else if (t.advancePctBp > 0) 1 else 0; advValue = if (t.advanceFixed > 0) amountText(t.advanceFixed) else if (t.advancePctBp > 0) bpText(t.advancePctBp) else ""
             withholds.addAll(j.withholds)
+            hourly = j.hourly; hourlyRate = if (t.hourlyRate > 0) amountText(t.hourlyRate) else ""; watchDaily = if (t.watchDaily > 0) amountText(t.watchDaily) else ""
+            j.cycle.let { c -> cycOn = "${c.on}"; cycOff = "${c.off}"; shiftH = "${c.shiftMinutes / 60}"; nightH = "${c.nightMinutes / 60}"; cycStart = c.start }
         }
     }
 }
@@ -184,7 +196,7 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (kind) {
                 "incomes" -> StepIncomes(st)
-                "mode" -> StepMode(st.jobs[idx], idx, st.jobs.size)
+                "mode" -> StepMode(st.jobs[idx], idx, st.jobs.size, today)
                 "salary" -> StepSalary(st.jobs[idx], idx, st.jobs.size)
                 "bonus" -> StepBonus(st.jobs[idx], idx, st.jobs.size)
                 "dates" -> StepDates(st.jobs[idx], idx, st.jobs.size, today)
@@ -203,7 +215,7 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
                 kind == "accounts" || (edit && kind == "loans") -> "Готово"
                 else -> "Дальше"
             }
-            val ok = when (kind) { "incomes" -> st.counts.values.sum() > 0; "salary" -> (parseRub(st.jobs[idx].salary.replace(" ", "")) ?: 0) > 0; else -> true }
+            val ok = when (kind) { "incomes" -> st.counts.values.sum() > 0; "salary" -> st.jobs[idx].let { jb -> (parseRub((if (jb.hourly) jb.hourlyRate else jb.salary).replace(" ", "")) ?: 0) > 0 }; else -> true }
             Btn(label, ok) { next() }
         }
     }
@@ -248,19 +260,56 @@ private fun StepIncomes(st: OnbState) {
 }
 
 @Composable
-private fun StepMode(j: JobDraft, i: Int, n: Int) {
+private fun StepMode(j: JobDraft, i: Int, n: Int, today: Date) {
     StepHead("Шаг 2 из 10 · ${jobLabel(i, n)}", "Как вы работаете?", "От режима зависит, сколько рабочих дней в месяце и сколько придёт.")
     listOf(Triple("5", "Пятидневка", "пн–пт, по производственному календарю"), Triple("6", "Шестидневка", "пн–сб"), Triple("shift", "Сменный график", "2/2, сутки через трое, свой цикл"),
         Triple("watch", "Вахта", "15/15, 30/30, с дорогой")).forEach { (k, t, s) ->
-        Option(t, s, j.mode == k, right = { if (j.mode == k) Ic("check", C.accent, 18) }) { j.mode = k }
+        Option(t, s, j.mode == k, right = { if (j.mode == k) Ic("check", C.accent, 18) }) {
+            j.mode = k
+            if (j.cycStart == null && (k == "shift" || k == "watch")) j.cycStart = today
+            if (k == "watch" && j.cycOn == "2" && j.cycOff == "2") { j.cycOn = "15"; j.cycOff = "15" }
+        }
     }
-    if (j.mode != "5") Note("Пока считаю по производственному календарю пятидневки. Свой график можно будет отметить в «Моих данных» → «Календарь».", "info")
+    if (j.mode == "shift" || j.mode == "watch") CycleFields(j, today)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { T("Оплата по часам", 15, 700); Sub("ставка в час, оплата по норме часов") }
+        Toggle(j.hourly) { j.hourly = !j.hourly }
+    }
+}
+
+/** Цикл смен или вахты: сколько дней работы и отдыха, длина смены, первый рабочий день цикла. */
+@Composable
+private fun CycleFields(j: JobDraft, today: Date) {
+    val watch = j.mode == "watch"
+    Lbl(if (watch) "Вахта и межвахта, дней" else "Цикл")
+    val presets = if (watch) listOf(Triple("15/15", 15, 15), Triple("30/30", 30, 30), Triple("60/30", 60, 30))
+    else listOf(Triple("2/2", 2, 2), Triple("3/3", 3, 3), Triple("сутки через трое", 1, 3))
+    presets.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { (t, a, b) -> Chip(t, j.cycOn == "$a" && j.cycOff == "$b", Modifier.weight(1f)) { j.cycOn = "$a"; j.cycOff = "$b"; if (!watch) j.shiftH = if (a == 1) "24" else "12" } }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Sub("Работа, дней"); TextIn(j.cycOn, { j.cycOn = it.filter { c -> c.isDigit() }.take(2) }, "2", number = true) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Sub("Отдых, дней"); TextIn(j.cycOff, { j.cycOff = it.filter { c -> c.isDigit() }.take(2) }, "2", number = true) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Sub(if (watch) "Часов в день" else "Смена, часов"); TextIn(j.shiftH, { j.shiftH = it.filter { c -> c.isDigit() }.take(2) }, "12", number = true) }
+        if (!watch) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Sub("Из них ночных"); TextIn(j.nightH, { j.nightH = it.filter { c -> c.isDigit() }.take(2) }, "0", number = true) }
+        else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { Sub("Надбавка за день"); TextIn(j.watchDaily, { j.watchDaily = it }, "0", number = true, suffix = "₽") }
+    }
+    var open by remember { mutableStateOf(false) }
+    DateField(j.cycStart ?: today, today, open, { open = !open }, "Первый рабочий день цикла", year = true) { j.cycStart = it; open = false }
+    if (watch) Sub("Надбавка за день вахты не облагается НДФЛ и приходит со второй выплатой.", size = 13)
+    else Sub("Ночные часы оплачиваются с надбавкой 20%, праздничные смены вдвое.", size = 13)
 }
 
 @Composable
 private fun StepSalary(j: JobDraft, i: Int, n: Int) {
     StepHead("Шаг 3 из 10 · ${jobLabel(i, n)}", "Оклад и надбавки", "Как в трудовом договоре или в расчётном листке.")
-    AmountInput(j.salary, { j.salary = it }, label = "Оклад в месяц, до налога", focus = false)
+    if (j.hourly) AmountInput(j.hourlyRate, { j.hourlyRate = it }, label = "Ставка в час, до налога", focus = false)
+    else AmountInput(j.salary, { j.salary = it }, label = "Оклад в месяц, до налога", focus = false)
     Lbl("Районный коэффициент")
     val opts = listOf(0 to "нет", 1500 to "1,15", 2000 to "1,2", 3000 to "1,3", 5000 to "1,5", 7000 to "1,7", -1 to "другой")
     opts.chunked(6).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { (v, t) -> Chip(t, j.district == v, pad = 12) { j.district = v } } } }
@@ -311,7 +360,7 @@ private fun StepDates(j: JobDraft, i: Int, n: Int, today: Date) {
     }
     val cal = ProductionCalendar.russia()
     val t = j.terms(today.ym.first)
-    val p = Payroll(cal, t)
+    val p = Payroll(cal, listOf(t), sch = j.schedule())
     val nextAdv = listOf(today.ym, today.ym.next()).map { p.month(it).advanceDate }.firstOrNull { it >= today }
     val nextSal = listOf(today.ym.prev(), today.ym).map { p.month(it).salaryDate }.firstOrNull { it >= today }
     val dec = p.month(YearMonth(today.y, 12)).salaryDate
@@ -339,7 +388,7 @@ private fun DayGrid(sel: Int, onPick: (Int) -> Unit) {
 private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> Unit) {
     val ym = today.ym.prev()
     val t = j.terms(ym.first)
-    val s = Payroll(ProductionCalendar.russia(), t).month(ym)
+    val s = Payroll(ProductionCalendar.russia(), listOf(t), sch = j.schedule()).month(ym)
     // Мастер сверяет вторую выплату: удержания считаются с неё по тем же правилам, что и в плане (твёрдая сумма — с первой выплаты календарного месяца).
     val take = { ws: List<Withhold> -> Withholds.apply(ws, s.salaryDate, s.gross - s.advanceGross, s.ndfl - s.advanceNdfl, first = t.salaryDay <= t.advanceDay) }
     val held = take(j.withholds)
