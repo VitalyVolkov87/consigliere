@@ -32,8 +32,8 @@ interface ExtDebt {
     val size: Kop
     /** Сколько долга можно погасить досрочно в месяце [ym], в день досрочки (20-е). 0 — погашать нечего. */
     fun room(ym: YearMonth): Kop
-    /** Досрочка [x] месяца [ym] отдана этому долгу. */
-    fun repay(ym: YearMonth, x: Kop)
+    /** Досрочка [x] месяца [ym] отдана этому долгу; возвращает, сколько внесено на самом деле (остаток бюджета идёт следующему долгу очереди). */
+    fun repay(ym: YearMonth, x: Kop): Kop
 }
 
 /**
@@ -86,7 +86,7 @@ fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<Yea
             // Номера после кредитов — долги вне списка ([ext]): им достаётся то, что осталось от кредитов, стоящих раньше в очереди.
             if (i >= loans.size) {
                 val e = ext.getOrNull(i - loans.size)
-                if (e != null && budget > 0) { val x = minOf(budget, e.room(ym)); if (x > 0) { e.repay(ym, x); budget -= x } }
+                if (e != null && budget > 0) { val x = minOf(budget, e.room(ym)); if (x > 0) budget -= e.repay(ym, x) }
                 continue
             }
             // Кредит, открытый рефинансированием, принимает досрочку только с месяца первого платежа.

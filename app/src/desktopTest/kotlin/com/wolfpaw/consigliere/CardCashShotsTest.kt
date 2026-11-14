@@ -62,6 +62,9 @@ class CardCashShotsTest {
     // Минимум 5%: долг 118 400 за время плана не закрывается.
     private val slow = CardTerms("c1", GraceMode.MONTHS, 4, 5, 2790, 500, rub(2_600), 25, cash = cash)
 
+    // Минимум 3% без фиксированной суммы: на снятии 51 950 минимум 1 558,50 меньше процентов за месяц (≈ 2 593,10).
+    private val weak = CardTerms("c1", GraceMode.MONTHS, 4, 5, 2790, 300, 0, 25, cash = cash)
+
     private fun withdrawal(p: Profile, rub: Long, to: String = "Карта") = CardCash.transfer(p, "Кредитка", to, rub(rub), Demo.today, "Кредитка → $to") { "w${rub}-$to" }
 
     @Test fun shots() {
@@ -70,6 +73,10 @@ class CardCashShotsTest {
         shotTall("CardCashSheetCloses") { App(model(closing), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка"))) }
         // Долг 118 400, платят минимум: за время плана не закроется.
         shot("CardCashSheetNoClose") { App(model(cardProfile(slow, rub(118_400))), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка"))) }
+        // Минимум меньше процентов по снятию: предупреждение на листе карты и в форме перевода; на карте с минимумом 20% его нет (снимки выше).
+        shotTall("CardCashSheetMinBelowInterest") { App(model(withdrawal(cardProfile(weak, 0), 50_000)), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка"))) }
+        val weakForm = cardProfile(weak, 0)
+        shotTall("CardCashTransferMinBelowInterest", direct { EntrySheet(model(weakForm), model(weakForm).now(), "transfer", null, "Кредитка", {}, text0 = "50 000", to0 = "Карта") })
         // Изменения условий: прошлая смена и будущая; кнопка «Изменить условия с даты».
         val changed = cardProfile(fast.changedFrom(Date(2026, 12, 1), rateBp = 2690).changedFrom(Date(2027, 1, 25), rateBp = 2490, cashRateBp = 4990), rub(40_000))
         shot("CardCashChanges") { App(model(changed), UiState(tab = 2, sheet = SheetReq("card", account = "Кредитка", id = "2"))) }

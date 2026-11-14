@@ -115,6 +115,16 @@ data class CardTerms(
     fun cashRateOn(d: Date): Int = changes.filter { it.from <= d && it.cashRateBp != null }.maxByOrNull { it.from }?.cashRateBp ?: cash?.rateBp ?: rateOn(d)
 
     /**
+     * Минимум по основному долгу [principal] (процент, не меньше суммы, но не больше долга) меньше процентов за месяц (1/12 годовых)
+     * по снятию без льготы [cashBearing]: платя только минимум, долг снятия не уменьшается. Без минимума или без снятия — false.
+     */
+    fun minBelowCashInterest(principal: Kop, cashBearing: Kop, d: Date): Boolean {
+        if (cashBearing <= 0 || (minPctOn(d) == 0 && minFixedOn(d) == 0L)) return false
+        val min = minOf(principal, maxOf(pct(principal, minPctOn(d)), minFixedOn(d)))
+        return min < divRound(cashBearing * cashRateOn(d), 120_000L)
+    }
+
+    /**
      * Новые условия с даты [from]; что не задано, берётся из условий на эту дату. Запись с той же датой заменяется,
      * записи после [from] не трогаются.
      */
@@ -342,6 +352,8 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
     private var next: Date = s
     /** Досрочка в снятие без льготы по дням: сумма вносится в этот день после записей (день погашения проценты не копит). */
     private val prepaid = HashMap<Date, Kop>()
+    /** Сколько досрочки в этот день внесено на самом деле (см. [prepayCredit]). */
+    private val prepaidDone = HashMap<Date, Kop>()
 
     init {
         p.ops.filter { it.account == acc.name && !it.inBalance }.forEach { byDay.getOrPut(maxOf(it.date, s)) { ArrayList() }.add(it) }
@@ -370,11 +382,15 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
         return CardRun(t, acc.name, s, states, flows, mins, events)
     }
 
-    /** Основной долг снятия без льготы на конец последнего посчитанного дня: столько можно погасить досрочно. */
-    fun creditPrincipal(): Kop = groups.filter { it.credit }.sumOf { it.principal }
+    /** Долг снятия без льготы на конец последнего посчитанного дня (основной долг и начисленные проценты): столько можно погасить досрочно. */
+    fun creditDebt(): Kop = groups.filter { it.credit }.sumOf { it.principal + owedInterest(it) }
 
-    /** Внести досрочку [x] в снятие без льготы в день [d]; день ещё не посчитан. */
-    fun prepay(d: Date, x: Kop) { prepaid[d] = (prepaid[d] ?: 0L) + x }
+    /** Внести досрочку [x] в снятие без льготы в день [d] (день ещё не посчитан); возвращает внесённое на самом деле, меньше [x], если долга уже нет. */
+    fun prepay(d: Date, x: Kop): Kop {
+        prepaid[d] = (prepaid[d] ?: 0L) + x
+        advance(d)
+        return prepaidDone[d] ?: 0L
+    }
 
     private fun accrued(g: G): Kop = g.extra + g.bd.entries.sumOf { e ->
         val year = (e.key / 1_000_000L).toInt()
@@ -471,20 +487,15 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
     }
 
     /**
-     * Досрочка из очереди FIN-PAYOFF: [x] идёт в основной долг снятия без льготы (проценты платятся минимальным платежом). Строка плана
-     * `cardpre`; внесённое засчитывается в минимальный платёж, как любой платёж по карте.
+     * Досрочка из очереди FIN-PAYOFF: [x] идёт в снятие без льготы, сначала в начисленные проценты, остаток в основной долг
+     * (353-ФЗ, ст. 5, п. 20, как [alloc]). Возвращает, сколько внесено на самом деле: меньше [x], если долга к этому дню стало меньше.
+     * Строка плана `cardpre`. Досрочка идёт сверх минимального платежа и в него не засчитывается: минимум платится всегда, как у кредитов.
      */
-    private fun prepayCredit(x: Kop, d: Date) {
-        var left = x
-        for (g in groups.filter { it.credit && it.principal > 0 }) {
-            val y = minOf(left, g.principal)
-            g.principal -= y; g.ev.add(d to -y); left -= y
-        }
-        val paid = x - left
-        if (paid <= 0) return
-        payments.add(d to paid)
-        overdue = maxOf(0L, overdue - paid)
-        flows.add(Flow(d, "${acc.name}: досрочно, снятие", paid, Flow.Kind.PREPAY, "cardpre:${t.id}:$d"))
+    private fun prepayCredit(x: Kop, d: Date): Kop {
+        val paid = alloc(x, groups.filter { it.credit }, d).total
+        prepaidDone[d] = paid
+        if (paid > 0) flows.add(Flow(d, "${acc.name}: досрочно, снятие", paid, Flow.Kind.PREPAY, "cardpre:${t.id}:$d"))
+        return paid
     }
 
     /** Платёж одной суммой: в плане проценты и группы из строк банка, деньги на покупки жизни идут отдельной строкой вне плана. */
@@ -646,10 +657,10 @@ class CashQueue internal constructor(p: Profile, acc: Account, end: Date) : ExtD
         val d = ym.day(20)
         if (d <= sim.start) return 0L
         sim.advance(d.plusDays(-1))
-        return sim.creditPrincipal()
+        return sim.creditDebt()
     }
 
-    override fun repay(ym: YearMonth, x: Kop) = sim.prepay(ym.day(20), x)
+    override fun repay(ym: YearMonth, x: Kop): Kop = sim.prepay(ym.day(20), x)
 
     fun run(): CardRun = sim.run()
 }

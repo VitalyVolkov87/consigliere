@@ -455,7 +455,8 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
     val toCard = accs.firstOrNull { it.name == to }?.kind == Account.Kind.CARD
     val fromCard = accs.firstOrNull { it.name == from }?.kind == Account.Kind.CARD
     // Снятие и перевод с кредитки (задача №14): комиссия и проценты по условиям карты, показываем, сколько это стоит.
-    if (fromCard && !rep.repeats) CardCashCost(accs.first { it.name == from }, amount, date, toSavings = accs.firstOrNull { it.name == to }?.kind == Account.Kind.SAVINGS)
+    if (fromCard && !rep.repeats) CardCashCost(accs.first { it.name == from }, amount, date, toSavings = accs.firstOrNull { it.name == to }?.kind == Account.Kind.SAVINGS,
+        before = model.engine.cards[from]?.at(date))
     if (rep.repeats) {
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, "Например, откладываю") }
         if (toCard) Note("Погашение кредитки идёт по плану карты, повторять перевод на неё не нужно.", "warn")
@@ -497,7 +498,7 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
  * Это заём: деньги на жизнь не меняются, расходом становится только комиссия. Без условий снятия перевод считается покупкой.
  */
 @Composable
-private fun ColumnScope.CardCashCost(card: Account, amount: Kop, date: Date, toSavings: Boolean) {
+private fun ColumnScope.CardCashCost(card: Account, amount: Kop, date: Date, toSavings: Boolean, before: CardState? = null) {
     val t = card.card
     val q = if (t == null || amount <= 0) null else CardCash.quote(t, amount, date)
     when {
@@ -517,6 +518,10 @@ private fun ColumnScope.CardCashCost(card: Account, amount: Kop, date: Date, toS
                 Kv(rows, total = true)
                 Sub("Комиссия уменьшит деньги на жизнь части." + (if (q.graceUntil != null) " После срока проценты ${pctShort(q.rateBp)}." else "") + (if (toSavings) " Деньги пойдут на накопления: на жизнь их не прибавится." else ""), size = 12)
             }
+            // Платя только минимум, снятие без льготы не уменьшится: проценты за месяц больше минимума (с учётом долга карты до перевода).
+            if (q.graceUntil == null && t.minBelowCashInterest((before?.principal ?: 0L) + q.amount + q.fee,
+                    (before?.groups?.filter { it.lost && it.cash }?.sumOf { it.principal } ?: 0L) + q.amount + q.fee, date))
+                Note("Минимальный платёж меньше процентов: долг снятия не уменьшается.", "warn")
         }
     }
 }

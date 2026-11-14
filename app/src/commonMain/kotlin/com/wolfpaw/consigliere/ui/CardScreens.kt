@@ -68,6 +68,8 @@ fun CardSheet(model: AppModel, engine: Engine, now: Now, name: String, startTab:
             T("${money(st.debt)} ₽", 30, 800)
             Sub("основной долг ${money(st.principal)} + проценты ${money(st.interest)}", size = 12)
         }
+        if (t.minBelowCashInterest(st.principal, st.groups.filter { it.lost && it.cash }.sumOf { it.principal }, today))
+            Note("Минимальный платёж меньше процентов: долг снятия не уменьшается.", "warn")
         CloseChart(run, today)
         val under = st.groups.filter { !it.lost && it.principal > 0 }
         Well(gap = 6) {
