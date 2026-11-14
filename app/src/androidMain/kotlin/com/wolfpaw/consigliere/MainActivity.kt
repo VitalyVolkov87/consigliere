@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -111,6 +112,11 @@ class MainActivity : ComponentActivity() {
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !asked) {
                     asked = true; askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
+            }
+            // Поворот нужен только «Плану» (альбомная таблица); остальные вкладки и мастер — только портрет.
+            LaunchedEffect(ui.tab, ui.screen, p.setup) {
+                requestedOrientation = if (ui.tab == 1 && ui.screen == null && p.setup < 0) ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                    else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
             if (AppLock.locked) LockScreen() else App(model, ui)
         }
