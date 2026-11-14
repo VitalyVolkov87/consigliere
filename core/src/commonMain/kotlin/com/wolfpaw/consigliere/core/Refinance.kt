@@ -10,13 +10,16 @@ data class RefiOffer(val date: Date, val rateBp: Int, val months: Int, val fee: 
 /**
  * Сравнение «как есть / после рефинансирования». [debt] — старый долг на дату; [newDebt] — он же плюс комиссия и разовая страховка.
  * [old] и [new] — кредиты по одному, без досрочки, с даты: платёж, проценты за весь остаток срока, месяц закрытия.
- * Выгода = проценты старого − проценты нового − комиссия − вся страховка (проценты нового уже включают проценты на комиссию в долге).
+ * Проценты старого кредита до даты ([LoanDebt.accrued]) уходят в тело нового, поэтому из процентов старого они вычитаются.
+ * Выгода = проценты старого после даты − проценты нового − комиссия − вся страховка (проценты нового уже включают проценты на комиссию в долге).
  */
 data class RefiCompare(val offer: RefiOffer, val debt: LoanDebt, val newDebt: Kop, val old: LoanRun, val new: LoanRun) {
     val fees: Kop get() = offer.fee + (if (offer.insuranceMonthly) 0 else offer.insurance)
     val insuranceMonthlyTotal: Kop get() = if (offer.insuranceMonthly) offer.insurance * offer.months else 0
     val cost: Kop get() = fees + insuranceMonthlyTotal
-    val interestSaved: Kop get() = old.interest - new.interest
+    /** Проценты старого кредита после даты: всё до конца срока без уже начисленных до даты. */
+    val oldInterest: Kop get() = old.interest - debt.accrued
+    val interestSaved: Kop get() = oldInterest - new.interest
     /** null — старый кредит по своим условиям не закрывается, сравнивать не с чем. */
     val benefit: Kop? get() = if (old.end == null) null else interestSaved - cost
 }
@@ -36,8 +39,10 @@ fun compareRefinance(p: Profile, i: Int, o: RefiOffer): RefiCompare {
     require(l.openOn(o.date)) { "кредит «${l.name}» на эту дату не действует" }
     require(o.months >= 1) { "срок меньше месяца" }
     val upTo = maxOf(o.date.ym, p.startMonth)
-    val sched = p.loanSchedule(generateSequence(p.startMonth) { it.next() }.takeWhile { it <= upTo }.toList())
-    val debt = loanDebtAt(l, i, sched, o.date)
+    // Досрочки после даты отменяются при «Принять», поэтому в долге их нет; до даты (включая её) долг уменьшают.
+    val kept = p.prepayOnce.filterNot { it.loan == i && it.date > o.date }
+    val sched = p.copy(prepayOnce = kept).loanSchedule(generateSequence(p.startMonth) { it.next() }.takeWhile { it <= upTo }.toList())
+    val debt = loanDebtAt(l, i, sched, o.date, kept)
     // Как есть: тот же кредит со своими условиями, платежи строго после даты.
     val rest = Loan(l.name, debt.principal, l.rateOn(o.date), l.paymentOn(o.date), l.day, terms = l.terms.filter { it.from > o.date })
     val old = runAlone(rest, if (l.payAfter(o.date)) o.date.ym else o.date.ym.next(), l.paymentOn(o.date))
@@ -62,7 +67,7 @@ fun refinancedName(p: Profile, old: String): String {
 /**
  * «Принять»: старый кредит [i] закрывается датой предложения, открывается новый (долг, ставка, платёж по сроку).
  * Ежемесячная страховка становится обязательным платежом [billId] на срок кредита. Разовые досрочки старого кредита после даты
- * отменяются: гасить уже нечего. Прошлое не меняется. Кредиты остаются в списке на своих местах, номера не сдвигаются.
+ * отменяются: гасить уже нечего; досрочки до даты и в саму дату гасят старый кредит, новый долг считается после них. Прошлое не меняется. Кредиты остаются в списке на своих местах, номера не сдвигаются.
  */
 fun acceptRefinance(p: Profile, i: Int, o: RefiOffer, billId: String): Profile {
     require(canRefinance(p, i)) { "этот кредит нельзя рефинансировать" }

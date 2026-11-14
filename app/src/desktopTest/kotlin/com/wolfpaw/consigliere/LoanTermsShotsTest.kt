@@ -72,5 +72,8 @@ class LoanTermsShotsTest {
         shotTall("LoanRefiAfterData", { App(model(refied), UiState(screen = "data")) })
         // 3.18: лист кредита после смены ставки.
         shotTall("LoanTermsLoanSheet", { App(model(floating), UiState(tab = 2, sheet = SheetReq("loan", id = "1"))) })
+        // Правка данных: без истории условий ставка и платёж исправляются, с историей только подсказка «Изменить с даты».
+        shotTall("LoanEditFix", { App(model(demo), UiState(tab = 2, sheet = SheetReq("loan", id = "1", edit = true))) })
+        shotTall("LoanEditWithHistory", { App(model(floating), UiState(tab = 2, sheet = SheetReq("loan", id = "1", edit = true))) })
     }
 }

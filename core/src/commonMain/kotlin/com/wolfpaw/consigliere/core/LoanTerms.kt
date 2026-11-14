@@ -50,15 +50,28 @@ data class LoanDebt(val principal: Kop, val accrued: Kop, val days: Int, val sin
 /**
  * Долг кредита [i] на день [d] по расчёту погашения [lm]. Проценты со дня последнего платежа: остаток × ставка дня / 365,
  * ставка берётся по каждому дню отдельно, поэтому смена ставки в середине периода учтена по дням.
+ * Расчёт [lm] ставит досрочки месяца после платежа, поэтому до дня платежа они в остатке последнего платежа не видны.
+ * Если платёж этого месяца ещё впереди, досрочки месяца с датой не позже [d] уменьшают остаток со своего дня: разовые из [once]
+ * и ежемесячная (датирована 20-м числом, её доля — из [lm] за вычетом разовых месяца).
  */
-fun loanDebtAt(l: Loan, i: Int, lm: List<LoanMonth>, d: Date): LoanDebt {
+fun loanDebtAt(l: Loan, i: Int, lm: List<LoanMonth>, d: Date, once: List<OncePrepay> = emptyList()): LoanDebt {
     val last = lm.lastOrNull { it.ym.day(l.day) <= d }
-    val principal = last?.balances?.getOrNull(i) ?: l.balance
+    val start = last?.balances?.getOrNull(i) ?: l.balance
     val since = last?.ym?.day(l.day) ?: d.ym.prev().day(l.day)
     val dd = (d.epochDay - since.epochDay).toInt()
-    var sumBp = 0L
-    for (k in 0 until dd) sumBp += l.rateOn(since.plusDays(k.toLong()))
-    return LoanDebt(principal, divRound(principal * sumBp, 3_650_000), dd, since)
+    val inMonth = once.filter { it.loan == i && it.date.ym == d.ym }
+    val early = ArrayList<Pair<Date, Kop>>()
+    if (last == null || last.ym < d.ym) {
+        inMonth.filter { it.date <= d }.forEach { early += it.date to it.amount }
+        val monthly = (lm.firstOrNull { it.ym == d.ym }?.prepays?.getOrNull(i) ?: 0L) - inMonth.sumOf { it.amount }
+        if (monthly > 0 && d.ym.day(20) <= d) early += d.ym.day(20) to monthly
+    }
+    var num = 0L
+    for (k in 0 until dd) {
+        val day = since.plusDays(k.toLong())
+        num += (start - minOf(start, early.filter { it.first <= day }.sumOf { it.second })) * l.rateOn(day)
+    }
+    return LoanDebt(start - minOf(start, early.sumOf { it.second }), divRound(num, 3_650_000), dd, since)
 }
 
 /** Кредит один, без досрочки: месяц закрытия (null — не закроется за 50 лет) и все проценты с месяца [from]. */
@@ -93,6 +106,13 @@ fun paymentForTerm(loan: Loan, months: Int): Kop {
 /** Платёж аннуитета: долг [balance] под [rateBp] за [months] платежей. */
 fun annuityPayment(balance: Kop, rateBp: Int, months: Int): Kop =
     paymentForTerm(Loan("", balance, rateBp, 0, 25, startsOn = Date(2000, 1, 25)), months)
+
+/**
+ * Исправление данных кредита, введённых с ошибкой (лист «Условия» кредита): остаток и число меняются всегда,
+ * ставка и платёж только пока нет истории условий [Loan.terms]. С историей прошлое не трогаем: условия меняет «Изменить с даты».
+ */
+fun Loan.corrected(balance: Kop, rateBp: Int, payment: Kop, day: Int): Loan =
+    if (terms.isEmpty()) copy(balance = balance, rateBp = rateBp, payment = payment, day = day) else copy(balance = balance, day = day)
 
 /** Месяц первого платежа по условиям с даты [from]: платёж в саму дату уже действует по новым условиям. */
 private fun Loan.payMonthFrom(from: Date): YearMonth = if (from.ym.day(day) >= from) from.ym else from.ym.next()

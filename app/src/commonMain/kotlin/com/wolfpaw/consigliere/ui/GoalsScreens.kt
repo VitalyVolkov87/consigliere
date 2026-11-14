@@ -236,13 +236,13 @@ fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
 
 /** Кредит (макеты Loan, LoanCard): долг на сегодня, когда закроется, график. */
 @Composable
-fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> Unit, onPay: () -> Unit, onTerms: () -> Unit = {}, onRates: () -> Unit = {}) {
+fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> Unit, onPay: () -> Unit, onTerms: () -> Unit = {}, onRates: () -> Unit = {}, edit0: Boolean = false) {
     val p = model.profile
     val l = p.loans.getOrNull(i) ?: return
     val lm = engine.loanMonths
     val noPre = remember(p) { payoff(p.loans, 0, engine.months, emptyMap(), payoffOrder(p.loans, p.strategy)) }
     var tab by remember { mutableStateOf(0) }
-    var edit by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(edit0) }
     val today = now.today
     // Долг сейчас: остаток после последнего платежа + проценты за прошедшие дни (по ставке каждого дня).
     val debt = engine.loanDebt(i, today)
@@ -311,19 +311,34 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
     }
 }
 
+/** Правка данных кредита. Ставка и платёж: исправление ошибки ввода, только пока нет истории условий; дальше «Изменить с даты». */
 @Composable
 private fun LoanEdit(model: AppModel, i: Int, l: Loan, onDone: () -> Unit) {
+    val fixable = l.terms.isEmpty()
     var bal by remember { mutableStateOf(amountText(l.balance)) }
+    var rate by remember { mutableStateOf(pctText(l.rateBp).removeSuffix("%")) }
+    var pay by remember { mutableStateOf(amountText(l.payment)) }
     var day by remember { mutableStateOf("${l.day}") }
     Well(gap = 8) {
         T("Данные кредита", 15, 700)
-        Sub("Ставку и платёж меняйте кнопкой «Изменить с даты»: прошлое не изменится.", size = 12)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Sub(if (fixable) "Исправление ошибки ввода. Если банк изменил условия, нажмите «Изменить с даты»: прошлое не изменится."
+            else "Ставку и платёж меняйте кнопкой «Изменить с даты»: прошлое не изменится.", size = 12)
+        if (fixable) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) { Lbl("Остаток сейчас"); TextIn(bal, { bal = it }, number = true, suffix = "₽") }
+                Column(Modifier.weight(0.7f)) { Lbl("Ставка"); TextIn(rate, { rate = it }, number = true, suffix = "%") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) { Lbl("Платёж"); TextIn(pay, { pay = it }, number = true, suffix = "₽") }
+                Column(Modifier.weight(0.7f)) { Lbl("Число"); TextIn(day, { day = it }, number = true) }
+            }
+        } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) { Lbl("Остаток сейчас"); TextIn(bal, { bal = it }, number = true, suffix = "₽") }
             Column(Modifier.weight(0.7f)) { Lbl("Число"); TextIn(day, { day = it }, number = true) }
         }
         Row { Btn2("Сохранить", height = 42, size = 14) {
-            model.updateLoan(i, l.copy(balance = parseRub(bal.replace(" ", "")) ?: l.balance, day = day.toIntOrNull()?.coerceIn(1, 31) ?: l.day)); onDone() } }
+            model.fixLoan(i, parseRub(bal.replace(" ", "")) ?: l.balance, parseRub(rate)?.takeIf { it in 0..100_000 }?.toInt() ?: l.rateBp,
+                parseRub(pay.replace(" ", "")) ?: l.payment, day.toIntOrNull()?.coerceIn(1, 31) ?: l.day); onDone() } }
     }
 }
 

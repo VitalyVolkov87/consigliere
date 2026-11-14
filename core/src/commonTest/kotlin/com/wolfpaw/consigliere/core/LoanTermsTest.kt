@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
  * Задача №5: изменение условий кредита с даты, плавающая ставка, рефинансирование. Все числа в копейках, посчитаны вручную.
  *
  * Кредит «Кредит»: 120 000 ₽ (12 000 000 коп.), 12% годовых, платёж 40 000 ₽ (4 000 000 коп.) 25-го числа, план с ноября 2026.
- * Проценты месяца — остаток на начало × ставка / 12, до копейки: при 12% это остаток / 100, при 6% остаток / 200, при 3% остаток × 300 / 120 000.
+ * Проценты месяца (кроме первого платежа нового кредита не в день платежа и периода со сменой ставки, они по дням) — остаток на начало × ставка / 12, до копейки: при 12% это остаток / 100, при 6% остаток / 200, при 3% остаток × 300 / 120 000.
  *
  * Без изменений:
  *   ноябрь: проценты 120 000, 12 000 000 + 120 000 − 4 000 000 = 8 120 000
@@ -49,14 +49,17 @@ class LoanTermsTest {
     }
 
     /**
-     * Смена в середине периода, 10 января: период платежа 25 января начался 26 декабря, до смены, поэтому январь по старой ставке:
-     * проценты 42 012, остаток 243 212. Новая ставка 6% с февраля: 243 212 / 200 = 1 216,06 → 1 216, остаток 244 428 гасится.
-     * Смена не действует «задним числом» на период, который уже начался.
+     * Смена в середине периода, 10 января 2027: период платежа 25 января идёт с 25 декабря по 24 января, 31 день.
+     * Ставка по дням: 25–31 декабря и 1–9 января, 16 дней по 12%; 10–24 января, 15 дней по 6%.
+     * Сумма ставок 16 × 1200 + 15 × 600 = 28 200 (в сотых процента). Проценты: 4 201 200 × 28 200 / (120 000 × 31) = 31 847,8 → 31 848
+     * (при месячном расчёте было бы 42 012 по старой ставке). Остаток 4 201 200 + 31 848 − 4 000 000 = 233 048.
+     * Февраль: смена была до начала периода, ставка 6% на весь период: 233 048 / 200 = 1 165,24 → 1 165, остаток 234 213 гасится.
+     * Смена в первый день периода или раньше действует на весь период (rateChangeMidTermKeepsPast, floatingRateList).
      */
-    @Test fun rateChangeInsidePeriodStartsNextPeriod() {
+    @Test fun rateChangeInsidePeriodSplitsByDays() {
         val r = run(loan.changedFrom(Date(2027, 1, 10), rateBp = 600))
-        assertEquals(listOf(8_120_000L, 4_201_200L, 243_212L, 0L, 0L), r.bal())
-        assertEquals(listOf(120_000L, 81_200L, 42_012L, 1_216L, 0L), r.ints())
+        assertEquals(listOf(8_120_000L, 4_201_200L, 233_048L, 0L, 0L), r.bal())
+        assertEquals(listOf(120_000L, 81_200L, 31_848L, 1_165L, 0L), r.ints())
     }
 
     /**
@@ -194,7 +197,7 @@ class LoanTermsTest {
      * «Принять»: старый кредит закрыт 25 ноября, новый открыт этой датой с долгом 8 140 000 и платежом 4 100 551.
      * Ноябрь: платёж старого 4 000 000 внесён, остаток закрыт, у нового долг есть, платежа нет. Декабрь: платёж нового 4 100 551, остаток 4 080 149.
      * Январь: проценты 20 401, остаток закрыт. Платёж старого после 25 ноября не идёт и в досрочку не освобождается.
-     * Досрочка ноября в новый кредит не идёт (он ещё без первого платежа), с декабря идёт.
+     * Досрочка ноября в новый кредит не идёт (он ещё без первого платежа), с декабря идёт; досрочка до даты гасит старый кредит (ниже).
      */
     @Test fun acceptClosesOldOpensNew() {
         val p = profile(loan)
@@ -208,12 +211,21 @@ class LoanTermsTest {
         assertEquals(listOf(0L, 8_140_000L), lm[0].balances)
         assertEquals(4_000_000L, lm[0].pays[0]); assertEquals(0L, lm[0].pays[1])
         assertEquals(listOf(0L, 4_100_551L), lm[1].pays)
-        val eP = Engine(q.copy(prepay = rub(5_000)))
+        // Ежемесячная досрочка 5 000 ₽ датирована 20-м числом и была до рефинансирования 25 ноября: она гасит старый кредит,
+        // новый долг считается после неё: 8 120 000 − 500 000 + 20 000 (комиссия) = 7 640 000.
+        val pre = p.copy(prepay = rub(5_000))
+        val qP = acceptRefinance(pre, 0, RefiOffer(Date(2026, 11, 25), 600, 2, fee = rub(200)), "ins")
+        assertEquals(7_640_000L, qP.loans[1].balance)
+        val eP = Engine(qP)
         val lmP = eP.loanMonths
-        assertEquals(listOf(0L, 8_140_000L), lmP[0].balances)
+        assertEquals(500_000L, lmP[0].prepays[0])
+        assertEquals(listOf(0L, 7_640_000L), lmP[0].balances)
+        // Деньги до даты не меняются: те же платежи и досрочка 20 ноября, что и до рефинансирования.
+        assertEquals(Engine(pre).fixed(YearMonth(2026, 11)), eP.fixed(YearMonth(2026, 11)))
         // Декабрь: досрочка 5 000 ₽ идёт в новый кредит; платёж старого не освобождается (иначе было бы 45 000 ₽).
+        // Платёж нового 3 848 674, проценты 38 200.
         assertEquals(500_000L, lmP[1].prepays[1])
-        assertEquals(8_140_000L + 40_700L - 4_100_551L - 500_000L, lmP[1].balances[1])
+        assertEquals(7_640_000L + 38_200L - 3_848_674L - 500_000L, lmP[1].balances[1])
         assertEquals(YearMonth(2026, 11), e.loanEnd(0))
         assertEquals(YearMonth(2027, 1), e.allLoansClosed)
         assertEquals(YearMonth(2027, 1), eP.allLoansClosed)
@@ -222,6 +234,106 @@ class LoanTermsTest {
         assertEquals(Date(2026, 12, 25), dec.single().date)
         // Прошлое (ноябрь) у старого кредита как было.
         assertEquals(Engine(p).fixed(YearMonth(2026, 11)).filter { it.kind == Flow.Kind.LOAN }, e.fixed(YearMonth(2026, 11)).filter { it.kind == Flow.Kind.LOAN })
+    }
+
+    /**
+     * Разовая досрочка 1 000 ₽ 20 ноября, рефинансирование 25 ноября (в день платежа). Старый кредит: платёж 4 000 000 → 8 120 000,
+     * досрочка 100 000 → 8 020 000. Это старый долг на дату (проценты за дни 0); новый долг 8 020 000 + 20 000 = 8 040 000.
+     * Платёж нового: декабрь проценты 40 200, x = 8 080 200 − p. p = 4 050 175: x = 4 030 025, проценты 20 150,13 → 20 150, 4 050 175 ≤ p, хватает;
+     * p = 4 050 174: x = 4 030 026 → 20 150, 4 050 176 > p. Платёж 4 050 175. Проценты нового 40 200 + 20 150 = 60 350.
+     * Старый без рефинансирования с долга 8 020 000: декабрь 80 200, январь 41 002, февраль 1 412 — 122 614. Выгода 122 614 − 60 350 − 20 000 = 42 264.
+     * После «Принять» досрочка остаётся в ноябре у старого кредита (раньше обнулялся до неё и досрочка терялась), деньги ноября не меняются.
+     */
+    @Test fun acceptKeepsOncePrepayBeforeDate() {
+        val p = profile(loan).copy(prepayOnce = listOf(OncePrepay("a", Date(2026, 11, 20), 0, rub(1_000))))
+        val o = RefiOffer(Date(2026, 11, 25), 600, 2, fee = rub(200))
+        val c = compareRefinance(p, 0, o)
+        assertEquals(8_020_000L, c.debt.principal); assertEquals(0L, c.debt.accrued)
+        assertEquals(8_040_000L, c.newDebt)
+        assertEquals(122_614L, c.old.interest); assertEquals(4_050_175L, c.new.payment); assertEquals(60_350L, c.new.interest)
+        assertEquals(42_264L, c.benefit)
+        val q = acceptRefinance(p, 0, o, "x")
+        assertEquals(8_040_000L, q.loans[1].balance)
+        val e = Engine(q)
+        assertEquals(100_000L, e.loanMonths[0].prepays[0])
+        assertEquals(listOf(0L, 8_040_000L), e.loanMonths[0].balances)
+        assertEquals(Engine(p).fixed(YearMonth(2026, 11)), e.fixed(YearMonth(2026, 11)))
+    }
+
+    /**
+     * Рефинансирование 22 ноября, платёж старого 25-го ещё впереди; разовая досрочка 1 000 ₽ 20 ноября. Долг на 22 ноября: после платежа 25 октября
+     * 12 000 000 (начало плана), 28 дней (25 октября, 21 ноября). Досрочка 100 000 уменьшает остаток с 20 ноября: 11 900 000.
+     * Проценты: (26 × 12 000 000 + 2 × 11 900 000) × 1200 / 3 650 000 = 110 400. Новый долг 11 900 000 + 110 400 + 20 000 = 12 030 400.
+     * Старый платежа в ноябре не делает, остаток после досрочки уходит в новый. Первый платёж нового 25 ноября: проценты за 22, 23, 24 ноября:
+     * 12 030 400 × 3 × 600 / 3 650 000 = 5 932,9 → 5 933. Платёж 6 033 175 (x = 12 036 333 − p; p = 6 033 175: x = 6 003 158, проценты 30 015,79 → 30 016,
+     * 6 033 174 ≤ p; p = 6 033 174: 6 003 159 → 30 016, 6 033 175 > p). Остаток после ноября 6 003 158.
+     * Проценты старого после даты 241 584 (с 11 900 000: 119 000 + 80 190 + 40 992 + 1 402) − 110 400, нового 5 933 + 30 016 = 35 949; выгода 131 184 − 35 949 − 20 000 = 75 235.
+     */
+    @Test fun acceptBeforePayDayKeepsOncePrepay() {
+        val p = profile(loan).copy(prepayOnce = listOf(OncePrepay("a", Date(2026, 11, 20), 0, rub(1_000))))
+        val o = RefiOffer(Date(2026, 11, 22), 600, 2, fee = rub(200))
+        val c = compareRefinance(p, 0, o)
+        assertEquals(11_900_000L, c.debt.principal); assertEquals(110_400L, c.debt.accrued); assertEquals(28, c.debt.days)
+        assertEquals(12_030_400L, c.newDebt)
+        assertEquals(241_584L, c.old.interest); assertEquals(35_949L, c.new.interest); assertEquals(6_033_175L, c.new.payment)
+        assertEquals(75_235L, c.benefit)
+        val lm = Engine(acceptRefinance(p, 0, o, "x")).loanMonths
+        assertEquals(100_000L, lm[0].prepays[0]); assertEquals(0L, lm[0].pays[0])
+        assertEquals(listOf(0L, 6_003_158L), lm[0].balances)
+        assertEquals(5_933L, lm[0].ints[1]); assertEquals(6_033_175L, lm[0].pays[1])
+    }
+
+    /**
+     * То же с ежемесячной досрочкой 5 000 ₽ (датирована 20-м числом): рефинансирование 22 ноября после неё, 25-го платёж ещё впереди.
+     * Доля досрочки старого кредита 500 000 уменьшает остаток с 20 ноября: 11 500 000. Проценты (26 × 12 000 000 + 2 × 11 500 000) × 1200 / 3 650 000 = 110 136,99 → 110 137.
+     * Новый долг 11 500 000 + 110 137 + 20 000 = 11 630 137; досрочка в плане у старого кредита сохраняется. Рефинансирование 10 ноября, до 20-го: досрочка идёт уже в новый кредит.
+     */
+    @Test fun acceptBeforePayDayKeepsMonthlyPrepay() {
+        val p = profile(loan).copy(prepay = rub(5_000))
+        val o = RefiOffer(Date(2026, 11, 22), 600, 2, fee = rub(200))
+        val c = compareRefinance(p, 0, o)
+        assertEquals(11_500_000L, c.debt.principal); assertEquals(110_137L, c.debt.accrued)
+        assertEquals(11_630_137L, c.newDebt)
+        val e = Engine(acceptRefinance(p, 0, o, "x"))
+        assertEquals(500_000L, e.loanMonths[0].prepays[0])
+        assertEquals(Engine(p).fixed(YearMonth(2026, 11)).filter { it.kind == Flow.Kind.PREPAY }, e.fixed(YearMonth(2026, 11)).filter { it.kind == Flow.Kind.PREPAY })
+        val early = RefiOffer(Date(2026, 11, 10), 600, 2, fee = rub(200))
+        val lm = Engine(acceptRefinance(p, 0, early, "x")).loanMonths
+        assertEquals(0L, lm[0].prepays[0]); assertEquals(500_000L, lm[0].prepays[1])
+    }
+
+    /**
+     * Рефинансирование 10 декабря, 6%, 2 платежа, комиссия 200 ₽. Старый долг: остаток 8 120 000 после платежа 25 ноября и 15 дней
+     * (25 ноября, 9 декабря) по 12%: 8 120 000 × 1200 × 15 / 3 650 000 = 40 043,84 → 40 044. Новый долг 8 120 000 + 40 044 + 20 000 = 8 180 044.
+     * Первый платёж 25 декабря: проценты по дням от открытия, 15 дней (10–24 декабря): 8 180 044 × 15 × 600 / 3 650 000 = 20 170,3 → 20 170
+     * (месячный расчёт дал бы 8 180 044 / 200 = 40 900,2 → 40 900). Платёж: x = 8 200 214 − p; p = 4 110 332: x = 4 089 882, проценты 20 449,41 → 20 449,
+     * 4 110 331 ≤ p, хватает; p = 4 110 331: x = 4 089 883 → 20 449, 4 110 332 > p. Платёж 4 110 332, проценты нового 20 170 + 20 449 = 40 619.
+     * Проценты старого 125 644 (декабрь 81 200, январь 42 012, февраль 2 432), из них до даты 40 044 уходят в тело нового: после даты 85 600.
+     * Выгода = 125 644 − 40 044 − 40 619 − 20 000 = 24 981 (без вычета процентов до даты было бы 65 025, на 400,44 ₽ больше).
+     */
+    @Test fun refinanceMidPeriodCountsInterestByDaysOnce() {
+        val o = RefiOffer(Date(2026, 12, 10), 600, 2, fee = rub(200))
+        val c = compareRefinance(profile(loan), 0, o)
+        assertEquals(8_120_000L, c.debt.principal); assertEquals(40_044L, c.debt.accrued); assertEquals(15, c.debt.days)
+        assertEquals(8_180_044L, c.newDebt)
+        assertEquals(4_110_332L, c.new.payment); assertEquals(40_619L, c.new.interest)
+        assertEquals(125_644L, c.old.interest); assertEquals(85_600L, c.oldInterest)
+        assertEquals(44_981L, c.interestSaved)
+        assertEquals(24_981L, c.benefit)
+        assertEquals(c.old.interest - c.new.interest - c.cost - 40_044L, c.benefit)
+        val lm = Engine(acceptRefinance(profile(loan), 0, o, "x")).loanMonths
+        assertEquals(20_170L, lm[1].ints[1]); assertEquals(4_110_332L, lm[1].pays[1])
+        assertEquals(8_180_044L + 20_170L - 4_110_332L, lm[1].balances[1])
+        assertEquals(0L, lm[1].pays[0])
+    }
+
+    /** Исправление данных: без истории условий ставка и платёж меняются; с историей остаются, меняются только остаток и число. */
+    @Test fun correctionOnlyWithoutHistory() {
+        assertEquals(Loan("Кредит", rub(100_000), 1100, rub(30_000), 10), loan.corrected(rub(100_000), 1100, rub(30_000), 10))
+        val withHistory = loan.changedFrom(Date(2026, 12, 25), rateBp = 600)
+        val c = withHistory.corrected(rub(100_000), 1100, rub(30_000), 10)
+        assertEquals(withHistory.copy(balance = rub(100_000), day = 10), c)
+        assertEquals(1200, c.rateBp); assertEquals(rub(40_000), c.payment); assertEquals(withHistory.terms, c.terms)
     }
 
     /** Страховка каждый месяц становится обязательным платежом на срок нового кредита: декабрь и январь, 25-го, 5 000. */

@@ -128,7 +128,7 @@ private fun ColumnScope.RefiBody(model: AppModel, i: Int, l: Loan, date: Date, o
     Spacer(Modifier.weight(1f))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Btn2("Отмена", height = 56, size = 16, onClick = onBack)
-        Box(Modifier.weight(1f)) { Btn("Принять", offer != null) { offer?.let { model.refinanceLoan(i, it); onAccepted(model.profile.loans.lastIndex) } } }
+        Box(Modifier.weight(1f)) { Btn("Рефинансировать", offer != null) { offer?.let { model.refinanceLoan(i, it); onAccepted(model.profile.loans.lastIndex) } } }
     }
 }
 
@@ -139,7 +139,7 @@ fun RefiCompareCard(c: RefiCompare, date: Date) {
         Row { T("", 13, modifier = Modifier.weight(1.2f)); T("Сейчас", 12, 600, C.muted, Modifier.weight(1f), TextAlign.End); T("После", 12, 600, C.muted, Modifier.weight(1f), TextAlign.End) }
         listOf(
             Triple("Платёж", money(c.old.payment) + " ₽", money(c.new.payment) + " ₽"),
-            Triple("Проценты до конца", money(c.old.interest) + " ₽", money(c.new.interest) + " ₽"),
+            Triple("Проценты до конца", money(c.oldInterest) + " ₽", money(c.new.interest) + " ₽"),
             Triple("Закроется", c.old.end?.let { monthShort(it) } ?: "позже", c.new.end?.let { monthShort(it) } ?: "позже"),
         ).forEach { (k, a, b) ->
             Row(verticalAlignment = Alignment.CenterVertically) {

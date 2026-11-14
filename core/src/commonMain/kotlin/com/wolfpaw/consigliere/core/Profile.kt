@@ -569,7 +569,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     }
 
     /** Долг кредита [i] на день [d]: остаток после последнего платежа и проценты по дням. */
-    fun loanDebt(i: Int, d: Date): LoanDebt = loanDebtAt(profile.loans[i], i, loanMonths, d)
+    fun loanDebt(i: Int, d: Date): LoanDebt = loanDebtAt(profile.loans[i], i, loanMonths, d, profile.prepayOnce)
 
     fun fixed(ym: YearMonth): List<Flow> {
         val out = ArrayList<Flow>()

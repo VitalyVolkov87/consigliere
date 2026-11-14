@@ -133,6 +133,9 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun setStrategy(s: String) = save(profile.copy(strategy = s))
     fun setPrepay(k: Kop) = save(profile.copy(prepay = k))
     fun updateLoan(i: Int, l: Loan) = save(profile.copy(loans = profile.loans.mapIndexed { k, x -> if (k == i) l else x }))
+    /** Исправление данных кредита [i]: ставка и платёж меняются только пока нет истории условий, иначе «Изменить с даты». */
+    fun fixLoan(i: Int, balance: Kop, rateBp: Int, payment: Kop, day: Int) =
+        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.corrected(balance, rateBp, payment, day) else l }))
     fun deleteLoan(i: Int) = save(profile.copy(loans = profile.loans.filterIndexed { k, _ -> k != i },
         prepayOnce = profile.prepayOnce.filter { it.loan != i }.map { if (it.loan > i) it.copy(loan = it.loan - 1) else it }))
     fun addLoan(l: Loan) = save(profile.copy(loans = profile.loans + l))
