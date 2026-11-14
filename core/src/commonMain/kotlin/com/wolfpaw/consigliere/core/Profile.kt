@@ -390,7 +390,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
                 val tb = t.bonuses.firstOrNull { it.name == b.name && it.payDate == d && it.guaranteed && it.fixed > 0 } ?: return@mapNotNull null
                 if (job.startedAt?.let { d < it } == true || job.endedOn?.let { d > it } == true) return@mapNotNull null
                 val extra = if (tb.withCoefficients) pct(tb.fixed, t.districtBp) + pct(tb.fixed, t.northBp) else 0L
-                OncePay(tb, d, tb.fixed, extra)
+                // Дата выплаты на выходной — накануне в рабочий день, как зарплата (ст. 136 ТК), если у работы включён перенос.
+                OncePay(tb, if (t.shiftPayday) cal.shiftBack(d) else d, tb.fixed, extra)
             }.sortedWith(compareBy<OncePay>({ it.date }, { it.bonus.name }))
 
     /** Ссылка выплаты разовой премии (ключ плановой строки). */
