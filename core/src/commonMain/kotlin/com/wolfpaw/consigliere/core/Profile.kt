@@ -228,6 +228,12 @@ data class Profile(
     val recurring: List<Recurring> = emptyList(),
     /** Производственный календарь: регион, региональные нерабочие дни и правки пользователя (задача №15). */
     val calendar: CalendarSettings = CalendarSettings(),
+    /** Диаграмма «Плана» развёрнута; одно состояние для всех наборов (задача №39). */
+    val planChartOpen: Boolean = true,
+    /** Порядок наборов «Плана»: ключи наборов; пусто — порядок по умолчанию (задача №39). */
+    val planSetOrder: List<String> = emptyList(),
+    /** Скрытые столбцы таблицы набора «Плана»: ключ набора -> ключи столбцов (задача №39). */
+    val planHidden: Map<String, List<String>> = emptyMap(),
 )
 
 /**

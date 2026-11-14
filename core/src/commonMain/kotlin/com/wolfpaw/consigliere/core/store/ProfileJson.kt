@@ -103,6 +103,9 @@ object ProfileJson {
                 "edits" to c.edits.entries.sortedBy { it.key }.map { obj("date" to d(it.key), "work" to it.value) }.takeIf { it.isNotEmpty() })
         },
         // Значения по умолчанию не пишем: старые файлы читаются так же.
+        "planChartOpen" to p.planChartOpen.takeIf { !it },
+        "planSetOrder" to p.planSetOrder.takeIf { it.isNotEmpty() },
+        "planHidden" to p.planHidden.entries.filter { it.value.isNotEmpty() }.sortedBy { it.key }.map { obj("set" to it.key, "cols" to it.value) }.takeIf { it.isNotEmpty() },
         "recurring" to p.recurring.takeIf { it.isNotEmpty() }?.map { r ->
             obj("id" to r.id, "name" to r.name, "kind" to r.kind.name, "amount" to r.amount, "start" to d(r.start),
                 "period" to r.period.name.takeIf { r.period != RecPeriod.MONTH }, "days" to r.days.takeIf { it > 0 }, "until" to r.until?.let { d(it) },
@@ -235,6 +238,9 @@ object ProfileJson {
                     r.stringOrNull("period")?.let { RecPeriod.valueOf(it) } ?: RecPeriod.MONTH, r.longOrNull("days")?.toInt() ?: 0,
                     r.stringOrNull("until")?.let { pd(it) }, r.stringOrNull("account"), r.stringOrNull("to"), r.stringOrNull("category") ?: "", r.longOrNull("amountMax") ?: 0)
             },
+            planChartOpen = o.bool("planChartOpen", true),
+            planSetOrder = o.array("planSetOrder").mapNotNull { (it as? JsonString)?.value },
+            planHidden = o.objs("planHidden").associate { h -> h.string("set") to h.array("cols").mapNotNull { (it as? JsonString)?.value } },
             calendar = o.objOrNull("calendar")?.let { c ->
                 CalendarSettings(c.stringOrNull("region") ?: "", c.array("regional").mapNotNull { (it as? JsonString)?.value?.let { s -> pd(s) } }.toSet(),
                     c.objs("edits").associate { pd(it.string("date")) to it.bool("work", true) })
