@@ -107,7 +107,8 @@ class CardCashTest {
      * 2027 год: 31 + 27 = 58 дней → 51 950 × 0,599 × 58 / 365 = 4 944,79. Итого 8 525,50. Строки погашения в плане нет.
      */
     @Test fun cashWithoutGraceChargesInterestFromDay() {
-        val r = run(send(card(terms()), 50_000, Date(2026, 11, 20)))
+        // Кредитов в примере нет и досрочки нет: иначе платежи закрытого потребкредита шли бы в снятие (очередь досрочки), строки погашения были бы.
+        val r = run(send(card(terms()), 50_000, Date(2026, 11, 20)).copy(loans = emptyList()))
         assertEquals(listOf(CardGroup(null, rub(51_950), 852_550, true, false, true)), r.at(Date(2027, 2, 27)).groups)
         assertTrue(r.flows.isEmpty())
     }
