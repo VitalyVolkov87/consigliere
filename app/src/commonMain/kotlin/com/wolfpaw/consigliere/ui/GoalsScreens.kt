@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -245,7 +246,10 @@ fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
 @Composable
 fun PrepayFromChips(today: YearMonth, sel: YearMonth?, onPick: (YearMonth?) -> Unit) {
     val list = generateSequence(today) { it.next() }.take(24).toList().let { if (sel != null && sel !in it) listOf(sel) + it else it }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // Выбранный месяц сразу виден: прокрутка начинается чуть раньше него.
+    val chipPx = with(LocalDensity.current) { 76.dp.toPx() }.toInt()
+    val scroll = rememberScrollState(maxOf(0, list.indexOf(sel)) * chipPx)
+    Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Chip("Сразу", sel == null) { onPick(null) }
         list.forEach { m -> Chip(monthShort(m), sel == m) { onPick(if (sel == m) null else m) } }
     }
