@@ -379,13 +379,10 @@ fun MonthPlanSheet(engine: Engine, now: Now, ym0: YearMonth, onClose: () -> Unit
     val inc = engine.incomes(ym); val fix = engine.fixed(ym)
     val nowM = if (ym == now.month.ym) now else null
     Sheet(onClose, gap = 10) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IBtn("back", color = if (d.plan.first().ym < ym) C.text else C.faint) { if (d.plan.first().ym < ym) ym = ym.prev() }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                T(monthTitle(ym), 22, 800)
-                Sub("на жизнь ${money(life)}" + (nowM?.let { " · осталось ${money(it.monthLeft)}" } ?: ""))
-            }
-            IBtn("chev", color = if (d.plan.last().ym > ym) C.text else C.faint) { if (d.plan.last().ym > ym) ym = ym.next() }
+        val canPrev = d.plan.first().ym < ym; val canNext = d.plan.last().ym > ym
+        MonthBlock(canPrev, canNext, { ym = ym.prev() }, { ym = ym.next() }, Modifier.fillMaxWidth()) {
+            T(monthTitle(ym), 22, 800)
+            Sub("на жизнь ${money(life)}" + (nowM?.let { " · осталось ${money(it.monthLeft)}" } ?: ""))
         }
         Waterfall(pm, life, d.loans(ym), d.bills(ym), d.prepay(ym), d.goals(ym), nowM?.monthLeft)
         Lbl("ПО ПЕРИОДАМ, ₽")

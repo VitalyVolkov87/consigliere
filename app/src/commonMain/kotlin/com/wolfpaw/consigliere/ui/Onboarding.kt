@@ -325,7 +325,7 @@ private fun StepSalary(j: JobDraft, i: Int, n: Int) {
     else AmountInput(j.salary, { j.salary = it }, label = "Оклад в месяц, до налога", focus = false)
     Lbl("Районный коэффициент")
     val opts = listOf(0 to "нет", 1500 to "1,15", 2000 to "1,2", 3000 to "1,3", 5000 to "1,5", 7000 to "1,7", -1 to "другой")
-    opts.chunked(6).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { (v, t) -> Chip(t, j.district == v, pad = 12) { j.district = v } } } }
+    Dropdown(null, opts.map { it.second }, opts.indexOfFirst { it.first == j.district }) { j.district = opts[it].first }
     if (j.district == -1) TextIn(j.districtOther, { j.districtOther = it }, "надбавка, например 40", number = true, suffix = "%")
     Lbl("Северная надбавка")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -549,7 +549,7 @@ private fun StepLoans(st: OnbState) {
     if (editing != null) LoanForm(st, draft, editing!!, onDone = { editing = null })
     else Row(Modifier.clickable { start(null) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 18); T("Добавить", 15, 600, C.accent) }
     if (st.loans.isNotEmpty()) Column { Lbl("Досрочно в месяц, сверх платежей"); Spacer(Modifier.height(6.dp)); TextIn(st.prepay, { st.prepay = it }, "0", true, suffix = "₽") }
-    if (st.loans.isNotEmpty()) Column { Lbl("Начать с"); Spacer(Modifier.height(6.dp)); PrepayFromChips(st.today.ym, st.prepayFrom) { st.prepayFrom = it } }
+    if (st.loans.isNotEmpty()) Column { Lbl("Начать с"); Spacer(Modifier.height(6.dp)); PrepayMonths(st.today.ym, st.prepayFrom, emptySet(), { st.prepayFrom = it }) }
     InfoBox { T("Достаточно остатка долга, ставки и платежа, график посчитается сам. Можно взять цифры из приложения банка.", 13, color = C.soft) }
 }
 

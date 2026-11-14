@@ -336,13 +336,7 @@ fun AccountSheet(model: AppModel, now: Now, name: String?, onClose: () -> Unit, 
             }
             acc == null -> {
                 H1("Новый счёт")
-                // Вид счёта: два ряда, чтобы названия помещались целиком.
-                listOf(listOf(0, 1, 4), listOf(2, 3)).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { k -> Chip(KINDS[k], kind == k, Modifier.weight(1f), pad = 8) { kind = k; if (title.isBlank() && k == 1) title = "Наличные" } }
-                        if (row.size == 2) Spacer(Modifier.weight(1f))
-                    }
-                }
+                Dropdown("Вид счёта", KINDS, kind) { kind = it; if (title.isBlank() && it == 1) title = "Наличные" }
                 Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(title, { title = it; err = null }, listOf("например, Зарплатная", "Наличные", "например, Вклад 14%", "например, Копилка", "например, Кредитка банка")[kind]) }
                 val card = kindOf(kind) == Account.Kind.CARD
                 AmountInput(amount, { amount = it }, label = if (card) "Долг сейчас" else "Сейчас на счёте", focus = false)

@@ -131,11 +131,7 @@ internal fun BonusForm(j: JobDraft, d: BonusDraft, today: Date) {
         }
         2 -> {
             Lbl("В каком месяце")
-            MONTHS.chunked(3).forEachIndexed { r, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEachIndexed { c, t -> val m = r * 3 + c + 1; Chip(t, d.yearMonth == m, Modifier.weight(1f)) { d.yearMonth = m } }
-                }
-            }
+            Dropdown(null, MONTHS, d.yearMonth - 1) { d.yearMonth = it + 1 }
             Sub("Выплачивается с зарплатой за месяц начисления.")
         }
         3 -> {

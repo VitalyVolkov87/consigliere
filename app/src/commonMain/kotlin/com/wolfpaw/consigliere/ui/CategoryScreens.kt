@@ -101,12 +101,7 @@ fun CategoryEditSheet(model: AppModel, name: String?, onClose: () -> Unit, name0
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(title, { title = it; err = null }, "например, Рыбалка") }
         if (cur == null) Column {
             Lbl("Группа"); Spacer(Modifier.height(6.dp))
-            CatLibrary.groups.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    row.forEach { g -> Chip(g, group == g, Modifier.weight(1f), pad = 8) { group = g } }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
+            Dropdown(null, CatLibrary.groups, CatLibrary.groups.indexOf(group)) { group = CatLibrary.groups[it] }
         }
         Column {
             Lbl("Значок"); Spacer(Modifier.height(6.dp))
