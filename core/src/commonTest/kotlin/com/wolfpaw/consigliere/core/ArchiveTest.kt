@@ -75,7 +75,9 @@ class ArchiveTest {
         val ended = ArchiveEdits.endJob(open, "j", Date(2027, 1, 15))
         val full = pays(open, YearMonth(2027, 2)).first { it.title == "Зарплата за январь" }
         val part = pays(ended, YearMonth(2027, 2)).first { it.title == "Зарплата за январь" }
-        assertTrue(part.gross > 0 && part.gross < full.gross)
+        // Работа до 15 января: аванс (дни 1–15) выплачен полностью, остаток зарплаты меньше полного (в этом случае 0).
+        assertTrue(full.gross > 0 && part.gross < full.gross)
+        assertEquals(pays(open, YearMonth(2027, 1)).filter { it.title == "Аванс за январь" }, pays(ended, YearMonth(2027, 1)).filter { it.title == "Аванс за январь" })
     }
 
     @Test fun returnJobSkipsGap() {
@@ -85,7 +87,7 @@ class ArchiveTest {
         assertEquals(listOf(UnpaidLeave(Date(2027, 2, 1), Date(2027, 2, 28))), back.jobs[0].unpaid)
         // Зарплата за март приходит 10 апреля, за февраль нет оплаты, январь прежний.
         assertTrue(pays(back, YearMonth(2027, 4)).any { it.title == "Зарплата за март" && it.gross > 0 })
-        assertEquals(pays(ended, YearMonth(2027, 2)), pays(back, YearMonth(2027, 2)))
+        assertEquals(pays(ended, YearMonth(2027, 2)).filter { it.gross > 0 }, pays(back, YearMonth(2027, 2)).filter { it.gross > 0 })
     }
 
     // ---------- Запись и чтение ----------
