@@ -133,9 +133,30 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun setStrategy(s: String) = save(profile.copy(strategy = s))
     fun setPrepay(k: Kop) = save(profile.copy(prepay = k))
     fun updateLoan(i: Int, l: Loan) = save(profile.copy(loans = profile.loans.mapIndexed { k, x -> if (k == i) l else x }))
+    /** Исправление данных кредита [i]: ставка и платёж меняются только пока нет истории условий, иначе «Изменить с даты». */
+    fun fixLoan(i: Int, balance: Kop, rateBp: Int, payment: Kop, day: Int) =
+        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.corrected(balance, rateBp, payment, day) else l }))
     fun deleteLoan(i: Int) = save(profile.copy(loans = profile.loans.filterIndexed { k, _ -> k != i },
         prepayOnce = profile.prepayOnce.filter { it.loan != i }.map { if (it.loan > i) it.copy(loan = it.loan - 1) else it }))
     fun addLoan(l: Loan) = save(profile.copy(loans = profile.loans + l))
+
+    // ---------- Кредит: условия с даты, рефинансирование (задача №5) ----------
+
+    /** Новые ставка и платёж кредита [i] с даты [from] (не раньше сегодня); прошлые месяцы не меняются. */
+    fun changeLoanFrom(i: Int, from: Date, rateBp: Int?, payment: Kop?) {
+        if (from < today) return
+        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.changedFrom(from, rateBp, payment) else l }))
+    }
+    /** Убрать будущую запись ставки кредита [i]; прошлые записи не удаляются. */
+    fun removeLoanChange(i: Int, from: Date) {
+        if (from <= today) return
+        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.withoutChangeFrom(from) else l }))
+    }
+    /** «Принять» рефинансирование: старый кредит закрыт датой предложения, открыт новый. */
+    fun refinanceLoan(i: Int, o: RefiOffer) {
+        if (o.date < today) return
+        save(acceptRefinance(profile, i, o, newKey("b")))
+    }
     fun setCushion(months: Int, account: String?) = save(profile.copy(cushionMonths = months, cushionAccount = account))
 
     fun deleteOp(id: String) = save(profile.copy(ops = profile.ops.filterNot { it.id == id }))

@@ -446,6 +446,7 @@ private fun ColumnScope.PayoffBody(model: AppModel, now: Now, amount: Kop, text:
     Column {
         Lbl("Какой кредит"); Spacer(Modifier.height(6.dp))
         loans.forEachIndexed { i, l ->
+            if (!l.openOn(date)) return@forEachIndexed
             val bal = lm.lastOrNull { it.ym < date.ym }?.balances?.get(i) ?: l.balance
             Li(52, divider = i < loans.lastIndex, onClick = { loan = i }) {
                 Dot(if (loan == i) C.accent else C.line2)

@@ -1,7 +1,14 @@
 package com.wolfpaw.consigliere.core
 
-/** Кредит или кредитная карта: остаток, годовая ставка, обязательный платёж. */
-data class Loan(val name: String, val balance: Kop, val rateBp: Int, val payment: Kop, val day: Int = 25)
+/**
+ * Кредит или кредитная карта: остаток, годовая ставка, обязательный платёж.
+ * [terms] — изменения условий «с даты» (задача №5), по возрастанию дат: [rateBp] и [payment] верны до первой записи.
+ * [startsOn] — кредит открыт этой датой (после рефинансирования), [balance] — долг на эту дату; null — открыт с начала плана.
+ * [closedOn] — кредит закрыт этой датой рефинансированием: платежи и разовые досрочки с датой не позже неё идут как обычно,
+ * остаток после них гасит новый кредит, платёж больше не освобождается.
+ */
+data class Loan(val name: String, val balance: Kop, val rateBp: Int, val payment: Kop, val day: Int = 25,
+                val terms: List<LoanTerms> = emptyList(), val startsOn: Date? = null, val closedOn: Date? = null)
 
 /** Месяц погашения: всего и по каждому кредиту ([pays] — по графику, [prepays] — досрочно). */
 data class LoanMonth(val ym: YearMonth, val payments: Kop, val prepay: Kop, val balances: List<Kop>, val interest: Kop,
@@ -10,28 +17,80 @@ data class LoanMonth(val ym: YearMonth, val payments: Kop, val prepay: Kop, val 
 /**
  * Погашение (FIN-PAYOFF): каждый месяц — проценты и обязательные платежи, затем досрочка [extra]
  * плюс платежи уже закрытых кредитов идут по порядку [loans] (порядок задаёт стратегия: «сначала дорогие» и т. п.).
- * Проценты — месячные от остатка на начало, с округлением до копейки.
+ * Проценты — месячные от остатка на начало, с округлением до копейки; по дням в двух случаях (см. [periodInterest]).
  */
 fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<YearMonth, List<Pair<Int, Kop>>> = emptyMap(), order: List<Int> = loans.indices.toList()): List<LoanMonth> {
-    val bal = loans.map { it.balance }.toLongArray()
+    val first = months.firstOrNull()
+    // Кредит, который откроется позже начала расчёта, до своего месяца не имеет долга.
+    val bal = loans.map { l -> if (l.startsOn != null && first != null && l.startsOn.ym > first) 0L else l.balance }.toLongArray()
     return months.map { ym ->
         var pays = 0L; var freed = 0L; var interest = 0L
+        val closing = ArrayList<Int>()   // закрываются рефинансированием в этом месяце: обнуляем после досрочек до даты
         val each = LongArray(loans.size); val eachPre = LongArray(loans.size); val eachInt = LongArray(loans.size)
         loans.forEachIndexed { i, l ->
-            if (bal[i] == 0L) { freed += l.payment; return@forEachIndexed }
-            val int = divRound(bal[i] * l.rateBp, 120_000)
+            val payDate = ym.day(l.day)
+            val opens = l.startsOn?.ym
+            if (opens != null) {
+                if (ym < opens) return@forEachIndexed
+                if (ym == opens && first != null && opens > first) bal[i] = l.balance
+            }
+            // Открыт, но первый платёж позже: долг есть, процентов и платежа нет.
+            val firstPay = l.firstPayMonth()
+            if (firstPay != null && ym < firstPay) return@forEachIndexed
+            val closed = l.closedOn
+            if (closed != null && ym > closed.ym) { bal[i] = 0; return@forEachIndexed }
+            if (closed != null && ym == closed.ym) closing += i
+            // Закрыт раньше платежа этого месяца: платежа и процентов нет, остаток (после досрочек) уходит в новый кредит.
+            if (closed != null && ym == closed.ym && payDate > closed) return@forEachIndexed
+            if (bal[i] == 0L) { if (closed == null) freed += l.paymentOn(payDate); return@forEachIndexed }
+            val int = periodInterest(l, ym, bal[i])
             interest += int; eachInt[i] = int
             val need = bal[i] + int
-            val pay = minOf(l.payment, need)
+            val pay = minOf(l.paymentOn(payDate), need)
             bal[i] = need - pay; pays += pay; each[i] = pay
         }
         var prep = 0L
         // Разовое погашение конкретного кредита (лист «Погасить»).
         once[ym]?.forEach { (i, amt) -> if (i in loans.indices) { val x = minOf(amt, bal[i]); bal[i] -= x; prep += x; eachPre[i] += x } }
+        // Закрытый рефинансированием кредит: всё, что осталось после платежа и досрочек до даты, гасит новый кредит.
+        // Ежемесячная досрочка датирована 20-м числом (см. Engine.fixed): кредит, закрытый в этот день или позже, ещё принимает её.
+        val takesExtra = closing.filter { i -> loans[i].closedOn?.let { it >= ym.day(20) } == true }
+        closing.filter { it !in takesExtra }.forEach { bal[it] = 0 }
         var budget = extra + freed
-        for (i in order) { val x = minOf(budget, bal[i]); bal[i] -= x; budget -= x; prep += x; eachPre[i] += x }
+        for (i in order) {
+            // Кредит, открытый рефинансированием, принимает досрочку только с месяца первого платежа.
+            if (loans[i].firstPayMonth()?.let { ym < it } == true) continue
+            val x = minOf(budget, bal[i]); bal[i] -= x; budget -= x; prep += x; eachPre[i] += x
+        }
+        takesExtra.forEach { bal[it] = 0 }
         LoanMonth(ym, pays, prep, bal.toList(), interest, each.toList(), eachPre.toList(), eachInt.toList())
     }
+}
+
+/**
+ * Проценты месяца [ym] по кредиту [l] с остатком [bal] на начало периода (до платежа [Loan.day] этого месяца).
+ * Обычно месячные: остаток × ставка периода / 12, ставка — на первый день периода (день после прошлого платежа).
+ * По дням, как в [loanDebtAt] (остаток × сумма ставок по дням / 365), в двух случаях:
+ *  - первый платёж кредита, открытого [Loan.startsOn] не в день платежа: дни от открытия до платежа;
+ *  - ставка меняется внутри периода: остаток × сумма ставок по дням периода / (12 × 10 000 × дней периода).
+ * Дни периода — от прошлого платежа до дня перед этим (ставка каждого дня своя). Смена ставки в первый день периода
+ * или раньше действует на весь период, как обычно.
+ */
+private fun periodInterest(l: Loan, ym: YearMonth, bal: Kop): Kop {
+    val prev = ym.prev().day(l.day); val pay = ym.day(l.day)
+    val open = l.startsOn
+    if (open != null && open > prev && ym == l.firstPayMonth()) {
+        var sum = 0L; var d: Date = open
+        while (d < pay) { sum += l.rateOn(d); d = d.plusDays(1) }
+        return divRound(bal * sum, 3_650_000)
+    }
+    // Период — со дня прошлого платежа до дня перед новым (как в loanDebtAt); смена ставки внутри — по дням.
+    if (l.terms.any { it.from > prev && it.from < pay }) {
+        var sum = 0L; var days = 0L; var d = prev
+        while (d < pay) { sum += l.rateOn(d); days++; d = d.plusDays(1) }
+        return divRound(bal * sum, 120_000 * days)
+    }
+    return divRound(bal * l.rateOn(prev), 120_000)
 }
 
 /** Месяц плана: всё, что пришло и ушло, и резерв на начало и на конец (FIN-RESERVE). */

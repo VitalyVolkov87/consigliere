@@ -106,9 +106,11 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                         Ic(if (p.accounts.any { it.name == l.name && it.kind == Account.Kind.CARD }) "card" else "bank", C.red, 20)
                         Column(Modifier.weight(1f)) {
                             T(l.name, 15, 600, lines = 1)
-                            Sub("${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0').trimEnd('0').ifEmpty { "0" }}% · платёж ${money(l.payment)} ${l.day}-го")
+                            val shut = l.closedOn?.takeIf { it <= model.today }
+                            if (shut != null) Sub("закрыт ${dayMonth(shut)}, рефинансирован")
+                            else Sub("${rateTxt(l.rateOn(model.today))} · платёж ${money(l.paymentOn(model.today))} ${l.day}-го")
                         }
-                        T(money(l.balance), 15, 700)
+                        if (l.closedOn?.let { it <= model.today } != true) T(money(l.balance), 15, 700)
                     }
                 }
             }

@@ -557,10 +557,19 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     fun cardCash(ym: YearMonth): List<Flow> =
         cards.values.flatMap { r -> r.flows.filter { it.date.ym == ym && !CardLedger.inPlan(it) } }.filter(::inPlan).sortedBy { it.date }
 
-    val loanMonths: List<LoanMonth> by lazy {
-        payoff(profile.loans, profile.prepay, months, profile.prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } },
-            payoffOrder(profile.loans, profile.strategy))
+    val loanMonths: List<LoanMonth> by lazy { profile.loanSchedule(months) }
+
+    /** Месяц закрытия кредита [i] (первый месяц с нулевым долгом после открытия); null — позже плана. */
+    fun loanEnd(i: Int): YearMonth? = loanEndMonth(profile.loans, loanMonths, i)
+
+    /** Месяц, когда закрыты все кредиты, в том числе открытые позже рефинансированием; null — позже плана. */
+    val allLoansClosed: YearMonth? by lazy {
+        val open = profile.loans.mapNotNull { it.startsOn?.ym }.maxOrNull()
+        loanMonths.firstOrNull { (open == null || it.ym >= open) && it.balances.all { b -> b == 0L } }?.ym
     }
+
+    /** Долг кредита [i] на день [d]: остаток после последнего платежа и проценты по дням. */
+    fun loanDebt(i: Int, d: Date): LoanDebt = loanDebtAt(profile.loans[i], i, loanMonths, d, profile.prepayOnce)
 
     fun fixed(ym: YearMonth): List<Flow> {
         val out = ArrayList<Flow>()

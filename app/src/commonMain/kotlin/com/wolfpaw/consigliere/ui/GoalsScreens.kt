@@ -30,9 +30,9 @@ private fun ymShortDate(ym: YearMonth) = "${SHORT[ym.m - 1]}\n${ym.y}"
 class GoalsData(val engine: Engine, val now: Now) {
     val p = engine.profile
     val plan = PlanData(engine, now)
-    val debtNow: Kop = p.loans.sumOf { it.balance } + now.accounts.filter { a -> a.kind == Account.Kind.CARD && p.loans.none { it.name == a.name } }.sumOf { -it.balance }
+    val debtNow: Kop = p.loans.filter { it.openOn(now.today) }.sumOf { it.balance } + now.accounts.filter { a -> a.kind == Account.Kind.CARD && p.loans.none { it.name == a.name } }.sumOf { -it.balance }
     val moneyNow: Kop = now.ownMoney + now.savings
-    val allClosed: YearMonth? = engine.loanMonths.firstOrNull { it.balances.all { b -> b == 0L } }?.ym
+    val allClosed: YearMonth? = engine.allLoansClosed
     val capitalPlus: YearMonth? = plan.months.firstOrNull { m -> (m.reserveEnd + plan.savings(m.ym).values.sum() - plan.debt(m.ym).sum()) >= 0 }?.ym
     fun balanceOf(acc: String?) = now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L
     fun goalHave(g: Goal) = if (g.account != null) balanceOf(g.account) else g.have
@@ -43,7 +43,7 @@ class GoalsData(val engine: Engine, val now: Now) {
         val bills = engine.fixed(now.month.ym).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
         val target = ((now.month.life + bills) * p.cushionMonths + 9_999) / 10_000 * 10_000
         val have = balanceOf(p.cushionAccount)
-        val monthly = maxOf(rub(1_000), p.loans.sumOf { it.payment } + p.prepay)
+        val monthly = maxOf(rub(1_000), p.loans.filter { it.closedOn == null }.sumOf { it.paymentOn(now.today) } + p.prepay)
         var ym = start; var acc = have; while (acc < target) { acc += monthly; if (acc < target) ym = ym.next() }
         Cushion(target, have, start, monthly, ym)
     }
@@ -127,9 +127,9 @@ private fun TimelineCard(icon: String, color: Color, title: String, amount: Stri
 
 @Composable
 private fun LoansCard(d: GoalsData, expanded: Boolean, onToggle: () -> Unit, open: (SheetReq) -> Unit) {
-    val p = d.p; val total = p.loans.sumOf { it.balance }
+    val p = d.p; val total = p.loans.filter { it.closedOn == null }.sumOf { it.balance }
     val paid = total - d.plan.debt(d.now.month.ym).sum()
-    val order = payoffOrder(p.loans, p.strategy)
+    val order = payoffOrder(p.loans, p.strategy).filter { k -> p.loans[k].closedOn?.let { c -> c > d.now.today } ?: true }
     CardBox(gap = 6) {
         Row(Modifier.clickable { open(SheetReq("strategy")) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(40.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { Ic("bolt", C.accent, 20) }
@@ -236,27 +236,26 @@ fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
 
 /** Кредит (макеты Loan, LoanCard): долг на сегодня, когда закроется, график. */
 @Composable
-fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> Unit, onPay: () -> Unit) {
+fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> Unit, onPay: () -> Unit, onTerms: () -> Unit = {}, onRates: () -> Unit = {}, edit0: Boolean = false) {
     val p = model.profile
     val l = p.loans.getOrNull(i) ?: return
     val lm = engine.loanMonths
     val noPre = remember(p) { payoff(p.loans, 0, engine.months, emptyMap(), payoffOrder(p.loans, p.strategy)) }
     var tab by remember { mutableStateOf(0) }
-    var edit by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(edit0) }
     val today = now.today
-    // Долг сейчас: остаток после последнего платежа + проценты за прошедшие дни.
-    val lastPay = lm.lastOrNull { it.ym.day(l.day) <= today }
-    val principal = lastPay?.balances?.get(i) ?: l.balance
-    val since = lastPay?.ym?.day(l.day) ?: today.ym.prev().day(l.day)
-    val dd = (today.epochDay - since.epochDay).toInt()
-    val accrued = divRound(principal * l.rateBp * dd, 3_650_000)
-    val end = lm.firstOrNull { it.balances[i] == 0L }?.ym; val endNo = noPre.firstOrNull { it.balances[i] == 0L }?.ym
+    // Долг сейчас: остаток после последнего платежа + проценты за прошедшие дни (по ставке каждого дня).
+    val debt = engine.loanDebt(i, today)
+    val principal = debt.principal; val accrued = debt.accrued; val dd = debt.days
+    val end = engine.loanEnd(i); val endNo = loanEndMonth(p.loans, noPre, i)
+    val closed = l.closedOn?.takeIf { it <= today }
     Sheet(onClose, gap = 10) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { T(l.name, 20, 800); Sub("${pctText(l.rateBp)} · платёж ${money(l.payment)} ₽ ${l.day}-го") }
-            Pill("Условия") { edit = !edit }
+            Column(Modifier.weight(1f)) { T(l.name, 20, 800); Sub("${pctText(l.rateOn(today))} · платёж ${money(l.paymentOn(today))} ₽ ${l.day}-го") }
+            if (l.closedOn == null) Pill("Условия") { edit = !edit } // закрытый рефинансированием кредит не правится: его долг уже перешёл в новый
         }
         if (edit) LoanEdit(model, i, l) { edit = false }
+        if (closed != null) Note("Закрыт ${dayMonth(closed)}: остаток погасил новый кредит.", "info")
         Well(gap = 4) {
             Row(verticalAlignment = Alignment.CenterVertically) { Sub("Долг на", Modifier.weight(1f), 14); Pill("сегодня, ${dayMonth(today)}", "cal", iconColor = C.accent) }
             T("${money(principal + accrued)} ₽", 30, 800)
@@ -293,33 +292,53 @@ fun LoanSheet(model: AppModel, engine: Engine, now: Now, i: Int, onClose: () -> 
             }
             Sub("Платёж включает досрочку этого месяца, если она идёт в этот кредит.", size = 12)
         } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Sub("Изменения ставки, платежа или рефинансирование: кнопка «Условия» вверху. Новые условия начнут действовать с выбранного месяца.", size = 13)
+            var prevRate = l.rateBp; var prevPay = l.payment
+            l.startsOn?.let { Sub("Открыт ${dayMonth(it)} ${it.y} рефинансированием", size = 13) }
+            l.terms.sortedBy { it.from }.forEach { t ->
+                val parts = listOfNotNull(
+                    if (t.rateBp != prevRate) "ставка ${pctText(prevRate)} → ${pctText(t.rateBp)}" else null,
+                    if (t.payment != prevPay) "платёж ${money(prevPay)} → ${money(t.payment)}" else null)
+                Row { T("С ${dayMonth(t.from)} ${t.from.y}", 14, modifier = Modifier.weight(1f)); T(parts.joinToString(", ").ifEmpty { "без изменений" }, 13, color = C.muted) }
+                prevRate = t.rateBp; prevPay = t.payment
+            }
+            if (l.terms.isEmpty()) Sub("Условия не менялись. Ставку, платёж или срок меняет кнопка «Изменить с даты».", size = 13)
+            l.closedOn?.let { Sub("Закрыт ${dayMonth(it)} ${it.y}", size = 13) }
             p.prepayOnce.filter { it.loan == i }.forEach { o -> Row { T("${dayMonth(o.date)} · разовая досрочка", 14, modifier = Modifier.weight(1f)); T(money(o.amount), 14, 700) } }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Изменить условия") { edit = true }; Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
-        Btn("Погасить досрочно", onClick = onPay)
+        if (closed == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Btn2("Изменить с даты", onClick = onTerms); Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
+        else Row { Btn2("Удалить кредит", red = true) { model.deleteLoan(i); onClose() } }
+        if (closed == null) Btn("Погасить досрочно", onClick = onPay)
     }
 }
 
+/** Правка данных кредита. Ставка и платёж: исправление ошибки ввода, только пока нет истории условий; дальше «Изменить с даты». */
 @Composable
 private fun LoanEdit(model: AppModel, i: Int, l: Loan, onDone: () -> Unit) {
+    val fixable = l.terms.isEmpty()
     var bal by remember { mutableStateOf(amountText(l.balance)) }
     var rate by remember { mutableStateOf(pctText(l.rateBp).removeSuffix("%")) }
     var pay by remember { mutableStateOf(amountText(l.payment)) }
     var day by remember { mutableStateOf("${l.day}") }
     Well(gap = 8) {
-        T("Условия кредита", 15, 700)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        T("Данные кредита", 15, 700)
+        Sub(if (fixable) "Исправление ошибки ввода. Если банк изменил условия, нажмите «Изменить с даты»: прошлое не изменится."
+            else "Ставку и платёж меняйте кнопкой «Изменить с даты»: прошлое не изменится.", size = 12)
+        if (fixable) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) { Lbl("Остаток сейчас"); TextIn(bal, { bal = it }, number = true, suffix = "₽") }
+                Column(Modifier.weight(0.7f)) { Lbl("Ставка"); TextIn(rate, { rate = it }, number = true, suffix = "%") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) { Lbl("Платёж"); TextIn(pay, { pay = it }, number = true, suffix = "₽") }
+                Column(Modifier.weight(0.7f)) { Lbl("Число"); TextIn(day, { day = it }, number = true) }
+            }
+        } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) { Lbl("Остаток сейчас"); TextIn(bal, { bal = it }, number = true, suffix = "₽") }
-            Column(Modifier.weight(0.7f)) { Lbl("Ставка"); TextIn(rate, { rate = it }, number = true, suffix = "%") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) { Lbl("Платёж"); TextIn(pay, { pay = it }, number = true, suffix = "₽") }
             Column(Modifier.weight(0.7f)) { Lbl("Число"); TextIn(day, { day = it }, number = true) }
         }
-        Row { Btn2("Сохранить условия", height = 42, size = 14) {
-            model.updateLoan(i, l.copy(balance = parseRub(bal.replace(" ", "")) ?: l.balance, rateBp = ((parseRub(rate) ?: 0L)).toInt(),
-                payment = parseRub(pay.replace(" ", "")) ?: l.payment, day = day.toIntOrNull()?.coerceIn(1, 31) ?: l.day)); onDone() } }
+        Row { Btn2("Сохранить", height = 42, size = 14) {
+            model.fixLoan(i, parseRub(bal.replace(" ", "")) ?: l.balance, parseRub(rate)?.takeIf { it in 0..100_000 }?.toInt() ?: l.rateBp,
+                parseRub(pay.replace(" ", "")) ?: l.payment, day.toIntOrNull()?.coerceIn(1, 31) ?: l.day); onDone() } }
     }
 }
 
@@ -422,8 +441,8 @@ fun CapitalSheet(engine: Engine, now: Now, onClose: () -> Unit) {
     Sheet(onClose, gap = 10) {
         H1("Капитал")
         Sub("все деньги минус все долги", size = 14)
-        Well { Kv(listOf("Свои деньги" to money(now.ownMoney), "Накопления" to money(now.savings), "Кредиты" to money(-d.p.loans.sumOf { it.balance }),
-            "Кредитки вне кредитов" to money(-(d.debtNow - d.p.loans.sumOf { it.balance })), "Капитал" to money(d.moneyNow - d.debtNow)), total = true) }
+        Well { Kv(listOf("Свои деньги" to money(now.ownMoney), "Накопления" to money(now.savings), "Кредиты" to money(-d.p.loans.filter { it.openOn(now.today) }.sumOf { it.balance }),
+            "Кредитки вне кредитов" to money(-(d.debtNow - d.p.loans.filter { it.openOn(now.today) }.sumOf { it.balance })), "Капитал" to money(d.moneyNow - d.debtNow)), total = true) }
         d.capitalPlus?.let { Note("По плану капитал станет положительным в ${PREP[it.m - 1]} ${it.y}.", "ok") }
         Sub("По месяцам: «План» → «Капитал».", size = 13)
         Btn("Закрыть", onClick = onClose)
