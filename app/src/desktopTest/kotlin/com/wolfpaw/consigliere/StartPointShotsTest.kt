@@ -45,10 +45,10 @@ class StartPointShotsTest {
         shot("StartPointWizardToday") { App(model(Demo.profile), UiState(screen = "setup")) }
         shot("StartPointWizardJan") { App(model(Demo.profile), UiState(screen = "setup").also { it.onbPoint = jan1 }) }
         // Мастер, шаг счетов: «Остатки на 1 января 2026».
-        shot("StartPointWizardAccounts") { App(model(Demo.profile), UiState(screen = "setup").also { it.onbStep = 8; it.onbPoint = jan1 }) }
+        shot("StartPointWizardAccounts") { App(model(Demo.profile), UiState(screen = "setup").also { it.onbStep = 3; it.onbPoint = jan1 }) }
         // «Мои данные»: строка «Считать с» и лист с остатками на дату.
         shotTall("StartPointData") { App(model(fromJan), UiState(screen = "data")) }
-        shotTall("StartPointSheet") { App(model(fromJan), UiState(sheet = SheetReq("startpoint"))) }
+        shot("StartPointSheet") { App(model(fromJan), UiState(sheet = SheetReq("startpoint"))) }
         shot("StartPointSheetCalendar") { App(model(own), UiState(sheet = SheetReq("startpoint", edit = true))) }
         // «Сейчас» с точкой в прошлом.
         shot("StartPointNow") { App(model(fromJan)) }
@@ -69,5 +69,27 @@ class StartPointShotsTest {
         d.setStartPoint(jan1)
         assertEquals(null, d.profile.planFrom)
         assertEquals(own.ops.map { it.id }, m.profile.ops.map { it.id })
+    }
+
+    @Test fun wizardWithPastPoint() {
+        // Мастер с точкой 1 января: остатки введены на неё, кредит «сейчас» пересчитан назад (300 000 при 12% и платеже 10 000: на 1 января 366 299,13).
+        val st = OnbState(today, null)
+        st.sync(); st.ensureAccounts()
+        st.accounts[0] = Account("Карта", Account.Kind.OWN, rub(20_000))
+        st.accounts += Account("Вклад", Account.Kind.SAVINGS, rub(5_000))
+        st.loans += Loan("Кредит", rub(300_000), 1200, rub(10_000), day = 20)
+        st.point = jan1
+        val p = st.profile(null)
+        assertEquals(jan1, p.planFrom)
+        assertEquals(YearMonth(2026, 1), p.startMonth)
+        assertEquals(jan1, p.balancesAt)
+        assertEquals(rub(20_000), p.reserveStart)
+        assertEquals(36_629_913L, p.loans.single().balance)
+        assertEquals(rub(5_000), p.accounts.first { it.kind == Account.Kind.SAVINGS }.balance)
+        // Точка сегодня: как раньше, ничего не пересчитывается.
+        st.point = today
+        val t = st.profile(null)
+        assertEquals(today, t.planFrom)
+        assertEquals(rub(300_000), t.loans.single().balance)
     }
 }

@@ -162,6 +162,24 @@ class StartPointTest {
         assertEquals(Date(2025, 10, 20), q.loans.single().issuedOn)
     }
 
+    @Test fun prepayStartsFromOldFirstMonth() {
+        // Учебный пример: досрочка 15 000 в месяц. Точка на 1 января: до ноября досрочки не было (назад считали без неё),
+        // поэтому графики кредитов с ноября те же, что до переноса точки.
+        val base = Demo.profile.copy(demo = false, planFrom = Demo.today)
+        val q = StartPoint.set(base, jan1, Demo.today)
+        assertEquals(ym(2026, 11), q.prepayFrom)
+        val was = Engine(base).loanMonths.associateBy { it.ym }
+        val now = Engine(q).loanMonths.associateBy { it.ym }
+        // Допуск 1 копейка: при ставке 27,9% не любой остаток даёт точный остаток после платежа, назад берётся ближайший.
+        for (m in listOf(ym(2026, 11), ym(2026, 12), ym(2027, 1), ym(2027, 6)))
+            was.getValue(m).balances.zip(now.getValue(m).balances).forEach { (a, b) -> assertTrue(kotlin.math.abs(a - b) <= 1, "$m: $a и $b") }
+        // До ноября в графике только платежи, без досрочки.
+        assertEquals(0, now.getValue(ym(2026, 10)).prepay)
+        // Туда и обратно: досрочка как была (с начала), остатки прежние.
+        val back = StartPoint.set(q, Demo.today, Demo.today)
+        base.loans.zip(back.loans).forEach { (a, b) -> assertTrue(kotlin.math.abs(a.balance - b.balance) <= 2, "${a.name}") }
+    }
+
     @Test fun loanOpenedLaterIsNotTouched() {
         val planned = plannedLoan("Новый", rub(200_000), Date(2026, 12, 5), 1200, 12, 20, LoanEntry.CASH)
         val q = StartPoint.set(profile(loans = listOf(planned)), jan1, today)
