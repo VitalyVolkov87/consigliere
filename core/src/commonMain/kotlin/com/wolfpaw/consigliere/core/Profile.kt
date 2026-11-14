@@ -728,6 +728,71 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     }.sortedBy { it.date }
 
     /**
+     * Перевод с накопительного счёта на свой, который больше прогнозного остатка накопительного: [wanted] — сколько задано,
+     * [got] — сколько реально можно взять, [balance] — прогноз остатка перед переводом.
+     */
+    data class SavingsShort(val ref: String, val name: String, val account: String, val date: Date, val wanted: Kop, val got: Kop, val balance: Kop)
+
+    private class SavEvent(val date: Date, val acc: String, val delta: Kop, val ref: String, val take: Boolean)
+
+    /**
+     * Проверка переводов с накоплений на свой счёт (задача №20): остаток накопительного счёта
+     * идёт от остатка на дату сверки по дням вперёд (взносы в цели, переводы, доходы и траты на счёте, записанные операции).
+     * Перевод берёт не больше остатка на его день. Только предупреждение: деньги на жизнь по плану не урезаются (вопрос Виталию в PR:
+     * старые тесты №18 держат 5 000 в месяц с 10 000 на 24 месяца). Не зависит от [incomes], поэтому не ходит по кругу.
+     */
+    val savingsShortfalls: List<SavingsShort> by lazy { savingsCheck.values.sortedBy { it.date } }
+
+    private val savingsCheck: Map<String, SavingsShort> by lazy {
+        val names = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
+        if (names.isEmpty() || profile.recurring.none { it.kind == RecKind.TRANSFER }) return@lazy emptyMap<String, SavingsShort>()
+        val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
+        val bal = HashMap<String, Kop>()
+        profile.accounts.filter { it.name in names }.forEach { bal[it.name] = it.balance }
+        val start = profile.balancesAt
+        val ev = ArrayList<SavEvent>()
+        profile.ops.filter { !it.inBalance && it.account in names }.forEach { o -> ev += SavEvent(maxOf(o.date, start.plusDays(1)), o.account, o.amount, "", false) }
+        for (ym in months) {
+            for (g in profile.goals) {
+                val a = g.account ?: continue
+                val d = ym.day(g.day)
+                if (a in names && ym <= g.until && d > start && (profile.planFrom == null || d > profile.planFrom)) ev += SavEvent(d, a, g.monthly, "", false)
+            }
+            for (f in (recMonth(ym, RecKind.TRANSFER) + recMonth(ym, RecKind.INCOME) + recMonth(ym, RecKind.SPEND)).filter(::inPlan)) {
+                if (f.date <= start) continue
+                val r = recOf(f.ref) ?: continue
+                when (r.kind) {
+                    RecKind.INCOME -> { val a = r.account; if (a != null && a in names) ev += SavEvent(f.date, a, f.amount, "", false) }
+                    RecKind.SPEND -> { val a = r.account; if (a != null && a in names) ev += SavEvent(f.date, a, -f.amount, "", false) }
+                    RecKind.TRANSFER -> {
+                        val life = transferLife(r) ?: continue
+                        val src = r.account ?: main ?: continue
+                        val dst = r.to ?: continue
+                        if (life == 1) ev += SavEvent(f.date, src, f.amount, f.ref, true)
+                        else {
+                            if (src in names) ev += SavEvent(f.date, src, -f.amount, "", false)
+                            if (dst in names) ev += SavEvent(f.date, dst, f.amount, "", false)
+                        }
+                    }
+                }
+            }
+        }
+        val out = LinkedHashMap<String, SavingsShort>()
+        // В один день сначала приходы, потом списания.
+        for (e in ev.sortedWith(compareBy<SavEvent>({ it.date }, { it.take || it.delta < 0 }))) {
+            if (!e.take) { bal[e.acc] = (bal[e.acc] ?: 0L) + e.delta; continue }
+            val have = bal[e.acc] ?: 0L
+            val got = minOf(e.delta, maxOf(0L, have))
+            if (got < e.delta) {
+                val r = recOf(e.ref)
+                out[e.ref] = SavingsShort(e.ref, r?.name ?: "", e.acc, e.date, e.delta, got, have)
+            }
+            bal[e.acc] = have - got
+        }
+        out
+    }
+
+    /**
      * Накопления на счетах накоплений на конец месяца [ym] (без процентов). Идут от остатков [accounts] на [today] и
      * прибавляют всё, что ещё впереди с месяца [from]: взносы в цели; повторяющиеся переводы на накопления (плюс счёту
      * «куда»); повторяющиеся переводы с накоплений (минус со счёта «откуда»); между двумя накопительными счетами — и то и другое.
@@ -743,7 +808,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 moved[a] = (moved[a] ?: 0L) + g.monthly
             }
             // Перевод идёт строкой плана: на накопления — в [fixed], с накоплений — в [incomes], между накопительными — в [transfers].
-            (fixed(m) + incomes(m) + transfers(m)).filter { isTransfer(it) && it.date > today && !(m <= today.ym && done(it)) }.forEach { f ->
+            // Туда же: повторяющийся доход на накопительный счёт (плюс) и трата с него (минус), задача №20 (остаток №18).
+            (fixed(m) + incomes(m) + transfers(m)).filter { isTransfer(it) || recOf(it.ref)?.kind.let { k -> k == RecKind.INCOME || k == RecKind.SPEND } }
+                .filter { it.date > today && !(m <= today.ym && done(it)) }.forEach { f ->
                 moves(f).forEach { (acc, k) -> if (acc in names) moved[acc] = (moved[acc] ?: 0L) + k }
             }
         }

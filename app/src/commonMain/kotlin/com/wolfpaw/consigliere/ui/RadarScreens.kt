@@ -12,8 +12,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.*
 
-private fun riskIcon(k: String) = when (k) { "short", "minus" -> "warn"; "move" -> "swap"; "grace" -> "card"; "stale" -> "check"; else -> "lock" }
-private fun riskColor(k: String) = when (k) { "short", "minus" -> C.red; "move" -> C.amber; else -> C.accent }
+private fun riskIcon(k: String) = when (k) { "short", "minus", "savings" -> "warn"; "move" -> "swap"; "grace" -> "card"; "stale" -> "check"; else -> "lock" }
+private fun riskColor(k: String) = when (k) { "short", "minus" -> C.red; "move", "savings" -> C.amber; else -> C.accent }
 
 /** Короткая карточка радара на «Сейчас»: самое важное предупреждение и сколько ещё. Без предупреждений не видна. */
 @Composable
