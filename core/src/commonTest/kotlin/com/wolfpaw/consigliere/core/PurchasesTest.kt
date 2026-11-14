@@ -191,6 +191,31 @@ class PurchasesTest {
         assertEquals(rub(9_800), left(p))
     }
 
+    @Test fun refundOfSplitReceiptNeverMakesCategoryNegative() {
+        // Чек 3 000: Продукты 2 000, Бытовое 1 000. Возврат 2 500 с категорией чека (Продукты): из Продуктов не больше 2 000,
+        // остальные 500 — из Бытового. Продукты 14 420 + 2 000 − 2 000 = 14 420, Бытовое 600 + 1 000 − 500 = 1 100.
+        val lines = listOf(SplitLine("Продукты", rub(2_000)), SplitLine("Бытовое", rub(1_000)))
+        val p0 = base.copy(ops = base.ops + buy("s", Date(2026, 11, 14), 3_000, "Продукты", split = lines))
+        val p = assertNotNull(Purchases.refund(p0, "s", rub(2_500), today, "r1"))
+        val by = Purchases.byCategory(p.ops)
+        assertEquals(rub(14_420), by["Продукты"])
+        assertEquals(rub(1_100), by["Бытовое"])
+        // Возврат с категорией, которой нет в чеке, делится по строкам пропорционально: 900 по 2 000 : 1 000 = 600 и 300.
+        // Продукты 14 420 + 2 000 − 600 = 15 820, Бытовое 600 + 1 000 − 300 = 1 300, «Кафе» не меняется (1 300 + 980 + 860 = 3 140).
+        val q = assertNotNull(Purchases.refund(p0, "s", rub(900), today, "r2", "Кафе"))
+        val by2 = Purchases.byCategory(q.ops)
+        assertEquals(rub(15_820), by2["Продукты"])
+        assertEquals(rub(1_300), by2["Бытовое"])
+        assertEquals(Purchases.byCategory(p0.ops)["Кафе"], by2["Кафе"])
+        assertTrue(by2.values.all { it >= 0L })
+        // Возврат 1 ₽ на три равные строки: 34, 33, 33 копейки, сумма сохраняется (чек 300 − 100 = 200).
+        val l3 = listOf(SplitLine("А", 100), SplitLine("Б", 100), SplitLine("В", 100))
+        val r3 = Op("rr", Date(2026, 11, 14), 100, "Карта", "Г", "Возврат", refundOf = "t")
+        val by3 = Purchases.byCategory(listOf(Op("t", Date(2026, 11, 14), -300, "Карта", "А", "А", split = l3), r3))
+        assertEquals(listOf(66L, 67L, 67L), listOf("А", "Б", "В").map { by3.getValue(it) })
+        assertEquals(200L, by3.values.sum())
+    }
+
     @Test fun renamingCategoryRenamesSplitLines() {
         val lines = listOf(SplitLine("Кафе", rub(2_000)), SplitLine("Бытовое", rub(1_000)))
         val p = base.copy(ops = base.ops + buy("s", Date(2026, 11, 14), 3_000, "Кафе", split = lines))
@@ -286,6 +311,56 @@ class PurchasesTest {
         assertEquals(Date(2026, 11, 10), q.ops.first { it.id == "y~nc" }.date)
     }
 
+    private fun shortPiece(id: String, day: Date, rub: Long, reconOn: Date?) = Op(id, day, -rub(rub), "Карта", OpCat.NONE, Reconcile.NOTE, reconOn = reconOn)
+
+    @Test fun spendTakesAllPiecesOfOneRecon() {
+        // Сверка 18 ноября разнесла недостачу 1 200 на куски: 500 в части 1–9 (9 ноября) и 700 в части 10–24 (18 ноября).
+        // Трата 12 ноября (часть 10–24) на 1 000 «уже в остатке»: сначала кусок своей части 700 (18.11), затем остальные: 300 из 500 (9.11).
+        // До траты: часть 1–9 потрачено 13 500 + 500 = 14 000, часть 10–24: 10 100 + 700 = 10 800; осталось 22 500 − 10 800 − 500 (перерасход) = 11 200.
+        // После: часть 1–9 13 500 + 500 − 300 = 13 700, часть 10–24: 10 100 + 700 + 1 000 − 700 = 11 100; осталось 22 500 − 11 100 − 200 = 11 200.
+        // Недостача 1 200 и трата 1 000: «Без категории» 1 200 − 1 000 = 200, Кафе +1 000, двойного учёта нет; карта 31 900 − 1 200 = 30 700.
+        val recon = Date(2026, 11, 18)
+        val p0 = base.copy(ops = base.ops + shortPiece("s1", Date(2026, 11, 9), 500, recon) + shortPiece("s2", recon, 700, recon))
+        assertEquals(rub(11_200), left(p0))
+        val p = Purchases.addAtRecon(Engine(p0), buy("e", Date(2026, 11, 12), 1_000, "Кафе"), true)
+        assertEquals(listOf(rub(700), rub(300)), listOf("e~nc", "e~2~nc").map { id -> p.ops.first { it.id == id }.amount })
+        assertEquals(listOf(recon, Date(2026, 11, 9)), listOf("e~nc", "e~2~nc").map { id -> p.ops.first { it.id == id }.date })
+        assertEquals(rub(13_700), now(p).spent[0])
+        assertEquals(rub(11_100), now(p).spent[1])
+        assertEquals(rub(11_200), left(p))
+        assertEquals(rub(30_700), bal(p))
+        assertEquals(rub(200), Purchases.byCategory(p.ops)[OpCat.NONE])
+        // Правка до 800: забирает 700 и 100; удаление возвращает всё как было.
+        val e = assertNotNull(Purchases.replace(Engine(p), p.ops.first { it.id == "e" }.copy(amount = -rub(800))))
+        assertEquals(listOf(rub(700), rub(100)), listOf("e~nc", "e~2~nc").map { id -> e.ops.first { it.id == id }.amount })
+        assertEquals(p0.ops, Purchases.delete(p, "e").ops)
+    }
+
+    @Test fun spendDoesNotGoToLaterReconWhenFirstIsUsedUp() {
+        // Сверка А 10 ноября: недостача 500 (часть 10–24). Сверка Б 18 ноября: недостача 700 (часть 10–24).
+        // Трата a 9 ноября на 800 «уже в остатке» забирает 500 сверки А; трата b 9 ноября на 400 «уже в остатке»: куски А исчерпаны,
+        // сверка Б не трогается, b обычная трата.
+        // Часть 1–9: 13 500 + 800 + 400 = 14 700 (перерасход 1 200). Часть 10–24: 10 100 + 500 + 700 − 500 (забрано a) = 10 800.
+        // Осталось 22 500 − 10 800 − 1 200 = 10 500 (если бы b забрала 400 у Б, было бы 10 900).
+        val p0 = base.copy(ops = base.ops + shortPiece("sa", Date(2026, 11, 10), 500, Date(2026, 11, 10)) + shortPiece("sb", today, 700, today))
+        val p1 = Purchases.addAtRecon(Engine(p0), buy("a", Date(2026, 11, 9), 800, "Кафе"), true)
+        assertEquals(rub(500), p1.ops.first { it.id == "a~nc" }.amount)
+        assertEquals(Date(2026, 11, 10), p1.ops.first { it.id == "a~nc" }.date)
+        val p = Purchases.addAtRecon(Engine(p1), buy("b", Date(2026, 11, 9), 400, "Кафе"), true)
+        assertTrue(p.ops.none { it.id.startsWith("b~") })
+        assertEquals(1, p.ops.count { it.id.endsWith(Purchases.TAKEOVER) })
+        assertEquals(rub(10_500), left(p))
+    }
+
+    @Test fun reconWritesItsDayIntoShortfallAndSurplus() {
+        // Недостача (карта 30 700 при расчёте 31 900) и лишние деньги (31 900 + 500): у записей сверки день сверки.
+        val p1 = reconciled()
+        assertEquals(listOf(today), p1.ops.filter { it.note == Reconcile.NOTE }.map { it.reconOn })
+        val d = Reconcile.draft(Engine(base), today, mapOf("Карта" to rub(32_400)))
+        val r = Reconcile.resolve(d, ReconAnswers()) { "q${seq++}" }
+        assertTrue(r.ops.isNotEmpty() && r.ops.all { it.reconOn == today })
+    }
+
     @Test fun twoSpendsShareOneShortfall() {
         // Недостача 1 200: первая трата 1 000 забирает 1 000, вторая 500 — только оставшиеся 200.
         val p1 = spend(reconciled(), 1_000, true, "a")
@@ -321,6 +396,20 @@ class PurchasesTest {
         val p1 = assertNotNull(Purchases.refund(p0, "b", rub(800), today, "r1"))
         val p = spend(p1, 500, true, "z")
         assertEquals(p, ProfileJson.read(ProfileJson.write(p)))
+    }
+
+    @Test fun reconOnRoundTripAndDefaultNotWritten() {
+        val withDay = base.copy(demo = false, ops = base.ops + shortPiece("k", Date(2026, 11, 9), 500, today))
+        val text = ProfileJson.write(withDay)
+        assertTrue(text.contains("reconOn"))
+        assertEquals(withDay, ProfileJson.read(text))
+        assertEquals(today, ProfileJson.read(text).ops.first { it.id == "k" }.reconOn)
+        // Без дня сверки поле не пишется, старый файл читается с null.
+        val plain = base.copy(demo = false, ops = base.ops + shortPiece("k", Date(2026, 11, 9), 500, null))
+        val t2 = ProfileJson.write(plain)
+        assertFalse(t2.contains("reconOn"))
+        assertNull(ProfileJson.read(t2).ops.first { it.id == "k" }.reconOn)
+        assertEquals(plain, ProfileJson.read(t2))
     }
 
     @Test fun oldFileReadsWithDefaults() {

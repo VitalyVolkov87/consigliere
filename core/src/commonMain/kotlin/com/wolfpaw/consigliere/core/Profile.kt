@@ -100,8 +100,9 @@ data class Goal(val id: String, val name: String, val monthly: Kop, val until: Y
 /** Записанная операция. amount < 0 — трата, > 0 — доход. [account] — имя счёта. */
 /** [inBalance] — уже учтена в остатке счёта на дату сверки (записана задним числом или до сверки). */
 /** [refundOf] — номер покупки, к которой относится возврат (задача №19); пусто — обычная запись. [split] — разбивка чека по категориям (пусто — одна категория). */
+/** [reconOn] — день сверки, которая записала недостачу или лишние деньги: куски одной сверки лежат в разных частях, а день у них один. null — не из сверки (или старый файл). */
 data class Op(val id: String, val date: Date, val amount: Kop, val account: String, val category: String = "", val note: String = "", val inBalance: Boolean = false,
-              val refundOf: String = "", val split: List<SplitLine> = emptyList()) {
+              val refundOf: String = "", val split: List<SplitLine> = emptyList(), val reconOn: Date? = null) {
     /** Категории записи с суммами без знака: разбивка чека или одна строка. */
     fun lines(): List<SplitLine> = split.ifEmpty { listOf(SplitLine(category, kotlin.math.abs(amount))) }
 }
