@@ -194,7 +194,7 @@ fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = fals
 fun OpLine(op: Op, profile: Profile, onClick: () -> Unit) {
     val cat = catOf(op.category, profile.cats)
     val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
-    val sub = listOfNotNull(op.category.takeIf { it != op.note }, op.account.takeIf { it != main }).joinToString(" · ")
+    val sub = listOfNotNull(op.category.takeIf { it != op.note }, op.account.takeIf { it != main }, "возврат".takeIf { op.refundOf.isNotEmpty() }, "чек из ${op.split.size}".takeIf { op.split.isNotEmpty() }).joinToString(" · ")
     OpRow(cat.icon, cat.color, tint(cat.color), op.note.ifBlank { op.category }, (if (op.amount > 0) "+" else "−") + money(kotlin.math.abs(op.amount)), sub,
         if (op.amount > 0 && op.category != "Перевод") C.green else C.text, onClick = onClick)
 }

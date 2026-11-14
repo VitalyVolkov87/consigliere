@@ -99,7 +99,15 @@ data class Goal(val id: String, val name: String, val monthly: Kop, val until: Y
 
 /** Записанная операция. amount < 0 — трата, > 0 — доход. [account] — имя счёта. */
 /** [inBalance] — уже учтена в остатке счёта на дату сверки (записана задним числом или до сверки). */
-data class Op(val id: String, val date: Date, val amount: Kop, val account: String, val category: String = "", val note: String = "", val inBalance: Boolean = false)
+/** [refundOf] — номер покупки, к которой относится возврат (задача №19); пусто — обычная запись. [split] — разбивка чека по категориям (пусто — одна категория). */
+data class Op(val id: String, val date: Date, val amount: Kop, val account: String, val category: String = "", val note: String = "", val inBalance: Boolean = false,
+              val refundOf: String = "", val split: List<SplitLine> = emptyList()) {
+    /** Категории записи с суммами без знака: разбивка чека или одна строка. */
+    fun lines(): List<SplitLine> = split.ifEmpty { listOf(SplitLine(category, kotlin.math.abs(amount))) }
+}
+
+/** Строка разбивки чека: категория и сумма без знака. */
+data class SplitLine(val category: String, val amount: Kop)
 
 /** Всё, что человек рассказал о своих деньгах. Хранится только на телефоне. */
 data class Profile(
@@ -656,7 +664,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
         val delta = HashMap<String, Kop>()
         fun add(acc: String?, k: Kop) { if (acc != null) delta[acc] = (delta[acc] ?: 0L) + k }
-        profile.ops.filter { !it.inBalance }.forEach { add(it.account, it.amount) }
+        // Запись с будущей датой остаток не меняет: деньги уходят в день покупки (задача №19).
+        profile.ops.filter { !it.inBalance && it.date <= today }.forEach { add(it.account, it.amount) }
         // С прошлого месяца: доход мог прийти в другой день, чем по плану, и попасть в соседний месяц.
         var ym = profile.balancesAt.ym.prev()
         // До следующего месяца включительно: «да, это он» мог перенести плановый доход на более раннюю дату (задача №26).
@@ -692,7 +701,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     fun now(today: Date, view: YearMonth = today.ym): Now {
         val savingsNames = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
         // «Без категории» с плюсом — возврат при сверке: уменьшает траты части.
-        val spends = profile.ops.filter { (it.amount < 0 || it.category == OpCat.NONE) && it.account !in savingsNames && it.category != OpCat.RECON && it.category != OpCat.TRANSFER }
+        val spends = profile.ops.filter { it.refundOf.isEmpty() && (it.amount < 0 || it.category == OpCat.NONE) && it.account !in savingsNames && it.category != OpCat.RECON && it.category != OpCat.TRANSFER } +
+            Purchases.refundsInParts(profile, today, savingsNames)
         // Лишние деньги при сверке сверх «Без категории»: доход, который идёт по дням до узкого месяца.
         val reconIncome = profile.ops.filter { it.category == OpCat.RECON_INCOME && it.amount > 0 && it.account !in savingsNames }
         // Записанный доход на счёт для жизни (задача №26): одна запись, разнос считается здесь, поэтому удаление возвращает всё.

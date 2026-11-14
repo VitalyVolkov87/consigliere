@@ -200,22 +200,56 @@ fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = nu
  */
 @Composable
 fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit, text0: String = "", src0: String? = null, yes0: Boolean = true,
-               rep0: Int = 0, repEnd0: Date? = null) {
+               rep0: Int = 0, repEnd0: Date? = null, split0: List<Pair<String, String>>? = null, ask0: ReconAsk? = null) {
     var kind by remember { mutableStateOf(start) }
     var text by remember { mutableStateOf(text0) }
     var date by remember { mutableStateOf(date0 ?: model.today) }
     var calOpen by remember { mutableStateOf(false) }
     var allCats by remember { mutableStateOf(false) }
     val amount = parseRub(text.replace(" ", "")) ?: 0L
+    var ask by remember { mutableStateOf(ask0) }
     Sheet(onClose, height = 760) {
         if (allCats) { var c by remember { mutableStateOf("") }; CatPicker(c, { c = it; allCats = false; pickedCat = it }) { allCats = false }; return@Sheet }
         EntryTiles(kind) { kind = it }
         when (kind) {
-            "spend" -> SpendBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, { allCats = true }, onClose, rep0, repEnd0)
+            "spend" -> SpendBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, { allCats = true }, onClose, rep0, repEnd0, { ask = it }, split0)
             "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose, src0, yes0, rep0, repEnd0)
             "transfer" -> TransferBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, onClose, rep0, repEnd0)
             else -> PayoffBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose)
         }
+    }
+    ask?.let { a -> ReconAskDialog(model, a, { ask = null }) { inBalance ->
+        model.addPurchase(a.amount, a.account, a.category, a.note, a.date, a.split, inBalance); ask = null; onClose()
+    } }
+}
+
+/** Трата рядом со сверкой ждёт ответа «уже в остатке или после сверки» (макет 2.12). */
+class ReconAsk(val amount: Kop, val account: String, val category: String, val note: String, val date: Date, val split: List<SplitLine>)
+
+/** Вопрос рядом со сверкой: остаток счёта мог уже учесть эту трату. По умолчанию «уже в остатке». */
+@Composable
+private fun ReconAskDialog(model: AppModel, a: ReconAsk, onClose: () -> Unit, onAnswer: (Boolean) -> Unit) {
+    var inBalance by remember { mutableStateOf(true) }
+    val rec = model.profile.reconciledOn[a.account] ?: model.today
+    Dialog(onClose) {
+        T("Трата ${dayMonth(a.date)} до сверки", 18, 700)
+        Sub("Остаток «${a.account}» вы сверили ${relDay(rec, model.today)}. Если эти ${money(a.amount)} ₽ уже списались, они уже есть в остатке: второй раз вычитать их нельзя.", size = 14)
+        AnswerRow("Да, уже учтена в остатке", "запишется для истории и категорий, остаток не изменится", inBalance, "check") { inBalance = true }
+        AnswerRow("Нет, ещё не списалась", "остаток «${a.account}» уменьшится на ${money(a.amount)} ₽", !inBalance, "down") { inBalance = false }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Btn2("Отмена", height = 52, onClick = onClose)
+            Box(Modifier.weight(1f)) { Btn("Записать") { onAnswer(inBalance) } }
+        }
+    }
+}
+
+@Composable
+private fun AnswerRow(title: String, sub: String, on: Boolean, icon: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) C.selected else C.raised2)
+        .then(if (on) Modifier.border(2.dp, C.accent, RoundedCornerShape(14.dp)) else Modifier).clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Ic(icon, if (on) C.accent else C.muted, 18)
+        Column(Modifier.weight(1f)) { T(title, 15, if (on) 700 else 600); Sub(sub, size = 13) }
     }
 }
 
@@ -224,15 +258,20 @@ private var pickedCat by mutableStateOf("")
 
 @Composable
 private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: String, onText: (String) -> Unit, date: Date, onDate: (Date) -> Unit,
-                                  calOpen: Boolean, onCal: () -> Unit, acc0: String?, onAll: () -> Unit, onClose: () -> Unit, rep0: Int = 0, repEnd0: Date? = null) {
+                                  calOpen: Boolean, onCal: () -> Unit, acc0: String?, onAll: () -> Unit, onClose: () -> Unit, rep0: Int = 0, repEnd0: Date? = null,
+                                  onAsk: (ReconAsk) -> Unit = {}, split0: List<Pair<String, String>>? = null) {
     val payable = now.accounts.filter { it.kind != Account.Kind.SAVINGS }
     var acc by remember { mutableStateOf(acc0?.takeIf { a -> payable.any { it.name == a } } ?: payable.firstOrNull()?.name ?: "") }
     var cat by remember { mutableStateOf("") }
     LaunchedEffect(pickedCat) { if (pickedCat.isNotEmpty()) { cat = pickedCat; pickedCat = "" } }
-    var more by remember { mutableStateOf(rep0 > 0) }
+    var more by remember { mutableStateOf(rep0 > 0 || split0 != null) }
     var name by remember { mutableStateOf("") }
     val rep = remember { RepeatState(rep0, repEnd0) }
     val main = now.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
+    var splitOn by remember { mutableStateOf(split0 != null) }
+    val lines = remember { mutableStateListOf<Pair<String, String>>().also { l -> if (split0 != null) l.addAll(split0) } }
+    var pick by remember { mutableStateOf(-1) }
+    val names = CategoryEdits.visible(model.profile).map { it.name }
     AmountInput(text, onText)
     AccChips("С какого счёта", payable, acc) { acc = it }
     CatGrid(cat, { cat = it }, onAll)
@@ -248,6 +287,33 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, cat.ifEmpty { "Например, обед" }) }
         RepeatPicker(rep, date, model.today, withOnce = true)
         if (rep.repeats) Note(repeatNote(rep, date, RecKind.SPEND), "info")
+        if (!rep.repeats) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) { T("Разбить чек по категориям", 15, 600); Sub("одна запись, несколько категорий") }
+                Toggle(splitOn) {
+                    splitOn = !splitOn; pick = -1; lines.clear()
+                    if (splitOn) { lines += (cat.ifEmpty { names.firstOrNull() ?: OpCat.NONE }) to ""; lines += (names.firstOrNull { it != cat } ?: OpCat.NONE) to "" }
+                }
+            }
+        }
+    }
+    val parts = if (splitOn && !rep.repeats) lines.map { SplitLine(it.first, parseRub(it.second.replace(" ", "")) ?: 0L) } else emptyList()
+    if (parts.isNotEmpty()) {
+        Lbl("Чек по категориям")
+        lines.forEachIndexed { k, (c, t) ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Drop(null, c, Modifier.weight(1f)) { pick = if (pick == k) -1 else k }
+                TextIn(t, { v -> lines[k] = c to v }, "Сумма", number = true, modifier = Modifier.width(120.dp), suffix = "₽")
+                if (k >= 2) IBtn("x", 36, 14, onClick = { lines.removeAt(k); pick = -1 })
+            }
+            if (pick == k) Column(Modifier.clip(RoundedCornerShape(12.dp)).background(C.bg)) {
+                names.forEach { n -> Row(Modifier.fillMaxWidth().clickable { lines[k] = n to t; pick = -1 }.padding(10.dp)) { T(n, 14, if (n == c) 700 else 400) } }
+            }
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { lines += (names.firstOrNull() ?: OpCat.NONE) to "" }, verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 16); T("Ещё категория", 14, 600, C.accent) }
+        val left = amount - parts.sumOf { it.amount }
+        if (amount > 0) Note(if (left == 0L) "Чек разнесён целиком" else if (left > 0) "Осталось разнести ${money(left)} ₽" else "Лишние ${money(-left)} ₽", if (left == 0L) "ok" else "warn")
     }
     Spacer(Modifier.weight(1f))
     val i = now.partIndex
@@ -256,11 +322,15 @@ private fun ColumnScope.SpendBody(model: AppModel, now: Now, amount: Kop, text: 
         T("После записи на ${monthLow(now.month.ym).let { PREP[now.month.ym.m - 1] }} останется ${money(now.monthLeft - amount)} ₽, до ${now.parts[pi].end.d}-го: ${money(now.partLeft(pi) - amount)} ₽",
             13, color = C.muted, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }
-    Btn(if (amount > 0) "Записать ${money(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty() && rep.valid) {
-        val c = cat.ifEmpty { "Без категории" }
+    if (amount > 0 && date > model.today && !rep.repeats) {
+        Note("Покупка заранее: деньги части уменьшатся уже сейчас, со счёта спишется ${dayMonth(date)}", "info")
+    }
+    val splitOk = parts.isEmpty() || Purchases.splitValid(amount, parts)
+    Btn(if (amount > 0) "Записать ${money(amount)} ₽" else "Записать", amount > 0 && acc.isNotEmpty() && rep.valid && splitOk) {
+        val c = parts.maxByOrNull { it.amount }?.category ?: cat.ifEmpty { "Без категории" }
         if (rep.repeats) model.addRecurring(rep.rule(name.ifBlank { c }, RecKind.SPEND, amount, date, acc.takeIf { it != main }, category = c))
-        else model.addSpend(amount, acc, c, name.ifBlank { c }, date)
-        onClose()
+        else if (Purchases.needsReconQuestion(model.profile, acc, date, model.today)) onAsk(ReconAsk(amount, acc, c, name.ifBlank { c }, date, parts))
+        else { model.addPurchase(amount, acc, c, name.ifBlank { c }, date, parts); onClose() }
     }
 }
 
@@ -466,7 +536,7 @@ private fun ColumnScope.PayoffBody(model: AppModel, now: Now, amount: Kop, text:
 
 /** Запись (макет OpRegular / OpDelete): правка суммы, даты, счёта, категории; удаление с подтверждением. */
 @Composable
-fun OpSheet(model: AppModel, op: Op, onClose: () -> Unit) {
+fun OpSheet(model: AppModel, op: Op, onClose: () -> Unit, refund0: Boolean = false) {
     var text by remember { mutableStateOf(amountText(op.amount)) }
     var date by remember { mutableStateOf(op.date) }
     var cal by remember { mutableStateOf(false) }
@@ -474,25 +544,51 @@ fun OpSheet(model: AppModel, op: Op, onClose: () -> Unit) {
     var allCats by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(op.note) }
     var ask by remember { mutableStateOf(false) }
+    var refunding by remember { mutableStateOf(refund0) }
+    var rText by remember { mutableStateOf(if (refund0) amountText(Purchases.remaining(model.profile, op.id)) else "") }
+    var rDate by remember { mutableStateOf(model.today) }
+    var rCal by remember { mutableStateOf(false) }
     val now = model.now()
     val c = catOf(op.category, model.profile.cats)
+    val left = Purchases.remaining(model.profile, op.id)
+    val back = if (op.amount < 0) -op.amount - left else 0L
     Sheet(onClose) {
+        if (refunding) {
+            val buyPart = now.parts.firstOrNull { it.contains(op.date) }
+            val amt = parseRub(rText.replace(" ", "")) ?: 0L
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { IBtn("back", 36, 16, onClick = { refunding = false }); H1("Возврат") }
+            Sub("${op.note.ifBlank { op.category }} · ${dayMonth(op.date)} · можно вернуть до ${money(left)} ₽")
+            AmountInput(rText, { rText = it }, C.green)
+            DateField(rDate, model.today, rCal, { rCal = !rCal }, label = "Когда вернули") { rDate = it; rCal = false }
+            Note(if (buyPart != null) "Деньги вернутся в часть покупки, ${partLong(buyPart)}, а на счёт «${op.account}» придут в день возврата" else "Деньги вернутся в часть покупки", "info")
+            Spacer(Modifier.weight(1f))
+            Btn(if (amt > 0) "Вернуть ${money(amt)} ₽" else "Вернуть", amt in 1..left) { model.addRefund(op.id, amt, rDate); onClose() }
+            return@Sheet
+        }
         if (allCats) { CatPicker(cat, { cat = it; allCats = false }) { allCats = false }; return@Sheet }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(36.dp).clip(CircleShape).background(tint(c.color)), contentAlignment = Alignment.Center) { Ic(c.icon, c.color, 18) }
-            Column { T(op.note.ifBlank { op.category }, 18, 700); Sub("${dayMonth(op.date)} · ${op.account}" + if (op.inBalance) " · уже в остатке" else "") }
+            Column { T(op.note.ifBlank { op.category }, 18, 700); Sub("${dayMonth(op.date)} · ${op.account}" + if (op.inBalance) " · уже в остатке" else if (op.date > model.today) " · ещё не списана" else "") }
         }
+        if (op.refundOf.isNotEmpty()) Sub("Возврат по покупке «${model.profile.ops.firstOrNull { it.id == op.refundOf }?.let { it.note.ifBlank { it.category } } ?: ""}»")
+        if (back > 0L) Sub("Возвращено ${money(back)} ₽ из ${money(-op.amount)} ₽")
+        if (op.split.isNotEmpty()) CardBox(gap = 4) { op.split.forEach { l -> Row { T(l.category, 14, modifier = Modifier.weight(1f)); T("${money(l.amount)} ₽", 14, 600) } } }
         AmountInput(text, { text = it }, if (op.amount > 0) C.green else C.text, focus = false)
         DateField(date, model.today, cal, { cal = !cal }) { date = it; cal = false }
-        if (op.amount < 0 && op.category != "Перевод") CatGrid(cat, { cat = it }) { allCats = true }
+        if (op.amount < 0 && op.category != "Перевод" && op.split.isEmpty()) CatGrid(cat, { cat = it }) { allCats = true }
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }) }
+        if (left > 0L && op.account !in model.profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name } && op.category != "Перевод" && op.category != OpCat.NONE) {
+            Row { Btn2("Вернуть деньги", "rotate") { rText = amountText(left); refunding = true } }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn2("Удалить", "trash", red = true) { ask = true }
             Btn2("Копировать") { model.addSpend(kotlin.math.abs(op.amount), op.account, op.category, op.note, model.today); onClose() }
         }
         val amt = parseRub(text.replace(" ", "")) ?: 0L
         Btn("Сохранить", amt > 0) {
-            model.updateOp(op.copy(amount = if (op.amount < 0) -amt else amt, date = date, category = cat.ifEmpty { op.category }, note = name)); onClose()
+            // Разбивка остаётся, только если сумма чека не менялась.
+            model.updateOp(op.copy(amount = if (op.amount < 0) -amt else amt, date = date, category = cat.ifEmpty { op.category }, note = name,
+                split = if (op.split.isNotEmpty() && op.split.sumOf { it.amount } == amt) op.split else emptyList())); onClose()
         }
     }
     if (ask) Dialog({ ask = false }) {

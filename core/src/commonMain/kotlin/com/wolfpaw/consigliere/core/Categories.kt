@@ -49,9 +49,9 @@ object CatLibrary {
 
     /** Старые названия категорий заменяются новыми во всём профиле; название записи меняется, только если было равно категории. */
     fun migrate(p: Profile): Profile {
-        if (p.ops.none { it.category in aliases } && p.bills.none { it.category in aliases } && p.cats.none { d -> d.base != null && d.base in aliases }) return p
+        if (p.ops.none { o -> o.category in aliases || o.split.any { it.category in aliases } } && p.bills.none { it.category in aliases } && p.cats.none { d -> d.base != null && d.base in aliases }) return p
         return p.copy(
-            ops = p.ops.map { o -> aliases[o.category]?.let { n -> o.copy(category = n, note = if (o.note == o.category) n else o.note) } ?: o },
+            ops = p.ops.map { o -> (aliases[o.category]?.let { n -> o.copy(category = n, note = if (o.note == o.category) n else o.note) } ?: o).let { r -> r.copy(split = r.split.map { l -> aliases[l.category]?.let { n -> l.copy(category = n) } ?: l }) } },
             bills = p.bills.map { b -> aliases[b.category]?.let { b.copy(category = it) } ?: b },
             cats = p.cats.map { d -> d.base?.let { b -> aliases[b]?.let { n -> d.copy(base = n, name = if (d.name == b) n else d.name) } } ?: d },
         )
@@ -94,7 +94,7 @@ object CategoryEdits {
      */
     fun quick(p: Profile, today: Date): List<CatItem> {
         val vis = visible(p).associateBy { it.name }
-        val freq = p.ops.filter { it.amount < 0 && today.epochDay - it.date.epochDay in 0..90 && it.category in vis }
+        val freq = p.ops.filter { it.amount < 0 && today.epochDay - it.date.epochDay in 0..90 }.flatMap { it.lines() }.filter { it.category in vis }
             .groupingBy { it.category }.eachCount()
         val order = visible(p).map { it.name }
         val top = freq.keys.sortedWith(compareBy({ -freq.getValue(it) }, { order.indexOf(it) })).take(QUICK_COUNT)
@@ -152,7 +152,10 @@ object CategoryEdits {
         if (old == new) return p
         return p.copy(
             // Название записи меняется только у записей этой категории: чужая запись с таким же названием остаётся.
-            ops = p.ops.map { o -> if (o.category == old) o.copy(category = new, note = if (o.note == old) new else o.note) else o },
+            ops = p.ops.map { o ->
+                val r = if (o.category == old) o.copy(category = new, note = if (o.note == old) new else o.note) else o
+                if (r.split.any { it.category == old }) r.copy(split = r.split.map { l -> if (l.category == old) l.copy(category = new) else l }) else r
+            },
             bills = p.bills.map { if (it.category == old) it.copy(category = new) else it },
         )
     }

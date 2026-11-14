@@ -74,6 +74,21 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         save(profile.copy(ops = profile.ops + Op(newId(), date, -amount, account, category, note.ifBlank { category })))
     }
 
+    /**
+     * Покупка (задача №19): [split] — разбивка чека по категориям в одной записи; [inBalance] — ответ на вопрос рядом со сверкой
+     * (null — вопроса не было). Будущая дата уменьшает деньги части сразу, остаток счёта — в её день.
+     */
+    fun addPurchase(amount: Kop, account: String, category: String, note: String, date: Date = today, split: List<SplitLine> = emptyList(), inBalance: Boolean? = null) {
+        if (amount <= 0) return
+        val op = Op(newId(), date, -amount, account, category, note.ifBlank { category }, split = split)
+        save(if (inBalance == null) profile.copy(ops = profile.ops + op) else Purchases.addAtRecon(engine, op, inBalance))
+    }
+
+    /** Возврат по покупке: деньги возвращаются в её часть. Больше, чем осталось вернуть, не записывается. */
+    fun addRefund(purchaseId: String, amount: Kop, date: Date = today, category: String? = null) {
+        Purchases.refund(profile, purchaseId, amount, date, newId(), category)?.let { save(it) }
+    }
+
     fun addIncome(amount: Kop, account: String, note: String, date: Date = today) {
         if (amount <= 0) return
         // Одна запись. Деньги на жизнь считает Engine.now: на свой счёт как лишние деньги при сверке, на накопления это рост капитала (задача №26).
@@ -119,7 +134,7 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         save(profile.copy(prepayOnce = profile.prepayOnce + OncePrepay("p${date.epochDay}-${seq++}-${profile.prepayOnce.size}", date, loan, amount, account)))
     fun newKey(prefix: String) = "$prefix${today.epochDay}-${profile.ops.size}-${seq++}"
 
-    fun updateOp(op: Op) = save(profile.copy(ops = profile.ops.map { if (it.id == op.id) op else it }))
+    fun updateOp(op: Op) = save(Purchases.replace(engine, op))
 
     /** Как разнести перерасход части, начинающейся [partStart]: next / spread / reserve; null — по правилу. */
     fun setChoice(partStart: Date, mode: String?) =
@@ -159,7 +174,7 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     }
     fun setCushion(months: Int, account: String?) = save(profile.copy(cushionMonths = months, cushionAccount = account))
 
-    fun deleteOp(id: String) = save(profile.copy(ops = profile.ops.filterNot { it.id == id }))
+    fun deleteOp(id: String) = save(Purchases.delete(profile, id))
 
     fun resetToDemo() = save(Demo.profile)
 
