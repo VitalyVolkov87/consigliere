@@ -47,7 +47,11 @@ object ProfileJson {
             "from" to it.from?.let { ym(it) }, "until" to it.until?.let { ym(it) }, "amountMax" to it.amountMax) },
         "bills" to p.bills.map { obj("id" to it.id, "name" to it.name, "amount" to it.amount, "day" to it.day, "category" to it.category,
             "from" to it.from?.let { ym(it) }, "until" to it.until?.let { ym(it) }, "every" to it.every.takeIf { e -> e > 1 }, "account" to it.account) },
-        "loans" to p.loans.map { obj("name" to it.name, "balance" to it.balance, "rateBp" to it.rateBp, "payment" to it.payment, "day" to it.day) },
+        "loans" to p.loans.map { l ->
+            obj("name" to l.name, "balance" to l.balance, "rateBp" to l.rateBp, "payment" to l.payment, "day" to l.day,
+                "terms" to l.terms.map { t -> obj("from" to d(t.from), "rateBp" to t.rateBp, "payment" to t.payment) }.takeIf { it.isNotEmpty() },
+                "startsOn" to l.startsOn?.let { d(it) }, "closedOn" to l.closedOn?.let { d(it) })
+        },
         "strategy" to p.strategy,
         "setup" to p.setup,
         "cushionMonths" to p.cushionMonths,
@@ -144,7 +148,11 @@ object ProfileJson {
             bills = o.objs("bills").map { Bill(it.string("id"), it.string("name"), it.long("amount"), it.int("day"), it.stringOrNull("category") ?: "Дом",
                 it.stringOrNull("from")?.let { s -> pym(s) }, it.stringOrNull("until")?.let { s -> pym(s) },
                 it.longOrNull("every")?.toInt() ?: 1, it.stringOrNull("account")) },
-            loans = o.objs("loans").map { Loan(it.string("name"), it.long("balance"), it.int("rateBp"), it.long("payment"), it.longOrNull("day")?.toInt() ?: 25) },
+            loans = o.objs("loans").map { l ->
+                Loan(l.string("name"), l.long("balance"), l.int("rateBp"), l.long("payment"), l.longOrNull("day")?.toInt() ?: 25,
+                    l.objs("terms").map { t -> LoanTerms(pd(t.string("from")), t.int("rateBp"), t.long("payment")) },
+                    l.stringOrNull("startsOn")?.let { pd(it) }, l.stringOrNull("closedOn")?.let { pd(it) })
+            },
             strategy = o.stringOrNull("strategy") ?: "custom",
             setup = o.longOrNull("setup")?.toInt() ?: -1,
             cushionMonths = o.longOrNull("cushionMonths")?.toInt() ?: 0,
