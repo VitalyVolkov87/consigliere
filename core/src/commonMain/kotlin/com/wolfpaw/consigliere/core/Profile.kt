@@ -227,7 +227,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
             val entered = job.endedEnteredOn
             // Аванс пришёл до того, как записали окончание, и при работающем человеке: он такой, каким был без окончания.
             if (end == null || entered == null || s.advanceDate > entered || s.advanceDate > end) s
-            else Payroll(cal, job.terms, job.startedAt).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime)
+            else Payroll(cal, job.terms, job.startedAt, sch = job.schedule).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime)
                 .let { b -> s.copy(advanceGross = b.advanceGross, advanceNdfl = b.advanceNdfl, advanceBase = b.advanceBase) }
         }
 
