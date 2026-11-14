@@ -197,7 +197,7 @@ class LoanTermsTest {
      * Досрочка ноября в новый кредит не идёт (он ещё без первого платежа), с декабря идёт.
      */
     @Test fun acceptClosesOldOpensNew() {
-        val p = profile(loan).copy(prepay = rub(5_000))
+        val p = profile(loan)
         val q = acceptRefinance(p, 0, RefiOffer(Date(2026, 11, 25), 600, 2, fee = rub(200)), "ins")
         assertEquals(2, q.loans.size)
         assertEquals(Date(2026, 11, 25), q.loans[0].closedOn)
@@ -208,11 +208,15 @@ class LoanTermsTest {
         assertEquals(listOf(0L, 8_140_000L), lm[0].balances)
         assertEquals(4_000_000L, lm[0].pays[0]); assertEquals(0L, lm[0].pays[1])
         assertEquals(listOf(0L, 4_100_551L), lm[1].pays)
+        val eP = Engine(q.copy(prepay = rub(5_000)))
+        val lmP = eP.loanMonths
+        assertEquals(listOf(0L, 8_140_000L), lmP[0].balances)
         // Декабрь: досрочка 5 000 ₽ идёт в новый кредит; платёж старого не освобождается (иначе было бы 45 000 ₽).
-        assertEquals(500_000L, lm[1].prepays[1])
-        assertEquals(8_140_000L + 40_700L - 4_100_551L - 500_000L, lm[1].balances[1])
+        assertEquals(500_000L, lmP[1].prepays[1])
+        assertEquals(8_140_000L + 40_700L - 4_100_551L - 500_000L, lmP[1].balances[1])
         assertEquals(YearMonth(2026, 11), e.loanEnd(0))
         assertEquals(YearMonth(2027, 1), e.allLoansClosed)
+        assertEquals(YearMonth(2027, 1), eP.allLoansClosed)
         val dec = e.fixed(YearMonth(2026, 12)).filter { it.kind == Flow.Kind.LOAN }
         assertEquals(listOf("Платёж: Кредит · новый"), dec.map { it.title })
         assertEquals(Date(2026, 12, 25), dec.single().date)
