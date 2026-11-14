@@ -232,36 +232,72 @@ fun StrategySheet(model: AppModel, engine: Engine, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Ic("gear", C.accent, 18); T("Сколько направлять досрочно", 15, 700) }
             TextIn(prepay, { prepay = it }, "в месяц", number = true, suffix = "₽ в месяц")
             Sub("Платёж закрытого кредита идёт в следующий, срок сокращается.", size = 12)
-            Lbl("Начать с")
-            PrepayFromChips(model.today.ym, from) { from = it }
-            Lbl("Без досрочки в")
-            PrepaySkipChips(model.today.ym, skip) { m -> skip = if (m in skip) skip - m else skip + m }
+            Lbl("Начать с и месяцы без досрочки")
+            PrepayMonths(model.today.ym, from, skip, { from = it }, { m -> skip = if (m in skip) skip - m else skip + m })
             Sub("В этих месяцах и до начала в досрочку не идёт ничего, и платежи закрытых кредитов тоже. Деньги остаются на жизнь.", size = 12)
             Row { Btn2("Сохранить", height = 42, size = 14) { model.setPrepayPlan(parseRub(prepay.replace(" ", "")) ?: 0, from, skip) } }
         }
     }
 }
 
-/** «Начать с»: «Сразу» или месяц из ближайших 24 (задача №32); повторное нажатие на выбранный месяц снимает выбор. */
-@Composable
-fun PrepayFromChips(today: YearMonth, sel: YearMonth?, onPick: (YearMonth?) -> Unit) {
-    val list = generateSequence(today) { it.next() }.take(24).toList().let { if (sel != null && sel !in it) listOf(sel) + it else it }
-    // Выбранный месяц сразу виден: прокрутка начинается чуть раньше него.
-    val chipPx = with(LocalDensity.current) { 76.dp.toPx() }.toInt()
-    val scroll = rememberScrollState(maxOf(0, list.indexOf(sel)) * chipPx)
-    Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Chip("Сразу", sel == null) { onPick(null) }
-        list.forEach { m -> Chip(monthShort(m), sel == m) { onPick(if (sel == m) null else m) } }
+/** Строка поля досрочки: «Сразу», «С февраля 2027», «С февраля 2027 · без июля 2027». */
+fun prepaySummary(from: YearMonth?, skip: Set<YearMonth>): String {
+    val head = from?.let { "С ${GEN[it.m - 1]} ${it.y}" } ?: "Сразу"
+    val sk = skip.sorted()
+    val tail = when {
+        sk.isEmpty() -> ""
+        sk.size == 1 -> " · без ${GEN[sk[0].m - 1]} ${sk[0].y}"
+        else -> " · без ${sk.size} ${"месяцев"}"
     }
+    return head + tail
 }
 
-/** «Без досрочки в»: чипы на 24 месяца вперёд, нажатие включает и снимает месяц. */
+/**
+ * Календарь месяцев для досрочки (задача №41): свёрнут в одну строку, по нажатию раскрывается сеткой года «‹ 2027 ›».
+ * Режим «Начать с»: нажатие задаёт начальный месяц, повторное — снимает («Сразу»). Режим «Без досрочки»: нажатие исключает месяц и возвращает его.
+ * [onSkip] = null — исключать месяцы нельзя (мастер).
+ */
 @Composable
-fun PrepaySkipChips(today: YearMonth, skip: Set<YearMonth>, onToggle: (YearMonth) -> Unit) {
-    val list = (generateSequence(today) { it.next() }.take(24).toList() + skip.filter { it >= today.prev() }).distinct().sorted()
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        list.chunked(4).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { m -> Chip(monthShort(m), m in skip, Modifier.weight(1f), pad = 4) { onToggle(m) } }; repeat(4 - row.size) { Spacer(Modifier.weight(1f)) } }
+fun PrepayMonths(today: YearMonth, from: YearMonth?, skip: Set<YearMonth>, onFrom: (YearMonth?) -> Unit, onSkip: ((YearMonth) -> Unit)? = null) {
+    val open0 = LocalPickersOpen.current
+    var open by remember { mutableStateOf(open0) }
+    var year by remember { mutableStateOf((from ?: today).y) }
+    var skipMode by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(C.raised)
+            .border(if (open) 2.dp else 0.dp, if (open) C.accent else Color.Transparent, RoundedCornerShape(12.dp)).clickable { open = !open }.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Ic("cal", C.accent, 18)
+            T(prepaySummary(from, skip), 15, modifier = Modifier.weight(1f), lines = 1)
+            Ic(if (open) "chevu" else "chevd", C.muted, 16)
+        }
+        if (open) Well(gap = 6) {
+            if (onSkip != null) Seg(listOf("Начать с", "Без досрочки"), if (skipMode) 1 else 0) { skipMode = it == 1 }
+            Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                EdgeArrow("back", year > today.y) { year-- }
+                T("$year", 16, 700, modifier = Modifier.weight(1f), align = TextAlign.Center)
+                EdgeArrow("chev", year < today.y + 30) { year++ }
+            }
+            (1..12).chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { m ->
+                        val ym = YearMonth(year, m)
+                        val past = ym < today
+                        val isFrom = ym == from
+                        val skipped = ym in skip
+                        val before = from != null && ym < from
+                        val tappable = !past || isFrom || skipped
+                        val bg = if (isFrom) C.primary else C.raised
+                        Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(12.dp)).background(bg)
+                            .border(if (skipped) 1.dp else 0.dp, if (skipped) C.red else Color.Transparent, RoundedCornerShape(12.dp))
+                            .then(if (tappable) Modifier.clickable { if (skipMode && onSkip != null) onSkip(ym) else onFrom(if (isFrom) null else ym) } else Modifier),
+                            contentAlignment = Alignment.Center) {
+                            T(SHORT[m - 1], 14, if (isFrom) 700 else 400, if (isFrom) Color.White else if (skipped) C.red else if (past || before) C.faint else C.text, lines = 1)
+                        }
+                    }
+                }
+            }
+            Sub(if (skipMode) "Красная рамка: в этот месяц досрочки нет." else "Месяцы до выбранного идут без досрочки.", size = 12)
         }
     }
 }

@@ -64,11 +64,9 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
         var dir by remember { mutableStateOf(0) }
         val go: (Int) -> Unit = { d -> if ((d < 0 && canPrev) || (d > 0 && canNext)) { dir = d; onPart(null); onMonth(monthShift + d) } }
         val goNow by rememberUpdatedState(go)
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 2.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IBtn("back", color = if (canPrev) C.text else C.faint, onClick = { go(-1) })
-            T(monthTitle(view), 17, 800, modifier = Modifier.weight(1f), align = TextAlign.Center, lines = 1)
-            IBtn("chev", color = if (canNext) C.text else C.faint, onClick = { go(1) })
+            MonthBlock(canPrev, canNext, { go(-1) }, { go(1) }, Modifier.weight(1f)) { T(monthTitle(view), 17, 800, align = TextAlign.Center, lines = 1) }
             // Скрыть суммы на людях одним нажатием.
             IBtn(if (Privacy.hidden) "eyeoff" else "eye", color = if (Privacy.hidden) C.accent else C.text, onClick = { Privacy.hidden = !Privacy.hidden })
             DataBtn(act::data)

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -267,6 +269,72 @@ fun Drop(label: String?, value: String, modifier: Modifier = Modifier, onClick: 
             verticalAlignment = Alignment.CenterVertically) {
             T(value, 14, modifier = Modifier.weight(1f), lines = 1); Ic("chevd", C.muted, 16)
         }
+    }
+}
+
+/** Только для снимков: все выпадающие списки и календарь месяцев сразу раскрыты. */
+val LocalPickersOpen = compositionLocalOf { false }
+
+/**
+ * Выпадающий список: поле с текущим значением, по нажатию под ним раскрывается список вариантов (без отдельного листа).
+ * [sel] = -1 — ничего не выбрано.
+ */
+@Composable
+fun Dropdown(label: String?, options: List<String>, sel: Int, modifier: Modifier = Modifier, placeholder: String = "Выбрать", onPick: (Int) -> Unit) {
+    val open0 = LocalPickersOpen.current
+    var open by remember { mutableStateOf(open0) }
+    Column(modifier) {
+        if (label != null) { Lbl(label); Spacer(Modifier.height(6.dp)) }
+        Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(C.raised)
+            .border(if (open) 2.dp else 0.dp, if (open) C.accent else Color.Transparent, RoundedCornerShape(12.dp)).clickable { open = !open }.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            T(options.getOrNull(sel) ?: placeholder, 15, modifier = Modifier.weight(1f), color = if (sel in options.indices) C.text else C.muted, lines = 1)
+            Ic(if (open) "chevu" else "chevd", C.muted, 16)
+        }
+        if (open) {
+            Spacer(Modifier.height(4.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.raised)) {
+                options.forEachIndexed { i, o ->
+                    Row(Modifier.fillMaxWidth().height(42.dp).clickable { open = false; onPick(i) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        T(o, 15, if (i == sel) 700 else 400, if (i == sel) C.accent else C.text, Modifier.weight(1f), lines = 1)
+                        if (i == sel) Ic("check", C.accent, 16)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Сдвиг пальца влево-вправо листает месяцы: вправо — назад, влево — вперёд. */
+@Composable
+fun Modifier.swipeMonths(onPrev: () -> Unit, onNext: () -> Unit): Modifier {
+    val prev by rememberUpdatedState(onPrev)
+    val next by rememberUpdatedState(onNext)
+    return pointerInput(Unit) {
+        var dx = 0f
+        detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+            val limit = 72.dp.toPx()
+            if (dx > limit) prev() else if (dx < -limit) next()
+        }) { _, d -> dx += d }
+    }
+}
+
+/** Тонкая стрелка «‹» или «›» у края блока; нажимается как кнопка. */
+@Composable
+fun EdgeArrow(icon: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(40.dp, 48.dp).then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
+        Ic(icon, if (enabled) C.muted else C.line2, 20, stroke = 1.5f)
+    }
+}
+
+/** Блок выбора месяца: по краям тонкие «‹ ›», посередине название; листается и нажатием, и свайпом. */
+@Composable
+fun MonthBlock(canPrev: Boolean, canNext: Boolean, onPrev: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Row(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp)).background(C.surface)
+        .swipeMonths({ if (canPrev) onPrev() }, { if (canNext) onNext() }), verticalAlignment = Alignment.CenterVertically) {
+        EdgeArrow("back", canPrev, onPrev)
+        Column(Modifier.weight(1f).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+        EdgeArrow("chev", canNext, onNext)
     }
 }
 
