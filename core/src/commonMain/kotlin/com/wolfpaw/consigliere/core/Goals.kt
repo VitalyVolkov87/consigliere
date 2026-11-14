@@ -34,45 +34,84 @@ data class AllocMonth(val ym: YearMonth, val budget: Kop, val shortage: Kop, val
  * Лента целей по порядку (задача №40). [payoff] спрашивает у неё сумму досрочки месяца ([offer]), потом сообщает, сколько ушло ([spent]).
  * Деньги месяца идут в первую незакрытую цель по [Profile.goalOrder]; набранная отдаёт остаток следующей; досрочка берёт, сколько
  * может принять долг, остальное идёт дальше. Месяц, где досрочки нет ([noPrepayIn]), досрочка пропускается как закрытая.
- * Режим [AllocMode.GOALS]: на цели [Profile.goalsBudget] в месяц. Режим [AllocMode.LIFE]: на цели всё, что осталось от дохода после
- * обязательного и [Profile.lifeTarget]; не хватает — цели 0, на жизнь меньше (это посчитает лесенка).
+ *
+ * Режим [AllocMode.GOALS]: на цели [Profile.goalsBudget] в месяц.
+ *
+ * Режим [AllocMode.LIFE]: сначала лесенка с постоянным N на жизнь ([Profile.lifeTarget] вниз до 100 ₽): резерв не уходит в минус
+ * по всему плану, обязательное покрыто. Целям идёт только свободное сверх того, что отложено на будущие узкие месяцы:
+ *  - резерв сверх нужного лесенке (на старте и накопленный) отдаётся целям сразу;
+ *  - остаток месяца делится на ровные взносы до узкого месяца (как лесенка жизни), в месяц с нехваткой взнос 0.
+ * Будущие платежи по кредитам берутся без досрочки ([futurePaid]): досрочка их только уменьшит, цели никогда не берут отложенное.
+ * N не держится даже без целей: цели 0, на жизнь выходит меньше (первая ступенька лесенки), нехватка — [AllocMonth.shortage].
+ * Долю каждой цели на накопительном счёте ведёт лента сама: [haveStart], [drain].
  */
 internal class GoalFeed(
     private val p: Profile,
+    private val months: List<YearMonth>,
     private val cushionSum: () -> Kop,
     private val income: (YearMonth) -> Kop,
     private val other: (YearMonth) -> Kop,
+    /** Платежи по кредитам месяца без досрочки ленты: верхняя оценка будущих платежей. */
+    private val futurePaid: (YearMonth) -> Kop,
+    /** Траты и переводы с накопительных счетов в месяце (счёт, сумма): уменьшают доли целей на этом счёте. */
+    private val drain: (YearMonth) -> Map<String, Kop>,
 ) : PrepayFeed {
     val result = ArrayList<AllocMonth>()
     /** Месяц, когда цель набрана (ключ — [GoalKey]); у досрочки его нет. */
     val closedAt = HashMap<String, YearMonth>()
     private val order = p.goalOrder.filter { k -> GoalKey.goalId(k)?.let { id -> p.goals.any { it.id == id } } ?: true }.distinct()
     private val have = HashMap<String, Kop>()
+    private val start = HashMap<String, Kop>()
     private val life = p.allocMode == AllocMode.LIFE
+    private val lifeN = p.lifeTarget / STEP * STEP
+    private var reserve: Kop = p.reserveStart
+    private val netCache = HashMap<YearMonth, Kop>()
 
-    private class Cur(val ym: YearMonth, val budget: Kop, val shortage: Kop, val freed: Kop, var r: Kop, val shares: ArrayList<AllocShare>)
+    private class Cur(val ym: YearMonth, val budget: Kop, val shortage: Kop, val freed: Kop, var r: Kop, val shares: ArrayList<AllocShare>, val free: Kop, val lifeUsed: Kop)
     private var cur: Cur? = null
 
-    init { order.forEach { have[it] = haveStart(it) } }
-
-    private fun goalOf(key: String): Goal? = GoalKey.goalId(key)?.let { id -> p.goals.firstOrNull { it.id == id } }
-    private fun accountOf(key: String): String? = if (key == GoalKey.CUSHION) p.cushionAccount else goalOf(key)?.account
-    private fun dayOf(key: String): Int = if (key == GoalKey.CUSHION) GoalKey.CUSHION_DAY else goalOf(key)?.day ?: 10
-
-    fun haveStart(key: String): Kop {
-        val g = goalOf(key)
-        return when {
-            key == GoalKey.CUSHION -> p.cushionAccount?.let { a -> p.accounts.firstOrNull { it.name == a }?.balance } ?: 0L
-            g != null -> if (g.account != null) p.accounts.firstOrNull { it.name == g.account }?.balance ?: 0L else g.have
-            else -> 0L
-        }
+    init {
+        initShares()
+        // Цель, которая набрана уже на старте, закрыта с первого месяца.
+        for (k in order) if (k != GoalKey.PREPAY && target(k) > 0L && (have[k] ?: 0L) >= target(k)) closedAt[k] = p.startMonth
     }
 
-    /** Сколько нужно накопить; 0 — цели нет (подушка не настроена) или она без суммы (досрочка). */
+    private fun goalOf(key: String): Goal? = GoalKey.goalId(key)?.let { id -> p.goals.firstOrNull { it.id == id } }
+    private fun savingsAccount(name: String?): Account? = p.accounts.firstOrNull { it.name == name && it.kind == Account.Kind.SAVINGS }
+    /** Счёт цели: у подушки — только накопительный (без него подушки нет). */
+    private fun accountOf(key: String): String? = if (key == GoalKey.CUSHION) p.cushionAccount?.takeIf { savingsAccount(it) != null } else goalOf(key)?.account
+    private fun dayOf(key: String): Int = if (key == GoalKey.CUSHION) GoalKey.CUSHION_DAY else goalOf(key)?.day ?: 10
+
+    /**
+     * Доли целей в деньгах на счетах. Цель без счёта — своё «уже есть». Цели на одном накопительном счёте делят его остаток, а не
+     * считают каждая весь: «уже есть», заданное у цели, берётся первым, остальное идёт по порядку целей до их сумм, последняя берёт остаток.
+     * Цель одна на счёте — берёт весь остаток, как раньше.
+     */
+    private fun initShares() {
+        val chains = order.filter { accountOf(it) != null }.groupBy { accountOf(it)!! }
+        for (k in order) if (accountOf(k) == null) start[k] = goalOf(k)?.have ?: 0L
+        for ((acc, keys) in chains) {
+            var rest = p.accounts.firstOrNull { it.name == acc }?.balance ?: 0L
+            if (keys.size == 1) { start[keys[0]] = rest; continue }
+            for (k in keys) goalOf(k)?.takeIf { it.have > 0 }?.let { g -> val x = minOf(g.have, maxOf(0L, rest)); start[k] = x; rest -= x }
+            val others = keys.filter { it !in start }
+            others.forEachIndexed { i, k ->
+                val cap = if (k == GoalKey.CUSHION) cushionSum() else goalOf(k)?.target ?: 0L
+                val x = if (i == others.lastIndex || cap <= 0L) maxOf(0L, rest) else minOf(maxOf(0L, rest), cap)
+                start[k] = x; rest -= x
+            }
+        }
+        order.forEach { have[it] = start[it] ?: 0L }
+    }
+
+    /** Сколько у цели [key] на начало плана: её доля счёта или своё «уже есть». */
+    fun haveStart(key: String): Kop = start[key] ?: 0L
+
+    /** Сколько нужно накопить; 0 — цели нет (подушка не настроена или без накопительного счёта) или она без суммы (досрочка). */
     fun target(key: String): Kop {
         val g = goalOf(key)
         return when {
-            key == GoalKey.CUSHION -> cushionSum()
+            key == GoalKey.CUSHION -> if (accountOf(key) == null) 0L else cushionSum()
             g != null && g.target > 0 -> g.target
             // Цель без суммы (старый файл): сколько набралось бы взносами по плану до её месяца.
             g != null -> haveStart(key) + g.monthly * maxOf(0, (g.until.y - p.startMonth.y) * 12 + g.until.m - p.startMonth.m + 1)
@@ -99,10 +138,38 @@ internal class GoalFeed(
         return x
     }
 
+    private fun net(ym: YearMonth): Kop = netCache.getOrPut(ym) { income(ym) - other(ym) }
+
+    /** Режим «Держать на жизнь»: сколько отдать целям в месяце [ym] и сколько на жизнь выходит вместо N; см. описание класса. */
+    private fun lifeAlloc(ym: YearMonth, paid: Kop): Triple<Kop, Kop, Kop> {
+        val rest = months.filter { it >= ym }.ifEmpty { listOf(ym) }
+        // Деньги месяца до жизни: доходы − обязательное − платежи по кредитам (в этом месяце — настоящие, дальше — без досрочки).
+        val h = rest.mapIndexed { i, m -> net(m) - if (i == 0) paid else futurePaid(m) }
+        val f = h.map { it - lifeN }
+        val pre = LongArray(f.size); var acc = 0L
+        f.forEachIndexed { i, x -> acc += x; pre[i] = acc }
+        if (pre.all { reserve + it >= 0L }) {
+            // Нужный лесенке резерв — чтобы пережить самый глубокий провал; всё сверх него свободно сразу.
+            val need = maxOf(0L, -pre.min())
+            val extra = maxOf(0L, reserve - need)
+            val r2 = reserve - extra
+            var g = 0L; var cnt = 0
+            if (f[0] >= 0L) {
+                g = Long.MAX_VALUE
+                for (j in f.indices) { if (f[j] >= 0L) cnt++; if (cnt > 0) g = minOf(g, (r2 + pre[j]) / cnt) }
+                g = maxOf(0L, g / STEP * STEP)
+            }
+            return Triple(extra + g, 0L, lifeN)
+        }
+        // N не держится: целям 0, на жизнь первая ступенька лесенки.
+        acc = 0L; var best = Long.MAX_VALUE
+        h.forEachIndexed { j, x -> acc += x; best = minOf(best, floorDiv(reserve + acc, (j + 1).toLong()).let { floorDiv(it, STEP) * STEP }) }
+        return Triple(0L, maxOf(0L, lifeN - best), best)
+    }
+
     override fun offer(ym: YearMonth, paid: Kop, freed: Kop): Kop {
-        val raw = if (life) income(ym) - other(ym) - paid - p.lifeTarget else p.goalsBudget
-        val budget = maxOf(0L, raw)
-        val c = Cur(ym, budget, if (life) maxOf(0L, -raw) else 0L, freed, budget, ArrayList())
+        val (free, shortage, lifeUsed) = if (life) lifeAlloc(ym, paid) else Triple(p.goalsBudget, 0L, 0L)
+        val c = Cur(ym, free, shortage, freed, free, ArrayList(), net(ym) - paid, lifeUsed)
         cur = c
         val idx = order.indexOf(GoalKey.PREPAY)
         for (k in if (idx < 0) order else order.take(idx)) c.r -= place(c, k, c.r)
@@ -122,15 +189,30 @@ internal class GoalFeed(
         // Доли в порядке очереди: досрочка записана там, где стоит в списке.
         val shares = order.mapNotNull { k -> c.shares.firstOrNull { it.key == k } }
         result += AllocMonth(ym, c.budget, c.shortage, shares, if (life) 0L else c.freed, c.r)
+        // Резерв при N на жизнь: что пришло, минус жизнь, минус всё отданное целям. Нераспределённое остаётся в резерве и вернётся на жизнь.
+        if (life) reserve += c.free - c.lifeUsed - shares.sumOf { it.amount }
+        // Траты и переводы с накопительных счетов уменьшают доли целей на них: сначала последней по порядку.
+        for ((acc, out) in drain(ym)) {
+            var rest = out
+            for (k in order.filter { accountOf(it) == acc }.reversed()) { val y = minOf(rest, have[k] ?: 0L); have[k] = (have[k] ?: 0L) - y; rest -= y }
+        }
         cur = null
+    }
+
+    private companion object {
+        val STEP = rub(100)
+        fun floorDiv(a: Long, b: Long): Long { val q = a / b; return if (a % b != 0L && (a < 0) != (b < 0)) q - 1 else q }
     }
 }
 
 /** Правки порядка целей (задача №40): одна функция — один новый [Profile]. */
 object GoalEdits {
+    /** Подушка настроена: есть сумма или месяцы расходов и накопительный счёт, где она лежит (без счёта подушки нет). */
+    fun cushionReady(p: Profile): Boolean = (p.cushionMonths > 0 || p.cushionTarget > 0) && p.accounts.any { it.name == p.cushionAccount && it.kind == Account.Kind.SAVINGS }
+
     /** Порядок по умолчанию: подушка (если настроена), досрочка кредитов, потом накопления по сроку. */
     fun defaultOrder(p: Profile): List<String> = buildList {
-        if (p.cushionMonths > 0 || p.cushionTarget > 0) add(GoalKey.CUSHION)
+        if (cushionReady(p)) add(GoalKey.CUSHION)
         add(GoalKey.PREPAY)
         p.goals.sortedBy { it.until }.forEach { add(GoalKey.goal(it.id)) }
     }
@@ -158,6 +240,15 @@ object GoalEdits {
         val l = p.goalOrder.toMutableList(); l.removeAt(i); l.add(j, key)
         return p.copy(goalOrder = l)
     }
+
+    /** Подушка (задача №40): месяцы расходов или сумма, счёт, «копить с», «накопить к». Без накопительного счёта или без суммы подушку не создаём: данные не меняются. */
+    fun setCushion(p: Profile, months: Int, target: Kop, account: String?, from: YearMonth?, by: YearMonth?): Profile {
+        val s = p.copy(cushionMonths = months, cushionTarget = target, cushionAccount = account, cushionFrom = from, cushionBy = by)
+        return if (cushionReady(s)) add(s, GoalKey.CUSHION) else p
+    }
+
+    /** Новый порядок [keys] после перетаскивания: принимается, только если это те же цели, что и были. */
+    fun reorder(p: Profile, keys: List<String>): Profile = if (keys.size == p.goalOrder.size && keys.toSet() == p.goalOrder.toSet()) p.copy(goalOrder = keys) else p
 
     /** Новая цель встаёт в конец очереди, если порядок уже задан. */
     fun add(p: Profile, key: String): Profile = if (p.goalOrder.isEmpty() || key in p.goalOrder) p else p.copy(goalOrder = p.goalOrder + key)

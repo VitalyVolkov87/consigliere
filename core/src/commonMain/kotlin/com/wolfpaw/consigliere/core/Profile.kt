@@ -1241,8 +1241,47 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
     /** Лента целей по порядку (задача №40); null — порядок не задан, всё как раньше. */
     private val feed: GoalFeed? by lazy {
         if (profile.goalOrder.isEmpty()) null
-        else GoalFeed(profile, { cushionTargetSum }, { ym -> incomesBuild(ym, false).sumOf { it.amount } }, { ym -> fixedBuild(ym, false).sumOf { it.amount } })
+        else GoalFeed(profile, months, { cushionTargetSum }, { ym -> incomesBuild(ym, false).sumOf { it.amount } }, { ym -> fixedBuild(ym, false).sumOf { it.amount } },
+            { ym -> baseLoans[ym]?.let { it.payments + it.prepay } ?: 0L }, ::savingsDrain)
     }
+
+    /** Кредиты по графику без досрочки (только платежи и разовые погашения): верхняя оценка будущих платежей для ленты целей. */
+    private val baseLoans: Map<YearMonth, LoanMonth> by lazy {
+        payoff(profile.loans, 0L, months, profile.prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } },
+            payoffOrder(profile.loans, profile.strategy), emptyList(), { true }).associateBy { it.ym }
+    }
+
+    /**
+     * Траты и переводы с накопительных счетов в месяце [ym] (счёт, сумма): записанные операции после даты остатков, повторяющиеся траты
+     * и переводы с накоплений (FIN-SAVINGS-OPS). Без урезания по остатку: оно зависит от взносов, а лента целей считается раньше.
+     * Взносы в цели сюда не входят. Каждая такая трата уменьшает долю целей на счёте.
+     */
+    private fun savingsDrain(ym: YearMonth): Map<String, Kop> {
+        val names = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
+        if (names.isEmpty()) return emptyMap()
+        val out = HashMap<String, Kop>()
+        fun add(a: String?, x: Kop) { if (a != null && a in names && x > 0L) out[a] = (out[a] ?: 0L) + x }
+        val start = profile.balancesAt
+        profile.ops.filter { !it.inBalance && it.amount < 0L }.forEach { o -> if (maxOf(o.date, start.plusDays(1)).ym == ym) add(o.account, -o.amount) }
+        val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
+        for (f in (recMonth(ym, RecKind.TRANSFER) + recMonth(ym, RecKind.SPEND)).filter(::inPlan)) {
+            if (f.date <= start) continue
+            val r = recOf(f.ref) ?: continue
+            when (r.kind) {
+                RecKind.SPEND -> add(r.account, f.amount)
+                RecKind.TRANSFER -> if (transferLife(r) != null) add(r.account ?: main, f.amount)
+                else -> {}
+            }
+        }
+        return out
+    }
+
+    /**
+     * Обязательные платежи месяца [ym]: кредиты по графику (без досрочки), минимальные платежи и погашения кредиток по плану, регулярные
+     * платежи (счета, налоги, удержания «плачу сам», траты). Без досрочки, взносов в цели и разовых погашений. По ним считается подушка в месяцах расходов.
+     */
+    fun mandatory(ym: YearMonth): Kop =
+        fixedBuild(ym, false).filter { it.kind == Flow.Kind.PAYMENT || it.kind == Flow.Kind.LOAN }.sumOf { it.amount } + (baseLoans[ym]?.payments ?: 0L)
 
     /**
      * Куда пошли деньги на цели по месяцам (задача №40); пусто, если порядок целей не задан.
@@ -1291,14 +1330,14 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
     }
 
     /**
-     * Подушка суммой: [Profile.cushionTarget] или число месяцев расходов × расходы в месяц (деньги на жизнь и платежи), вверх до 100 ₽.
+     * Подушка суммой: [Profile.cushionTarget] или число месяцев расходов × расходы в месяц (деньги на жизнь и все обязательные платежи месяца, см. [mandatory]), вверх до 100 ₽.
      * В режиме «Держать на жизнь» деньги на жизнь известны сразу, иначе — из расчёта без подушки.
      */
     val cushionTargetSum: Kop by lazy {
         if (profile.cushionTarget > 0) return@lazy profile.cushionTarget
         if (profile.cushionMonths <= 0) return@lazy 0L
         val first = months.first()
-        val bills = fixedBuild(first, false).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
+        val bills = mandatory(first)
         val life = if (profile.allocMode == AllocMode.LIFE && profile.lifeTarget > 0) profile.lifeTarget
             else Engine(profile.copy(goalOrder = profile.goalOrder - GoalKey.CUSHION), cal, months.size).plan.first().life
         ((life + bills) * profile.cushionMonths + 9_999) / 10_000 * 10_000

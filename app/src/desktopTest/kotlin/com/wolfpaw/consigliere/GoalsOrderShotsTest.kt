@@ -45,6 +45,12 @@ class GoalsOrderShotsTest {
         // Порядок ещё не задан: кнопка «Цели по порядку».
         shotTall("GoalsOrderEmpty") { App(model(demo), UiState(tab = 2)) }
         shotTall("GoalsOrderCushion") { App(model(life.copy(cushionTarget = rub(150_000), cushionMonths = 0, cushionFrom = YearMonth(2027, 2), cushionBy = YearMonth(2027, 6))), UiState(tab = 2, sheet = SheetReq("cushion"))) }
+        // Подушке нужен накопительный счёт: без него в форме подсказка и «Сохранить» недоступно.
+        val noSav = life.copy(accounts = life.accounts.filter { it.kind != Account.Kind.SAVINGS }, cushionAccount = null, cushionMonths = 3, goals = emptyList(), goalOrder = listOf(GoalKey.PREPAY))
+        shotTall("GoalsOrderCushionNoAccount") { App(model(noSav), UiState(tab = 2, sheet = SheetReq("cushion"))) }
+        // Подушка и «Отпуск» на одном накопительном счёте: у цели поле «из денег счёта на эту цель».
+        val sharedAcc = life.copy(goals = life.goals.map { it.copy(account = "Подушка") })
+        shotTall("GoalsOrderSharedAccount") { App(model(sharedAcc), UiState(tab = 2, sheet = SheetReq("goal", id = "vac"))) }
         shot("GoalsOrderHowLife") { App(model(life), UiState(sheet = SheetReq("howcalc", id = "-1"))) }
         shot("GoalsOrderHowShortage") { App(model(life.copy(lifeTarget = rub(90_000))), UiState(sheet = SheetReq("howcalc", id = "-1"))) }
     }

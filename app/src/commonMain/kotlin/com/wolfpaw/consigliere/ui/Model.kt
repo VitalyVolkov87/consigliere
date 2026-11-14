@@ -168,6 +168,8 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun setAllocMode(mode: String) = save(GoalEdits.setMode(profile, mode, engine.plan.first().life))
     fun setAllocAmount(k: Kop) = save(GoalEdits.setAmount(profile, k))
     fun moveGoal(key: String, delta: Int) = save(GoalEdits.move(profile, key, delta))
+    /** Порядок целей после перетаскивания долгим нажатием. */
+    fun setGoalOrder(keys: List<String>) = save(GoalEdits.reorder(profile, keys))
 
     fun tipSeen(id: String) = save(profile.copy(tipsSeen = profile.tipsSeen + id))
 
@@ -213,7 +215,7 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun setCushion(months: Int, account: String?) = save(profile.copy(cushionMonths = months, cushionAccount = account))
     /** Подушка целиком (задача №40): месяцы расходов или сумма, счёт, «копить с», «накопить к». */
     fun setCushionPlan(months: Int, target: Kop, account: String?, from: YearMonth?, by: YearMonth?) =
-        save(GoalEdits.add(profile.copy(cushionMonths = months, cushionTarget = target, cushionAccount = account, cushionFrom = from, cushionBy = by), GoalKey.CUSHION))
+        save(GoalEdits.setCushion(profile, months, target, account, from, by))
 
     fun deleteOp(id: String) = save(Purchases.delete(profile, id))
 

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,7 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -46,8 +51,8 @@ class GoalsData(val engine: Engine, val now: Now) {
         Cushion(engine.cushionTargetSum, balanceOf(p.cushionAccount), p.cushionFrom ?: now.month.ym, engine.allocOf(now.month.ym)?.of(GoalKey.CUSHION) ?: 0L, done)
     } else {
         val start = (allClosed ?: now.month.ym).next()
-        val bills = engine.fixed(now.month.ym).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
-        val target = if (p.cushionTarget > 0) p.cushionTarget else ((now.month.life + bills) * p.cushionMonths + 9_999) / 10_000 * 10_000
+        // Расходы месяца: деньги на жизнь и все обязательные платежи (кредиты, карты, регулярные).
+        val target = if (p.cushionTarget > 0) p.cushionTarget else ((now.month.life + engine.mandatory(now.month.ym)) * p.cushionMonths + 9_999) / 10_000 * 10_000
         val have = balanceOf(p.cushionAccount)
         val monthly = maxOf(rub(1_000), p.loans.filter { it.closedOn == null }.sumOf { it.paymentOn(now.today) } + p.prepay)
         var ym = start; var acc = have; while (acc < target) { acc += monthly; if (acc < target) ym = ym.next() }
@@ -147,26 +152,53 @@ private fun AllocBlock(model: AppModel, engine: Engine, d: GoalsData, open: (She
         Row { Btn2("Сохранить", height = 42, size = 14) { model.setAllocAmount(parseRub(amount.replace(" ", "")) ?: shown) } }
     }
     Lbl("ЦЕЛИ ПО ПОРЯДКУ")
+    // Порядок меняется стрелками или долгим нажатием и перетаскиванием строки; во время перетаскивания список локальный, по отпусканию уходит в данные.
+    val keys = engine.goalKeys
+    var local by remember(keys) { mutableStateOf(keys) }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragDy by remember { mutableStateOf(0f) }
+    var rowPx by remember { mutableStateOf(with(LocalDensity.current) { 65.dp.toPx() }) }
     CardBox(gap = 0, padV = 2, padH = 12) {
-        val keys = engine.goalKeys
-        keys.forEachIndexed { k, key ->
-            val closes = engine.goalCloses(key)
-            val icon = when (key) { GoalKey.CUSHION -> "shield"; GoalKey.PREPAY -> "bolt"; else -> p.goals.firstOrNull { GoalKey.goal(it.id) == key }?.icon ?: "flag" }
-            val target = engine.goalTarget(key)
-            Li(64, divider = k < keys.size - 1, onClick = {
-                when (key) { GoalKey.CUSHION -> open(SheetReq("cushion")); GoalKey.PREPAY -> open(SheetReq("strategy")); else -> open(SheetReq("goal", id = GoalKey.goalId(key))) }
-            }) {
-                Box(Modifier.size(28.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { T("${k + 1}", 13, 700, C.accent) }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    T(goalTitle(p, key), 15, 700, lines = 1)
-                    Sub((if (closes != null) "закроется в ${monthYear(closes)}" else "позже плана") + if (target > 0) " · ${money(target)} ₽" else "", size = 12)
+        local.forEachIndexed { k, gk ->
+            key(gk) {
+                val closes = engine.goalCloses(gk)
+                val icon = when (gk) { GoalKey.CUSHION -> "shield"; GoalKey.PREPAY -> "bolt"; else -> p.goals.firstOrNull { GoalKey.goal(it.id) == gk }?.icon ?: "flag" }
+                val target = engine.goalTarget(gk)
+                val dragging = dragKey == gk
+                Box(Modifier.zIndex(if (dragging) 1f else 0f).offset { IntOffset(0, if (dragging) dragDy.toInt() else 0) }
+                    .background(if (dragging) C.raised2 else Color.Transparent)
+                    .onSizeChanged { rowPx = it.height.toFloat() }
+                    .pointerInput(gk) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { dragKey = gk; dragDy = 0f },
+                            onDrag = { change, delta ->
+                                change.consume()
+                                dragDy += delta.y
+                                val at = local.indexOf(gk)
+                                if (dragDy > rowPx / 2 && at < local.lastIndex) { dragDy -= rowPx; local = moveItem(local, at, at + 1) }
+                                else if (dragDy < -rowPx / 2 && at > 0) { dragDy += rowPx; local = moveItem(local, at, at - 1) }
+                            },
+                            onDragEnd = { dragKey = null; dragDy = 0f; model.setGoalOrder(local) },
+                            onDragCancel = { dragKey = null; dragDy = 0f; model.setGoalOrder(local) },
+                        )
+                    }) {
+                    Li(64, divider = k < local.size - 1, onClick = {
+                        when (gk) { GoalKey.CUSHION -> open(SheetReq("cushion")); GoalKey.PREPAY -> open(SheetReq("strategy")); else -> open(SheetReq("goal", id = GoalKey.goalId(gk))) }
+                    }) {
+                        Box(Modifier.size(28.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { T("${k + 1}", 13, 700, C.accent) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            T(goalTitle(p, gk), 15, 700, lines = 1)
+                            Sub((if (closes != null) "закроется в ${monthYear(closes)}" else "позже плана") + if (target > 0) " · ${money(target)} ₽" else "", size = 12)
+                        }
+                        Ic(icon, C.muted, 18)
+                        if (k > 0) IBtn("up", 32, 14) { model.moveGoal(gk, -1) } else Spacer(Modifier.size(32.dp))
+                        if (k < local.size - 1) IBtn("down", 32, 14) { model.moveGoal(gk, 1) } else Spacer(Modifier.size(32.dp))
+                    }
                 }
-                Ic(icon, C.muted, 18)
-                if (k > 0) IBtn("up", 32, 14) { model.moveGoal(key, -1) } else Spacer(Modifier.size(32.dp))
-                if (k < keys.size - 1) IBtn("down", 32, 14) { model.moveGoal(key, 1) } else Spacer(Modifier.size(32.dp))
             }
         }
     }
+    Sub("Порядок меняется стрелками или долгим нажатием на строку и перетаскиванием.", size = 12)
 }
 
 /** Прогноз капитала по месяцам плана: свои деньги и накопления минус долги, с подписями осей и значений (задача №40). */
@@ -563,7 +595,11 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
     var haveT by remember { mutableStateOf(g?.have?.takeIf { it > 0 }?.let { amountText(it) } ?: "") }
     var ask by remember { mutableStateOf(false) }
     val tgt = parseRub(target.replace(" ", "")) ?: 0L
-    val have = if (acc != null) now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L else parseRub(haveT.replace(" ", "")) ?: 0L
+    // Счёт делят с другой целью или подушкой: сколько денег на нём относится к этой цели, задаёт человек, иначе делится по порядку целей.
+    val shared = acc != null && (model.profile.goals.any { it.account == acc && it.id != g?.id } || model.profile.cushionAccount == acc)
+    val own = parseRub(haveT.replace(" ", "")) ?: 0L
+    val accBal = now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L
+    val have = if (acc == null) own else if (shared && own > 0) minOf(own, accBal) else accBal
     val start = now.month.ym.let { if (now.today.d > 10) it.next() else it }
     val untilYm = until?.ym
     val n = if (untilYm == null) 0 else maxOf(0, (untilYm.y - start.y) * 12 + untilYm.m - start.m + 1)
@@ -589,7 +625,7 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             T(a ?: "Не на отдельном счёте", 15, if (on) 700 else 400)
                             val busy = model.profile.goals.firstOrNull { it.account == a && it.id != g?.id }
-                            Sub(if (a == null) "деньги лежат вместе со своими" else "${money(now.accounts.first { it.name == a }.balance)}" + (busy?.let { " · уже занята целью «${it.name}»" } ?: if (a == model.profile.cushionAccount) " · подушка" else ""), size = 12)
+                            Sub(if (a == null) "деньги лежат вместе со своими" else "${money(now.accounts.first { it.name == a }.balance)}" + (busy?.let { " · здесь же копится «${it.name}»" } ?: if (a == model.profile.cushionAccount) " · здесь же подушка" else ""), size = 12)
                         }
                         if (on) Ic("check", C.accent, 18)
                     }
@@ -597,6 +633,7 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
             }
         }
         if (acc == null) Column { Lbl("Уже есть"); TextIn(haveT, { haveT = it }, "0", number = true, suffix = "₽") }
+        else if (shared) Column { Lbl("Из денег счёта на эту цель · можно не указывать"); TextIn(haveT, { haveT = it }, "0", number = true, suffix = "₽") }
         if (tgt > 0 && untilYm != null) Well(gap = 6) {
             Kv(listOf((if (acc != null) "Уже есть на «$acc»" else "Уже есть") to money(have), "Осталось отложить" to money(maxOf(0, tgt - have)),
                 "По ${money(monthly)} · $n ${plural(n, "раз", "раза", "раз")}, с ${GEN[start.m - 1]}" to "${g?.day ?: 10}-го числа"), total = true)
@@ -606,7 +643,7 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
             if (g != null) Btn2("Удалить", "trash", red = true) { ask = true }
             Box(Modifier.weight(1f)) {
                 Btn(if (g == null) "Добавить цель" else "Сохранить", tgt > 0 && untilYm != null && name.isNotBlank()) {
-                    model.saveGoal(Goal(g?.id ?: model.newKey("g"), name.trim(), monthly, untilYm!!, g?.day ?: 10, acc, tgt, if (acc == null) have else 0, icon.ifEmpty { "flag" })); onClose()
+                    model.saveGoal(Goal(g?.id ?: model.newKey("g"), name.trim(), monthly, untilYm!!, g?.day ?: 10, acc, tgt, if (acc == null || shared) own else 0, icon.ifEmpty { "flag" })); onClose()
                 }
             }
         }
@@ -621,14 +658,14 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
 
 /** Подушка (макет Cushion, задача №40): месяцы расходов или сумма, где лежит, «копить с», «накопить к». */
 @Composable
-fun CushionSheet(model: AppModel, engine: Engine, now: Now, onClose: () -> Unit) {
+fun CushionSheet(model: AppModel, engine: Engine, now: Now, onClose: () -> Unit, onNewAccount: () -> Unit = {}) {
     val d = remember(engine, now) { GoalsData(engine, now) }
     val p = model.profile
     var bySum by remember { mutableStateOf(p.cushionTarget > 0) }
     var months by remember { mutableStateOf(p.cushionMonths.takeIf { it > 0 } ?: 3) }
     var sum by remember { mutableStateOf(p.cushionTarget.takeIf { it > 0 }?.let { amountText(it) } ?: "") }
     val savings = now.accounts.filter { it.kind == Account.Kind.SAVINGS }
-    var acc by remember { mutableStateOf(p.cushionAccount ?: savings.firstOrNull()?.name) }
+    var acc by remember { mutableStateOf(p.cushionAccount?.takeIf { n -> savings.any { it.name == n } } ?: savings.firstOrNull()?.name) }
     var fromM by remember { mutableStateOf(p.cushionFrom) }
     var byM by remember { mutableStateOf(p.cushionBy) }
     var fromOpen by remember { mutableStateOf(false) }
@@ -639,7 +676,11 @@ fun CushionSheet(model: AppModel, engine: Engine, now: Now, onClose: () -> Unit)
         Seg(listOf("Месяцы расходов", "Сумма"), if (bySum) 1 else 0) { bySum = it == 1 }
         if (bySum) TextIn(sum, { sum = it }, "сколько нужно", number = true, suffix = "₽")
         else Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(3, 6, 12).forEach { m -> Chip("$m ${plural(m, "месяц", "месяца", "месяцев")}", months == m, Modifier.weight(1f)) { months = m } } }
-        if (savings.isNotEmpty()) { Lbl("Где лежит"); Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { savings.forEach { a -> Chip(a.name, acc == a.name, Modifier.weight(1f), "shield", C.violet) { acc = a.name } } } }
+        // Подушки без накопительного счёта нет: деньги должны где-то лежать отдельно от своих. Выберите счёт или заведите новый.
+        Lbl("Где лежит")
+        if (savings.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { savings.forEach { a -> Chip(a.name, acc == a.name, Modifier.weight(1f), "shield", C.violet) { acc = a.name } } }
+        else Note("Подушке нужен накопительный счёт: заведите его, и вернитесь сюда.", "warn")
+        Row { Btn2(if (savings.isEmpty()) "Завести накопительный счёт" else "Ещё один счёт", "plus", height = 40, size = 13) { onNewAccount() } }
         DateField((fromM ?: now.month.ym).day(1), now.today, fromOpen, { fromOpen = !fromOpen }, "Копить с", year = true) { fromM = it.ym; fromOpen = false }
         if (fromM != null) Row { Btn2("Копить сразу", height = 40, size = 13) { fromM = null } }
         DateField((byM ?: now.month.ym.next()).day(1), now.today, byOpen, { byOpen = !byOpen }, "Накопить к", year = true) { byM = it.ym; byOpen = false }
@@ -649,7 +690,8 @@ fun CushionSheet(model: AppModel, engine: Engine, now: Now, onClose: () -> Unit)
             Well(gap = 6) { Kv(listOf("Нужно" to money(c.target), "Уже есть" to money(c.have), "Копить с" to monthTitle(c.start).lowercase(), "Наберётся" to monthTitle(c.done).lowercase())) }
             if (late) Note("К сроку не успеть: наберётся позже ${monthTitle(byM!!).lowercase()}. Поставьте подушку выше в списке целей.", "warn")
         }
-        Btn("Сохранить") { model.setCushionPlan(if (bySum) 0 else months, if (bySum) parseRub(sum.replace(" ", "")) ?: 0 else 0, acc, fromM, byM); onClose() }
+        val sumOk = !bySum || (parseRub(sum.replace(" ", "")) ?: 0L) > 0L
+        Btn("Сохранить", acc != null && sumOk) { model.setCushionPlan(if (bySum) 0 else months, if (bySum) parseRub(sum.replace(" ", "")) ?: 0 else 0, acc, fromM, byM); onClose() }
     }
 }
 
