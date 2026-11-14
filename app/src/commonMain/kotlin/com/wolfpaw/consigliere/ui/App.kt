@@ -124,7 +124,12 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "howcell" -> HowCellSheet(engine, now, sh.id?.let { runCatching { val (y, m) = it.split('-'); YearMonth(y.toInt(), m.toInt()) }.getOrNull() } ?: now.month.ym, sh.account.orEmpty(), close) { ui.sheet = SheetReq("month", id = sh.id) }
         sh.kind == "goal" -> GoalSheet2(model, now, profile.goals.firstOrNull { it.id == sh.id }, close)
         sh.kind == "strategy" -> StrategySheet(model, engine, close)
-        sh.kind == "loan" -> LoanSheet(model, engine, now, sh.id?.toIntOrNull() ?: 0, close) { ui.sheet = SheetReq("add:payoff") }
+        sh.kind == "loan" -> { val li = sh.id?.toIntOrNull() ?: 0
+            LoanSheet(model, engine, now, li, close, onPay = { ui.sheet = SheetReq("add:payoff") }, onTerms = { ui.sheet = SheetReq("loanterms", id = "$li") }, onRates = { ui.sheet = SheetReq("loanrates", id = "$li") }) }
+        sh.kind == "loanterms" || sh.kind == "loanrefi" -> { val li = sh.id?.toIntOrNull() ?: 0
+            LoanTermsSheet(model, li, sh.kind == "loanrefi", onBack = { ui.sheet = SheetReq("loan", id = "$li") }, onRates = { ui.sheet = SheetReq("loanrates", id = "$li") },
+                onAccepted = { ni -> ui.sheet = SheetReq("loan", id = "$ni") }) }
+        sh.kind == "loanrates" -> { val li = sh.id?.toIntOrNull() ?: 0; LoanRatesSheet(model, li, onBack = { ui.sheet = SheetReq("loan", id = "$li") }) }
         sh.kind == "cushion" -> CushionSheet(model, engine, now, close)
         sh.kind == "capital" -> CapitalSheet(engine, now, close)
         sh.kind == "invest" -> InvestSheet(close)

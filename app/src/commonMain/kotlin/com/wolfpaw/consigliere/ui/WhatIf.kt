@@ -53,8 +53,8 @@ fun WhatIfSheet(model: AppModel, onClose: () -> Unit, preset: String? = null, pr
             if (payable.firstOrNull { it.name == acc }?.kind == Account.Kind.CARD) row("Долг по кредитке", nb.cardDebt, na.cardDebt, betterUp = false)
         } else {
             row("На жизнь в ${PREP[date.m - 1]}", nb.monthLife, na.monthLife)
-            val b0 = before.loanMonths.firstOrNull { it.balances.getOrNull(loan) == 0L }?.ym
-            val a0 = after.loanMonths.firstOrNull { it.balances.getOrNull(loan) == 0L }?.ym
+            val b0 = before.loanEnd(loan)
+            val a0 = after.loanEnd(loan)
             if (a0 != b0) rows += Triple("«${p.loans[loan].name}» закроется", "${b0?.let { monthShort(it) } ?: "позже"} → ${a0?.let { monthShort(it) } ?: "позже"}", true)
             val saved = before.loanMonths.sumOf { it.interest } - after.loanMonths.sumOf { it.interest }
             if (saved != 0L) rows += Triple("Проценты за ${before.loanMonths.size} мес.", "меньше на ${money(saved)}", saved > 0)

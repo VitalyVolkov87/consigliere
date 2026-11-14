@@ -52,7 +52,7 @@ class PlanData(val engine: Engine, val now: Now) {
     /** Долг каждого кредита на конец месяца. */
     fun debt(ym: YearMonth): List<Kop> = engine.loanMonths.firstOrNull { it.ym == ym }?.balances ?: engine.profile.loans.map { it.balance }
     /** Месяц закрытия кредита [i]. */
-    fun closes(i: Int): YearMonth? = engine.loanMonths.firstOrNull { it.balances[i] == 0L }?.ym
+    fun closes(i: Int): YearMonth? = engine.loanEnd(i)
     /** Накопления на конец месяца (без процентов): цели и повторяющиеся переводы на накопления и с них, считает [Engine.savings]. */
     fun savings(ym: YearMonth): Map<String, Kop> = engine.savings(now.accounts, now.today, cur, ym)
     fun incomeSplit(ym: YearMonth): List<Kop> {
