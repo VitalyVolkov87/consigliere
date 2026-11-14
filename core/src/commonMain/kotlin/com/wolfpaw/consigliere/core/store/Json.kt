@@ -19,6 +19,7 @@ data class JsonObject(val fields: Map<String, JsonValue>) : JsonValue {
     fun longOrNull(key: String): Long? = (fields[key] as? JsonNumber)?.value
     fun int(key: String): Int = long(key).toInt()
     fun bool(key: String, default: Boolean): Boolean = (fields[key] as? JsonBool)?.value ?: default
+    fun boolOrNull(key: String): Boolean? = (fields[key] as? JsonBool)?.value
     fun array(key: String): List<JsonValue> = (fields[key] as? JsonArray)?.items ?: emptyList()
     fun obj(key: String): JsonObject = fields[key] as? JsonObject ?: error("Нет объекта «$key»")
     fun objOrNull(key: String): JsonObject? = fields[key] as? JsonObject

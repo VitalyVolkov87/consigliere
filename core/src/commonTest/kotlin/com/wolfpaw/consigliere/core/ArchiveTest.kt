@@ -60,12 +60,15 @@ class ArchiveTest {
 
     // ---------- Работа ----------
 
+    // дата: окончательный расчёт в последний рабочий день (ст. 140 ТК, решение тим-лида, №16)
     @Test fun endedJobStopsPayments() {
         val open = profile()
         val ended = ArchiveEdits.endJob(open, "j", Date(2027, 1, 31), Date(2027, 1, 5))
-        // Январь отработан целиком: зарплата за январь (10 февраля) такая же, как без закрытия.
-        assertEquals(pays(open, YearMonth(2027, 2)).filter { it.title == "Зарплата за январь" }, pays(ended, YearMonth(2027, 2)))
-        // Март: зарплаты за январь уже пришла, февраль и дальше не оплачиваются.
+        // Январь отработан целиком: зарплата за январь такая же, как без закрытия, но приходит в последний день, 31 января (окончательный расчёт, ст. 140 ТК), а не 10 февраля.
+        val jan = pays(open, YearMonth(2027, 2)).single { it.title == "Зарплата за январь" }
+        assertEquals(jan.copy(date = Date(2027, 1, 31)), pays(ended, YearMonth(2027, 1)).single { it.title == "Зарплата за январь" })
+        assertTrue(pays(ended, YearMonth(2027, 2)).isEmpty())
+        // Март: зарплата за январь уже пришла, февраль и дальше не оплачиваются.
         assertTrue(pays(ended, YearMonth(2027, 3)).isEmpty())
         assertTrue(pays(ended, YearMonth(2027, 6)).isEmpty())
         assertTrue(pays(open, YearMonth(2027, 3)).isNotEmpty())
@@ -75,26 +78,28 @@ class ArchiveTest {
         assertFalse(ArchiveEdits.jobArchived(ended.jobs[0], Date(2027, 1, 31)))
     }
 
+    // дата: окончательный расчёт в последний рабочий день (ст. 140 ТК, решение тим-лида, №16)
     @Test fun jobEndedInMiddleOfMonthPaysPart() {
         val open = profile()
         val ended = ArchiveEdits.endJob(open, "j", Date(2027, 1, 15), Date(2027, 1, 5))
         val full = pays(open, YearMonth(2027, 2)).first { it.title == "Зарплата за январь" }
-        val part = pays(ended, YearMonth(2027, 2)).first { it.title == "Зарплата за январь" }
-        // Последний день 15 января раньше дня аванса (25-го): аванса нет, всё заработанное приходит с зарплатой 10 февраля.
+        val part = pays(ended, YearMonth(2027, 1)).first { it.title == "Зарплата за январь" }
+        // Последний день 15 января раньше дня аванса (25-го): аванса нет, всё заработанное приходит в последний день, 15 января.
         // Январь 2027: норма 15 дней (праздники 1 и 4–8 января), отработаны 11–15 января, 5 дней: 100 000 × 5 / 15 = 33 333,33.
         assertEquals(0L, pays(ended, YearMonth(2027, 1)).first { it.title == "Аванс за январь" }.gross)
         assertEquals(3_333_333L, part.gross)
         assertTrue(full.gross > part.gross)
     }
 
+    // дата: окончательный расчёт в последний рабочий день (ст. 140 ТК, решение тим-лида, №16)
     @Test fun returnJobSkipsGap() {
         val ended = ArchiveEdits.endJob(profile(), "j", Date(2027, 1, 31), Date(2027, 1, 5))
         val back = ArchiveEdits.returnJob(ended, "j", Date(2027, 3, 1), Date(2027, 2, 15))
         assertNull(back.jobs[0].endedOn)
         assertEquals(listOf(UnpaidLeave(Date(2027, 2, 1), Date(2027, 2, 28))), back.jobs[0].unpaid)
-        // Зарплата за март приходит 10 апреля, за февраль нет оплаты, январь прежний.
+        // Зарплата за март приходит 10 апреля, за февраль нет оплаты, январь прежний по сумме (после возврата без окончания она приходит 10 февраля).
         assertTrue(pays(back, YearMonth(2027, 4)).any { it.title == "Зарплата за март" && it.gross > 0 })
-        assertEquals(pays(ended, YearMonth(2027, 2)).filter { it.gross > 0 }, pays(back, YearMonth(2027, 2)).filter { it.gross > 0 })
+        assertEquals(pays(ended, YearMonth(2027, 1)).first { it.title == "Зарплата за январь" }.gross, pays(back, YearMonth(2027, 2)).first { it.title == "Зарплата за январь" }.gross)
     }
 
     // 1. Отпуска и больничные после последнего рабочего дня. Работа закончилась 31 января 2027.
@@ -119,11 +124,12 @@ class ArchiveTest {
     // 2. Работа закончилась раньше дня аванса: аванса нет. Последний день 3 февраля 2027, аванс 40% оклада, день аванса 25-е.
     // Февраль 2027: норма 19 дней (праздники 22 и 23 февраля, суббота 20-го рабочая), отработаны 1-3 февраля:
     // 100 000 × 3 / 19 = 15 789,47 (1 578 947 коп). Раньше: аванс 40 000 приходил из ничего, зарплата уходила в минус.
+    // дата: окончательный расчёт в последний рабочий день (ст. 140 ТК, решение тим-лида, №16)
     @Test fun noAdvanceIfEndedBeforeAdvanceDay() {
         val j = job.copy(terms = listOf(JobTerms(Date(2026, 1, 1), rub(100_000), advanceDay = 25, salaryDay = 10, advancePctBp = 4000)))
         val ended = ArchiveEdits.endJob(withJob(j), "j", Date(2027, 2, 3), Date(2027, 2, 1))
         val adv = pays(ended, feb).first { it.title == "Аванс за февраль" }
-        val sal = pays(ended, mar).first { it.title == "Зарплата за февраль" }
+        val sal = pays(ended, feb).first { it.title == "Зарплата за февраль" }   // приходит в последний день, 3 февраля
         assertEquals(0L, adv.gross)
         assertEquals(1_578_947L, sal.gross)
         // Январь прежний: аванс 40 000 уже был.
@@ -132,11 +138,12 @@ class ArchiveTest {
 
     // 2б. Аванс уже пришёл (5 февраля, 40% = 40 000), последний день 8 февраля: заработано 6 дней, 100 000 × 6 / 19 = 31 578,95
     // (3 157 895 коп) меньше аванса. Зарплата за месяц 0, не ниже; переплата 8 421,05 не взыскивается (ст. 137 ТК), НДФЛ не меньше нуля.
+    // дата: окончательный расчёт в последний рабочий день (ст. 140 ТК, решение тим-лида, №16)
     @Test fun salaryNeverBelowZero() {
         val j = job.copy(terms = listOf(JobTerms(Date(2026, 1, 1), rub(100_000), advanceDay = 5, salaryDay = 10, advancePctBp = 4000)))
         val ended = ArchiveEdits.endJob(withJob(j), "j", Date(2027, 2, 8), Date(2027, 2, 6))
         assertEquals(rub(40_000), pays(ended, feb).first { it.title == "Аванс за февраль" }.gross)
-        val sal = pays(ended, mar).first { it.title == "Зарплата за февраль" }
+        val sal = pays(ended, feb).first { it.title == "Зарплата за февраль" }
         assertEquals(0L, sal.gross)
         assertEquals(0L, sal.ndfl)
     }
@@ -144,15 +151,16 @@ class ArchiveTest {
     // 4. Закрытие датой до 15-го, когда аванс уже выплачен. День аванса 5-е, оплата дней 1-15: февраль 2027, рабочих 1-15 февраля 11,
     // 100 000 × 11 / 19 = 57 894,74 (5 789 474 коп). Сегодня 8 февраля, последний день 10-е (заработано 8 дней = 42 105,26).
     // Аванс 5 февраля уже пришёл и не пересчитывается; зарплата за месяц 0 (переплата 15 789,48 не взыскивается).
+    // дата: окончательный расчёт в последний рабочий день (ст. 140 ТК, решение тим-лида, №16)
     @Test fun paidAdvanceStaysWhenClosedBefore15th() {
         val j = job.copy(terms = listOf(JobTerms(Date(2026, 1, 1), rub(100_000), advanceDay = 5, salaryDay = 10)))
         val paid = ArchiveEdits.endJob(withJob(j), "j", Date(2027, 2, 10), Date(2027, 2, 8))
         assertEquals(5_789_474L, pays(paid, feb).first { it.title == "Аванс за февраль" }.gross)
-        assertEquals(0L, pays(paid, mar).first { it.title == "Зарплата за февраль" }.gross)
+        assertEquals(0L, pays(paid, feb).first { it.title == "Зарплата за февраль" }.gross)
         // Закрыли 3 февраля, до дня аванса: аванс ещё впереди и считается по дням до окончания: 8 дней = 42 105,26 (4 210 526 коп).
         val early = ArchiveEdits.endJob(withJob(j), "j", Date(2027, 2, 10), Date(2027, 2, 3))
         assertEquals(4_210_526L, pays(early, feb).first { it.title == "Аванс за февраль" }.gross)
-        assertEquals(0L, pays(early, mar).first { it.title == "Зарплата за февраль" }.gross)
+        assertEquals(0L, pays(early, feb).first { it.title == "Зарплата за февраль" }.gross)
     }
 
     // 3. Возврат работы не раньше сегодняшнего дня: прошлое не переписывается.

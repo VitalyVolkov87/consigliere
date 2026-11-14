@@ -95,6 +95,18 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
             if (start != null && start >= tracking) Sub("Вы работаете с ${dateFull(start)}, это не раньше начала учёта: эти суммы не берутся.", size = 12)
         }
 
+        // Заработок за месяцы до начала учёта: нужен среднему заработку отпусков, пока приложение не накопило свои расчёты (задача №16).
+        val prior = remember(job.startedAt, tracking) { model.engine.priorMonths(job.copy(earningsBefore = 1)) }
+        if (prior.isNotEmpty()) {
+            var before by remember(job.id) { mutableStateOf(if (job.earningsBefore > 0) amountText(job.earningsBefore) else "") }
+            Well(gap = 6) {
+                T("Заработок до начала учёта", 15, 700)
+                Sub("Месяцы с ${monthLow(prior.first())} ${prior.first().y} по ${monthLow(prior.last())} ${prior.last().y} (${prior.size}) приложение не считало. Введите, сколько вы получили за них без отпускных и больничных: сумма войдёт в средний заработок для отпускных.")
+                AmountInput(before, { before = it; model.setEarningsBefore(job.id, parseRub(it) ?: 0) }, label = "Заработок за эти месяцы", focus = false)
+                Sub(if (job.earningsBefore > 0) "Считаем по введённой сумме." else "Не введено: приложение считает эти месяцы по окладу.", size = 12)
+            }
+        }
+
         CardBox(gap = 0, padV = 2, padH = 12) {
             Li(56, divider = false, onClick = onCal) {
                 Ic("cal", C.accent, 20)
