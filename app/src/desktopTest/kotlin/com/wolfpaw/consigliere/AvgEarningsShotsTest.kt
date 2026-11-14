@@ -48,7 +48,6 @@ class AvgEarningsShotsTest {
 
     private val today = Demo.today
     private val nov = YearMonth(2026, 11)
-    private val dec = YearMonth(2026, 12)
     private val demo = Demo.profile.copy(demo = false)
 
     /** Работа без введённого заработка за 12 месяцев: средний считает приложение. */
@@ -87,8 +86,8 @@ class AvgEarningsShotsTest {
         val ended = leaving.copy(endedOn = Date(2026, 11, 30), endedEnteredOn = today, severanceSum = rub(400_000))
         shotLong("AvgWorkEnded") { App(model(withJob(ended)), UiState(tab = 2, sheet = SheetReq("work", id = "job"))) }
 
-        // Последняя зарплата 10 декабря: строки компенсации, пособия и НДФЛ с них.
+        // Последняя зарплата 30 ноября (окончательный расчёт в последний рабочий день): строки компенсации, пособия и НДФЛ с них.
         val m3 = model(withJob(ended))
-        shotTall("AvgFinalSalary") { App(m3, UiState(sheet = SheetReq("flow", flow = m3.engine.incomes(dec).first { it.ref.startsWith("salary") }))) }
+        shotTall("AvgFinalSalary") { App(m3, UiState(sheet = SheetReq("flow", flow = m3.engine.incomes(nov).first { it.ref == "salary:${ended.id}:2026-11" }))) }
     }
 }
