@@ -49,13 +49,29 @@ interface ExtDebt {
 }
 
 /**
+ * Деньги на досрочку, когда они зависят от месяца и от целей по порядку (задача №40): вместо постоянной суммы [payoff] спрашивает у ленты.
+ * Лента зовётся по порядку месяцев, один раз на месяц.
+ */
+interface PrepayFeed {
+    /**
+     * Сколько направить в досрочку месяца [ym]. [paid] — обязательные платежи месяца и разовые досрочки (деньги, которых уже нет),
+     * [freed] — платежи закрытых кредитов. Платежи закрытых кредитов лента прибавляет сама, если они идут в досрочку.
+     */
+    fun offer(ym: YearMonth, paid: Kop, freed: Kop): Kop
+
+    /** Сколько из предложенного ушло в долги; остальное лента отдаёт следующим целям. */
+    fun spent(ym: YearMonth, x: Kop)
+}
+
+/**
  * Погашение (FIN-PAYOFF): каждый месяц — проценты и обязательные платежи, затем досрочка [extra]
  * плюс платежи уже закрытых кредитов идут по порядку [loans] (порядок задаёт стратегия: «сначала дорогие» и т. п.).
  * Проценты — месячные от остатка на начало, с округлением до копейки; по дням в двух случаях (см. [periodInterest]).
  * [noExtra] — месяцы без досрочки: в них [extra] и платежи закрытых кредитов никуда не идут (разовые досрочки [once] не затрагиваются).
+ * [feed] — цели по порядку (задача №40): сумму досрочки каждого месяца даёт лента, [extra] и [noExtra] не используются.
  */
 fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<YearMonth, List<Pair<Int, Kop>>> = emptyMap(), order: List<Int> = loans.indices.toList(),
-           ext: List<ExtDebt> = emptyList(), noExtra: (YearMonth) -> Boolean = { false }): List<LoanMonth> {
+           ext: List<ExtDebt> = emptyList(), noExtra: (YearMonth) -> Boolean = { false }, feed: PrepayFeed? = null): List<LoanMonth> {
     val first = months.firstOrNull()
     // Кредит, который откроется позже начала расчёта, до своего месяца не имеет долга.
     val bal = loans.map { l -> if (l.startsOn != null && first != null && l.startsOn.ym > first) 0L else l.balance }.toLongArray()
@@ -95,7 +111,8 @@ fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<Yea
         closing.filter { loans[it].closedByUser }.forEach { repaid[it] = bal[it] }
         closing.filter { it !in takesExtra }.forEach { bal[it] = 0 }
         // Месяц без досрочки (задача №32): ни сумма, ни платежи закрытых кредитов в досрочку не идут, деньги остаются на жизнь.
-        var budget = if (noExtra(ym)) 0L else extra + freed
+        var budget = if (feed != null) feed.offer(ym, pays + prep, freed) else if (noExtra(ym)) 0L else extra + freed
+        val offered = budget
         for (i in order) {
             // Номера после кредитов — долги вне списка ([ext]): им достаётся то, что осталось от кредитов, стоящих раньше в очереди.
             if (i >= loans.size) {
@@ -108,6 +125,7 @@ fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<Yea
             val x = minOf(budget, bal[i]); bal[i] -= x; budget -= x; prep += x; eachPre[i] += x
         }
         takesExtra.forEach { bal[it] = 0 }
+        feed?.spent(ym, offered - budget)
         LoanMonth(ym, pays, prep, bal.toList(), interest, each.toList(), eachPre.toList(), eachInt.toList(), repaid.toList())
     }
 }
