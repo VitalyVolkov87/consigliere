@@ -146,6 +146,7 @@ private data class PreviewRow(val label: String, val date: Date, val taken: Kop,
 private fun payWord(ref: String) = when {
     ref.startsWith("advance") -> "С аванса"
     ref.startsWith("vacation") -> "С отпускных"
+    ref.startsWith("bonus") -> "С премии"
     ref.startsWith("sick") -> if (ref.endsWith(":sfr")) "С больничного, СФР" else "С больничного"
     else -> "С зарплаты"
 }

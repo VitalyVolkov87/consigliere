@@ -44,7 +44,7 @@ fun tint(color: Color): Color = lerp(C.bg, color, 0.17f)
 fun flowCat(f: Flow): Cat = when (f.kind) {
     Flow.Kind.INCOME -> when {
         f.title.startsWith("Отпускные") -> c("sun", 0xFF4CC38A, "")
-        f.title.startsWith("Зарплата") || f.title.startsWith("Аванс") -> c("bag", 0xFF4CC38A, "")
+        f.title.startsWith("Зарплата") || f.title.startsWith("Аванс") || f.title.startsWith("Премия") -> c("bag", 0xFF4CC38A, "")
         else -> c("up", 0xFF4CC38A, "")
     }
     Flow.Kind.PREPAY -> c("bolt", 0xFF8AA2FF, "")

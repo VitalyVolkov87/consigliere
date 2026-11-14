@@ -28,10 +28,12 @@ class JobDraft(var name: String) {
     var district by mutableStateOf(0)
     var districtOther by mutableStateOf("")
     var north by mutableStateOf("")
-    var monthly by mutableStateOf(false); var monthlyPct by mutableStateOf("")
-    var quarterly by mutableStateOf(false); var quarterlyPct by mutableStateOf("")
-    var annual by mutableStateOf(false); var annualPct by mutableStateOf(""); var annualMonth by mutableStateOf(12)
-    var onWorked by mutableStateOf(true)
+    /** Премии работы (задача №34); [editing] — премия в форме (копия), [editAt] — её место в списке, -1 — новая. */
+    val bonuses = mutableStateListOf<BonusDraft>()
+    var editing by mutableStateOf<BonusDraft?>(null)
+    var editAt = -1
+    /** Процент первой ежемесячной премии: для проверок и подписей. */
+    val monthlyPct: String get() = bonuses.firstOrNull { it.every == 0 && it.byPct }?.pct ?: ""
     var advDay by mutableStateOf(25)
     var salDay by mutableStateOf(10)
     var advMode by mutableStateOf(0); var advValue by mutableStateOf("")
@@ -61,11 +63,7 @@ class JobDraft(var name: String) {
     fun districtBp() = if (district >= 0) district else bp(districtOther)
     fun terms(from: Date) = JobTerms(
         from, parseRub(salary.replace(" ", "")) ?: 0,
-        buildList {
-            if (monthly && bp(monthlyPct) > 0) add(Bonus("Ежемесячная", bp(monthlyPct), onWorked = onWorked))
-            if (quarterly && bp(quarterlyPct) > 0) add(Bonus("Квартальная", bp(quarterlyPct), months = listOf(3, 6, 9, 12), onWorked = onWorked))
-            if (annual && bp(annualPct) > 0) add(Bonus("Годовая", bp(annualPct), months = listOf(annualMonth), onWorked = onWorked))
-        },
+        bonuses.mapNotNull { it.bonus() },
         districtBp(), bp(north), advDay, salDay, shift,
         advancePctBp = if (advMode == 1) bp(advValue) else 0, advanceFixed = if (advMode == 2) parseRub(advValue.replace(" ", "")) ?: 0 else 0,
         hourlyRate = if (hourly) parseRub(hourlyRate.replace(" ", "")) ?: 0 else 0,
@@ -85,7 +83,7 @@ class JobDraft(var name: String) {
             val t = j.termsAt(today); id = j.id; earnings12 = j.earnings12; keepTerms = j.terms; vacations = j.vacations; mode = j.mode; baseTerms = t; startedAt = j.startedAt; original = j
             salary = amountText(t.salary); district = if (t.districtBp in listOf(0, 1500, 2000, 3000, 5000, 7000)) t.districtBp else -1
             districtOther = if (district < 0) bpText(t.districtBp) else ""; north = if (t.northBp > 0) bpText(t.northBp) else ""
-            t.bonuses.forEach { b -> when { b.months.isEmpty() -> { monthly = true; monthlyPct = bpText(b.bp) }; b.months.size == 4 -> { quarterly = true; quarterlyPct = bpText(b.bp) }; else -> { annual = true; annualPct = bpText(b.bp); annualMonth = b.months.first() } }; onWorked = b.onWorked }
+            t.bonuses.forEach { bonuses += BonusDraft.from(it) }
             advDay = t.advanceDay; salDay = t.salaryDay; shift = t.shiftPayday
             advMode = if (t.advanceFixed > 0) 2 else if (t.advancePctBp > 0) 1 else 0; advValue = if (t.advanceFixed > 0) amountText(t.advanceFixed) else if (t.advancePctBp > 0) bpText(t.advancePctBp) else ""
             withholds.addAll(j.withholds); vacDays = "${j.vacationDaysYear}"; farNorth = j.farNorth
@@ -205,7 +203,7 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
                 "incomes" -> StepIncomes(st)
                 "mode" -> StepMode(st.jobs[idx], idx, st.jobs.size, today)
                 "salary" -> StepSalary(st.jobs[idx], idx, st.jobs.size)
-                "bonus" -> StepBonus(st.jobs[idx], idx, st.jobs.size)
+                "bonus" -> StepBonus(st.jobs[idx], idx, st.jobs.size, today)
                 "dates" -> StepDates(st.jobs[idx], idx, st.jobs.size, today)
                 "check" -> StepCheck(st.jobs[idx], today, sub) { sub = it }
                 "side" -> StepSide(st.sides[idx], st.sides.filter { it.kind == st.sides[idx].kind }.indexOf(st.sides[idx]), st.sides.count { it.kind == st.sides[idx].kind })
@@ -222,7 +220,9 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
                 kind == "accounts" || (edit && kind == "loans") -> "Готово"
                 else -> "Дальше"
             }
-            val ok = when (kind) { "incomes" -> st.counts.values.sum() > 0; "salary" -> st.jobs[idx].let { jb -> (parseRub((if (jb.hourly) jb.hourlyRate else jb.salary).replace(" ", "")) ?: 0) > 0 }; else -> true }
+            val ok = when (kind) { "incomes" -> st.counts.values.sum() > 0; "salary" -> st.jobs[idx].let { jb -> (parseRub((if (jb.hourly) jb.hourlyRate else jb.salary).replace(" ", "")) ?: 0) > 0 }
+                "bonus" -> st.jobs[idx].editing == null
+                else -> true }
             Btn(label, ok) { next() }
         }
     }
@@ -231,7 +231,7 @@ fun Onboarding(model: AppModel, edit: Boolean, onCancel: () -> Unit, startStep: 
 private fun jobNo(kind: String, sub: String) = when (kind) { "mode" -> 1; "salary" -> 2; "bonus" -> 3; "dates" -> 4; else -> 5 }
 
 @Composable
-private fun StepHead(over: String, title: String, sub: String) {
+internal fun StepHead(over: String, title: String, sub: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Sub(over); T(title, 28, 800, lineHeight = androidx.compose.ui.unit.TextUnit(32f, androidx.compose.ui.unit.TextUnitType.Sp)); T(sub, 15, color = C.muted)
     }
@@ -240,7 +240,7 @@ private fun StepHead(over: String, title: String, sub: String) {
 private fun jobLabel(i: Int, n: Int) = if (n > 1) "Работа ${i + 1} из $n" else "Основная работа"
 
 @Composable
-private fun Option(title: String, sub: String, on: Boolean, icon: String? = null, iconColor: Color = C.muted, right: @Composable RowScope.() -> Unit = {}, onClick: () -> Unit) {
+internal fun Option(title: String, sub: String, on: Boolean, icon: String? = null, iconColor: Color = C.muted, right: @Composable RowScope.() -> Unit = {}, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) C.selected else C.surface).border(if (on) 2.dp else 0.dp, if (on) C.accent else Color.Transparent, RoundedCornerShape(14.dp))
         .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (icon != null) Ic(icon, iconColor, 20)
@@ -330,27 +330,6 @@ private fun StepSalary(j: JobDraft, i: Int, n: Int) {
 }
 
 @Composable
-private fun StepBonus(j: JobDraft, i: Int, n: Int) {
-    StepHead("Шаг 4 из 10 · ${jobLabel(i, n)}", "Премии", "Если премий нет, просто нажмите «Дальше».")
-    @Composable fun line(t: String, s: String, on: Boolean, v: String, onV: (String) -> Unit, onT: () -> Unit) {
-        Li(56) {
-            Column(Modifier.weight(1f)) { T(t, 15, 700); Sub(s) }
-            if (on) Box(Modifier.width(92.dp)) { TextIn(v, onV, "0", number = true, suffix = "%") }
-            Toggle(on, onT)
-        }
-    }
-    Column {
-        line("Ежемесячная", "от оклада", j.monthly, j.monthlyPct, { j.monthlyPct = it }) { j.monthly = !j.monthly }
-        line("Квартальная", "в марте, июне, сентябре, декабре", j.quarterly, j.quarterlyPct, { j.quarterlyPct = it }) { j.quarterly = !j.quarterly }
-        line("Годовая", "месяц и размер", j.annual, j.annualPct, { j.annualPct = it }) { j.annual = !j.annual }
-    }
-    if (j.annual) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(12, 1, 3).forEach { m -> Chip("в ${PREP[m - 1]}", j.annualMonth == m, Modifier.weight(1f)) { j.annualMonth = m } } }
-    Lbl("Премию начисляют на")
-    Seg(listOf("Оклад за отработанное", "Полный оклад"), if (j.onWorked) 0 else 1) { j.onWorked = it == 0 }
-    Sub("Премия не гарантирована? Отметьте: план будет считать без неё, а пришедшую добавит при сверке.", size = 13)
-}
-
-@Composable
 internal fun StepDates(j: JobDraft, i: Int, n: Int, today: Date) {
     StepHead("Шаг 5 из 10 · ${jobLabel(i, n)}", "Когда платят?", "Числа месяца, как в договоре. Переносы на рабочие дни приложение сделает само.")
     var openA by remember { mutableStateOf(false) }; var openS by remember { mutableStateOf(false) }
@@ -414,10 +393,11 @@ private fun StepCheck(j: JobDraft, today: Date, sub: String, onSub: (String) -> 
                 Row(verticalAlignment = Alignment.CenterVertically) { T("Зарплата за ${monthLow(ym)} · ${dayMonth(s.salaryDate)}", 15, 700, modifier = Modifier.weight(1f)); Tag("≈ не проверено", C.amber, C.warnBg) }
                 Kv(buildList {
                     add("Оклад, ${s.workedDays} из ${s.normDays} дней" to money(s.base))
-                    if (s.bonus > 0) add("Премия" to money(s.bonus))
+                    addAll(bonusRows(s))
                     if (s.district > 0) add("Районный" to money(s.district))
                     if (s.north > 0) add("Северная ${fmtBp(t.northBp)}" to money(s.north))
                 })
+                s.bonusLines.filter { it.amount > 0 }.forEach { Sub("«${it.bonus.name}»: ${bonusFormula(it.bonus, bonusBaseOf(it, s), t.districtBp > 0 || t.northBp > 0)}", size = 12) }
                 Divider()
                 Kv(listOf("Начислено" to money(s.gross), "НДФЛ (две базы)" to money(-s.ndfl), "Аванс ${dayMonth(s.advanceDate)} на руки" to money(-s.advanceNet)) +
                     held.lines.map { it.withhold.name to money(-it.taken) } + listOf("К выплате" to money(calc)), total = true)

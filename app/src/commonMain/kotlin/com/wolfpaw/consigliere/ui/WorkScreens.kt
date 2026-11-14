@@ -39,10 +39,12 @@ fun WorkSheet(model: AppModel, job: Job, onClose: () -> Unit, onHistory: () -> U
                 add("Оклад · с ${dateFull(t.from)}" to ruble(t.salary))
                 add("Районный коэффициент" to fmtCoef(t.districtBp))
                 add("Северная надбавка" to (if (t.northBp > 0) fmtBp(t.northBp) else "нет"))
-                t.bonuses.forEach { add("Премия «${it.name}»" to (fmtBp(it.bp) + if (it.guaranteed) "" else " · без гарантии")) }
+                t.bonuses.forEach { add("Премия «${it.name}»" to ((if (it.fixed > 0) ruble(it.fixed) else fmtBp(it.bp)) + if (it.guaranteed) "" else " · без гарантии")) }
                 add("Аванс" to "${t.advanceDay}-го")
                 add("Зарплата" to "${t.salaryDay}-го")
             })
+            // Срок и база каждой премии: в таблице только размер.
+            t.bonuses.forEach { Sub("«${it.name}»: ${bonusWhen(it).replaceFirstChar { c -> c.lowercase() }}" + (if (it.fixed > 0) "" else ", ${bonusBase(it)}"), size = 12) }
         }
 
         val start = job.startedAt
@@ -254,17 +256,19 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
     var salary by remember(date) { mutableStateOf(if (preset) salary0.orEmpty() else amountText(base.salary)) }
     var coef by remember(date) { mutableStateOf(if (base.districtBp > 0) fmtCoef(base.districtBp) else "") }
     var north by remember(date) { mutableStateOf(bpField(base.northBp)) }
-    val bonus = remember(date) { mutableStateListOf<String>().apply { base.bonuses.forEach { add(bpField(it.bp)) } } }
+    val bonus = remember(date) { mutableStateListOf<String>().apply { base.bonuses.forEach { add(if (it.fixed > 0) amountText(it.fixed) else bpField(it.bp)) } } }
     var forAll by remember { mutableStateOf(false) }
 
     val newSalary = parseRub(salary) ?: 0L
     val coefBp = coefOf(coef)
     val northBp = bpOf(north)
-    val bonusBp = bonus.map { bpOf(it) }
-    val valid = newSalary > 0 && coefBp != null && northBp != null && bonusBp.all { it != null }
+    // Новое значение каждой премии: для суммы копейки, для процента базисные пункты; null — не разобрано.
+    val bonusNew = bonus.mapIndexed { i, txt -> if (base.bonuses.getOrNull(i)?.fixed.let { it != null && it > 0 }) parseRub(txt.replace(" ", "")) else bpOf(txt)?.toLong() }
+    val bonusOld = base.bonuses.map { if (it.fixed > 0) it.fixed else it.bp.toLong() }
+    val valid = newSalary > 0 && coefBp != null && northBp != null && bonusNew.all { it != null }
     val raise = newSalary > base.salary
     val changed = valid && !model.pastRecordAt(job.id, date) && (newSalary != base.salary || coefBp != base.districtBp || northBp != base.northBp ||
-        bonusBp.indices.any { bonusBp[it] != base.bonuses[it].bp })
+        bonusNew.indices.any { bonusNew[it] != bonusOld[it] })
     val edit: (JobTerms) -> JobTerms = { t ->
         t.copy(
             salary = if (newSalary != base.salary) newSalary else t.salary,
@@ -272,8 +276,8 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
             northBp = if (northBp != null && northBp != base.northBp) northBp else t.northBp,
             bonuses = t.bonuses.map { b ->
                 val k = base.bonuses.indexOfFirst { it.name == b.name }
-                val nb = bonusBp.getOrNull(k)
-                if (k >= 0 && nb != null && nb != base.bonuses[k].bp) b.copy(bp = nb) else b
+                val nb = bonusNew.getOrNull(k)
+                if (k < 0 || nb == null || nb == bonusOld[k]) b else if (b.fixed > 0) b.copy(fixed = nb) else b.copy(bp = nb.toInt())
             },
             raiseForAll = if (raise) forAll else t.raiseForAll,
         )
@@ -289,7 +293,10 @@ fun WorkChangeSheet(model: AppModel, job: Job, onClose: () -> Unit, date0: Date?
             Column(Modifier.weight(1f)) { Lbl("Северная надбавка"); Spacer(Modifier.height(6.dp)); TextIn(north, { north = it }, "0", number = true, suffix = "%") }
         }
         base.bonuses.forEachIndexed { i, b ->
-            Column { Lbl("Премия «${b.name}», % от оклада"); Spacer(Modifier.height(6.dp)); TextIn(bonus[i], { bonus[i] = it }, "0", number = true, suffix = "%") }
+            Column {
+                Lbl(if (b.fixed > 0) "Премия «${b.name}», сумма до налога" else "Премия «${b.name}», % ${bonusBase(b)}"); Spacer(Modifier.height(6.dp))
+                if (b.fixed > 0) TextIn(bonus[i], { bonus[i] = it }, "0", number = true, suffix = "₽") else TextIn(bonus[i], { bonus[i] = it }, "0", number = true, suffix = "%")
+            }
         }
         if (raise) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

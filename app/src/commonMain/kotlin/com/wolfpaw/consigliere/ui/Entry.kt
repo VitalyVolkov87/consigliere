@@ -689,7 +689,7 @@ fun FlowSheet(model: AppModel, f: Flow, onClose: () -> Unit, onSalary: (Flow) ->
         }
         if (bill == null && side == null) {
             when {
-                f.ref.startsWith("salary:") || f.ref.startsWith("advance:") || f.ref.startsWith("vacation:") -> {
+                f.ref.startsWith("salary:") || f.ref.startsWith("advance:") || f.ref.startsWith("vacation:") || f.ref.startsWith("bonus:") -> {
                     Note("Сумма считается по окладу, премиям, надбавкам и НДФЛ. Если пришло другое, запишите доход с этой выплатой, и расчёт подстроится.", "info")
                     Row { Btn2("Как посчитано", "info") { onSalary(f) } }
                 }

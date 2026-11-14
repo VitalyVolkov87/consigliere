@@ -393,6 +393,17 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
                 OncePay(tb, d, tb.fixed, extra)
             }.sortedWith(compareBy<OncePay>({ it.date }, { it.bonus.name }))
 
+    /** Ссылка выплаты разовой премии (ключ плановой строки). */
+    fun onceRef(job: Job, o: OncePay) = "bonus:${job.id}:${o.date}:${o.bonus.name}"
+
+    /** НДФЛ разовой премии по основной и районной базе и накопленные базы до и после неё: для пояснения «как посчитано». */
+    class OnceTax(val main: Kop, val district: Kop, val year: NdflYear)
+
+    fun onceTax(job: Job, o: OncePay): OnceTax {
+        val t = yearTax(job, o.date.y).tax[o.key] ?: NO_TAX
+        return OnceTax(t.main, t.district, NdflYear(t.fromMain, t.toMain, t.fromDistrict, t.toDistrict))
+    }
+
     private val yearTaxes = HashMap<Pair<String, Int>, YearTax>()
 
     private fun yearTax(job: Job, y: Int): YearTax = yearTaxes[job.id to y]?.takeIf { it.job == job } ?: buildYearTax(job, y).also { yearTaxes[job.id to y] = it }
@@ -836,8 +847,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
             if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x)
         }
         onceBonuses(job).filter { it.date.ym == ym }.forEach { o ->
-            val tax = yearTax(job, o.date.y).tax[o.key] ?: NO_TAX
-            out += JobPay(o.date, "Премия «${o.bonus.name}»", "bonus:${job.id}:${o.date}:${o.bonus.name}", o.gross, tax.main + tax.district, period = o.date.ym)
+            val tax = onceTax(job, o)
+            out += JobPay(o.date, "Премия «${o.bonus.name}»", onceRef(job, o), o.gross, tax.main + tax.district, period = o.date.ym)
         }
         vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl, period = it.vacation.start.ym) }
         sickPays(job).forEach { p ->
