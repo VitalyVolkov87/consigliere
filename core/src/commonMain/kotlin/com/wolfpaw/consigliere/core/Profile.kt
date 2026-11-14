@@ -1081,6 +1081,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         val adj = HashMap<YearMonth, Kop>()
         val accounts = balances(today)
         val target = if (plan.any { it.ym == view }) view else plan.first().ym
+        var waiting = 0L
         for (pm in plan) {
             if (pm.ym > target) break
             val from = profile.planFrom?.takeIf { it.ym == pm.ym } ?: pm.ym.first
@@ -1116,11 +1117,17 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
                 if (parts[i].end >= today) continue
                 val diff = spent[i] - parts[i].allotted
                 if (diff == 0L) continue
+                // Экономия закрытой части без сверки после её конца не переносится: траты могли быть не записаны
+                // (решение Виталия, 14.11.2026). Остаток ждёт сверки в своём месяце; перерасход переносится как обычно.
+                if (diff < 0L && profile.planFrom != null && profile.reconciledOn.values.none { it > parts[i].end }) {
+                    if (pm.ym == target) waiting -= diff
+                    continue
+                }
                 carry(overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp, profile.choices[parts[i].start]))
             }
             if (pm.ym == target) {
                 return Now(today, pm, parts, spent, accounts, (incomes(pm.ym) + fixed(pm.ym) + cardCash(pm.ym) + transfers(pm.ym)).sortedBy { it.date },
-                    profile.ops.filter { it.date.ym == pm.ym }, moved, incoming, adj.filterKeys { it > pm.ym })
+                    profile.ops.filter { it.date.ym == pm.ym }, moved, incoming, adj.filterKeys { it > pm.ym }, waiting)
             }
         }
         error("нет месяца плана")

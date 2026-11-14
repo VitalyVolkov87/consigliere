@@ -51,7 +51,7 @@ fun TopCard(now: Now, sel: Int?, onPick: (Int?) -> Unit, startOpen: Boolean = fa
             Head(when { now.isFuture -> "Будет на жизнь в ${PREP[m.m - 1]}"; now.isPast -> "Итог ${GEN[m.m - 1]}"; else -> "Осталось на жизнь в ${PREP[m.m - 1]}" }, open, onInfo)
             T("${money(left)} ₽", 42, 800, if (left < 0) C.red else C.text, spacing = (-0.02).em, lines = 1)
             Sub(if (now.isFuture) "делится на ${now.parts.size} ${plural(now.parts.size, "часть", "части", "частей")} по дням"
-                else "из ${money(now.monthLife)} · потрачено ${money(now.spentMonth)}", size = 14)
+                else "из ${money(now.monthLife)} · потрачено ${money(now.spentMonth)}" + (if (now.waiting > 0) " · ${money(now.waiting)} ждёт сверки" else ""), size = 14)
             Spacer(Modifier.height(10.dp))
             MonthRibbon(now) { onPick(it); open = false }
         } else {

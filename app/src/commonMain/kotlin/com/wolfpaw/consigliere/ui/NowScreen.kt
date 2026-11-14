@@ -214,7 +214,7 @@ private fun PartFeed(now: Now, profile: Profile, i: Int, act: NowActions, foldAl
         Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(C.surface).clickable { open = !open }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Ic(if (open) "chevu" else "chevd", C.muted, 16)
-            val range = if (foldAll) partLong(p) else "${fold.first().d}–${dayMonth(fold.last())}"
+            val range = if (foldAll) partLong(p) else if (fold.first() == fold.last()) dayMonth(fold.first()) else "${fold.first().d}–${dayMonth(fold.last())}"
             T(if (open) "Свернуть $range" else "$range · ${ops(n)}", 14, color = C.soft, modifier = Modifier.weight(1f), lines = 1)
             if (!open) T(money(sum, true), 14, 700)
         }
