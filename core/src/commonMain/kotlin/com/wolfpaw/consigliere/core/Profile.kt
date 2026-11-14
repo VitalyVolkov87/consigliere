@@ -1254,16 +1254,23 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
      * Как плановая строка меняет счета: доход — на основной свой счёт; платёж — с основного или со своего счёта платежа;
      * разовая досрочка — с выбранного счёта; взнос в цель — с основного на счёт цели.
      */
-    fun moves(f: Flow): List<Pair<String, Kop>> {
-        val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: return emptyList()
+    /**
+     * Какие счета меняет плановая строка. Если счёт у строки не задан, деньги берутся с первого своего счёта ([unassigned] = null)
+     * или с безымянного «общего» счёта ([unassigned] = "") — так считает радар: главное — общая сумма своих денег,
+     * нехватка на конкретном счёте — только для строк с явно заданным счётом (замечание Виталия 14.11.2026).
+     */
+    fun moves(f: Flow, unassigned: String? = null): List<Pair<String, Kop>> {
+        val first = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: return emptyList()
+        val main = unassigned ?: first
         // Повторяющийся перевод: со своего счёта на счёт «куда», в плане он расход, доход или нейтрален (см. [transferLife]).
         recOf(f.ref)?.takeIf { it.kind == RecKind.TRANSFER }?.let { r ->
             if (transferLife(r) == null) return emptyList()
             val dest = r.to ?: return emptyList()
             return listOf((r.account?.takeIf { hasAccount(it) } ?: main) to -f.amount, dest to f.amount)
         }
+        // Доход без указанного счёта приходит на первый свой счёт (зарплатная карта), даже для радара.
         if (f.kind == Flow.Kind.INCOME) return listOf((profile.incomeAccount["${f.ref}@${f.planDate.ym}"]?.takeIf { a -> profile.accounts.any { it.name == a } }
-            ?: recOf(f.ref)?.account?.takeIf { hasAccount(it) } ?: main) to f.amount)
+            ?: recOf(f.ref)?.account?.takeIf { hasAccount(it) } ?: first) to f.amount)
         // Погашение кредитки: со своего счёта на карту, долг уменьшается.
         if (CardLedger.isCard(f)) {
             val card = profile.accounts.firstOrNull { it.card?.id == f.ref.split(':').getOrNull(1) }?.name

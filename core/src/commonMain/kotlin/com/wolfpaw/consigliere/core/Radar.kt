@@ -58,7 +58,7 @@ object Radar {
         var d = today.plusDays(1)
         var spent = 0L
         while (d <= last) {
-            flows[d]?.forEach { f -> e.moves(f).forEach { (acc, k) -> if (acc in own) bal[acc] = (bal[acc] ?: 0L) + k } }
+            flows[d]?.forEach { f -> e.moves(f, "").forEach { (acc, k) -> if (acc in own || acc == "") bal[acc] = (bal[acc] ?: 0L) + k } }
             ahead[d]?.forEach { o -> bal[o.account] = (bal[o.account] ?: 0L) + o.amount }
             spent += life[d] ?: 0L
             out += DayCash(d, HashMap(bal), spent)
@@ -82,10 +82,12 @@ object Radar {
                 "Отложите покупки до ${till?.let { fmtDay(it) } ?: "следующего дохода"}, переведите из накоплений или перенесите платёж")
         }
         // 2. На одном своём счёте минус, хотя на другом своём есть деньги — нужен перевод, а не тревога.
-        val move = days.firstOrNull { day -> day.own >= 0 && day.byAccount.values.any { it < 0 } && (short == null || day.date < short.date) }
+        // Нехватка на конкретном счёте: только счета с явно заданными платежами; «общий» счёт ("") — это лишь вклад в общую сумму.
+        // Свободные деньги на счёте = его остаток плюс его доля «общего» минуса не считаем: это гипотеза, а не план.
+        val move = days.firstOrNull { day -> day.own >= 0 && day.byAccount.any { it.key != "" && it.value < 0 } && (short == null || day.date < short.date) }
         if (move != null) {
-            val (acc, v) = move.byAccount.entries.first { it.value < 0 }.let { it.key to it.value }
-            val donor = move.byAccount.filter { it.key != acc }.maxByOrNull { it.value }
+            val (acc, v) = move.byAccount.entries.first { it.key != "" && it.value < 0 }.let { it.key to it.value }
+            val donor = move.byAccount.filter { it.key != acc && it.key != "" }.maxByOrNull { it.value }
             out += Risk("move", move.date, -v, "На «$acc» не хватит",
                 "${fmtDay(move.date)} на «$acc» будет ${fmtRub(v)} ₽, а на «${donor?.key}» есть ${fmtRub(donor?.value ?: 0)} ₽",
                 "Переведите ${fmtRub(-v)} ₽ на «$acc» до ${fmtDay(move.date)}")
