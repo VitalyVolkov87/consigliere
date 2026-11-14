@@ -183,9 +183,10 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
         val vacPay = if (f.ref.startsWith("vacation")) engine.vacationPays(job).firstOrNull { it.date == f.date } else null
         val lessSalary = vacPay?.let { v ->
             remember(job, v.vacation, model.profile) {
-                val without = Engine(model.profile.copy(jobs = model.profile.jobs.map { j -> if (j.id == job.id) j.copy(vacations = j.vacations.filter { it.start != v.vacation.start }) else j }))
+                val jobWithout = job.copy(vacations = job.vacations.filter { it.start != v.vacation.start })
+                val without = Engine(model.profile.copy(jobs = model.profile.jobs.map { j -> if (j.id == job.id) jobWithout else j }))
                 val ym = v.vacation.start.ym
-                val a = engine.slip(job, ym); val b = without.slip(job, ym)
+                val a = engine.slip(job, ym); val b = without.slip(jobWithout, ym)
                 val n = v.vacation.start.let { st -> (0 until v.days).count { i -> val d = st.plusDays(i.toLong()); d.ym == st.ym && job.schedule.scheduled(engine.cal, d) } }
                 if (a.salaryDate > v.date && b.salaryNet > a.salaryNet) LessSalary(a.salaryDate, a.salaryNet, b.salaryNet, n, v.vacation.start.m, v.date) else null
             }
@@ -269,11 +270,11 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
                         Row { T("Отпуск ${vacRange(v.vacation)}", 15, 700, modifier = Modifier.weight(1f)); Sub("${v.days} ${plural(v.days, "календарный день", "календарных дня", "календарных дней")}, рабочих $workdays") }
                         val held = engine.withholdOf(job, f.ref, f.date)
                         val earned12 = engine.earnings12(job, v.vacation)
-                        Kv(listOfNotNull(if (earned12 > 0 && (basis == Engine.AvgBasis.MANUAL || basis == Engine.AvgBasis.PERIOD)) "Начислено за 12 месяцев" to money(earned12) else null) +
+                        Kv(listOfNotNull(if (earned12 > 0 && (basis == Engine.AvgBasis.MANUAL || basis == Engine.AvgBasis.PERIOD)) "Начислено за расчётный период" to money(earned12) else null) +
                             listOf("Средний дневной заработок" to money(v.avgDaily), "× ${days(v.days)} отпуска" to money(v.gross), "НДФЛ" to money(-v.ndfl)) + rcRows + withholdRows(held) +
                             listOf("К выплате" to money(held?.left ?: v.net)), total = true)
                         val entered = engine.earningsBeforeIn(job, v.vacation)
-                        if (entered > 0) Sub("В начисленное входит ${money(entered)}, которые вы ввели за месяцы до начала учёта.", size = 12)
+                        if (entered > 0) Sub(if (entered == earned12) "Всё это вы ввели за месяцы до начала учёта." else "В том числе ${money(entered)} вы ввели за месяцы до начала учёта.", size = 12)
                         RecalcNote(rc)
                         WithholdCutNote(held)
                         Sub(when (basis) {
