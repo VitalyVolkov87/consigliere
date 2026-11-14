@@ -8,9 +8,13 @@ package com.wolfpaw.consigliere.core
 /**
  * Новая запись условий с даты [from]. За основу берутся условия, действовавшие на эту дату, к ним применяется [edit].
  * Если запись с такой датой уже есть, она заменяется. Записи после [from] не трогаются: каждая хранит свои значения.
+ * [today] — день ввода: если [from] раньше него, запись вводится задним числом ([JobTerms.enteredOn]) и уже прошедшие выплаты
+ * не меняются. Замена записи на ту же дату оставляет её дату ввода: это исправление, а не новое условие.
  */
-fun Job.changedFrom(from: Date, edit: (JobTerms) -> JobTerms): Job {
-    val next = edit(termsAt(from)).copy(from = from)
+fun Job.changedFrom(from: Date, today: Date? = null, edit: (JobTerms) -> JobTerms): Job {
+    val same = terms.firstOrNull { it.from == from }
+    val entered = if (same != null) same.enteredOn else today?.takeIf { from < it }
+    val next = edit(termsAt(from)).copy(from = from, enteredOn = entered)
     return copy(terms = (terms.filter { it.from != from } + next).sortedBy { it.from })
 }
 
@@ -18,8 +22,8 @@ fun Job.changedFrom(from: Date, edit: (JobTerms) -> JobTerms): Job {
  * Индексация: оклад × (1 + [bp] / 10 000) с даты [from], округление до копейки. Остальные условия прежние.
  * Индексация считается повышением для всех сотрудников ([JobTerms.raiseForAll]).
  */
-fun Job.indexedFrom(from: Date, bp: Int): Job =
-    changedFrom(from) { it.copy(salary = divRound(it.salary * (10_000L + bp), 10_000L), raiseForAll = true) }
+fun Job.indexedFrom(from: Date, bp: Int, today: Date? = null): Job =
+    changedFrom(from, today) { it.copy(salary = divRound(it.salary * (10_000L + bp), 10_000L), raiseForAll = true) }
 
 /**
  * Коэффициент повышения для среднего заработка (ПП № 922, п. 16). [amount] — начислено по записи с номером [index]

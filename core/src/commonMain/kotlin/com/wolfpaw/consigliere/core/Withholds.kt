@@ -6,15 +6,43 @@ package com.wolfpaw.consigliere.core
  * Предел по ст. 138 ТК и очерёдность по ст. 111 закона 229-ФЗ — в [Withholds.apply].
  */
 
-/** Выплата работы до удержаний: начислено [gross] и НДФЛ [ndfl] именно с этой выплаты. */
-data class JobPay(val date: Date, val title: String, val ref: String, val gross: Kop, val ndfl: Kop) {
+/**
+ * Выплата работы до удержаний: начислено [gross] и НДФЛ [ndfl] именно с этой выплаты. Если условия менялись задним числом
+ * (задача №28), в выплату входит перерасчёт [recalc] за прошлые месяцы: он уже включён в [gross] и [ndfl].
+ * [period] — месяц, за который выплата (для зарплаты и аванса месяц начисления, для отпускных месяц начала отпуска).
+ */
+data class JobPay(
+    val date: Date, val title: String, val ref: String, val gross: Kop, val ndfl: Kop,
+    val recalc: List<PayRecalc> = emptyList(), val period: YearMonth? = null,
+) {
+    val net: Kop get() = gross - ndfl
+    /** Выплата без перерасчёта: начислено и НДФЛ только за её собственный период. */
+    val ownGross: Kop get() = gross - recalc.sumOf { it.gross }
+    val ownNdfl: Kop get() = ndfl - recalc.sumOf { it.ndfl }
+}
+
+/**
+ * Перерасчёт за месяц [ym] в выплате: условия изменены задним числом, а выплаты месяца уже пришли по прежним.
+ * [main] и [district] — на сколько больше начислено в основную и районную базу, [ndfl] — НДФЛ с этой добавки
+ * (она входит в базу в день выплаты, на которой приходит).
+ */
+data class PayRecalc(val ym: YearMonth, val main: Kop, val district: Kop, val ndfl: Kop = 0L) {
+    val gross: Kop get() = main + district
     val net: Kop get() = gross - ndfl
 }
 
-/** Одно удержание в выплате: [wanted] — сколько положено по условиям, [taken] — сколько удержано после предела. */
-data class WithholdLine(val withhold: Withhold, val wanted: Kop, val taken: Kop, val carried: Kop = 0L) {
-    /** Не удержано из-за предела (с учётом долга прошлых выплат [carried]); уходит долгом на следующие выплаты. */
-    val cut: Kop get() = wanted + carried - taken
+/** Доудержание за месяц [ym]: сколько не удержали из выплат этого месяца, потому что запись удержания ввели задним числом. */
+data class RecalcPart(val ym: YearMonth, val amount: Kop)
+
+/**
+ * Одно удержание в выплате: [wanted] — сколько положено по условиям, [taken] — сколько удержано после предела.
+ * [recalc] — доудержание за прошлые месяцы (запись введена задним числом): оно входит в [taken] вместе с остальным
+ * и подчиняется тому же пределу.
+ */
+data class WithholdLine(val withhold: Withhold, val wanted: Kop, val taken: Kop, val carried: Kop = 0L, val recalc: List<RecalcPart> = emptyList()) {
+    val recalcSum: Kop get() = recalc.sumOf { it.amount }
+    /** Не удержано из-за предела (с учётом долга прошлых выплат [carried] и доудержания); уходит долгом на следующие выплаты. */
+    val cut: Kop get() = wanted + carried + recalcSum - taken
 }
 
 /**
@@ -95,20 +123,29 @@ object Withholds {
      * а [debts] — долг по записям (ключ [Withhold.key]) с прошлых выплат: он прибавляется к положенному и удерживается в пределе.
      * В пределах считаются только записи с ненулевой суммой к удержанию.
      */
-    fun apply(all: List<Withhold>, date: Date, gross: Kop, ndfl: Kop, firstFor: (Withhold) -> Boolean, debts: Map<String, Kop>): WithholdResult {
+    fun apply(
+        all: List<Withhold>, date: Date, gross: Kop, ndfl: Kop, firstFor: (Withhold) -> Boolean, debts: Map<String, Kop>,
+        recalc: Map<String, List<RecalcPart>> = emptyMap(),
+    ): WithholdResult {
         val net = gross - ndfl
-        val act = all.filter { !it.self && it.activeOn(date) }
+        // Доудержание (запись введена задним числом) идёт по ключу строки; если сама запись к этой выплате уже закончилась,
+        // берётся её последняя запись: нужны её очередь и предел.
+        val live = all.filter { !it.self && it.activeOn(date) }
+        val extra = recalc.filterValues { p -> p.any { it.amount > 0 } }.keys.filter { k -> live.none { it.key == k } }
+            .mapNotNull { k -> all.filter { !it.self && it.key == k }.maxByOrNull { it.from?.epochDay ?: Long.MIN_VALUE } }
+        val act = live + extra
         val tiers = act.map { tier(it) }
-        val now = act.map { wanted(it, date, gross, ndfl, firstFor(it)) }
+        val now = act.map { if (it.activeOn(date)) wanted(it, date, gross, ndfl, firstFor(it)) else 0L }
         val carried = act.indices.map { if (tiers[it] > 0) debts[act[it].key] ?: 0L else 0L }
-        val wants = act.indices.map { now[it] + carried[it] }
+        val back = act.map { w -> recalc[w.key]?.filter { it.amount > 0 } ?: emptyList() }
+        val wants = act.indices.map { now[it] + carried[it] + back[it].sumOf { r -> r.amount } }
         val taken = wants.toMutableList()
-        val live = act.indices.filter { tiers[it] > 0 && wants[it] > 0 }
-        val capBp = live.maxOfOrNull { limitBp(act[it]) } ?: 0
+        val inLimit = act.indices.filter { tiers[it] > 0 && wants[it] > 0 }
+        val capBp = inLimit.maxOfOrNull { limitBp(act[it]) } ?: 0
         val base = net.coerceAtLeast(0)
         var room = base * capBp / 10_000
         for (t in 1..3) {
-            val idx = live.filter { tiers[it] == t }
+            val idx = inLimit.filter { tiers[it] == t }
             if (idx.isEmpty()) continue
             val groupBp = idx.maxOf { limitBp(act[it]) }
             val allowed = minOf(base * groupBp / 10_000, room)
@@ -126,7 +163,7 @@ object Withholds {
             left -= taken[i]
         }
         val debtAfter = act.indices.filter { tiers[it] > 0 }.associate { act[it].key to wants[it] - taken[it] }
-        return WithholdResult(net, act.indices.map { WithholdLine(act[it], now[it], taken[it], carried[it]) }, capBp, debtAfter)
+        return WithholdResult(net, act.indices.map { WithholdLine(act[it], now[it], taken[it], carried[it], back[it]) }, capBp, debtAfter)
     }
 
     /** [total] делится по весам [weights] до копейки; остаток копеек получают самые большие дробные части (при равенстве — первые). */
@@ -145,11 +182,15 @@ object Withholds {
  * Правка «с даты» (как условия работы, [changedFrom]): запись строки [key], действовавшая на [from], заканчивается накануне,
  * новая запись [new] начинается с [from]. Прошлое не меняется. Если дальше уже есть запись этой строки, новая заканчивается
  * перед ней: записи одной строки не пересекаются.
+ * [today] — день ввода: если [from] раньше него, правка задним числом (задача №28): выплаты, которые уже пришли, остаются как были,
+ * в записях помнится день ввода ([Withhold.enteredOn]) и прежний конец оборванной записи ([Withhold.cuts]).
  */
-fun Job.withholdChangedFrom(key: String, from: Date, new: Withhold): Job {
+fun Job.withholdChangedFrom(key: String, from: Date, new: Withhold, today: Date? = null): Job {
     val line = withholds.filter { it.key == key }
     val others = withholds.filter { it.key != key }
     val laterStart: Date? = line.mapNotNull { it.from }.filter { it > from }.minOrNull()
+    val retro = today != null && from < today
+    val replaced = line.firstOrNull { it.from == from }
     val old = line.mapNotNull { r ->
         val rFrom = r.from
         val rUntil = r.until
@@ -157,7 +198,7 @@ fun Job.withholdChangedFrom(key: String, from: Date, new: Withhold): Job {
             rFrom == from -> null
             rFrom != null && rFrom > from -> r
             rUntil != null && rUntil < from -> r
-            else -> r.copy(until = from.plusDays(-1))
+            else -> r.copy(until = from.plusDays(-1), cuts = if (retro && today != null) r.cuts + WithholdCut(today, rUntil) else r.cuts)
         }
     }
     val wanted = new.until
@@ -166,7 +207,9 @@ fun Job.withholdChangedFrom(key: String, from: Date, new: Withhold): Job {
         wanted == null || wanted >= laterStart -> laterStart.plusDays(-1)
         else -> wanted
     }
-    val added = new.copy(id = key, from = from, until = until)
+    // Замена записи на ту же дату — исправление: дата ввода прежней записи остаётся.
+    val entered = if (replaced != null) replaced.enteredOn else if (retro) today else null
+    val added = new.copy(id = key, from = from, until = until, enteredOn = entered, cuts = emptyList())
     return copy(withholds = others + (old + added).sortedBy { it.from?.epochDay ?: Long.MIN_VALUE })
 }
 
@@ -186,8 +229,22 @@ fun Job.withholdEndedOn(key: String, last: Date): Job {
     return copy(withholds = withholds.filter { it.key != key } + line)
 }
 
-/** Новая строка удержаний. */
-fun Job.withholdAdded(w: Withhold): Job = copy(withholds = withholds + w)
+/**
+ * Новая строка удержаний. [today] — день ввода: если запись начинается раньше него, она введена задним числом
+ * (задача №28): выплаты, которые уже пришли, остаются как были, недостающее удерживается со следующей выплаты.
+ */
+fun Job.withholdAdded(w: Withhold, today: Date? = null): Job {
+    val from = w.from
+    val retro = today != null && from != null && from < today
+    return copy(withholds = withholds + w.copy(enteredOn = if (retro) today else null, cuts = emptyList()))
+}
+
+/** Записи удержаний такими, какими они были известны в конце дня [t]: введённые позже не входят, оборванные позже не оборваны. */
+fun Job.withholdsKnownAt(t: Date): List<Withhold> = withholds.mapNotNull { it.knownAt(t) }
+
+/** Дни, когда удержания менялись задним числом (по возрастанию): ввод записи и обрыв записи. */
+fun Job.withholdCutDates(): List<Date> =
+    (withholds.mapNotNull { it.enteredOn } + withholds.flatMap { w -> w.cuts.map { it.on } }).distinct().sorted()
 
 /** Строки удержаний работы: по одной записи на строку — действующая на [d], иначе последняя. Для списка в «Моих данных». */
 fun Job.withholdLines(d: Date): List<Withhold> =

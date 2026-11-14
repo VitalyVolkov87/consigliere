@@ -57,11 +57,26 @@ data class Withhold(
     val payDay: Int = 0,
     /** Удерживать и с части больничного, которую платит СФР (по умолчанию нет: её платит фонд, не работодатель). */
     val onSfr: Boolean = false,
+    /** День, когда запись введена задним числом ([from] раньше него; задача №28). null — введена вовремя. */
+    val enteredOn: Date? = null,
+    /** Обрывы записи задним числом: правка с прошлой даты закончила её раньше ([until] уже новый), здесь — как было. */
+    val cuts: List<WithholdCut> = emptyList(),
 ) {
     /** Общий ключ строки: у старых записей без [id] — вид и название. */
     val key: String get() = id.ifEmpty { "$kind:$name" }
     fun activeOn(d: Date): Boolean = (from == null || d >= from) && (until == null || d <= until)
+
+    /** Запись такой, какой она была известна в конце дня [t]; null — к этому дню её ещё не вводили. */
+    fun knownAt(t: Date): Withhold? {
+        val e = enteredOn
+        if (e != null && e > t) return null
+        val cut = cuts.filter { it.on > t }.minByOrNull { it.on } ?: return this
+        return copy(until = cut.was)
+    }
 }
+
+/** Запись удержания оборвана задним числом: [on] — день ввода правки, [was] — последний день удержания до неё (null — без границы). */
+data class WithholdCut(val on: Date, val was: Date?)
 
 /** Ребёнок, на которого платятся алименты. С 18-летия ([adultOn]) алименты на него не удерживаются. */
 data class Child(val name: String, val birth: Date) {
@@ -174,23 +189,77 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     private fun rawSlip(job: Job, ym: YearMonth): Payslip =
         rawSlips.getOrPut(job.id to ym) { payroll(job, ym).month(ym, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime) }
 
+    // ---------- Изменения задним числом (задача №28) ----------
+    //
+    // Запись условий, введённая задним числом ([JobTerms.enteredOn] = день ввода e), не меняет выплаты, которые уже пришли
+    // (дата выплаты не позже e): они считаются по условиям, какими те были до ввода. «Вид k» — условия, известные после k-го
+    // ввода (вид 0 — до первого, последний вид — все записи, то есть сама работа). Выплата идёт по самому раннему виду, после
+    // которого она уже пришла; разницу между последним видом и выплаченным [recalcOf] приносит со следующей выплатой.
+    // Без записей с днём ввода всё это не работает: выплаты считаются по работе, как раньше.
+
+    /** Дни, когда условия вводились задним числом, по возрастанию. */
+    private val termCutCache = HashMap<String, List<Date>>()
+    private fun termCuts(job: Job): List<Date> = termCutCache.getOrPut(job.id) { job.terms.mapNotNull { it.enteredOn }.distinct().sorted() }
+
+    /** Работа с условиями вида [k]: записи, введённые не позже [k]-го дня ввода. Последний вид — сама работа. */
+    private val termViews = HashMap<Pair<String, Int>, Job>()
+    private fun termsView(job: Job, k: Int): Job {
+        val cuts = termCuts(job)
+        if (k >= cuts.size) return job
+        return termViews.getOrPut(job.id to k) {
+            val limit = if (k == 0) null else cuts[k - 1]
+            val known = job.terms.filter { t -> val e = t.enteredOn; e == null || (limit != null && e <= limit) }
+            job.copy(id = "${job.id}#$k", terms = known.ifEmpty { listOf(job.terms.minBy { it.from }) })
+        }
+    }
+
+    /**
+     * Номер вида, по которому выплачена выплата: самый ранний вид k, при котором выплата пришла не позже дня следующего
+     * ввода (его условий она не знала). [dateOf] — дата выплаты по условиям вида: ввод мог сдвинуть и день выплаты.
+     */
+    private fun paidIndex(job: Job, dateOf: (Job) -> Date): Int {
+        val cuts = termCuts(job)
+        var k = 0
+        while (k < cuts.size && dateOf(termsView(job, k)) > cuts[k]) k++
+        return k
+    }
+
+    private fun paidView(job: Job, dateOf: (Job) -> Date): Job = termsView(job, paidIndex(job, dateOf))
+
+    /**
+     * Листок месяца так, как выплаты пришли: аванс по условиям, известным ему, вторая часть зарплаты по условиям, известным ей
+     * (она всё остальное: начислено минус выплаченный аванс). Без записей задним числом это [rawSlip].
+     */
+    private val paidSlips = HashMap<Pair<String, YearMonth>, Payslip>()
+    private fun paidSlip(job: Job, ym: YearMonth): Payslip {
+        if (termCuts(job).isEmpty()) return rawSlip(job, ym)
+        return paidSlips.getOrPut(job.id to ym) {
+            val adv = rawSlip(paidView(job) { rawSlip(it, ym).advanceDate }, ym)
+            val sal = rawSlip(paidView(job) { rawSlip(it, ym).salaryDate }, ym)
+            sal.copy(advanceGross = adv.advanceGross, advanceBase = adv.advanceBase, advanceDate = adv.advanceDate)
+        }
+    }
+
     /**
      * Листок месяца с НДФЛ по накопленной годовой базе (FIN-NDFL-YEAR, задача №27). Аванс и вторая часть зарплаты — две выплаты
      * в свои даты: каждая облагается с базы на день выплаты, зарплата за декабрь, выплаченная в январе, идёт в базу нового года.
      */
     fun slip(job: Job, ym: YearMonth): Payslip {
-        val s = rawSlip(job, ym)
+        val s = paidSlip(job, ym)
         val adv = yearTax(job, s.advanceDate.y).tax["adv:$ym"] ?: NO_TAX
         val sal = yearTax(job, s.salaryDate.y).tax["sal:$ym"] ?: NO_TAX
         return s.copy(ndflMain = adv.main + sal.main, ndflDistrict = adv.district + sal.district, advanceNdfl = adv.main + adv.district)
     }
+
+    /** Условия на день [d] такими, по каким выплачена зарплата за месяц [ym]: для подписей в листке (после записи задним числом они прежние). */
+    fun paidTermsAt(job: Job, ym: YearMonth, d: Date): JobTerms = paidView(job) { rawSlip(it, ym).salaryDate }.termsAt(d)
 
     /**
      * Накопленная с 1 января база работы до первой и после последней выплаты месяца [ym] (аванс и вторая часть зарплаты): для пояснения
      * «как посчитан НДФЛ». Выплаты других видов между ними (отпускные) в базу входят.
      */
     fun ndflYear(job: Job, ym: YearMonth): NdflYear {
-        val s = rawSlip(job, ym)
+        val s = paidSlip(job, ym)
         val adv = yearTax(job, s.advanceDate.y).tax["adv:$ym"] ?: NO_TAX
         val sal = yearTax(job, s.salaryDate.y).tax["sal:$ym"] ?: NO_TAX
         val sameYear = s.advanceDate.y == s.salaryDate.y
@@ -230,7 +299,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         val pays = ArrayList<BasePay>()
         var m = YearMonth(y - 1, 12)
         while (m.y <= y) {
-            val s = rawSlip(job, m)
+            val s = paidSlip(job, m)
             val advDistrict = s.advanceGross - s.advanceBase
             if (s.advanceDate.y == y) pays += BasePay("adv:$m", s.advanceDate, 1, s.advanceBase, advDistrict)
             if (s.salaryDate.y == y) pays += BasePay("sal:$m", s.salaryDate, 0, s.mainBase - s.advanceBase, s.districtBase - advDistrict)
@@ -238,6 +307,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         }
         rawVacationPays(job).filter { it.date.y == y }.forEach { pays += BasePay("vac:${it.vacation.start}", it.date, 2, it.gross, 0) }
         rawSickPays(job).filter { it.employerDate.y == y }.forEach { pays += BasePay("sick:${it.leave.start}", it.employerDate, 3, it.employerGross, 0) }
+        // Перерасчёт за прошлые месяцы входит в базу в день выплаты, с которой приходит, после остальных выплат этого дня.
+        termRecalcs(job).values.flatten().filter { it.date.y == y }.forEach { pays += BasePay("rc:${it.payKey}:${it.part.ym}", it.date, 4, it.part.main, it.part.district) }
         pays.sortWith(compareBy<BasePay>({ it.date }, { it.order }))
 
         val startYear = y == profile.startMonth.y
@@ -259,7 +330,13 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         return YearTax(job, tax)
     }
 
-    private fun rawVacationPays(job: Job): List<VacationPay> = job.vacations.map { payroll(job, it.start.ym).vacationPay(it, job.earnings12, avgDaily = avgDaily(job, it)) }
+    /** Условия, по которым выплачены отпускные [v]: выплата, которая уже пришла до ввода задним числом, остаётся прежней. */
+    private fun vacationView(job: Job, v: Vacation): Job = paidView(job) { payroll(it, v.start.ym).vacationDate(v) }
+
+    private fun rawVacationPays(job: Job): List<VacationPay> = job.vacations.map { v ->
+        val vj = vacationView(job, v)
+        payroll(vj, v.start.ym).vacationPay(v, vj.earnings12, avgDaily = average(vj, v).first)
+    }
 
     /** Отпускные с НДФЛ по накопленной годовой базе на день выплаты. */
     fun vacationPays(job: Job): List<VacationPay> = rawVacationPays(job).map { p ->
@@ -279,9 +356,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      * 3. Нет заработка в расчётном периоде — по заработку за дни, отработанные в месяце начала отпуска до отпуска (п. 8).
      * 4. И его нет — от оклада на начало отпуска с районным и северными: сумма ÷ 29,3 (п. 9). Средний не бывает 0.
      */
-    fun avgDaily(job: Job, v: Vacation): Kop = average(job, v).first
+    fun avgDaily(job: Job, v: Vacation): Kop = average(vacationView(job, v), v).first
 
-    fun avgBasis(job: Job, v: Vacation): AvgBasis = average(job, v).second
+    fun avgBasis(job: Job, v: Vacation): AvgBasis = average(vacationView(job, v), v).second
 
     private fun average(job: Job, v: Vacation): Pair<Kop, AvgBasis> {
         if (job.earnings12 > 0) return divRound(job.earnings12 * 10, 12L * 293) to AvgBasis.MANUAL
@@ -320,8 +397,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     /** Начислено за 12 месяцев до отпуска по расчётам приложения, с коэффициентом повышения (для показа в листе отпускных). */
     fun earnings12(job: Job, v: Vacation): Kop {
-        if (job.earnings12 > 0) return job.earnings12
-        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { earnedFor(job, it, v) }
+        val vj = vacationView(job, v)
+        if (vj.earnings12 > 0) return vj.earnings12
+        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { earnedFor(vj, it, v) }
     }
 
     // ---------- Больничный (задача №3) ----------
@@ -330,13 +408,19 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      * Заработок за два календарных года перед годом начала больничного. Год введён вручную ([Job.earningsByYear]) — берётся он;
      * иначе начислено по расчётам приложения за месяцы года (месяцы до «Работаю с» не берутся) плюс отпускные, выплаченные в этом году.
      */
-    fun sickYears(job: Job, leave: SickLeave): List<SickYear> = listOf(leave.start.y - 2, leave.start.y - 1).map { y ->
-        val manual = job.earningsByYear[y]
+    fun sickYears(job: Job, leave: SickLeave): List<SickYear> = sickYearsOf(job, sickView(job, leave), leave)
+
+    /** Условия, по которым выплачено пособие работодателя: выплата, которая уже пришла до ввода задним числом, остаётся прежней. */
+    private fun sickView(job: Job, leave: SickLeave): Job = paidView(job) { employerPayday(it, leave.end) }
+
+    /** [job] — работа (отпускные в заработок идут такими, как выплачены), [view] — её условия на день выплаты пособия. */
+    private fun sickYearsOf(job: Job, view: Job, leave: SickLeave): List<SickYear> = listOf(leave.start.y - 2, leave.start.y - 1).map { y ->
+        val manual = view.earningsByYear[y]
         if (manual != null) SickYear(y, manual, SickRules.limit(y), manual = true, months = 12)
         else {
-            val start = job.startedAt
+            val start = view.startedAt
             val ms = (1..12).map { YearMonth(y, it) }.filter { start == null || it.last >= start }
-            val earned = ms.sumOf { rawSlip(job, it).gross } + rawVacationPays(job).filter { it.date.y == y }.sumOf { it.gross }
+            val earned = ms.sumOf { rawSlip(view, it).gross } + rawVacationPays(job).filter { it.date.y == y }.sumOf { it.gross }
             SickYear(y, earned, SickRules.limit(y), manual = false, months = ms.size)
         }
     }
@@ -355,7 +439,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         var sfr = leave.end
         var n = 0
         while (n < 10) { sfr = sfr.plusDays(1); if (cal.isWorkday(sfr)) n++ }
-        return Sick.pay(leave, sickYears(job, leave), job.termsAt(leave.start).districtBp, job.seniorityMonths, employerPayday(job, leave.end), sfr)
+        val vj = sickView(job, leave)
+        return Sick.pay(leave, sickYearsOf(job, vj, leave), vj.termsAt(leave.start).districtBp, job.seniorityMonths, employerPayday(vj, leave.end), sfr)
     }
 
     private fun rawSickPays(job: Job): List<SickPay> = job.sick.map { rawSickPay(job, it) }
@@ -368,6 +453,83 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
 
     fun sickPays(job: Job): List<SickPay> = rawSickPays(job).map { withYearTax(job, it) }
 
+    /** Выплата работодателя, которая получает перерасчёт: ключ как у [BasePay], ссылка как у [JobPay]. */
+    private class PayEvent(val date: Date, val order: Int, val ref: String, val key: String)
+
+    /** Аванс, вторая часть зарплаты и отпускные, которые приходят в месяце [ym] (без сумм: только дата и ключи). Порядок как в [BasePay]. */
+    private fun payEvents(job: Job, ym: YearMonth): List<PayEvent> {
+        val out = ArrayList<PayEvent>()
+        val start = job.startedAt
+        for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
+            if (start != null && x.last < start) continue
+            val p = paidSlip(job, x)
+            if (p.salaryDate.ym == ym) out += PayEvent(p.salaryDate, 0, "salary:${job.id}:$x", "sal:$x")
+            if (p.advanceDate.ym == ym) out += PayEvent(p.advanceDate, 1, "advance:${job.id}:$x", "adv:$x")
+        }
+        rawVacationPays(job).filter { it.date.ym == ym }.forEach { out += PayEvent(it.date, 2, "vacation:${job.id}:${it.vacation.start}", "vac:${it.vacation.start}") }
+        return out
+    }
+
+    /**
+     * Первая выплата работодателя после дня [e] (дата строго позже [e]). Больничное пособие не берётся: перерасчёт приходит
+     * с зарплатой, авансом или отпускными. null — выплат дальше нет.
+     */
+    private fun nextPayAfter(job: Job, e: Date): PayEvent? =
+        generateSequence(e.ym.prev()) { it.next() }.take(4).flatMap { payEvents(job, it).asSequence() }.filter { it.date > e }
+            .minWithOrNull(compareBy<PayEvent>({ it.date }, { it.order }))
+
+    /** Перерасчёт [part] в выплате с ключом [payKey] (дата [date], ссылка [ref]). */
+    private class RecalcItem(val payKey: String, val ref: String, val date: Date, val part: PayRecalc)
+
+    private val termRecalcCache = HashMap<String, Map<String, List<RecalcItem>>>()
+
+    /**
+     * Перерасчёт за прошлые месяцы по ключам выплат: после каждого ввода задним числом (день e) за каждый месяц, зарплата за который
+     * уже пришла (не позже e), набегает разница между новыми условиями и прежними, а приходит она с первой выплатой после e.
+     * Разница считается по каждой базе отдельно, не меньше нуля: понижение задним числом ничего не забирает назад (вопрос тим-лиду).
+     * Отпускные и больничные уже выплаченные не пересчитываются.
+     */
+    private fun termRecalcs(job: Job): Map<String, List<RecalcItem>> {
+        val cuts = termCuts(job)
+        if (cuts.isEmpty()) return emptyMap()
+        return termRecalcCache.getOrPut(job.id) {
+            val out = LinkedHashMap<String, MutableList<RecalcItem>>()
+            for ((i, e) in cuts.withIndex()) {
+                val k = i + 1
+                val target = nextPayAfter(job, e) ?: continue
+                var m = profile.startMonth.prev().prev()
+                while (m <= e.ym) {
+                    val salary = paidSlip(job, m).salaryDate
+                    if (salary >= profile.startMonth.first && paidIndex(job) { rawSlip(it, m).salaryDate } < k) {
+                        val before = rawSlip(termsView(job, k - 1), m)
+                        val after = rawSlip(termsView(job, k), m)
+                        val main = maxOf(0L, after.mainBase - before.mainBase)
+                        val district = maxOf(0L, after.districtBase - before.districtBase)
+                        if (main + district > 0) {
+                            val list = out.getOrPut(target.key) { ArrayList() }
+                            val at = list.indexOfFirst { it.part.ym == m }
+                            if (at >= 0) list[at] = RecalcItem(target.key, target.ref, target.date, PayRecalc(m, list[at].part.main + main, list[at].part.district + district))
+                            else list += RecalcItem(target.key, target.ref, target.date, PayRecalc(m, main, district))
+                        }
+                    }
+                    m = m.next()
+                }
+            }
+            out
+        }
+    }
+
+    /** Выплата [pay] с перерасчётом, который приходит с ней (ключ выплаты [key]): сумма и НДФЛ выплаты растут на него. */
+    private fun withRecalc(job: Job, key: String, pay: JobPay): JobPay {
+        val items = termRecalcs(job)[key] ?: return pay
+        val tax = yearTax(job, pay.date.y).tax
+        val parts = items.sortedBy { it.part.ym }.map { r -> tax["rc:$key:${r.part.ym}"].let { t -> if (t == null) r.part else r.part.copy(ndfl = t.main + t.district) } }
+        return pay.copy(gross = pay.gross + parts.sumOf { it.gross }, ndfl = pay.ndfl + parts.sumOf { it.ndfl }, recalc = parts)
+    }
+
+    /** Все выплаты с перерасчётом за прошлые месяцы (задача №28), по датам: для предпросмотра правки и пояснений. */
+    fun recalcPayments(job: Job): List<JobPay> = months.flatMap { jobPayments(job, it) }.filter { it.recalc.isNotEmpty() }.sortedBy { it.date }
+
     /**
      * Выплаты работодателя, которые приходят в месяце [ym]: аванс, вторая выплата зарплаты, отпускные, больничные
      * (часть работодателя и часть СФР). Суммы — до удержаний: начислено и НДФЛ каждой выплаты.
@@ -378,14 +540,14 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
             if (start != null && x.last < start) continue
             val p = slip(job, x)
-            if (p.salaryDate.ym == ym) out += JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.gross - p.advanceGross, p.ndfl - p.advanceNdfl)
-            if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl)
+            if (p.salaryDate.ym == ym) out += withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.gross - p.advanceGross, p.ndfl - p.advanceNdfl, period = x))
+            if (p.advanceDate.ym == ym) out += withRecalc(job, "adv:$x", JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x))
         }
-        vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl) }
+        vacationPays(job).filter { it.date.ym == ym }.forEach { out += withRecalc(job, "vac:${it.vacation.start}", JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl, period = it.vacation.start.ym)) }
         sickPays(job).forEach { p ->
             val ref = "sick:${job.id}:${p.leave.start}"
-            if (p.employerDate.ym == ym) out += JobPay(p.employerDate, "Больничный, работодатель", ref, p.employerGross, p.employerNdfl)
-            if (p.sfrDays > 0 && p.sfrDate.ym == ym) out += JobPay(p.sfrDate, "Больничный, СФР", "$ref:sfr", p.sfrGross, p.sfrNdfl)
+            if (p.employerDate.ym == ym) out += JobPay(p.employerDate, "Больничный, работодатель", ref, p.employerGross, p.employerNdfl, period = p.leave.start.ym)
+            if (p.sfrDays > 0 && p.sfrDate.ym == ym) out += JobPay(p.sfrDate, "Больничный, СФР", "$ref:sfr", p.sfrGross, p.sfrNdfl, period = p.leave.start.ym)
         }
         return out
     }
@@ -397,9 +559,60 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     private fun isFirst(w: Withhold, pays: List<JobPay>, pay: JobPay): Boolean =
         pays.filter { w.activeOn(it.date) && (!it.ref.endsWith(":sfr") || w.onSfr) }.minWithOrNull(compareBy<JobPay>({ it.date }, { it.ref })) == pay
 
+    /** Записи удержаний, известные к выплате в день [date]: введённые задним числом в этот день или позже её не касаются. */
+    private fun knownWithholds(job: Job, date: Date): List<Withhold> =
+        if (job.withholdCutDates().isEmpty()) job.withholds else job.withholdsKnownAt(date.plusDays(-1))
+
     private fun computeWithhold(job: Job, pay: JobPay, pays: List<JobPay>, debts: Map<String, Kop>): WithholdResult {
-        val list = job.withholds.filter { !it.self && (!pay.ref.endsWith(":sfr") || it.onSfr) }
-        return Withholds.apply(list, pay.date, pay.gross, pay.ndfl, { w -> isFirst(w, pays, pay) }, debts)
+        val list = knownWithholds(job, pay.date).filter { !it.self && (!pay.ref.endsWith(":sfr") || it.onSfr) }
+        return Withholds.apply(list, pay.date, pay.gross, pay.ndfl, { w -> isFirst(w, pays, pay) }, debts, whRecalc(job)[pay.ref to pay.date] ?: emptyMap())
+    }
+
+    private val whRecalcCache = HashMap<String, Map<Pair<String, Date>, Map<String, List<RecalcPart>>>>()
+
+    /**
+     * Доудержание за прошлые месяцы: запись удержания введена или изменена задним числом (день ввода e). Выплаты не позже e уже
+     * пришли без неё; сколько с них положено по новой записи сверх прежней (по их собственной сумме после НДФЛ, без их предела),
+     * набегает за месяц выплаты и удерживается с первой выплаты после e, вместе с остальными удержаниями и в их пределе (ст. 138 ТК).
+     * То, что в предел не поместилось, уходит долгом на следующие выплаты, как и всё остальное. Меньше нуля не бывает:
+     * если запись задним числом уменьшили, назад ничего не возвращается (вопрос тим-лиду). Ключ: ссылка и дата выплаты → ключ строки → месяцы.
+     */
+    private fun whRecalc(job: Job): Map<Pair<String, Date>, Map<String, List<RecalcPart>>> {
+        val cuts = job.withholdCutDates()
+        if (cuts.isEmpty()) return emptyMap()
+        return whRecalcCache.getOrPut(job.id) {
+            val out = LinkedHashMap<Pair<String, Date>, LinkedHashMap<String, LinkedHashMap<YearMonth, Kop>>>()
+            for (e in cuts) {
+                val target = nextPayAfter(job, e) ?: continue
+                val was = job.withholdsKnownAt(e.plusDays(-1))
+                val now = job.withholdsKnownAt(e)
+                // (ключ строки, месяц) → сколько добавилось по выплатам, которые пришли не позже e
+                val diff = LinkedHashMap<Pair<String, YearMonth>, Kop>()
+                var m = profile.startMonth.prev()
+                while (m <= e.ym) {
+                    val pays = jobPayments(job, m)
+                    for (pay in pays) {
+                        if (pay.date > e || pay.date < profile.startMonth.first) continue
+                        val sfr = pay.ref.endsWith(":sfr")
+                        fun wanted(ws: List<Withhold>) = ws.filter { !it.self && it.activeOn(pay.date) && (!sfr || it.onSfr) }.groupBy { it.key }
+                            .mapValues { (_, rs) -> rs.sumOf { w -> Withholds.wanted(w, pay.date, pay.gross, pay.ndfl, isFirst(w, pays, pay)) } }
+                        val a = wanted(was); val b = wanted(now)
+                        for (key in b.keys) {
+                            val d = (b[key] ?: 0L) - (a[key] ?: 0L)
+                            if (d != 0L) diff.merge(key to (pay.period ?: pay.date.ym), d) { x, y -> x + y }
+                        }
+                    }
+                    m = m.next()
+                }
+                for ((km, d) in diff) {
+                    if (d <= 0) continue
+                    val byKey = out.getOrPut(target.ref to target.date) { LinkedHashMap() }
+                    val months = byKey.getOrPut(km.first) { LinkedHashMap() }
+                    months.merge(km.second, d) { x, y -> x + y }
+                }
+            }
+            out.mapValues { (_, byKey) -> byKey.mapValues { (_, months) -> months.entries.sortedBy { it.key }.map { RecalcPart(it.key, it.value) } } }
+        }
     }
 
     /** Выплаты работы по порядку с начала плана до месяца [ym]: недоудержанное из-за предела копится долгом по записи и уходит в следующие выплаты. */
@@ -425,7 +638,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      * Недоудержанное из-за предела переходит долгом на следующие выплаты. Записи «плачу сам» не удерживаются.
      */
     fun withhold(job: Job, pay: JobPay, pays: List<JobPay> = jobPayments(job, pay.date.ym)): WithholdResult {
-        if (job.withholds.none { !it.self && it.activeOn(pay.date) }) return WithholdResult(pay.net, emptyList(), 0)
+        if (knownWithholds(job, pay.date).none { !it.self && it.activeOn(pay.date) } && whRecalc(job)[pay.ref to pay.date].isNullOrEmpty()) return WithholdResult(pay.net, emptyList(), 0)
         if (pay.date.ym >= profile.startMonth) ledgerFor(job, pay.date.ym).results[pay.ref to pay.date]?.let { return it }
         return computeWithhold(job, pay, pays, emptyMap())
     }
@@ -599,8 +812,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             val pays = jobPayments(job, ym)
             val tag = if (profile.jobs.size > 1) " · ${job.name}" else ""
             for (w in job.withholds.filter { it.self }) {
-                val src = pays.filter { w.activeOn(it.date) && (!it.ref.endsWith(":sfr") || w.onSfr) }
-                val amt = src.sumOf { pay -> Withholds.wanted(w, pay.date, pay.gross, pay.ndfl, isFirst(w, pays, pay)) }
+                // Запись, введённая задним числом, к выплатам, которые уже пришли, не относится: недоплата прошлых месяцев в план не ставится.
+                val src = pays.filter { it.date.plusDays(-1).let { d -> w.knownAt(d)?.activeOn(it.date) == true } && (!it.ref.endsWith(":sfr") || w.onSfr) }
+                val amt = src.sumOf { pay -> w.knownAt(pay.date.plusDays(-1))?.let { wk -> Withholds.wanted(wk, pay.date, pay.gross, pay.ndfl, isFirst(wk, pays, pay)) } ?: 0L }
                 // Платёж не раньше первой выплаты, с которой он считается: иначе он встал бы в прошлое и потерялся.
                 if (amt > 0) out += Flow(maxOf(ym.day(w.payDay.coerceIn(1, 31)), src.minOf { it.date }), "${w.name}, плачу сам$tag", amt, Flow.Kind.PAYMENT, "wh:${job.id}:${w.key}")
             }
