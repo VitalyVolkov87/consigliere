@@ -121,14 +121,14 @@ fun HowCellSheet(engine: Engine, now: Now, ym: YearMonth, key: String, onClose: 
     if (pm == null || col == null) { onClose(); return }
     val loans = d.engine.profile.loans
     val rows: List<Pair<String, String>> = when {
-        key in LIST_KEYS -> { val fl = d.fixedOf(ym).filter { d.matches(key, it) }
+        key in LIST_KEYS -> { val fl = d.itemsOf(key, ym)
             if (fl.isEmpty()) listOf("Ничего не запланировано" to money(0)) else fl.map { "${it.title} · ${dayMonth(it.date)}" to money(it.amount) } + ("Всего" to money(fl.sumOf { it.amount })) }
         key in setOf("life", "income", "fixed") -> buildList {
             add("Резерв с ${GEN[ym.prev().m - 1]}" to money(pm.reserveStart))
             add("Доходы за ${monthLow(ym)}" to money(pm.income))
             add("Кредиты: платежи по графику" to money(-d.loans(ym)))
             add("Обязательные платежи" to money(-d.bills(ym)))
-            add("Покупки: свои плановые траты" to money(-d.purchases(ym)))
+            add("Покупки: свои плановые траты" to money(-d.purchasesFixed(ym)))
             add("Досрочно" to money(-d.prepay(ym)))
             add("Цели: откладываю на накопления" to money(-d.goals(ym)))
             add("Резерв на конец месяца, не трогать" to money(-pm.reserveEnd))
@@ -154,7 +154,7 @@ fun HowCellSheet(engine: Engine, now: Now, ym: YearMonth, key: String, onClose: 
 private val EXPLAIN = mapOf(
     "loans" to "Платежи по кредитам по графику.",
     "prepay" to "Досрочное погашение кредитов.",
-    "purchases" to "Свои запланированные траты и покупки: уходят из денег на жизнь заранее.",
+    "purchases" to "Свои плановые траты и покупки, в том числе записи с будущей датой.",
     "bills" to "Обязательные платежи: коммуналка, налоги, удержания.",
     "goals" to "Цели: что откладываю на накопления.",
 )

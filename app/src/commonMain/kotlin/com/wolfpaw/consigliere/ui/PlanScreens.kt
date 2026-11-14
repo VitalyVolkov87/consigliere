@@ -78,7 +78,15 @@ class PlanData(val engine: Engine, val now: Now) {
     fun prepay(ym: YearMonth) = fixedOf(ym).filter { it.kind == Flow.Kind.PREPAY }.sumOf { it.amount }
     /** Покупка: своя плановая трата (повторяющаяся, например подарки) или покупка в кредит. Остальные платежи — обязательные. */
     fun isBuy(f: Flow) = f.kind == Flow.Kind.PAYMENT && (f.ref.startsWith(Recurring.REF) || f.ref.startsWith("loanbuy:"))
-    fun purchases(ym: YearMonth) = fixedOf(ym).filter { isBuy(it) }.sumOf { it.amount }
+    /** Покупки по плану жизни: повторяющиеся траты и покупка в кредит (они уже в «обязательном»). */
+    fun purchasesFixed(ym: YearMonth) = fixedOf(ym).filter { isBuy(it) }.sumOf { it.amount }
+    /** Записи-покупки с будущей датой (FIN-PLANNED-SPEND): деньги своей части уже отложены, здесь они только показываются. */
+    fun futureBuys(ym: YearMonth): List<Flow> = engine.profile.ops.filter { it.date > now.today && it.date.ym == ym && it.amount < 0 && it.refundOf.isEmpty() }
+        .map { Flow(it.date, it.note.ifEmpty { it.category }.ifEmpty { "Покупка" }, -it.amount, Flow.Kind.PAYMENT, "op:${it.id}") }
+    /** Столбец «Покупки»: свои плановые траты, покупка в кредит и будущие записи-покупки. */
+    fun purchases(ym: YearMonth) = purchasesFixed(ym) + futureBuys(ym).sumOf { it.amount }
+    /** Строки столбца [key] месяца [ym] для перечня «Как посчитано». */
+    fun itemsOf(key: String, ym: YearMonth): List<Flow> = (fixedOf(ym).filter { matches(key, it) } + (if (key == "purchases") futureBuys(ym) else emptyList())).sortedBy { it.date }
     fun bills(ym: YearMonth) = fixedOf(ym).filter { it.kind == Flow.Kind.PAYMENT && !isBuy(it) }.sumOf { it.amount }
     /** Строка плана относится к столбцу [key] (кредиты, досрочно, покупки, платежи, цели). */
     fun matches(key: String, f: Flow) = when (key) {
@@ -231,7 +239,8 @@ private fun partLines(d: PlanData, pm: PlanMonth): List<PartLine> {
     return parts.map { p ->
         val i = inc.filter { p.contains(it.date) }.sumOf { it.amount }
         val inP = fix.filter { p.contains(it.date) }
-        fun sumKey(k: String) = money(inP.filter { d.matches(k, it) }.sumOf { it.amount })
+        val fut = d.futureBuys(pm.ym).filter { p.contains(it.date) }.sumOf { it.amount }
+        fun sumKey(k: String) = money(inP.filter { d.matches(k, it) }.sumOf { it.amount } + (if (k == "purchases") fut else 0L))
         val f = inP.sumOf { it.amount }
         val r = i - f - p.allotted
         bal += r

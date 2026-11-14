@@ -31,6 +31,9 @@ class PlanSetsShotsTest {
         // Запланированная покупка: подарки к Новому году.
         recurring = listOf(Recurring("gift", "Подарки к Новому году", RecKind.SPEND, rub(12_000), Date(2026, 12, 25), RecPeriod.YEAR)))
 
+    /** Будущая покупка-запись: подарки 11 декабря (FIN-PLANNED-SPEND). */
+    private val withFuture = demo.copy(ops = demo.ops + Op("fut", Date(2026, 12, 11), -rub(20_000), "Карта", "Подарки", "Подарки родным"))
+
     private fun model(p: Profile = demo) = AppModel(null, { Demo.today }, p)
     private fun plan(set: Int, years: Boolean = false, p: Profile = demo, setup: UiState.() -> Unit = {}) =
         UiState(tab = 1).also { it.planSet = set; it.plan.years = years; it.setup() }.let { ui -> @Composable { App(model(p), ui) } }
@@ -55,6 +58,9 @@ class PlanSetsShotsTest {
         // «Как посчитано» по ячейкам: покупки и цели.
         shot("PlanHowPurchases", { App(model(), UiState(tab = 1, sheet = SheetReq("howcell", id = "2026-12", account = "purchases")).also { it.planSet = 1 }) })
         shot("PlanHowGoals", { App(model(), UiState(tab = 1, sheet = SheetReq("howcell", id = "2026-12", account = "goals")).also { it.planSet = 1 }) })
+        // Будущая покупка-запись попадает в «Покупки» своего месяца, перечень с датами.
+        shot("PlanAllSplitFuture", plan(1, p = split.copy(ops = withFuture.ops)) { plan.month = YearMonth(2026, 12) })
+        shot("PlanHowPurchasesFuture", { App(model(withFuture), UiState(tab = 1, sheet = SheetReq("howcell", id = "2026-12", account = "purchases")).also { it.planSet = 1 }) })
         // Порядок наборов: во время перетаскивания и после (сохранён в профиле).
         shot("PlanDragging", plan(1) { plan.dragSet = 0; plan.dragDx = 90f })
         shot("PlanDragAfter", plan(3, p = demo.copy(planSetOrder = listOf("savings", "all", "life"))))
@@ -69,11 +75,21 @@ class PlanSetsShotsTest {
         d.months.forEach { pm ->
             // Кредиты, досрочка, покупки, платежи и цели вместе дают те же суммы, что давали «Платежи» и «Цели» до разделения.
             val flows = d.fixedOf(pm.ym)
-            assertEquals(flows.filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }, d.bills(pm.ym) + d.purchases(pm.ym))
+            assertEquals(flows.filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }, d.bills(pm.ym) + d.purchasesFixed(pm.ym))
             assertEquals(flows.filter { it.kind == Flow.Kind.GOAL }.sumOf { it.amount }, d.goals(pm.ym))
         }
         assertEquals(rub(12_000), d.purchases(YearMonth(2026, 12)))
         assertEquals(0L, d.purchases(YearMonth(2026, 11)))
+    }
+
+    @Test fun futureBuyIsShownInItsMonth() {
+        val d = PlanData(Engine(withFuture), model(withFuture).now())
+        assertEquals(rub(20_000), d.futureBuys(YearMonth(2026, 12)).sumOf { it.amount })
+        assertEquals(rub(32_000), d.purchases(YearMonth(2026, 12)))
+        assertEquals(rub(12_000), d.purchasesFixed(YearMonth(2026, 12)))
+        assertEquals(Date(2026, 12, 11), d.itemsOf("purchases", YearMonth(2026, 12)).first().date)
+        // Деньги на жизнь не меняются: план без записи и с ней одинаков.
+        assertEquals(Engine(demo).plan.map { it.life }, Engine(withFuture).plan.map { it.life })
     }
 
     @Test fun orderHelpers() {

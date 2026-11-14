@@ -205,7 +205,7 @@ private fun ColumnScope.WaterfallChart(d: PlanData, per: Per) {
     val left = if (per.months.size == 1 && per.first.ym == d.cur) d.now.monthLeft else null
     val steps = listOf(
         Triple("Кредиты", d.sum(per) { d.loans(it) }, C.red), Triple("Платежи", d.sum(per) { d.bills(it) }, C.muted),
-        Triple("Покупки", d.sum(per) { d.purchases(it) }, C.orange), Triple("Досроч.", d.sum(per) { d.prepay(it) }, C.accent),
+        Triple("Покупки", d.sum(per) { d.purchasesFixed(it) }, C.orange), Triple("Досроч.", d.sum(per) { d.prepay(it) }, C.accent),
         Triple("Цели", d.sum(per) { d.goals(it) }, C.violet),
     ).filter { it.second > 0 }
     val n = steps.size + 3
