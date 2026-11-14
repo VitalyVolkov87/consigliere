@@ -151,9 +151,10 @@ class PurchasesTest {
         assertEquals(cash(base, Date(2026, 11, 27)) + rub(1_500), cash(p, Date(2026, 11, 27)))
         assertEquals(cash(base, Date(2026, 11, 28)) - rub(1_000), cash(p, Date(2026, 11, 28)))
         assertEquals(cash(base, Date(2026, 11, 30)), cash(p, Date(2026, 11, 30)))
-        // Карта и общий остаток: покупка со счёта «Карта».
+        // Счёт «Карта»: только сама покупка 3 000. Было −1 000: деньги на жизнь списывались с первого счёта;
+        // теперь они к счетам не привязаны (замечание Виталия 14.11.2026, тим-лид).
         val d = Radar.cash(Engine(p), today).first { it.date == Date(2026, 11, 28) }
-        assertEquals(Radar.cash(Engine(base), today).first { it.date == Date(2026, 11, 28) }.byAccount.getValue("Карта") - rub(1_000), d.byAccount.getValue("Карта"))
+        assertEquals(Radar.cash(Engine(base), today).first { it.date == Date(2026, 11, 28) }.byAccount.getValue("Карта") - rub(3_000), d.byAccount.getValue("Карта"))
     }
 
     @Test fun radarAddsFutureRefundOnItsDay() {
