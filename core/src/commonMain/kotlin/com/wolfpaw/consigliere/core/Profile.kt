@@ -757,7 +757,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
      * в свою дату, как взнос в цель. 1: с накопительного на свой, плановый доход. 0: между двумя счетами одного рода
      * (оба для жизни или оба накопительные), только остатки. null: перевод не считается: нет счёта «куда», он закрыт,
      * совпадает со счётом «откуда» или кредитка и кредит стоят в «куда» или в «откуда» (погашение идёт по плану карты
-     * и графику кредита; снятие и переводы с кредитки — отдельная задача №14).
+     * и графику кредита; повторять снятие и переводы с кредитки нельзя: у каждого своя комиссия и проценты, задача №14 ведёт только разовые).
      */
     fun transferLife(r: Recurring): Int? {
         val from = profile.accounts.firstOrNull { it.name == r.account } ?: profile.accounts.firstOrNull { it.kind == Account.Kind.OWN } ?: return null
@@ -916,6 +916,30 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
     /** Погашение покупок жизни по карте: деньги уходят в свою дату, но в план и в деньги на жизнь не входят (покупка уже потратила жизнь). */
     fun cardCash(ym: YearMonth): List<Flow> =
         cards.values.flatMap { r -> r.flows.filter { it.date.ym == ym && !CardLedger.inPlan(it) } }.filter(::inPlan).sortedBy { it.date }
+
+    /** Долг кредиток с льготой на конец месяца [ym] (основной долг и проценты), в порядке [cards]. */
+    fun cardDebts(ym: YearMonth): List<Kop> = cards.values.map { it.at(ym.last).debt }
+
+    /**
+     * Деньги, взятые по кредиткам и уже лежащие на своих счетах для жизни, на конец месяца [ym]: основной долг покупок
+     * (деньги на жизнь уже потрачены, а платёж по ним в план не входит) и доля снятий и переводов, пришедшая на свой счёт.
+     * Резерв плана этих денег не знает, поэтому в капитале они прибавляются к деньгам, а весь долг карты вычитается: заём капитал не меняет.
+     * Доля снятий — по записям; комиссия, переводы на накопления и на другую карту в долю «на свой счёт» не входят
+     * (накопления в капитале уже учтены, перевод на карту только переносит долг).
+     */
+    fun cardBorrowed(ym: YearMonth): Kop = cards.entries.sumOf { (name, r) ->
+        val gs = r.at(ym.last).groups.filter { !it.planned }
+        val cash = gs.filter { it.cash }.sumOf { it.principal }
+        val moved = profile.ops.filter { o -> o.account == name && !o.inBalance && o.date <= ym.last && o.category == OpCat.TRANSFER && o.amount < 0 }
+        val toOwn = moved.filter { o ->
+            profile.ops.any { x -> x.id != o.id && x.account != name && x.category == OpCat.TRANSFER && x.date == o.date && x.amount == -o.amount && x.note == o.note &&
+                profile.accounts.any { a -> a.name == x.account && a.kind == Account.Kind.OWN } }
+        }
+        val fees = profile.ops.filter { o -> o.account == name && !o.inBalance && o.date <= ym.last && o.category == OpCat.FEE && o.note.startsWith(CardCash.FEE_NOTE) }.sumOf { -it.amount }
+        val all = -moved.sumOf { it.amount } + fees
+        val share = if (all <= 0) 0L else -toOwn.sumOf { it.amount } + fees
+        gs.filter { !it.cash }.sumOf { it.principal } + if (all <= 0) 0L else divRound(cash * share, all)
+    }
 
     val loanMonths: List<LoanMonth> by lazy { profile.loanSchedule(months) }
 

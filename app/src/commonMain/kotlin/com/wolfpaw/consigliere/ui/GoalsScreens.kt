@@ -33,7 +33,7 @@ class GoalsData(val engine: Engine, val now: Now) {
     val debtNow: Kop = p.loans.filter { it.openOn(now.today) }.sumOf { it.balance } + now.accounts.filter { a -> a.kind == Account.Kind.CARD && p.loans.none { it.name == a.name } }.sumOf { -it.balance }
     val moneyNow: Kop = now.ownMoney + now.savings
     val allClosed: YearMonth? = engine.allLoansClosed
-    val capitalPlus: YearMonth? = plan.months.firstOrNull { m -> (m.reserveEnd + plan.savings(m.ym).values.sum() - plan.debt(m.ym).sum()) >= 0 }?.ym
+    val capitalPlus: YearMonth? = plan.months.firstOrNull { m -> capital(plan, m).third >= 0 }?.ym
     fun balanceOf(acc: String?) = now.accounts.firstOrNull { it.name == acc }?.balance ?: 0L
     fun goalHave(g: Goal) = if (g.account != null) balanceOf(g.account) else g.have
     /** Подушка: цель, начало (месяц после закрытия кредитов), взнос (освободившиеся платежи), когда наберётся. */
@@ -128,7 +128,7 @@ private fun TimelineCard(icon: String, color: Color, title: String, amount: Stri
 @Composable
 private fun LoansCard(d: GoalsData, expanded: Boolean, onToggle: () -> Unit, open: (SheetReq) -> Unit) {
     val p = d.p; val total = p.loans.filter { it.closedOn == null }.sumOf { it.balance }
-    val paid = total - d.plan.debt(d.now.month.ym).sum()
+    val paid = total - d.plan.loanDebt(d.now.month.ym).sum()
     val order = payoffOrder(p.loans, p.strategy).filter { k -> p.loans[k].closedOn?.let { c -> c > d.now.today } ?: true }
     CardBox(gap = 6) {
         Row(Modifier.clickable { open(SheetReq("strategy")) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

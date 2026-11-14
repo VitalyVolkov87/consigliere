@@ -86,6 +86,21 @@ object AccountEdits {
             overrides = shiftLoanKeys(p.overrides, i))
     }
 
+    /**
+     * Новые условия карты [name] с даты [from] (задача №14, как «изменить с даты» у кредита): ставка после льготы, минимальный платёж,
+     * ставка снятия. Старая запись заканчивается, новая начинается с даты; прошлые проценты не меняются.
+     */
+    fun changeCardFrom(p: Profile, name: String, from: Date, rateBp: Int? = null, minPctBp: Int? = null, minFixed: Kop? = null, cashRateBp: Int? = null): Profile {
+        val t = p.accounts.firstOrNull { it.name == name && it.kind == Account.Kind.CARD }?.card ?: return p
+        return setCardTerms(p, name, t.changedFrom(from, rateBp, minPctBp, minFixed, cashRateBp))
+    }
+
+    /** Убрать запись условий карты с даты [from] (будущую смену, которая не подтвердилась). */
+    fun removeCardChange(p: Profile, name: String, from: Date): Profile {
+        val t = p.accounts.firstOrNull { it.name == name && it.kind == Account.Kind.CARD }?.card ?: return p
+        return setCardTerms(p, name, t.withoutChangeFrom(from))
+    }
+
     /** Ключи правок с номером кредита: отметки удалённого кредита [i] убрать, у следующих номер уменьшить на один. */
     private fun shiftLoanKeys(o: Map<String, Kop>, i: Int): Map<String, Kop> {
         val out = LinkedHashMap<String, Kop>()

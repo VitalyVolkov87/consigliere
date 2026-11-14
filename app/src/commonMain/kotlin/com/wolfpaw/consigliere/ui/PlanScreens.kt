@@ -49,8 +49,19 @@ class PlanData(val engine: Engine, val now: Now) {
     fun life(pm: PlanMonth) = pm.life + (now.lifeAdj[pm.ym] ?: 0)
     /** Узкие месяцы — где резерв ниже всего на ступеньке (конец ступеньки). */
     val narrow: Set<YearMonth> = plan.indices.filter { i -> i + 1 >= plan.size || plan[i + 1].life != plan[i].life }.map { plan[it].ym }.toSet()
-    /** Долг каждого кредита на конец месяца. */
-    fun debt(ym: YearMonth): List<Kop> = engine.loanMonths.firstOrNull { it.ym == ym }?.balances ?: engine.profile.loans.map { it.balance }
+    /** Кредитки с льготным периодом: их долг идёт в графиках долга после кредитов (задача №14). */
+    val cardNames: List<String> = engine.cards.keys.toList()
+    /** Названия всего, что в графиках долга: сначала кредиты, потом кредитки. */
+    val debtNames: List<String> = engine.profile.loans.map { it.name } + cardNames
+    /** Долг каждого кредита, потом каждой кредитки с льготой на конец месяца. */
+    fun debt(ym: YearMonth): List<Kop> =
+        (engine.loanMonths.firstOrNull { it.ym == ym }?.balances ?: engine.profile.loans.map { it.balance }) + engine.cardDebts(ym)
+    /** Долг только кредитов (без кредиток). */
+    fun loanDebt(ym: YearMonth): List<Kop> = debt(ym).take(engine.profile.loans.size)
+    /** Взятое по кредиткам и лежащее на своих счетах на конец месяца: в капитале это деньги, долг карты вычитается целиком. */
+    fun borrowed(ym: YearMonth): Kop = engine.cardBorrowed(ym)
+    /** Месяц, когда долг кредитки [name] закрыт; null — позже плана или долга нет. */
+    fun cardCloses(name: String): YearMonth? = engine.cards[name]?.takeIf { it.at(now.today).debt > 0 }?.closedOn(now.today)?.ym
     /** Месяц закрытия кредита [i]. */
     fun closes(i: Int): YearMonth? = engine.loanEnd(i)
     /** Накопления на конец месяца (без процентов): цели и повторяющиеся переводы на накопления и с них, считает [Engine.savings]. */
@@ -184,9 +195,10 @@ private fun LoansChart(d: PlanData, onStrategy: () -> Unit) {
     val loans = d.engine.profile.loans
     val ms = d.months.take(12)
     ChartCard("Долг на конец месяца, ₽", "стратегия ›", onStrategy) {
-        if (loans.isEmpty()) { Sub("Кредитов нет."); return@ChartCard }
-        LinesChart(loans.indices.map { i -> LOAN_COLORS[i % LOAN_COLORS.size] to ms.map { d.debt(it.ym)[i] } }, ms.map { monthShort(it.ym) })
-        Legend(loans.mapIndexed { i, l -> LOAN_COLORS[i % LOAN_COLORS.size] to "${l.name} ${l.rateBp / 100},${(l.rateBp % 100 / 10)}%" })
+        if (d.debtNames.isEmpty()) { Sub("Кредитов нет."); return@ChartCard }
+        LinesChart(d.debtNames.indices.map { i -> LOAN_COLORS[i % LOAN_COLORS.size] to ms.map { d.debt(it.ym)[i] } }, ms.map { monthShort(it.ym) })
+        Legend(loans.mapIndexed { i, l -> LOAN_COLORS[i % LOAN_COLORS.size] to "${l.name} ${l.rateBp / 100},${(l.rateBp % 100 / 10)}%" } +
+            d.cardNames.mapIndexed { k, n -> LOAN_COLORS[(loans.size + k) % LOAN_COLORS.size] to "$n ${d.engine.cards.getValue(n).terms.rateOn(d.now.today).let { "${it / 100},${it % 100 / 10}%" }}" })
     }
 }
 
@@ -202,7 +214,7 @@ private fun SavingsChart(d: PlanData) {
 }
 
 internal fun capital(d: PlanData, pm: PlanMonth): Triple<Kop, Kop, Kop> {
-    val money = pm.reserveEnd + d.savings(pm.ym).values.sum()
+    val money = pm.reserveEnd + d.savings(pm.ym).values.sum() + d.borrowed(pm.ym)
     val debt = d.debt(pm.ym).sum()
     return Triple(money, debt, money - debt)
 }
@@ -249,7 +261,7 @@ private fun ColumnScope.MonthTable(d: PlanData, set: Int, open: YearMonth?, onOp
     val loans = d.engine.profile.loans
     val savAcc = d.now.accounts.filter { it.kind == Account.Kind.SAVINGS }
     val cols: List<String> = when (set) {
-        2 -> listOf("Месяц", "Платежи, ₽", "Досрочно, ₽") + loans.take(2).map { "${it.name.take(8)},\nтыс. ₽" }
+        2 -> listOf("Месяц", "Платежи, ₽", "Досрочно, ₽") + d.debtNames.take(2).map { "${it.take(8)},\nтыс. ₽" }
         3 -> listOf("Месяц") + savAcc.take(2).map { it.name } + "Всего"
         4 -> listOf("Месяц", "Деньги,\nтыс. ₽", "Долги,\nтыс. ₽", "Капитал,\nтыс. ₽")
         5 -> listOf("Месяц", "Зарплата", "Аванс", "Другое", "Всего, ₽")
@@ -271,10 +283,10 @@ private fun ColumnScope.MonthTable(d: PlanData, set: Int, open: YearMonth?, onOp
                     Row(Modifier.weight(ws[0]), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         T(monthShort(pm.ym), 14, 700, lines = 1)
                         if (set == 0 && pm.ym == d.months.firstOrNull { it.ym in d.narrow }?.ym) Ic("flag", C.orange, 12)
-                        if (set == 2 && loans.indices.any { d.closes(it) == pm.ym }) Ic("flag", C.green, 12)
+                        if (set == 2 && (loans.indices.any { d.closes(it) == pm.ym } || d.cardNames.any { d.cardCloses(it) == pm.ym })) Ic("flag", C.green, 12)
                     }
                     when (set) {
-                        2 -> { Td(money(d.loans(pm.ym)), 1f); Td(money(d.prepay(pm.ym)), 1f, C.accent); loans.take(2).forEachIndexed { i, _ -> Td(thou(d.debt(pm.ym)[i]), 1f, LOAN_COLORS[i]) } }
+                        2 -> { Td(money(d.loans(pm.ym)), 1f); Td(money(d.prepay(pm.ym)), 1f, C.accent); d.debtNames.take(2).forEachIndexed { i, _ -> Td(thou(d.debt(pm.ym)[i]), 1f, LOAN_COLORS[i]) } }
                         3 -> { val s = d.savings(pm.ym); savAcc.take(2).forEach { Td(thou(s[it.name] ?: 0), 1f, C.violet) }; Td(thou(s.values.sum()), 1f, weight = 700) }
                         4 -> { val (m, dbt, cap) = capital(d, pm); Td(thou(m), 1f, C.green); Td(thou(dbt), 1f, C.red); Td((if (cap < 0) "−" else "") + thou(kotlin.math.abs(cap)), 1f, weight = 700) }
                         5 -> { val s = d.incomeSplit(pm.ym); Td(money(s[0]), 1f, C.green); Td(money(s[1]), 1f, C.green); Td(money(s[2]), 1f, C.green); Td(money(s.sum()), 1f, weight = 700) }

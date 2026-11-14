@@ -116,7 +116,9 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "reconcile" -> ReconcileSheet(model, now, onClose = { ui.sheet = if (model.cardQuestion() != null) SheetReq("cardq") else null })
         sh.kind == "cardq" -> model.cardQuestion()?.let { CardQuestionSheet(model, it, close) } ?: close()
         sh.kind == "card" -> CardSheet(model, engine, now, sh.account ?: "", sh.id?.toIntOrNull() ?: 0, close,
-            onTerms = { ui.sheet = SheetReq("cardterms", account = sh.account) }, onPay = { ui.sheet = SheetReq("add:transfer") })
+            onTerms = { ui.sheet = SheetReq("cardterms", account = sh.account) }, onPay = { ui.sheet = SheetReq("add:transfer") },
+            onChange = { ui.sheet = SheetReq("cardchange", account = sh.account) })
+        sh.kind == "cardchange" -> CardChangeSheet(model, sh.account ?: "", { ui.sheet = SheetReq("card", account = sh.account, id = "2") })
         sh.kind == "cardterms" -> CardTermsSheet(model, sh.account ?: "", close) { ui.sheet = SheetReq("card", account = sh.account) }
         sh.kind == "data" -> DataSheet(model, profile, onClose = close, onSetup = { ui.sheet = null; ui.screen = "setup" }, onEdit = { ui.sheet = null; ui.screen = "edit" },
             onReset = { model.resetToDemo(); ui.sheet = null })

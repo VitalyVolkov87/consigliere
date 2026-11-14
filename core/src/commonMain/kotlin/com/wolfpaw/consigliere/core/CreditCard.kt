@@ -34,6 +34,24 @@ enum class MissPolicy { ALL_OPEN, UNPAID_ONLY, KEEP_WITH_FINE }
 data class BankLine(val min: Boolean, val amount: Kop, val until: Date)
 
 /**
+ * Условия снятия наличных и переводов с карты (задача №14): своя годовая ставка [rateBp] (6000 = 60%), комиссия — [feePctBp] от суммы,
+ * но не меньше [feeMin], и льгота [grace]: да — срок как у покупок ([CardTerms.mode], [CardTerms.grace]), нет — проценты со дня снятия.
+ * Нет условий ([CardTerms.cash] = null) — снятие считается обычной покупкой (как было до задачи №14).
+ */
+data class CashTerms(val rateBp: Int = 0, val feePctBp: Int = 0, val feeMin: Kop = 0, val grace: Boolean = false) {
+    init { require(rateBp >= 0 && feePctBp in 0..10_000 && feeMin >= 0) { "условия снятия: проценты" } }
+
+    /** Комиссия за снятие или перевод [amount]: процент от суммы, но не меньше минимума; с нулевой суммы комиссии нет. */
+    fun fee(amount: Kop): Kop = if (amount <= 0) 0 else maxOf(pct(amount, feePctBp), feeMin)
+}
+
+/**
+ * Условия карты «с даты» (по образцу [LoanTerms]): запись действует с [from] до следующей. Ставка после льготы [rateBp],
+ * минимальный платёж [minPctBp] и [minFixed]; [cashRateBp] — ставка снятия (null — не менялась). Прошлое не меняется.
+ */
+data class CardChange(val from: Date, val rateBp: Int, val minPctBp: Int, val minFixed: Kop, val cashRateBp: Int? = null)
+
+/**
  * Условия карты. [grace] — месяцев для [GraceMode.MONTHS], дней для остальных; 0 — карта без льготы.
  * [rateBp] — годовая ставка после льготы, 2790 = 27,9%. Минимальный платёж — [minPctBp] от долга на дату выписки,
  * но не меньше [minFixed]; вносится до [minDay]-го числа после выписки.
@@ -42,6 +60,7 @@ data class BankLine(val min: Boolean, val amount: Kop, val until: Date)
  * [onMiss], [missFine], [missFineBp] — что бывает при пропуске минимального платежа.
  * [penaltyBp] — годовая неустойка на просроченный платёж с дня после даты платежа (3600 = 36%; 0 — не считать).
  * Обязательный платёж = [minPctBp] от основного долга (не меньше [minFixed]; если долга меньше — весь долг) плюс начисленные проценты и неустойка.
+ * [cash] — условия снятия наличных и переводов (null — как покупка); [changes] — смена условий с даты (ставка, минимум, ставка снятия).
  */
 data class CardTerms(
     val id: String,
@@ -58,6 +77,8 @@ data class CardTerms(
     val missFine: Kop = 0,
     val missFineBp: Int = 0,
     val penaltyBp: Int = 0,
+    val cash: CashTerms? = null,
+    val changes: List<CardChange> = emptyList(),
 ) {
     init {
         require(grace >= 0 && statementDay in 1..31 && minDay in 1..31) { "условия карты: дни" }
@@ -70,6 +91,31 @@ data class CardTerms(
         val s = d.ym.day(statementDay)
         return if (s >= d) s else d.ym.next().day(statementDay)
     }
+
+    private fun last(d: Date): CardChange? = changes.filter { it.from <= d }.maxByOrNull { it.from }
+
+    /** Годовая ставка после льготы (bp) на день [d]. */
+    fun rateOn(d: Date): Int = last(d)?.rateBp ?: rateBp
+
+    /** Минимальный платёж на день [d]: процент от долга и не меньше суммы. */
+    fun minPctOn(d: Date): Int = last(d)?.minPctBp ?: minPctBp
+    fun minFixedOn(d: Date): Kop = last(d)?.minFixed ?: minFixed
+
+    /** Ставка снятия (bp) на день [d]; без условий снятия — обычная ставка. */
+    fun cashRateOn(d: Date): Int = changes.filter { it.from <= d && it.cashRateBp != null }.maxByOrNull { it.from }?.cashRateBp ?: cash?.rateBp ?: rateOn(d)
+
+    /**
+     * Новые условия с даты [from]; что не задано, берётся из условий на эту дату. Запись с той же датой заменяется,
+     * записи после [from] не трогаются.
+     */
+    fun changedFrom(from: Date, rateBp: Int? = null, minPctBp: Int? = null, minFixed: Kop? = null, cashRateBp: Int? = null): CardTerms {
+        val next = CardChange(from, rateBp ?: rateOn(from), minPctBp ?: minPctOn(from), minFixed ?: minFixedOn(from),
+            cashRateBp ?: changes.filter { it.from <= from && it.from != from && it.cashRateBp != null }.maxByOrNull { it.from }?.cashRateBp)
+        return copy(changes = (changes.filter { it.from != from } + next).sortedBy { it.from })
+    }
+
+    /** Убрать запись условий с даты [from] (будущую смену, которую банк не подтвердил). */
+    fun withoutChangeFrom(from: Date): CardTerms = copy(changes = changes.filter { it.from != from })
 
     /** Срок льготы покупки от даты [purchase]; null — льготы нет. */
     fun deadline(purchase: Date): Date? = when {
@@ -95,8 +141,8 @@ object CardTemplates {
         minFixed = tpl.minFixed ?: t.minFixed, penaltyBp = tpl.penaltyBp ?: t.penaltyBp)
 }
 
-/** Группа покупок с одним сроком на конец дня. [deadline] = null — срока нет. [planned] — погашение входит в план. */
-data class CardGroup(val deadline: Date?, val principal: Kop, val interest: Kop, val lost: Boolean, val planned: Boolean)
+/** Группа покупок с одним сроком на конец дня. [deadline] = null — срока нет. [planned] — погашение входит в план. [cash] — снятие и переводы со своей ставкой. */
+data class CardGroup(val deadline: Date?, val principal: Kop, val interest: Kop, val lost: Boolean, val planned: Boolean, val cash: Boolean = false)
 
 /** Состояние карты на конец дня. [accrued] — всего начислено процентов с даты остатков (с уже погашенными). */
 data class CardState(val date: Date, val groups: List<CardGroup>, val accrued: Kop) {
@@ -125,6 +171,16 @@ data class CardEvent(val ref: String, val date: Date, val amount: Kop, val min: 
 class CardRun(val terms: CardTerms, val account: String, val from: Date, val states: List<CardState>, val flows: List<Flow>, val mins: List<CardMin>,
               val events: List<CardEvent> = emptyList()) {
     fun at(d: Date): CardState = states[(d.epochDay - from.epochDay).coerceIn(0L, (states.size - 1).toLong()).toInt()]
+
+    /**
+     * День, с которого долга на карте больше нет (и не будет до конца расчёта): первый день после последнего дня с долгом.
+     * null — долг остаётся до конца расчёта; [after] — не раньше этого дня (долга нет уже сейчас — сам [after]).
+     */
+    fun closedOn(after: Date): Date? {
+        val k = states.indexOfLast { it.debt > 0 }
+        val d = if (k < 0) from else states[k].date.plusDays(1)
+        return if (k >= 0 && k == states.lastIndex) null else maxOf(d, after)
+    }
 }
 
 object CardLedger {
@@ -151,12 +207,53 @@ object CardLedger {
     }
 }
 
-private class G(var deadline: Date?, val planned: Boolean, var lost: Boolean) {
+/** Во что обходится снятие или перевод [amount] с карты: комиссия и проценты (задача №14). [graceUntil] — срок льготы снятия, null — льготы нет. */
+data class CashQuote(val amount: Kop, val fee: Kop, val rateBp: Int, val graceUntil: Date?, val monthInterest: Kop) {
+    /** Комиссия плюс проценты за первый месяц, если льготы нет (1/12 годовых). */
+    val firstMonth: Kop get() = fee + (if (graceUntil == null) monthInterest else 0L)
+}
+
+/**
+ * Снятие наличных и переводы с кредитки (задача №14). Перевод с карты на счёт — заём, а не доход: долг карты растёт на сумму,
+ * деньги на счёте назначения растут на ту же сумму, деньги на жизнь не меняются (обе записи с категорией «Перевод»).
+ * Расходом на жизнь становится только комиссия ([OpCat.FEE]) и проценты по плану; сами деньги тратятся с того счёта, куда пришли.
+ */
+object CardCash {
+    /** Начало названия записи-комиссии: по нему расчёт карты узнаёт комиссию за снятие. */
+    const val FEE_NOTE = "Комиссия за снятие"
+
+    /** Запись по карте — снятие или перевод с неё (и комиссия за них): расчёт ведёт их отдельной группой со своей ставкой. */
+    fun isCash(op: Op): Boolean = op.amount < 0 && (op.category == OpCat.TRANSFER || (op.category == OpCat.FEE && op.note.startsWith(FEE_NOTE)))
+
+    /** Сколько стоит снять или перевести [amount] [date]; null — у карты нет условий снятия. */
+    fun quote(t: CardTerms, amount: Kop, date: Date): CashQuote? {
+        val c = t.cash ?: return null
+        val rate = t.cashRateOn(date)
+        return CashQuote(amount, c.fee(amount), rate, if (c.grace) t.deadline(date) else null, divRound(amount * rate, 120_000L))
+    }
+
+    /**
+     * Перевод [amount] со счёта [from] на счёт [to]: две записи «Перевод» и, если [from] — карта с условиями снятия и комиссия не нулевая,
+     * третья — комиссия с карты расходом («Комиссии банков»). Комиссия берётся с карты и увеличивает её долг.
+     */
+    fun transfer(p: Profile, from: String, to: String, amount: Kop, date: Date, note: String, newId: () -> String): Profile {
+        if (amount <= 0 || from == to) return p
+        val fee = p.accounts.firstOrNull { it.name == from && it.kind == Account.Kind.CARD }?.card?.cash?.fee(amount) ?: 0L
+        val ops = arrayListOf(Op(newId(), date, -amount, from, OpCat.TRANSFER, note), Op(newId(), date, amount, to, OpCat.TRANSFER, note))
+        if (fee > 0) ops += Op(newId(), date, -fee, from, OpCat.FEE, "$FEE_NOTE: $note")
+        return p.copy(ops = p.ops + ops)
+    }
+}
+
+private class G(var deadline: Date?, val planned: Boolean, var lost: Boolean, val cash: Boolean = false) {
     var principal = 0L
     var paid = 0L
     var extra = 0L
-    /** Сумма «остаток × дни» по годам: проценты = сумма × ставка / (365 или 366), округление один раз на год. */
-    val bd = HashMap<Int, Long>()
+    /**
+     * Сумма «остаток × дни» по годам и ставкам (ключ — год и ставка, см. [bdKey]): проценты = сумма × ставка / (365 или 366),
+     * округление один раз на год и ставку. Пока ставка не менялась, ставка в году одна.
+     */
+    val bd = HashMap<Long, Long>()
     /** Изменения основного долга по датам (для процентов задним числом). */
     val ev = ArrayList<Pair<Date, Kop>>()
 }
@@ -167,6 +264,8 @@ private class Paid(var interest: Kop = 0, var plan: Kop = 0, var cash: Kop = 0) 
     /** Часть, которая входит в план: проценты и группы из строк банка. */
     val inPlan: Kop get() = interest + plan
 }
+
+private fun bdKey(year: Int, rateBp: Int): Long = year.toLong() * 1_000_000L + rateBp
 
 private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: Date) {
     private class Due(val due: Date, val required: Kop, val from: Date)
@@ -204,7 +303,17 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
     }
 
     private fun accrued(g: G): Kop = g.extra + g.bd.entries.sumOf { e ->
-        divRound(e.value * t.rateBp, 10_000L * (if (Date.isLeap(e.key)) 366L else 365L))
+        val year = (e.key / 1_000_000L).toInt()
+        val rate = (e.key % 1_000_000L).toInt()
+        divRound(e.value * rate, 10_000L * (if (Date.isLeap(year)) 366L else 365L))
+    }
+
+    /** Ставка группы на день [day]: снятие и переводы — своя, остальное — после льготы (по истории условий карты). */
+    private fun rateOf(g: G, day: Date): Int = if (g.cash) t.cashRateOn(day) else t.rateOn(day)
+
+    private fun addBd(g: G, day: Date, bal: Kop) {
+        val k = bdKey(day.y, rateOf(g, day))
+        g.bd[k] = (g.bd[k] ?: 0L) + bal
     }
 
     private fun owedInterest(g: G): Kop = maxOf(0L, accrued(g) - g.paid)
@@ -225,7 +334,7 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
             dues.filter { it.due == d }.forEach { short += handleDue(it, d) }
             if (short > 0) hit = missed(d, short)
             // Проценты за день на остаток в конце дня: день покупки входит, день погашения нет.
-            groups.filter { it.lost && it.principal > 0 }.forEach { g -> g.bd[d.y] = (g.bd[d.y] ?: 0L) + g.principal }
+            groups.filter { it.lost && it.principal > 0 }.forEach { g -> addBd(g, d, g.principal) }
             // Льготу теряет группа, не погашенная в срок; при пропущенном минимуме — группы по правилу карты, со дня покупок.
             groups.filter { !it.lost && it.principal > 0 && (it.deadline == d || it in hit) }.forEach { lose(it, d) }
         }
@@ -237,12 +346,14 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
     private fun purchase(op: Op, d: Date) {
         val a = -op.amount
         val unrecorded = op.category == CardLedger.UNRECORDED && op.note == CardLedger.RECONCILE_NOTE
-        val noGrace = t.grace <= 0
+        // Снятие и перевод с карты (и комиссия за них): свои условия, если они заданы; без льготы — проценты со дня снятия.
+        val cash = t.cash != null && CardCash.isCash(op)
+        val noGrace = t.grace <= 0 || (cash && t.cash?.grace != true)
         // Рост долга без записей: в режиме месяцев срок от месяца части, в остальных срока нет, пока нет строк банка.
         val unknown = !noGrace && unrecorded && t.mode != GraceMode.MONTHS
         val dl = if (noGrace || unknown) null else t.deadline(op.date)
-        val g = groups.firstOrNull { !it.planned && it.deadline == dl && it.lost == noGrace }
-            ?: G(dl, false, noGrace).also { groups.add(it) }
+        val g = groups.firstOrNull { !it.planned && it.deadline == dl && it.lost == noGrace && it.cash == cash }
+            ?: G(dl, false, noGrace, cash).also { groups.add(it) }
         g.principal += a
         g.ev.add(d to a)
     }
@@ -358,7 +469,7 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
         while (k < g.ev.size && g.ev[k].first < x) { bal += g.ev[k].second; k++ }
         while (x <= d) {
             while (k < g.ev.size && g.ev[k].first <= x) { bal += g.ev[k].second; k++ }
-            if (bal > 0) g.bd[x.y] = (g.bd[x.y] ?: 0L) + bal
+            if (bal > 0) addBd(g, x, bal)
             x = x.plusDays(1)
         }
     }
@@ -393,13 +504,15 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
 
     /** Выписка: обязательный платёж (процент от основного долга, не меньше фиксированной суммы, плюс проценты, неустойка и весь просроченный остаток), если банк не дал свою строку. */
     private fun statement(d: Date) {
-        if (totalOwed() <= 0 || (t.minPctBp == 0 && t.minFixed == 0L)) return
+        val minPct = t.minPctOn(d)
+        val minFixed = t.minFixedOn(d)
+        if (totalOwed() <= 0 || (minPct == 0 && minFixed == 0L)) return
         val next = d.ym.next().day(t.statementDay)
         if (t.lines.any { it.min && it.until > at && it.until > d && it.until <= next }) return
         // Обязательный платёж: процент от основного долга, не меньше фиксированной суммы (долга меньше — весь долг), плюс проценты и неустойка.
         val principal = groups.sumOf { it.principal }
         // Просроченный остаток прошлых платежей входит в следующий платёж целиком (но не больше всего долга).
-        val req = minOf(totalOwed(), minOf(principal, maxOf(pct(principal, t.minPctBp), t.minFixed)) + groups.sumOf { owedInterest(it) } + overdue)
+        val req = minOf(totalOwed(), minOf(principal, maxOf(pct(principal, minPct), minFixed)) + groups.sumOf { owedInterest(it) } + overdue)
         if (req <= 0) return
         var due = d.ym.day(t.minDay)
         if (due <= d) due = d.ym.next().day(t.minDay)
@@ -408,7 +521,7 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
 
     private fun snapshot(d: Date): CardState {
         val gs = groups.filter { it.principal > 0 || owedInterest(it) > 0 }
-            .map { CardGroup(it.deadline, it.principal, owedInterest(it), it.lost, it.planned) }
+            .map { CardGroup(it.deadline, it.principal, owedInterest(it), it.lost, it.planned, it.cash) }
             .sortedWith(compareBy<CardGroup>({ it.deadline == null }, { it.deadline?.epochDay ?: 0L }))
         return CardState(d, gs, groups.sumOf { accrued(it) })
     }

@@ -108,7 +108,10 @@ object ProfileJson {
                 "linesAt" to c.linesAt?.let { d(it) },
                 "lines" to c.lines.takeIf { it.isNotEmpty() }?.map { l -> obj("min" to l.min.takeIf { it }, "amount" to l.amount, "until" to d(l.until)) },
                 "onMiss" to c.onMiss.name.takeIf { c.onMiss != MissPolicy.ALL_OPEN }, "missFine" to c.missFine.takeIf { it != 0L },
-                "missFineBp" to c.missFineBp.takeIf { it != 0 }, "penaltyBp" to c.penaltyBp.takeIf { it != 0 })
+                "missFineBp" to c.missFineBp.takeIf { it != 0 }, "penaltyBp" to c.penaltyBp.takeIf { it != 0 },
+                "cash" to c.cash?.let { k -> obj("rateBp" to k.rateBp.takeIf { it != 0 }, "feePctBp" to k.feePctBp.takeIf { it != 0 }, "feeMin" to k.feeMin.takeIf { it != 0L },
+                    "grace" to k.grace.takeIf { it }) },
+                "changes" to c.changes.takeIf { it.isNotEmpty() }?.map { h -> obj("from" to d(h.from), "rateBp" to h.rateBp, "minPctBp" to h.minPctBp, "minFixed" to h.minFixed, "cashRateBp" to h.cashRateBp) })
         })
     private fun acc(o: JsonObject) = Account(o.string("name"), Account.Kind.valueOf(o.string("kind")), o.long("balance"), o.longOrNull("limit") ?: 0,
         o.objOrNull("card")?.let { c ->
@@ -117,7 +120,11 @@ object ProfileJson {
                 c.longOrNull("minFixed") ?: 0L, c.longOrNull("minDay")?.toInt() ?: 25, c.stringOrNull("linesAt")?.let { pd(it) },
                 c.array("lines").map { it as JsonObject }.map { l -> BankLine(l.bool("min", false), l.long("amount"), pd(l.string("until"))) },
                 c.stringOrNull("onMiss")?.let { MissPolicy.valueOf(it) } ?: MissPolicy.ALL_OPEN, c.longOrNull("missFine") ?: 0L, c.longOrNull("missFineBp")?.toInt() ?: 0,
-                c.longOrNull("penaltyBp")?.toInt() ?: 0)
+                c.longOrNull("penaltyBp")?.toInt() ?: 0,
+                c.objOrNull("cash")?.let { k -> CashTerms(k.longOrNull("rateBp")?.toInt() ?: 0, k.longOrNull("feePctBp")?.toInt() ?: 0, k.longOrNull("feeMin") ?: 0L, k.bool("grace", false)) },
+                c.array("changes").map { it as JsonObject }.map { h ->
+                    CardChange(pd(h.string("from")), h.long("rateBp").toInt(), h.long("minPctBp").toInt(), h.long("minFixed"), h.longOrNull("cashRateBp")?.toInt())
+                })
         })
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
