@@ -74,8 +74,8 @@ object IosReminders {
                 year = d.y.toLong(); month = d.m.toLong(); day = d.d.toLong(); hour = HOUR.toLong(); minute = 0L
             }
             val content = UNMutableNotificationContent().apply {
-                title = "Часть месяца заканчивается"
-                body = "Сверьте остатки: план узнает, сколько потрачено на самом деле."
+                setTitle("Часть месяца заканчивается")
+                setBody("Сверьте остатки: план узнает, сколько потрачено на самом деле.")
             }
             val trigger = UNCalendarNotificationTrigger.triggerWithDateMatchingComponents(c, repeats = false)
             center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier("$ID$i", content = content, trigger = trigger), withCompletionHandler = null)
