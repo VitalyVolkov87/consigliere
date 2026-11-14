@@ -41,10 +41,13 @@ class GoalsData(val engine: Engine, val now: Now) {
     fun goalHave(g: Goal) = if (g.account != null) balanceOf(g.account) else g.have
     /** Подушка: цель, начало (месяц после закрытия кредитов), взнос (освободившиеся платежи), когда наберётся. */
     data class Cushion(val target: Kop, val have: Kop, val start: YearMonth, val monthly: Kop, val done: YearMonth)
-    val cushion: Cushion? = if (p.cushionMonths <= 0) null else {
+    val cushion: Cushion? = if (p.cushionMonths <= 0 && p.cushionTarget <= 0) null else if (GoalKey.CUSHION in engine.goalKeys) {
+        val done = engine.goalCloses(GoalKey.CUSHION) ?: plan.months.last().ym
+        Cushion(engine.cushionTargetSum, balanceOf(p.cushionAccount), p.cushionFrom ?: now.month.ym, engine.allocOf(now.month.ym)?.of(GoalKey.CUSHION) ?: 0L, done)
+    } else {
         val start = (allClosed ?: now.month.ym).next()
         val bills = engine.fixed(now.month.ym).filter { it.kind == Flow.Kind.PAYMENT }.sumOf { it.amount }
-        val target = ((now.month.life + bills) * p.cushionMonths + 9_999) / 10_000 * 10_000
+        val target = if (p.cushionTarget > 0) p.cushionTarget else ((now.month.life + bills) * p.cushionMonths + 9_999) / 10_000 * 10_000
         val have = balanceOf(p.cushionAccount)
         val monthly = maxOf(rub(1_000), p.loans.filter { it.closedOn == null }.sumOf { it.paymentOn(now.today) } + p.prepay)
         var ym = start; var acc = have; while (acc < target) { acc += monthly; if (acc < target) ym = ym.next() }
@@ -69,22 +72,24 @@ fun GoalsScreen(model: AppModel, engine: Engine, now: Now, open: (SheetReq) -> U
                     Ic("chev", C.faint, 18)
                 }
             }
+            AllocBlock(model, engine, d, open)
+            CapitalForecast(d)
             Lbl("ПО ПОРЯДКУ ДАТ")
             data class Item(val date: YearMonth, val dateLabel: String, val content: @Composable () -> Unit)
             val items = buildList {
-                d.p.goals.forEach { g ->
+                d.p.goals.filter { GoalKey.goal(it.id) !in d.engine.goalKeys }.forEach { g ->
                     val have = d.goalHave(g); val target = if (g.target > 0) g.target else have + g.monthly * (d.plan.months.count { it.ym <= g.until })
                     add(Item(g.until, "${SHORT[g.until.m - 1]}\n${g.until.y}") {
                         TimelineCard(g.icon, C.amber, g.name, money(target), (g.account?.let { "на «$it» " } ?: "") + "${money(have)} из ${money(target)} · по ${money(g.monthly)} в месяц",
                             have.toFloat() / maxOf(1L, target), C.amber) { open(SheetReq("goal", id = g.id)) }
                     })
                 }
-                if (d.p.loans.isNotEmpty()) add(Item(d.allClosed ?: d.plan.months.last().ym, d.allClosed?.let { ymShortDate(it) } ?: "позже") {
+                if (d.p.loans.isNotEmpty() && GoalKey.PREPAY !in d.engine.goalKeys) add(Item(d.allClosed ?: d.plan.months.last().ym, d.allClosed?.let { ymShortDate(it) } ?: "позже") {
                     LoansCard(d, loansOpen, { loansOpen = !loansOpen }, open)
                 })
-                d.cushion?.let { c ->
+                d.cushion?.takeIf { GoalKey.CUSHION !in d.engine.goalKeys }?.let { c ->
                     add(Item(c.done, ymShortDate(c.done)) {
-                        TimelineCard("shield", C.violet, "Подушка на ${d.p.cushionMonths} ${plural(d.p.cushionMonths, "месяц", "месяца", "месяцев")}", money(c.target),
+                        TimelineCard("shield", C.violet, cushionTitle(d.p), money(c.target),
                             "есть ${money(c.have)} · копить начнём в ${PREP[c.start.m - 1]} ${c.start.y}", c.have.toFloat() / maxOf(1L, c.target), C.violet) { open(SheetReq("cushion")) }
                     })
                 }
@@ -107,9 +112,92 @@ fun GoalsScreen(model: AppModel, engine: Engine, now: Now, open: (SheetReq) -> U
             }
             Lbl("ЕЩЁ НЕ НАСТРОЕНО")
             Todo("chart", "Вложения", "что вам доступно и какой риск готовы нести") { open(SheetReq("invest")) }
-            if (d.p.cushionMonths == 0) Todo("shield", "Подушка", "запас на несколько месяцев жизни") { open(SheetReq("cushion")) }
+            if (d.p.cushionMonths == 0 && d.p.cushionTarget == 0L) Todo("shield", "Подушка", "запас на несколько месяцев жизни") { open(SheetReq("cushion")) }
             Todo("plus", "Своя цель", "машина, ремонт, учёба или что угодно") { open(SheetReq("goal")) }
         }
+    }
+}
+
+private fun cushionTitle(p: Profile) = if (p.cushionTarget == 0L && p.cushionMonths > 0) "Подушка на ${p.cushionMonths} ${plural(p.cushionMonths, "месяц", "месяца", "месяцев")}" else "Подушка"
+
+private fun goalTitle(p: Profile, key: String) = when (key) {
+    GoalKey.CUSHION -> cushionTitle(p)
+    GoalKey.PREPAY -> "Досрочка кредитов"
+    else -> p.goals.firstOrNull { GoalKey.goal(it.id) == key }?.name ?: key
+}
+
+private fun monthYear(ym: YearMonth) = "${MONTHS[ym.m - 1].lowercase()} ${ym.y}"
+
+/** Режим распределения и цели по порядку (задача №40): сумма режима, список со стрелками, когда закроется каждая. */
+@Composable
+private fun AllocBlock(model: AppModel, engine: Engine, d: GoalsData, open: (SheetReq) -> Unit) {
+    val p = d.p
+    if (p.goalOrder.isEmpty()) {
+        Todo("goal", "Цели по порядку", "подушка, досрочка и накопления: деньги идут в первую по списку") { model.setAllocMode(AllocMode.GOALS) }
+        return
+    }
+    val life = p.allocMode == AllocMode.LIFE
+    val shown = if (life) p.lifeTarget else p.goalsBudget
+    var amount by remember(p.allocMode, shown) { mutableStateOf(amountText(shown)) }
+    CardBox(gap = 8) {
+        Seg(listOf("Держать на жизнь", "На цели в месяц"), if (life) 0 else 1) { model.setAllocMode(if (it == 0) AllocMode.LIFE else AllocMode.GOALS) }
+        TextIn(amount, { amount = it }, if (life) "на жизнь" else "на цели", number = true, suffix = if (life) "₽ на жизнь в месяц" else "₽ на цели в месяц")
+        Sub(if (life) "Всё, что остаётся сверх этой суммы, идёт в цели по порядку. Не хватает: на жизнь меньше, целям 0."
+            else "Эта сумма делится по целям по порядку, остальное на жизнь.", size = 12)
+        Row { Btn2("Сохранить", height = 42, size = 14) { model.setAllocAmount(parseRub(amount.replace(" ", "")) ?: shown) } }
+    }
+    Lbl("ЦЕЛИ ПО ПОРЯДКУ")
+    CardBox(gap = 0, padV = 2, padH = 12) {
+        val keys = engine.goalKeys
+        keys.forEachIndexed { k, key ->
+            val closes = engine.goalCloses(key)
+            val icon = when (key) { GoalKey.CUSHION -> "shield"; GoalKey.PREPAY -> "bolt"; else -> p.goals.firstOrNull { GoalKey.goal(it.id) == key }?.icon ?: "flag" }
+            val target = engine.goalTarget(key)
+            Li(64, divider = k < keys.size - 1, onClick = {
+                when (key) { GoalKey.CUSHION -> open(SheetReq("cushion")); GoalKey.PREPAY -> open(SheetReq("strategy")); else -> open(SheetReq("goal", id = GoalKey.goalId(key))) }
+            }) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { T("${k + 1}", 13, 700, C.accent) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    T(goalTitle(p, key), 15, 700, lines = 1)
+                    Sub((if (closes != null) "закроется в ${monthYear(closes)}" else "позже плана") + if (target > 0) " · ${money(target)} ₽" else "", size = 12)
+                }
+                Ic(icon, C.muted, 18)
+                if (k > 0) IBtn("up", 32, 14) { model.moveGoal(key, -1) } else Spacer(Modifier.size(32.dp))
+                if (k < keys.size - 1) IBtn("down", 32, 14) { model.moveGoal(key, 1) } else Spacer(Modifier.size(32.dp))
+            }
+        }
+    }
+}
+
+/** Прогноз капитала по месяцам плана: свои деньги и накопления минус долги, с подписями осей и значений (задача №40). */
+@Composable
+private fun CapitalForecast(d: GoalsData) {
+    val ms = d.plan.months
+    if (ms.size < 2) return
+    val v = ms.map { capital(d.plan, it).third }
+    val lo = minOf(v.min(), 0L); val hi = maxOf(v.max(), 0L).coerceAtLeast(lo + 1)
+    CardBox(gap = 4, padV = 12, padH = 12) {
+        Row { Sub("Капитал по месяцам, тыс. ₽", Modifier.weight(1f)); Sub("свои + накопления − долги") }
+        Row(Modifier.fillMaxWidth().height(120.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.width(40.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
+                T(thou(hi), 10, color = C.muted); if (lo < 0) T("0", 10, color = C.muted); T(if (lo < 0) "−" + thou(-lo) else "0", 10, color = C.muted)
+            }
+            Canvas(Modifier.weight(1f).fillMaxHeight()) {
+                val W = size.width; val H = size.height
+                fun y(x: Long) = H - (x - lo).toFloat() / (hi - lo) * H
+                drawLine(C.line, Offset(0f, y(0)), Offset(W, y(0)), 1f)
+                val path = Path(); v.forEachIndexed { i, x -> val px = i * W / (v.size - 1); if (i == 0) path.moveTo(px, y(x)) else path.lineTo(px, y(x)) }
+                drawPath(path, C.green, style = Stroke(2.5.dp.toPx()))
+                drawCircle(C.green, 4.dp.toPx(), Offset(W, y(v.last())))
+                val z = v.indexOfFirst { it >= 0 }; if (z > 0) drawCircle(C.amber, 4.dp.toPx(), Offset(z * W / (v.size - 1), y(v[z])))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 46.dp)) {
+            T(monthShort(ms.first().ym), 10, color = C.muted, modifier = Modifier.weight(1f))
+            T(monthShort(ms[ms.size / 2].ym), 10, color = C.muted, modifier = Modifier.weight(1f), align = TextAlign.Center)
+            T(monthShort(ms.last().ym), 10, color = C.muted, modifier = Modifier.weight(1f), align = TextAlign.End)
+        }
+        Sub("сейчас ${money(v.first())} ₽ → в ${monthShort(ms.last().ym)} ${money(v.last())} ₽" + (d.capitalPlus?.takeIf { v.first() < 0 }?.let { " · в плюсе с ${monthShort(it)}" } ?: ""), size = 12, color = C.text)
     }
 }
 
@@ -531,21 +619,37 @@ fun GoalSheet2(model: AppModel, now: Now, g: Goal?, onClose: () -> Unit) {
     }
 }
 
-/** Подушка (макет Cushion): на сколько месяцев, где лежит, когда наберётся. */
+/** Подушка (макет Cushion, задача №40): месяцы расходов или сумма, где лежит, «копить с», «накопить к». */
 @Composable
 fun CushionSheet(model: AppModel, engine: Engine, now: Now, onClose: () -> Unit) {
     val d = remember(engine, now) { GoalsData(engine, now) }
-    var months by remember { mutableStateOf(model.profile.cushionMonths.takeIf { it > 0 } ?: 3) }
+    val p = model.profile
+    var bySum by remember { mutableStateOf(p.cushionTarget > 0) }
+    var months by remember { mutableStateOf(p.cushionMonths.takeIf { it > 0 } ?: 3) }
+    var sum by remember { mutableStateOf(p.cushionTarget.takeIf { it > 0 }?.let { amountText(it) } ?: "") }
     val savings = now.accounts.filter { it.kind == Account.Kind.SAVINGS }
-    var acc by remember { mutableStateOf(model.profile.cushionAccount ?: savings.firstOrNull()?.name) }
+    var acc by remember { mutableStateOf(p.cushionAccount ?: savings.firstOrNull()?.name) }
+    var fromM by remember { mutableStateOf(p.cushionFrom) }
+    var byM by remember { mutableStateOf(p.cushionBy) }
+    var fromOpen by remember { mutableStateOf(false) }
+    var byOpen by remember { mutableStateOf(false) }
     Sheet(onClose, gap = 10) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Ic("shield", C.violet, 22); H1("Подушка") }
-        Sub("Запас на случай, если доход пропадёт: обязательные платежи и жизнь на несколько месяцев. Копить начнём, когда закроются кредиты, освободившиеся платежи пойдут сюда.", size = 14)
-        Lbl("На сколько месяцев")
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(3, 6, 12).forEach { m -> Chip("$m ${plural(m, "месяц", "месяца", "месяцев")}", months == m, Modifier.weight(1f)) { months = m } } }
+        Sub("Запас на случай, если доход пропадёт. Деньги идут в неё по порядку целей.")
+        Seg(listOf("Месяцы расходов", "Сумма"), if (bySum) 1 else 0) { bySum = it == 1 }
+        if (bySum) TextIn(sum, { sum = it }, "сколько нужно", number = true, suffix = "₽")
+        else Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { listOf(3, 6, 12).forEach { m -> Chip("$m ${plural(m, "месяц", "месяца", "месяцев")}", months == m, Modifier.weight(1f)) { months = m } } }
         if (savings.isNotEmpty()) { Lbl("Где лежит"); Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { savings.forEach { a -> Chip(a.name, acc == a.name, Modifier.weight(1f), "shield", C.violet) { acc = a.name } } } }
-        d.cushion?.let { c -> Well(gap = 6) { Kv(listOf("Нужно" to money(c.target / maxOf(1, model.profile.cushionMonths) * months), "Уже есть" to money(c.have), "Копить с" to monthTitle(c.start).lowercase(), "По" to "${money(c.monthly)} в месяц")) } }
-        Btn("Сохранить") { model.setCushion(months, acc); onClose() }
+        DateField((fromM ?: now.month.ym).day(1), now.today, fromOpen, { fromOpen = !fromOpen }, "Копить с", year = true) { fromM = it.ym; fromOpen = false }
+        if (fromM != null) Row { Btn2("Копить сразу", height = 40, size = 13) { fromM = null } }
+        DateField((byM ?: now.month.ym.next()).day(1), now.today, byOpen, { byOpen = !byOpen }, "Накопить к", year = true) { byM = it.ym; byOpen = false }
+        if (byM != null) Row { Btn2("Без срока", height = 40, size = 13) { byM = null } }
+        d.cushion?.let { c ->
+            val late = byM?.let { b -> c.done > b } == true
+            Well(gap = 6) { Kv(listOf("Нужно" to money(c.target), "Уже есть" to money(c.have), "Копить с" to monthTitle(c.start).lowercase(), "Наберётся" to monthTitle(c.done).lowercase())) }
+            if (late) Note("К сроку не успеть: наберётся позже ${monthTitle(byM!!).lowercase()}. Поставьте подушку выше в списке целей.", "warn")
+        }
+        Btn("Сохранить") { model.setCushionPlan(if (bySum) 0 else months, if (bySum) parseRub(sum.replace(" ", "")) ?: 0 else 0, acc, fromM, byM); onClose() }
     }
 }
 
