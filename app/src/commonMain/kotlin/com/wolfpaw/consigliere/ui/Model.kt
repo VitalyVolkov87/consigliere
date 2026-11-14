@@ -54,6 +54,17 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         change = runCatching { planChange(old, p) }.getOrNull()
     }
 
+    // ---------- Производственный календарь (задача №15) ----------
+
+    /** Правка дня: true — рабочий, false — нерабочий, null — как в календаре. Региональный день при правке снимается. */
+    fun editDay(d: Date, working: Boolean?) {
+        val c = profile.calendar
+        save(profile.copy(calendar = c.copy(regional = c.regional - d, edits = if (working == null) c.edits - d else c.edits + (d to working))))
+    }
+    /** Региональный праздник: свой слой календаря, правка дня при этом снимается. */
+    fun markRegional(d: Date) { val c = profile.calendar; save(profile.copy(calendar = c.copy(regional = c.regional + d, edits = c.edits - d))) }
+    fun setRegion(name: String) = save(profile.copy(calendar = profile.calendar.copy(region = name)))
+
     /** Что изменилось в плане после последнего действия (пункт 14 плана): месяцы, где поменялись деньги на жизнь. */
     var change by mutableStateOf<PlanChange?>(null)
     fun dismissChange() { change = null }

@@ -36,7 +36,14 @@ data class Job(
      * за последний месяц (зарплата не ниже 0, остаток не взыскивается, ст. 137 ТК). null — день не известен, аванс считается по окончанию.
      */
     val endedEnteredOn: Date? = null,
+    /** Почасовая оплата: ставка в час ([JobTerms.hourlyRate]) вместо оклада (задача №15). */
+    val hourly: Boolean = false,
+    /** Цикл смен или вахты; для пятидневки и шестидневки не используется. */
+    val cycle: Cycle = Cycle(),
 ) {
+    /** График работы: режим [mode], оплата по часам и цикл. */
+    val schedule: WorkSchedule get() = WorkSchedule(WorkMode.of(mode), hourly, cycle)
+
     /** Условия, действующие на дату: последние с from ≤ даты. */
     fun termsAt(d: Date): JobTerms = com.wolfpaw.consigliere.core.termsAt(terms, d)
 }
@@ -189,17 +196,27 @@ data class Profile(
     val cats: List<CatDef> = emptyList(),
     /** Свои повторяющиеся операции: трата, доход, перевод (задача №18). Правки отдельных дат лежат в [overrides]. */
     val recurring: List<Recurring> = emptyList(),
+    /** Производственный календарь: регион, региональные нерабочие дни и правки пользователя (задача №15). */
+    val calendar: CalendarSettings = CalendarSettings(),
 )
+
+/**
+ * Свой слой производственного календаря. Хранится отдельно от поставленного календаря и обновлением не затирается:
+ * [regional] — региональные нерабочие дни, [edits] — правки дня (true — рабочий, false — нерабочий), [region] — подпись региона.
+ */
+data class CalendarSettings(val region: String = "", val regional: Set<Date> = emptySet(), val edits: Map<Date, Boolean> = emptyMap()) {
+    fun build(): ProductionCalendar = ProductionCalendar.russia().withRegional(regional).withEdits(edits)
+}
 
 /** Накопленные с 1 января базы работы (основная и районная) до и после выплат месяца: пояснение к НДФЛ. */
 data class NdflYear(val mainFrom: Kop, val mainTo: Kop, val districtFrom: Kop, val districtTo: Kop)
 
 /** Расчёт по профилю: выплаты, план, лесенка, «Сейчас». */
-class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalendar.russia(), val horizon: Int = 24) {
+class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calendar.build(), val horizon: Int = 24) {
 
     val months: List<YearMonth> = generateSequence(profile.startMonth) { it.next() }.take(horizon).toList()
 
-    private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.terms, job.startedAt, job.endedOn?.plusDays(1))
+    private fun payroll(job: Job, ym: YearMonth) = Payroll(cal, job.terms, job.startedAt, job.endedOn?.plusDays(1), sch = job.schedule)
 
     /** Листок без налога по годовой базе (налог с нуля): начислено и даты те же, что в [slip]. Нужен для сумм и дат и чтобы расчёт налога не ходил по кругу. */
     private val rawSlips = HashMap<Pair<String, YearMonth>, Payslip>()
@@ -412,7 +429,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         // П. 8: дни месяца отпуска до его начала, отработанные на самом деле.
         val m = v.start.ym
         val worked = m.dates().count { d -> d < v.start && (start == null || d >= start) && !otherLeave(job, d, v) }
-        val pay = Payroll(cal, job.terms, start, until = v.start).month(m, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime).gross
+        val pay = Payroll(cal, job.terms, start, until = v.start, sch = job.schedule).month(m, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime).gross
         if (pay > 0 && worked > 0) return divRound(pay * 100, divRound(2930L * worked, m.days.toLong())) to AvgBasis.MONTH
         // П. 9: от оклада на начало отпуска.
         val t = job.termsAt(v.start)

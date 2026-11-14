@@ -147,6 +147,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "withholds" -> WithholdsSheet(model, close,
             onOpen = { jobId, key -> ui.sheet = SheetReq("withhold", id = jobId, account = key) },
             onNew = { kind -> ui.sheet = SheetReq("withhold", id = profile.jobs.firstOrNull()?.id, account = "new:$kind") })
+        sh.kind == "prodcal" -> ProdCalSheet(model) { ui.sheet = SheetReq("workcal", id = sh.id, edit = true) }
         // Удержание: id — работа, account — ключ строки или «new:вид» для новой.
         sh.kind == "withhold" -> WithholdSheet(model, sh.id.orEmpty(), sh.account.orEmpty(), { ui.sheet = SheetReq("withholds") })
         sh.kind.startsWith("work") -> profile.jobs.firstOrNull { it.id == sh.id }?.let { j ->
@@ -158,7 +159,8 @@ private fun AppContent(model: AppModel, ui: UiState) {
                 "work" -> WorkSheet(model, j, close, onHistory = toHistory, onChange = toChange, onIndex = toIndex,
                     onAll = { ui.sheet = null; ui.onbStep = jobStep(profile.jobs.indexOf(j)); ui.screen = "edit" },
                     onCal = { ui.sheet = SheetReq("workcal", id = j.id) })
-                "workcal" -> WorkCalSheet(model, j, toWork, onSick = { l -> ui.sheet = SheetReq("worksick", id = j.id, date = l.start) }, month0 = sh.date?.ym)
+                "workcal" -> WorkCalSheet(model, j, toWork, onSick = { l -> ui.sheet = SheetReq("worksick", id = j.id, date = l.start) }, month0 = sh.date?.ym,
+                    prod0 = sh.edit, onProdCal = { ui.sheet = SheetReq("prodcal", id = j.id) })
                 "worksick" -> j.sick.firstOrNull { it.start == sh.date }?.let { l -> SickSheet(model, j, l, { ui.sheet = SheetReq("workcal", id = j.id, date = l.start) }, onWork = toWork) } ?: toWork()
                 "workhist" -> WorkHistorySheet(model, j, toWork, onChange = toChange, onIndex = toIndex)
                 "workchange" -> WorkChangeSheet(model, j, toWork)
