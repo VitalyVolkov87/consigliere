@@ -234,6 +234,8 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
      */
     fun setStartPoint(point: Date, balances: Map<String, Kop> = emptyMap()) {
         if (profile.demo || point > today) return
+        // Назад без остатков на новую точку нельзя: нынешние числа записались бы как прошлые.
+        if (StartPoint.missing(profile, point, balances).isNotEmpty()) return
         save(StartPoint.set(profile, point, today, balances))
     }
 

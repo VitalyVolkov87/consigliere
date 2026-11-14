@@ -159,7 +159,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
         sh.kind == "bill" -> BillSheet(model, profile.bills.firstOrNull { it.id == sh.id }, close)
         sh.kind == "cats" -> CategoriesSheet(model, close, onEdit = { ui.sheet = SheetReq("cat", id = it) }, onNew = { ui.sheet = SheetReq("cat") })
         sh.kind == "cat" -> CategoryEditSheet(model, sh.id, onClose = { ui.sheet = SheetReq("cats") })
-        sh.kind == "startpoint" -> StartPointSheet(model, close, openCalendar = sh.edit)
+        sh.kind == "startpoint" -> StartPointSheet(model, close, openCalendar = sh.edit, preset = sh.date)
         sh.kind == "account" -> AccountSheet(model, now, sh.account, close, onCard = { ui.sheet = SheetReq(if (profile.accounts.any { a -> a.name == it && a.card != null }) "card" else "cardterms", account = it) }) { ui.sheet = SheetReq("reconcile") }
         sh.kind == "withholds" -> WithholdsSheet(model, close,
             onOpen = { jobId, key -> ui.sheet = SheetReq("withhold", id = jobId, account = key) },

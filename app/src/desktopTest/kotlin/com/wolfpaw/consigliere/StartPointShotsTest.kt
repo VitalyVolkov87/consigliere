@@ -38,6 +38,13 @@ class StartPointShotsTest {
     /** Свои данные с точкой отсчёта 1 января 2026 (остатки на эту дату введены). */
     private val fromJan = StartPoint.set(own, jan1, today, mapOf("Карта" to rub(20_000), "Наличные" to rub(2_000), "Вклад" to rub(30_000), "Подушка" to rub(20_000)))
 
+    /** Свои данные с кредиткой с условиями, счётом с минусом и точкой сегодня: форма остатков берёт все четыре и кредитку. */
+    private val terms = CardTerms("c1", GraceMode.MONTHS, 4, 5, 2790, 300, rub(150), 25)
+    private val withCard = own.copy(accounts = own.accounts.filter { it.kind != Account.Kind.CARD } + listOf(
+        Account("Минус", Account.Kind.OWN, -rub(1_500)),
+        Account("Кредитка Сбер", Account.Kind.CARD, -rub(40_000), limit = rub(100_000), card = terms),
+    ))
+
     private fun model(p: Profile) = AppModel(null, { today }, p)
 
     @Test fun shots() {
@@ -49,6 +56,10 @@ class StartPointShotsTest {
         // «Мои данные»: строка «Считать с» и лист с остатками на дату.
         shotTall("StartPointData") { App(model(fromJan), UiState(screen = "data")) }
         shot("StartPointSheet") { App(model(fromJan), UiState(sheet = SheetReq("startpoint"))) }
+        // Точка назад: поля остатков пустые и обязательны, «Сохранить» недоступна.
+        shotTall("StartPointSheetBack") { App(model(withCard), UiState(sheet = SheetReq("startpoint", date = jan1))) }
+        // Точка вперёд (из января на 1 марта): подставлен расчёт на эту дату.
+        shotTall("StartPointSheetForward") { App(model(StartPoint.set(withCard, jan1, today, StartPoint.inputAccounts(withCard).associate { it.name to it.balance })), UiState(sheet = SheetReq("startpoint", date = Date(2026, 3, 1)))) }
         shot("StartPointSheetCalendar") { App(model(own), UiState(sheet = SheetReq("startpoint", edit = true))) }
         // «Сейчас» с точкой в прошлом.
         shot("StartPointNow") { App(model(fromJan)) }
@@ -56,10 +67,15 @@ class StartPointShotsTest {
 
     @Test fun modelSetsPoint() {
         val m = model(own)
+        // Назад без остатков на новую точку нельзя: ничего не сохраняется.
+        m.setStartPoint(jan1)
+        assertEquals(today, m.profile.planFrom)
         m.setStartPoint(jan1, mapOf("Карта" to rub(20_000)))
+        assertEquals(today, m.profile.planFrom)
+        m.setStartPoint(jan1, mapOf("Карта" to rub(20_000), "Наличные" to rub(3_000), "Вклад" to rub(30_000), "Подушка" to rub(20_000)))
         assertEquals(jan1, m.profile.planFrom)
         assertEquals(YearMonth(2026, 1), m.profile.startMonth)
-        // Своих денег на 1 января: введённые 20 000 на карте и прежние 3 000 наличными.
+        // Своих денег на 1 января: введённые 20 000 на карте и 3 000 наличными.
         assertEquals(rub(23_000), m.profile.reserveStart)
         // Дата в будущем не принимается.
         m.setStartPoint(today.plusDays(1))
@@ -69,6 +85,22 @@ class StartPointShotsTest {
         d.setStartPoint(jan1)
         assertEquals(null, d.profile.planFrom)
         assertEquals(own.ops.map { it.id }, m.profile.ops.map { it.id })
+    }
+
+    @Test fun formTakesOnlyFilledFields() {
+        val accs = StartPoint.inputAccounts(withCard)
+        assertEquals(listOf("Карта", "Наличные", "Вклад", "Подушка", "Минус", "Кредитка Сбер"), accs.map { it.name })
+        // Пустое поле и мусор в запрос не попадают (не ноль); ноль, минус и долг кредитки читаются как есть.
+        val got = startPointInput(accs, mapOf("Карта" to "12 000", "Наличные" to "", "Вклад" to "0", "Подушка" to "abc", "Минус" to "-1 500,50", "Кредитка Сбер" to "40 000"))
+        assertEquals(mapOf("Карта" to rub(12_000), "Вклад" to 0L, "Минус" to -150_050L, "Кредитка Сбер" to -rub(40_000)), got)
+        // Назад с неполными данными модель ничего не сохраняет, с полными сохраняет.
+        val m = model(withCard)
+        m.setStartPoint(jan1, got)
+        assertEquals(today, m.profile.planFrom)
+        m.setStartPoint(jan1, got + mapOf("Наличные" to rub(1_000), "Подушка" to rub(2_000)))
+        assertEquals(jan1, m.profile.planFrom)
+        assertEquals(-rub(40_000), m.profile.accounts.first { it.name == "Кредитка Сбер" }.balance)
+        assertEquals(rub(12_000) + rub(1_000) - 150_050L, m.profile.reserveStart)
     }
 
     @Test fun wizardWithPastPoint() {

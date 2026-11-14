@@ -11,6 +11,28 @@ object StartPoint {
     /** Точка отсчёта профиля: [Profile.planFrom], а у старых данных без неё — начало первого месяца. */
     fun of(p: Profile): Date = p.planFrom ?: p.startMonth.first
 
+    /**
+     * Счета, остаток которых вводится на точку: свои и накопления (в том числе с минусом) и кредитки с условиями ([Account.card]):
+     * долг такой кредитки задаётся на точку и дальше идёт по плану. Кредитка из кредитов без условий следует за долгом кредита.
+     */
+    fun inputAccounts(p: Profile): List<Account> = p.accounts.filter { it.kind != Account.Kind.CARD || it.card != null }
+
+    /**
+     * Что приложение может подставить в форму остатков на [point]: точка вперёд — расчёт на эту дату ([Engine.balances], поправить можно);
+     * та же точка — нынешние остатки; точка назад — ничего: сколько денег было в прошлом, приложение не знает.
+     */
+    fun suggested(p: Profile, point: Date): Map<String, Kop> {
+        val old = of(p)
+        if (point < old) return emptyMap()
+        val now = if (point == old) p.accounts else Engine(p).balances(point)
+        val names = inputAccounts(p).map { it.name }.toSet()
+        return now.filter { it.name in names }.associate { it.name to it.balance }
+    }
+
+    /** Счета, остатки которых обязательны на [point]: при сдвиге назад — все из [inputAccounts], которых нет в [balances]; иначе никаких. */
+    fun missing(p: Profile, point: Date, balances: Map<String, Kop>): List<String> =
+        if (point < of(p)) inputAccounts(p).map { it.name }.filter { it !in balances } else emptyList()
+
     private fun monthsFrom(a: YearMonth, b: YearMonth): Int = (b.y - a.y) * 12 + b.m - a.m
 
     /**
@@ -79,14 +101,19 @@ object StartPoint {
      * Профиль с новой точкой отсчёта [point] (не позже [today]). Пересчитываются [Profile.planFrom], [Profile.startMonth], [Profile.balancesAt]
      * (все = точка), резерв на начало ([Profile.reserveStart] = свои деньги на эту дату), кредиты и база НДФЛ.
      *
-     * Остатки счетов хранятся на точку: [balances] — введённые на неё (имя счёта → остаток со знаком); у остальных остаётся прежнее число,
-     * его человек поправляет сам (приложение не знает, сколько денег было в прошлом: траты записаны не все). Кредитка, которая есть и в кредитах,
-     * следует за долгом кредита на точке. Записи и сверки остаются: записи до точки помечаются «уже в остатке» (в части они не входят),
+     * Остатки счетов хранятся на точку: [balances] — введённые на неё (имя счёта → остаток со знаком; пустое поле не ноль, его в карту не кладут).
+     * Точка назад: приложение не знает, сколько денег было в прошлом (траты записаны не все), поэтому остатки всех счетов из [inputAccounts]
+     * обязательны, иначе ошибка ([missing]): нынешние числа нельзя записать как прошлые, доходы за период задвоятся. Точка вперёд: у счетов без числа
+     * остаток на точку считается ([Engine.balances]). Кредитка, которая есть и в кредитах, без числа следует за долгом кредита на точке. Записи и сверки остаются: записи до точки помечаются «уже в остатке» (в части они не входят),
      * записи после неё — нет. Точка раньше: досрочка по плану начинается с прежнего первого месяца ([Profile.prepayFrom]). Введённое «до начала учёта» (база НДФЛ, заработок) не теряется, см. [Job.beforeAt].
      */
     fun set(p: Profile, point: Date, today: Date, balances: Map<String, Kop> = emptyMap()): Profile {
         require(point <= today) { "точка отсчёта $point позже сегодняшнего дня $today" }
         if (p.planFrom == point && balances.isEmpty()) return p
+        val absent = missing(p, point, balances)
+        require(absent.isEmpty()) { "точка отсчёта $point раньше прежней: введите остатки на эту дату: ${absent.joinToString()}" }
+        val old = of(p)
+        val auto = if (point > old) Engine(p).balances(point).associate { it.name to it.balance } else emptyMap()
         val oldStart = p.startMonth
         val start = point.ym
         val ops = p.ops.map { o ->
@@ -99,7 +126,7 @@ object StartPoint {
         val loans = loansAt(p, oldStart, start)
         val accounts = p.accounts.map { a ->
             val card = if (a.kind == Account.Kind.CARD && a.card == null) loans.firstOrNull { it.name == a.name } else null
-            a.copy(balance = balances[a.name] ?: card?.let { -it.balance } ?: a.balance)
+            a.copy(balance = balances[a.name] ?: card?.let { -it.balance } ?: auto[a.name] ?: a.balance)
         }
         return p.copy(
             startMonth = start, planFrom = point, balancesAt = point, ops = ops, loans = loans, accounts = accounts,
@@ -111,7 +138,10 @@ object StartPoint {
                 val base = j.yearBaseMain != 0L || j.yearBaseDistrict != 0L
                 j.copy(beforeAt = j.beforeAt ?: oldStart.takeIf { base || it.m == 1 }, earningsAt = j.earningsAt ?: oldStart.takeIf { j.earningsBefore != 0L })
             },
-            reconciledOn = p.reconciledOn.filterValues { it >= point },
+            // Сверки позже новой точки и не позже прежней сбрасываются: остатки на точку введены заново, сверка по ним не проходила (записи остаются).
+            // Дата сверки до точки при сдвиге вперёд уходит, как раньше.
+            reconciledOn = p.reconciledOn.filterValues { it >= point && !(point < old && it > point && it <= p.balancesAt) },
+            reconciledAt = p.reconciledAt?.takeIf { !(point < old && it > point && it <= p.balancesAt) },
             pastMonths = maxOf(0, monthsFrom(start, today.ym)),
         )
     }

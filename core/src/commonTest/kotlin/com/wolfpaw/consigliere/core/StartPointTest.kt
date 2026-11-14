@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.core
 import com.wolfpaw.consigliere.core.store.ProfileJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -29,13 +30,17 @@ class StartPointTest {
         accounts = listOf(Account("Карта", Account.Kind.OWN, rub(50_000))), planFrom = today, balancesAt = today,
     )
 
+    /** Точка назад: остатки на неё введены (здесь те же числа, что на счетах сейчас), как требует форма «Точка отсчёта». */
+    private fun setBack(p: Profile, point: Date, t: Date = today, extra: Map<String, Kop> = emptyMap()) =
+        StartPoint.set(p, point, t, StartPoint.inputAccounts(p).associate { it.name to it.balance } + extra)
+
     /** Месяц кредита вперёд: проценты 1% от остатка на начало (с округлением до копейки), минус платёж. */
     private fun step(b: Kop, pay: Kop = rub(10_000)) = b + divRound(b, 100) - pay
 
     // ---------- Месяцы и доходы от точки ----------
 
     @Test fun monthsStartFromJanuary() {
-        val q = StartPoint.set(profile(), jan1, today)
+        val q = setBack(profile(), jan1)
         assertEquals(jan1, q.planFrom)
         assertEquals(ym(2026, 1), q.startMonth)
         assertEquals(jan1, q.balancesAt)
@@ -47,7 +52,7 @@ class StartPointTest {
     }
 
     @Test fun salaryCountedFromJanuary() {
-        val e = Engine(StartPoint.set(profile(), jan1, today))
+        val e = Engine(setBack(profile(), jan1))
         // Январь 2026: 15 рабочих дней. Аванс 23 января (25-е — воскресенье, выплата в пятницу) = 4 из 15 рабочих дней первой половины:
         // 100 000 × 4 / 15 = 26 666,67; НДФЛ 13% = 3 466,67 -> 3 467; на руки 23 199,67.
         val jan = e.incomes(ym(2026, 1))
@@ -62,7 +67,7 @@ class StartPointTest {
     }
 
     @Test fun nothingBeforeWorkStart() {
-        val e = Engine(StartPoint.set(profile(job(started = Date(2026, 3, 1))), jan1, today))
+        val e = Engine(setBack(profile(job(started = Date(2026, 3, 1))), jan1))
         // «Работаю с» 1 марта: январь и февраль без дохода.
         assertEquals(0, e.incomes(ym(2026, 1)).size)
         assertEquals(0, e.incomes(ym(2026, 2)).size)
@@ -77,7 +82,7 @@ class StartPointTest {
 
     @Test fun ndflBaseFromZeroWhenPointIsJanuary() {
         // Введено 1 000 000 ₽ дохода с 1 января до ноября. Точка 1 января: до неё в этом году дохода нет, база с нуля.
-        val q = StartPoint.set(profile(job(base = rub(1_000_000))), jan1, today)
+        val q = setBack(profile(job(base = rub(1_000_000))), jan1)
         val e = Engine(q)
         val y = e.ndflYear(q.jobs.single(), ym(2026, 1))
         assertEquals(0, y.mainFrom)
@@ -93,7 +98,7 @@ class StartPointTest {
     @Test fun ndflBaseGrowsWhenPointMovesForward() {
         // Учёт с 1 января (база 0), точку переносят на 1 марта: база на неё = выплаты с 1 января по 28 февраля
         // (аванс января 26 666,67 + зарплата января 73 333,33 + аванс февраля).
-        val jan = StartPoint.set(profile(), jan1, today)
+        val jan = setBack(profile(), jan1)
         val janE = Engine(jan)
         val mar = StartPoint.set(jan, Date(2026, 3, 1), today)
         val marE = Engine(mar)
@@ -112,7 +117,7 @@ class StartPointTest {
         val months = Engine(p).priorMonths(j)
         assertEquals(ym(2025, 11), months.first())
         assertEquals(ym(2026, 10), months.last())
-        val q = StartPoint.set(p, jan1, today)
+        val q = setBack(p, jan1)
         assertEquals(ym(2026, 11), q.jobs.single().earningsAt)
         assertEquals(months, Engine(q).priorMonths(q.jobs.single()))
         assertEquals(rub(1_200_000), months.sumOf { Engine(q).priorShare(q.jobs.single(), it) })
@@ -121,7 +126,7 @@ class StartPointTest {
     // ---------- Кредиты ----------
 
     @Test fun loanBalanceRecalculatedBackToPoint() {
-        val q = StartPoint.set(profile(loans = listOf(loan)), jan1, today)
+        val q = setBack(profile(loans = listOf(loan)), jan1)
         val b = q.loans.single().balance
         // Проверка вручную: 10 платежей (январь-октябрь), 1% в месяц, платёж 10 000.
         // Остаток на ноябрь = B·1,01^10 − 10 000·(1,01^10 − 1)/0,01 = B·1,104622 − 104 622,13 -> B = (300 000 + 104 622,13) / 1,104622 ≈ 366 299.
@@ -140,7 +145,7 @@ class StartPointTest {
 
     @Test fun loanBackAndForthKeepsBalance() {
         val p = profile(loans = listOf(loan))
-        val jan = StartPoint.set(p, jan1, today)
+        val jan = setBack(p, jan1)
         val mar = StartPoint.set(jan, Date(2026, 3, 1), today)
         // С января на март: два платежа вперёд по плану.
         assertEquals(step(step(jan.loans.single().balance)), mar.loans.single().balance)
@@ -153,7 +158,7 @@ class StartPointTest {
         // Выдан 20 октября 2025 на 600 000 ₽, 12%, 36 месяцев. Аннуитет ≈ 19 928,6; платежи с 20 ноября.
         // На 1 января прошло два платежа (ноябрь, декабрь): 600 000 × 1,0201 − 19 928,6 × 2,01 ≈ 572 003,5.
         val l = issuedLoan("Ремонт", rub(600_000), Date(2025, 10, 20), 1200, 36, 20, ym(2026, 11))
-        val q = StartPoint.set(profile(loans = listOf(l)), jan1, today)
+        val q = setBack(profile(loans = listOf(l)), jan1)
         val pay = l.payment
         assertTrue(pay in rub(19_928)..rub(19_930), "платёж $pay")
         val b = q.loans.single().balance
@@ -166,7 +171,7 @@ class StartPointTest {
         // Учебный пример: досрочка 15 000 в месяц. Точка на 1 января: до ноября досрочки не было (назад считали без неё),
         // поэтому графики кредитов с ноября те же, что до переноса точки.
         val base = Demo.profile.copy(demo = false, planFrom = Demo.today)
-        val q = StartPoint.set(base, jan1, Demo.today)
+        val q = setBack(base, jan1, Demo.today)
         assertEquals(ym(2026, 11), q.prepayFrom)
         val was = Engine(base).loanMonths.associateBy { it.ym }
         val now = Engine(q).loanMonths.associateBy { it.ym }
@@ -182,7 +187,7 @@ class StartPointTest {
 
     @Test fun loanOpenedLaterIsNotTouched() {
         val planned = plannedLoan("Новый", rub(200_000), Date(2026, 12, 5), 1200, 12, 20, LoanEntry.CASH)
-        val q = StartPoint.set(profile(loans = listOf(planned)), jan1, today)
+        val q = setBack(profile(loans = listOf(planned)), jan1)
         assertEquals(planned, q.loans.single())
     }
 
@@ -195,12 +200,10 @@ class StartPointTest {
             Op("o3", Date(2026, 11, 14), -rub(300), "Карта", "Такси", "Такси"),
         )
         val p = profile(ops = ops).copy(reconciledOn = mapOf("Карта" to today), reconciledAt = today)
-        val jan = StartPoint.set(p, jan1, today)
+        val jan = setBack(p, jan1)
         val mar = StartPoint.set(jan, Date(2026, 3, 1), today)
         for (q in listOf(jan, mar, StartPoint.set(mar, today, today))) {
             assertEquals(ops.map { it.id to it.amount }, q.ops.map { it.id to it.amount })
-            assertEquals(mapOf("Карта" to today), q.reconciledOn)
-            assertEquals(today, q.reconciledAt)
         }
         // Запись до точки — «уже в остатке» и в части не входит; запись после неё в остаток не входит.
         assertTrue(mar.ops.first { it.id == "o1" }.inBalance)
@@ -208,8 +211,127 @@ class StartPointTest {
         assertFalse(jan.ops.first { it.id == "o2" }.inBalance)
         // Часть ноября считает только траты после точки: при точке 1 марта ноябрьские траты все в частях.
         assertEquals(rub(800), Engine(mar).now(today).spentMonth)
-        // Сверка не пропала: дата сверки не раньше точки остаётся.
-        assertEquals(today, jan.reconciledOn["Карта"])
+        // Сверка 14 ноября была на день прежней точки: после сдвига назад на 1 января она сброшена (см. reconcileDatesResetWhenPointMovesBack).
+        assertEquals(emptyMap(), jan.reconciledOn)
+        assertEquals(null, jan.reconciledAt)
+    }
+
+    // ---------- Остатки на точку: назад вводятся, вперёд считаются ----------
+
+    private val vklad = Account("Вклад", Account.Kind.SAVINGS, rub(20_000))
+    private val minus = Account("Минус", Account.Kind.OWN, -rub(2_000))
+    private val terms = CardTerms("c1", GraceMode.MONTHS, 4, 5, 2790, 300, rub(150), 25)
+    private val gold = Account("Кредитка", Account.Kind.CARD, -rub(30_000), limit = rub(100_000), card = terms)
+
+    private fun accountsProfile() = profile().copy(accounts = listOf(Account("Карта", Account.Kind.OWN, rub(50_000)), vklad))
+
+    @Test fun backWithoutNewBalancesIsRefused() {
+        val p = accountsProfile()
+        // Остатки на 1 января не введены: нынешние числа записались бы как январские, и доходы за год задвоились бы.
+        assertEquals(listOf("Карта", "Вклад"), StartPoint.missing(p, jan1, emptyMap()))
+        assertFailsWith<IllegalArgumentException> { StartPoint.set(p, jan1, today) }
+        // Введён только один счёт: тоже нельзя.
+        assertEquals(listOf("Вклад"), StartPoint.missing(p, jan1, mapOf("Карта" to rub(12_000))))
+        assertFailsWith<IllegalArgumentException> { StartPoint.set(p, jan1, today, mapOf("Карта" to rub(12_000))) }
+        // Введены все: можно, остатки именно введённые.
+        val q = StartPoint.set(p, jan1, today, mapOf("Карта" to rub(12_000), "Вклад" to rub(0)))
+        assertEquals(listOf(rub(12_000), 0L), q.accounts.map { it.balance })
+        assertEquals(rub(12_000), q.reserveStart)
+        // Вперёд и на ту же дату остатки не обязательны.
+        assertEquals(emptyList(), StartPoint.missing(q, today, emptyMap()))
+        assertEquals(emptyList(), StartPoint.missing(q, jan1, emptyMap()))
+    }
+
+    @Test fun forwardUsesComputedBalances() {
+        val jan = StartPoint.set(accountsProfile(), jan1, today, mapOf("Карта" to rub(20_000), "Вклад" to rub(5_000)))
+        val mar1 = Date(2026, 3, 1)
+        val e = Engine(jan)
+        // С 1 января по 28 февраля по плану пришли аванс января 23 199,67, зарплата 10 февраля 63 800,33 (вместе 87 000) и аванс февраля;
+        // расходов в плане нет, записей нет: на карте 20 000 + 87 000 + аванс февраля.
+        val feb25 = e.incomes(ym(2026, 2)).single { it.date.d == 25 }.amount
+        val want = rub(20_000) + rub(87_000) + feb25
+        assertEquals(want, StartPoint.suggested(jan, mar1).getValue("Карта"))
+        // Накопления плановые доходы не двигают.
+        assertEquals(rub(5_000), StartPoint.suggested(jan, mar1).getValue("Вклад"))
+        // Без чисел в запросе остатки на точку считает ядро, а не оставляет январские, и резерв на начало — свои деньги на эту дату.
+        val mar = StartPoint.set(jan, mar1, today)
+        assertEquals(want, mar.accounts.first { it.name == "Карта" }.balance)
+        assertEquals(rub(5_000), mar.accounts.first { it.name == "Вклад" }.balance)
+        assertEquals(want, mar.reserveStart)
+        // Число, которое человек поправил, главнее расчёта; введённый ноль — ноль, а не «не введено».
+        val fixed = StartPoint.set(jan, mar1, today, mapOf("Карта" to rub(90_000), "Вклад" to 0L))
+        assertEquals(listOf(rub(90_000), 0L), fixed.accounts.map { it.balance })
+        // Пустое поле формы в запрос не попадает: у счёта без числа остаётся расчёт, не ноль.
+        val partial = StartPoint.set(jan, mar1, today, mapOf("Карта" to rub(90_000)))
+        assertEquals(rub(5_000), partial.accounts.first { it.name == "Вклад" }.balance)
+        // Подсказка на ту же дату — нынешние остатки; назад подсказки нет.
+        assertEquals(mapOf("Карта" to rub(20_000), "Вклад" to rub(5_000)), StartPoint.suggested(jan, jan1))
+        assertEquals(emptyMap(), StartPoint.suggested(jan, Date(2025, 12, 1)))
+    }
+
+    @Test fun formHasOwnWithMinusSavingsAndCardsWithTerms() {
+        val p = profile().copy(accounts = listOf(Account("Карта", Account.Kind.OWN, rub(50_000)), minus, vklad, gold,
+            // Кредитка без условий — зеркало кредита, в форму не входит.
+            Account("Рассрочка", Account.Kind.CARD, -rub(10_000), limit = rub(50_000))))
+        assertEquals(listOf("Карта", "Минус", "Вклад", "Кредитка"), StartPoint.inputAccounts(p).map { it.name })
+        // Для сдвига назад обязательны все четыре, в том числе счёт с минусом и долг кредитки.
+        assertEquals(listOf("Минус", "Кредитка"), StartPoint.missing(p, jan1, mapOf("Карта" to rub(1_000), "Вклад" to rub(1_000))))
+    }
+
+    @Test fun cardDebtEnteredAtPointIsKept() {
+        val p = profile().copy(accounts = listOf(Account("Карта", Account.Kind.OWN, rub(50_000)), minus, gold))
+        assertFailsWith<IllegalArgumentException> { StartPoint.set(p, jan1, today, mapOf("Карта" to rub(30_000), "Минус" to -rub(1_000))) }
+        val q = StartPoint.set(p, jan1, today, mapOf("Карта" to rub(30_000), "Минус" to -rub(1_000), "Кредитка" to -rub(20_000)))
+        // Долг кредитки на 1 января 20 000 (не нынешние 30 000), счёт с минусом -1 000; резерв = 30 000 - 1 000, долг в резерв не входит.
+        assertEquals(-rub(20_000), q.accounts.first { it.name == "Кредитка" }.balance)
+        assertEquals(-rub(1_000), q.accounts.first { it.name == "Минус" }.balance)
+        assertEquals(rub(29_000), q.reserveStart)
+        // Ядро на дату точки показывает введённые остатки: кредитка не сдвинута автоматически.
+        val on = Engine(q).balances(jan1).associate { it.name to it.balance }
+        assertEquals(-rub(20_000), on.getValue("Кредитка"))
+        assertEquals(rub(30_000), on.getValue("Карта"))
+        assertEquals(q, ProfileJson.read(ProfileJson.write(q)))
+    }
+
+    @Test fun loanCardFollowsLoanUnlessDebtGiven() {
+        // Кредитка из кредитов без условий: без числа следует за долгом кредита на точке, с числом остаётся как введено.
+        val l = Loan("Рассрочка", rub(30_000), 0, rub(5_000), day = 20)
+        val p = profile(loans = listOf(l)).copy(accounts = listOf(Account("Карта", Account.Kind.OWN, rub(50_000)), Account("Рассрочка", Account.Kind.CARD, -rub(30_000), limit = rub(50_000))))
+        assertEquals(listOf("Карта"), StartPoint.inputAccounts(p).map { it.name })
+        val auto = setBack(p, jan1)
+        assertEquals(-auto.loans.single().balance, auto.accounts.first { it.name == "Рассрочка" }.balance)
+        val given = setBack(p, jan1, extra = mapOf("Рассрочка" to -rub(77_000)))
+        assertEquals(-rub(77_000), given.accounts.first { it.name == "Рассрочка" }.balance)
+    }
+
+    // ---------- Сверки при сдвиге назад ----------
+
+    @Test fun reconcileDatesResetWhenPointMovesBack() {
+        // Сегодня 15 ноября, точка стоит на нём; сверки: карта 15 ноября (день точки), вклад 10 ноября.
+        val t = Date(2026, 11, 15)
+        val recon = Op("r1", t, -rub(300), "Карта", OpCat.RECON, "Сверка")
+        val p = profile(ops = listOf(recon)).copy(
+            accounts = listOf(Account("Карта", Account.Kind.OWN, rub(50_000)), vklad), planFrom = t, balancesAt = t,
+            reconciledOn = mapOf("Карта" to t, "Вклад" to Date(2026, 11, 10)), reconciledAt = t,
+        )
+        val q = StartPoint.set(p, jan1, t, mapOf("Карта" to rub(20_000), "Вклад" to rub(5_000)))
+        // Сверки позже 1 января и не позже прежней точки сброшены: остатки на январь введены заново, сверялись они не с 15 ноября.
+        assertEquals(emptyMap(), q.reconciledOn)
+        assertEquals(null, q.reconciledAt)
+        assertEquals(jan1, Reconcile.since(q, "Карта"))
+        // Запись-операция остаётся.
+        assertEquals(listOf(recon.id), q.ops.map { it.id })
+        // Сверка на самой новой точке остаётся: она проверяла эти остатки.
+        val onPoint = StartPoint.set(p.copy(reconciledOn = mapOf("Карта" to jan1), reconciledAt = jan1), jan1, t, mapOf("Карта" to rub(20_000), "Вклад" to rub(5_000)))
+        assertEquals(mapOf("Карта" to jan1), onPoint.reconciledOn)
+        assertEquals(jan1, onPoint.reconciledAt)
+        // Сверка после прежней точки (в этот же день позже ничего нет, но дата в будущем относительно точки) остаётся.
+        val later = StartPoint.set(p.copy(reconciledOn = mapOf("Карта" to Date(2026, 11, 20))), jan1, t, mapOf("Карта" to rub(20_000), "Вклад" to rub(5_000)))
+        assertEquals(mapOf("Карта" to Date(2026, 11, 20)), later.reconciledOn)
+        // Вперёд сверки не сбрасываются, кроме тех, что раньше новой точки.
+        val fwd = StartPoint.set(q.copy(reconciledOn = mapOf("Карта" to Date(2026, 2, 1), "Вклад" to Date(2026, 4, 1)), reconciledAt = Date(2026, 4, 1)), Date(2026, 3, 1), t)
+        assertEquals(mapOf("Вклад" to Date(2026, 4, 1)), fwd.reconciledOn)
+        assertEquals(Date(2026, 4, 1), fwd.reconciledAt)
     }
 
     @Test fun sameDateIsNoop() {
@@ -227,7 +349,7 @@ class StartPointTest {
     }
 
     @Test fun roundTrip() {
-        val q = StartPoint.set(profile(job(base = rub(1_000_000)).copy(earningsBefore = rub(500_000)), loans = listOf(loan)), jan1, today)
+        val q = setBack(profile(job(base = rub(1_000_000)).copy(earningsBefore = rub(500_000)), loans = listOf(loan)), jan1)
         assertEquals(10, q.pastMonths)
         assertEquals(ym(2026, 11), q.jobs.single().earningsAt)
         assertEquals(ym(2026, 11), q.jobs.single().beforeAt)
