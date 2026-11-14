@@ -971,6 +971,11 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         // остатка накопительного счёта на дату перевода: сверх остатка денег нет (задача №20). Доход на накопительный счёт сюда не входит:
         // он меняет только накопления, см. [savingsOps].
         val fromSavings = recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.INCOME }.mapNotNull(::capBySavings)
+        // Новый кредит (задача №33): в день получения деньги приходят на счёт кредита как обычный плановый доход.
+        profile.loans.forEachIndexed { i, l ->
+            val d = l.startsOn
+            if (l.paysOut && d != null && d.ym == ym) out += Flow(d, "Кредит: ${l.name}", l.amount, Flow.Kind.INCOME, "loanin:$i")
+        }
         return (out.map(::planned) + recMonth(ym, RecKind.INCOME).filterNot(::onSavings) + fromSavings).filter(::inPlan).sortedBy { it.date }
     }
 
@@ -1219,7 +1224,12 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
     }
 
     /** Долг кредита [i] на день [d]: остаток после последнего платежа и проценты по дням. */
-    fun loanDebt(i: Int, d: Date): LoanDebt = loanDebtAt(profile.loans[i], i, loanMonths, d, profile.prepayOnce)
+    fun loanDebt(i: Int, d: Date): LoanDebt {
+        val l = profile.loans[i]
+        // Новый кредит до даты получения: долга нет (задача №33).
+        if (l.paysOut && l.startsOn?.let { d < it } == true) return LoanDebt(0, 0, 0, d)
+        return loanDebtAt(l, i, loanMonths, d, profile.prepayOnce)
+    }
 
     /**
      * Погашение кредита [i], который человек закрыл датой (не рефинансированием): долг на эту дату — остаток после последнего платежа
@@ -1255,6 +1265,12 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
                 // Кредит закрыт датой: весь долг на эту дату гасится одной строкой в день закрытия.
                 l.closedOn?.takeIf { it.ym == ym }?.let { d -> loanClosing(i)?.total?.takeIf { it > 0 }?.let { out += Flow(d, "Погашение «${l.name}»", it, Flow.Kind.LOAN, "loanclose:$i") } }
             }
+        }
+        // Новый кредит «на покупку»: такая же трата в день получения, деньги на жизнь не меняются (задача №33).
+        profile.loans.forEachIndexed { i, l ->
+            val d = l.startsOn
+            if (l.paysOut && l.purpose == LoanEntry.BUY && d != null && d.ym == ym)
+                out += Flow(d, "Покупка: ${l.purposeCategory.ifEmpty { l.name }}", l.amount, Flow.Kind.PAYMENT, "loanbuy:$i")
         }
         profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL, "goal:${it.id}") }
         // Кредитки с льготой: погашение групп из плана и минимальные платежи.
@@ -1311,14 +1327,22 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         }
         // Доход без указанного счёта приходит на первый свой счёт (зарплатная карта), даже для радара.
         if (f.kind == Flow.Kind.INCOME) return listOf((profile.incomeAccount["${f.ref}@${f.planDate.ym}"]?.takeIf { a -> profile.accounts.any { it.name == a } }
-            ?: recOf(f.ref)?.account?.takeIf { hasAccount(it) } ?: first) to f.amount)
+            ?: recOf(f.ref)?.account?.takeIf { hasAccount(it) }
+            ?: (if (f.ref.startsWith("loanin:")) f.ref.removePrefix("loanin:").toIntOrNull()?.let { profile.loans.getOrNull(it) }?.account?.takeIf { hasAccount(it) } else null)
+            ?: first) to f.amount)
         // Погашение кредитки: со своего счёта на карту, долг уменьшается.
         if (CardLedger.isCard(f)) {
             val card = profile.accounts.firstOrNull { it.card?.id == f.ref.split(':').getOrNull(1) }?.name
             return listOfNotNull(main to -f.amount, card?.let { it to f.amount })
         }
+        // Платёж, досрочка и погашение кредита идут со счёта списания кредита (задача №33); без счёта или с закрытым счётом — как раньше.
+        fun loanAcc(prefix: String): String? = f.ref.removePrefix(prefix).toIntOrNull()?.let { profile.loans.getOrNull(it) }?.account?.takeIf { hasAccount(it) }
         val from = when {
-            f.ref.startsWith("once:") -> profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main
+            f.ref.startsWith("once:") -> profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.let { o -> o.account ?: profile.loans.getOrNull(o.loan)?.account?.takeIf { hasAccount(it) } } ?: main
+            f.ref.startsWith("loan:") -> loanAcc("loan:") ?: main
+            f.ref.startsWith("prepay:") -> loanAcc("prepay:") ?: main
+            f.ref.startsWith("loanclose:") -> loanAcc("loanclose:") ?: main
+            f.ref.startsWith("loanbuy:") -> loanAcc("loanbuy:") ?: main
             f.ref.startsWith("rec:") -> recOf(f.ref)?.account?.takeIf { hasAccount(it) } ?: main
             f.ref.startsWith("bill:") -> profile.bills.firstOrNull { "bill:${it.id}" == f.ref }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
             else -> main
