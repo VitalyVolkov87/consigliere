@@ -259,7 +259,8 @@ fun prepaySummary(from: YearMonth?, skip: Set<YearMonth>): String {
  */
 @Composable
 fun PrepayMonths(today: YearMonth, from: YearMonth?, skip: Set<YearMonth>, onFrom: (YearMonth?) -> Unit, onSkip: ((YearMonth) -> Unit)? = null) {
-    var open by remember { mutableStateOf(LocalPickersOpen.current) }
+    val open0 = LocalPickersOpen.current
+    var open by remember { mutableStateOf(open0) }
     var year by remember { mutableStateOf((from ?: today).y) }
     var skipMode by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

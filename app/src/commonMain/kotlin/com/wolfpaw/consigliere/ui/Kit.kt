@@ -281,7 +281,8 @@ val LocalPickersOpen = compositionLocalOf { false }
  */
 @Composable
 fun Dropdown(label: String?, options: List<String>, sel: Int, modifier: Modifier = Modifier, placeholder: String = "Выбрать", onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(LocalPickersOpen.current) }
+    val open0 = LocalPickersOpen.current
+    var open by remember { mutableStateOf(open0) }
     Column(modifier) {
         if (label != null) { Lbl(label); Spacer(Modifier.height(6.dp)) }
         Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(C.raised)
