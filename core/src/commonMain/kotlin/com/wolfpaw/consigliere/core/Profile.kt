@@ -40,6 +40,22 @@ data class Job(
     val hourly: Boolean = false,
     /** Цикл смен или вахты; для пятидневки и шестидневки не используется. */
     val cycle: Cycle = Cycle(),
+    /**
+     * Заработок за месяцы до начала учёта ([Profile.startMonth]), которых приложение не считало (задача №16): сумма за все месяцы
+     * от начала работы ([startedAt]) или от 12 месяцев до начала учёта, смотря что позже. Если задана, средний заработок для отпускных
+     * берёт эти месяцы по ней, а не по начислению от первых условий. 0 — не введён, считается по условиям.
+     */
+    val earningsBefore: Kop = 0,
+    /** Дней отпуска в год для компенсации при окончании работы (ст. 127 ТК): 28 основных. */
+    val vacationDaysYear: Int = 28,
+    /** Сколько дней отпуска уже использовано до начала учёта: в приложении таких отпусков нет, а компенсация считается за все неиспользованные. */
+    val vacationUsedBefore: Int = 0,
+    /**
+     * Выходное пособие при окончании работы (ст. 178 ТК): фиксированная сумма [severanceSum] или средний дневной заработок × [severanceDays].
+     * Сумма важнее дней; оба 0 — пособия нет.
+     */
+    val severanceSum: Kop = 0,
+    val severanceDays: Int = 0,
 ) {
     /** График работы: режим [mode], оплата по часам и цикл. */
     val schedule: WorkSchedule get() = WorkSchedule(WorkMode.of(mode), hourly, cycle)
@@ -363,6 +379,13 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         rawSickPays(job).filter { it.employerDate.y == y }.forEach { pays += BasePay("sick:${it.leave.start}", it.employerDate, 3, it.employerGross, 0) }
         // Перерасчёт за прошлые месяцы входит в базу в день зарплаты, с которой приходит, после остальных выплат этого дня.
         termRecalcs(job).values.flatten().filter { it.date.y == y }.forEach { pays += BasePay("rc:${it.payKey}:${it.part.key}", it.date, 4, it.part.main, it.part.district) }
+        // Компенсация отпуска и облагаемая часть выходного пособия идут в основную базу в день последней зарплаты, после перерасчёта.
+        settlementDate(job)?.takeIf { it.y == y }?.let { date ->
+            settlement(job)?.let { st ->
+                if (st.compensation > 0) pays += BasePay("term:comp", date, 5, st.compensation, 0)
+                if (st.severanceTaxable > 0) pays += BasePay("term:sev", date, 6, st.severanceTaxable, 0)
+            }
+        }
         pays.sortWith(compareBy<BasePay>({ it.date }, { it.order }))
 
         val startYear = y == profile.startMonth.y
@@ -419,9 +442,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         val months = generateSequence(v.start.ym.prev()) { it.prev() }.take(12).toList()
         var earned = 0L; var hundredths = 0L
         val start = job.startedAt
+        val prior = priorMonths(job)
         for (m in months) {
             if (start != null && m < start.ym) continue
-            earned += earnedFor(job, m, v)
+            earned += if (m in prior) priorShare(job, m) else earnedFor(job, m, v)
             val counted = m.dates().count { d -> (start == null || d >= start) && !otherLeave(job, d, v) }
             hundredths += divRound(2930L * counted, m.days.toLong())
         }
@@ -453,7 +477,78 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
     fun earnings12(job: Job, v: Vacation): Kop {
         val vj = vacationView(job, v)
         if (vj.earnings12 > 0) return vj.earnings12
-        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { earnedFor(vj, it, v) }
+        val prior = priorMonths(vj)
+        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).sumOf { if (it in prior) priorShare(vj, it) else earnedFor(vj, it, v) }
+    }
+
+    /** Сколько из введённого заработка до начала учёта ([Job.earningsBefore]) вошло в расчётный период отпуска [v]; 0 — не введён или не задевает период. */
+    fun earningsBeforeIn(job: Job, v: Vacation): Kop {
+        val prior = priorMonths(job)
+        return generateSequence(v.start.ym.prev()) { it.prev() }.take(12).filter { it in prior }.sumOf { priorShare(job, it) }
+    }
+
+    /**
+     * Месяцы до начала учёта, которые покрывает введённый заработок [Job.earningsBefore]: от «Работаю с» (или от 12 месяцев до начала
+     * учёта, что позже) по последний месяц перед началом учёта. Пусто, если заработок не введён.
+     */
+    fun priorMonths(job: Job): List<YearMonth> {
+        if (job.earningsBefore <= 0) return emptyList()
+        val first = generateSequence(profile.startMonth.prev()) { it.prev() }.take(12).last()
+        val since = job.startedAt?.ym
+        val from = if (since != null && since > first) since else first
+        return generateSequence(from) { it.next() }.takeWhile { it < profile.startMonth }.toList()
+    }
+
+    /** Календарные дни месяца [m], которые входят во введённый заработок: в месяце начала работы — с этой даты. */
+    private fun priorDays(job: Job, m: YearMonth): Long {
+        val s = job.startedAt
+        return m.dates().count { s == null || it >= s }.toLong()
+    }
+
+    /** Доля введённого заработка за месяц [m]: по календарным дням месяцев, остаток копеек в последнем месяце, так что вместе всегда ровно введённая сумма. */
+    fun priorShare(job: Job, m: YearMonth): Kop {
+        val ms = priorMonths(job)
+        if (m !in ms) return 0
+        val total = ms.sumOf { priorDays(job, it) }
+        fun part(x: YearMonth) = divRound(job.earningsBefore * priorDays(job, x), total)
+        return if (m == ms.last()) job.earningsBefore - ms.dropLast(1).sumOf { part(it) } else part(m)
+    }
+
+    // ---------- Окончание работы (задача №16) ----------
+
+    /**
+     * Расчёт при окончании работы (FIN-ARCHIVE, ст. 127 и 178 ТК); null — работа не закончена. Средний дневной заработок считается как для
+     * отпуска, за 12 месяцев до месяца последнего дня (ст. 139 ТК, 29,3). Компенсация: дни = [Job.vacationDaysYear] в год за отработанные
+     * месяцы с «Работаю с» (излишек в половину месяца и больше считается месяцем, п. 35 Правил 1930 г.) минус использованные: отпуска
+     * из календаря работы и введённые до начала учёта ([Job.vacationUsedBefore]); «Работаю с» не указано — компенсации нет.
+     * Выходное пособие: [Job.severanceSum] или средний × [Job.severanceDays]; без НДФЛ в пределах трёх средних месячных заработков.
+     */
+    fun settlement(job: Job): Settlement? {
+        val end = job.endedOn ?: return null
+        val (avg, basis) = average(job, Vacation(end, end))
+        val start = job.startedAt
+        val months = if (start == null) 0 else Settle.workedMonths(start, end)
+        val used = vacationsOf(job).sumOf { (it.end.epochDay - it.start.epochDay + 1).toInt() } + job.vacationUsedBefore
+        val earnedH = if (start == null) 0L else divRound(job.vacationDaysYear * 100L * months, 12)
+        val unusedH = if (start == null) 0L else Settle.unusedHundredths(job.vacationDaysYear, months, used)
+        val sev = if (job.severanceSum > 0) job.severanceSum else avg * job.severanceDays
+        return Settlement(end, avg, basis, months, earnedH, used, unusedH, Settle.compensation(avg, unusedH), sev, Settle.severanceFree(avg))
+    }
+
+    /** Дата последней зарплаты закончившейся работы: в неё приходят компенсация и выходное пособие. */
+    private fun settlementDate(job: Job): Date? = job.endedOn?.let { paidSlip(job, it.ym).salaryDate }
+
+    /** Последняя зарплата [pay] с компенсацией и выходным пособием, если это зарплата за месяц последнего дня. */
+    private fun withSettlement(job: Job, x: YearMonth, pay: JobPay): JobPay {
+        if (job.endedOn?.ym != x) return pay
+        val st = settlement(job) ?: return pay
+        val tax = yearTax(job, pay.date.y).tax
+        val parts = buildList {
+            if (st.compensation > 0) add(PayExtra("Компенсация отпуска", st.compensation, tax["term:comp"]?.main ?: 0L, "comp"))
+            if (st.severance > 0) add(PayExtra("Выходное пособие", st.severance, tax["term:sev"]?.main ?: 0L, "sev"))
+        }
+        if (parts.isEmpty()) return pay
+        return pay.copy(gross = pay.gross + parts.sumOf { it.gross }, ndfl = pay.ndfl + parts.sumOf { it.ndfl }, extras = parts)
     }
 
     // ---------- Больничный (задача №3) ----------
@@ -599,7 +694,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
             if (start != null && x.last < start) continue
             if (end != null && x.first > end) continue
             val p = slip(job, x)
-            if (p.salaryDate.ym == ym) out += withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.salaryGross, maxOf(0L, p.ndfl - p.advanceNdfl), period = x))
+            if (p.salaryDate.ym == ym) out += withSettlement(job, x, withRecalc(job, "sal:$x", JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.salaryGross, maxOf(0L, p.ndfl - p.advanceNdfl), period = x)))
             if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, period = x)
         }
         vacationPays(job).filter { it.date.ym == ym }.forEach { out += JobPay(it.date, "Отпускные", "vacation:${job.id}:${it.vacation.start}", it.gross, it.ndfl, period = it.vacation.start.ym) }

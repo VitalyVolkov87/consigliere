@@ -9,9 +9,12 @@ object ArchiveEdits {
     /**
      * Работа закончилась: [last] — последний рабочий день включительно. Выплаты за дни после него не приходят, отпуска и больничные
      * после него отбрасываются, идущие обрезаются по него. [today] — день записи: аванс, который уже пришёл к этому дню, не пересчитывается.
+     * [severanceSum] или [severanceDays] — выходное пособие (задача №16); компенсация неиспользованного отпуска считается всегда.
      */
-    fun endJob(p: Profile, id: String, last: Date, today: Date): Profile =
-        p.copy(jobs = p.jobs.map { if (it.id == id && it.endedOn == null) it.copy(endedOn = last, endedEnteredOn = today) else it })
+    fun endJob(p: Profile, id: String, last: Date, today: Date, severanceSum: Kop = 0, severanceDays: Int = 0): Profile =
+        p.copy(jobs = p.jobs.map {
+            if (it.id == id && it.endedOn == null) it.copy(endedOn = last, endedEnteredOn = today, severanceSum = severanceSum, severanceDays = severanceDays) else it
+        })
 
     /** Работа в архиве на день [today]: последний рабочий день уже прошёл. */
     fun jobArchived(j: Job, today: Date): Boolean = j.endedOn?.let { it < today } == true

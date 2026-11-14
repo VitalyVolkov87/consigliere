@@ -14,11 +14,13 @@ package com.wolfpaw.consigliere.core
 data class JobPay(
     val date: Date, val title: String, val ref: String, val gross: Kop, val ndfl: Kop,
     val recalc: List<PayRecalc> = emptyList(), val period: YearMonth? = null,
+    /** Компенсация отпуска и выходное пособие при окончании работы, они входят в последнюю зарплату (задача №16). */
+    val extras: List<PayExtra> = emptyList(),
 ) {
     val net: Kop get() = gross - ndfl
-    /** Выплата без перерасчёта: начислено и НДФЛ только за её собственный период. */
-    val ownGross: Kop get() = gross - recalc.sumOf { it.gross }
-    val ownNdfl: Kop get() = ndfl - recalc.sumOf { it.ndfl }
+    /** Выплата без перерасчёта и окончания работы: начислено и НДФЛ только за её собственный период. */
+    val ownGross: Kop get() = gross - recalc.sumOf { it.gross } - extras.sumOf { it.gross }
+    val ownNdfl: Kop get() = ndfl - recalc.sumOf { it.ndfl } - extras.sumOf { it.ndfl }
 }
 
 /**
