@@ -72,7 +72,7 @@ object ProfileJson {
         "balancesAt" to d(p.balancesAt),
         "ops" to p.ops.map { obj("id" to it.id, "date" to d(it.date), "amount" to it.amount, "account" to it.account, "category" to it.category, "note" to it.note, "inBalance" to it.inBalance,
             "refundOf" to it.refundOf.takeIf { r -> r.isNotEmpty() }, "split" to it.split.map { l -> obj("category" to l.category, "amount" to l.amount) }.takeIf { l -> l.isNotEmpty() },
-            "reconOn" to it.reconOn?.let { r -> d(r) }) },
+            "reconOn" to it.reconOn?.let { r -> d(r) }, "pair" to it.pair.takeIf { r -> r.isNotEmpty() }) },
         "overspendThresholdBp" to p.overspendThresholdBp,
         "planFrom" to p.planFrom?.let { d(it) },
         "tipsSeen" to p.tipsSeen.sorted(),
@@ -111,7 +111,8 @@ object ProfileJson {
                 "missFineBp" to c.missFineBp.takeIf { it != 0 }, "penaltyBp" to c.penaltyBp.takeIf { it != 0 },
                 "cash" to c.cash?.let { k -> obj("rateBp" to k.rateBp.takeIf { it != 0 }, "feePctBp" to k.feePctBp.takeIf { it != 0 }, "feeMin" to k.feeMin.takeIf { it != 0L },
                     "grace" to k.grace.takeIf { it }) },
-                "changes" to c.changes.takeIf { it.isNotEmpty() }?.map { h -> obj("from" to d(h.from), "rateBp" to h.rateBp, "minPctBp" to h.minPctBp, "minFixed" to h.minFixed, "cashRateBp" to h.cashRateBp) })
+                "changes" to c.changes.takeIf { it.isNotEmpty() }?.map { h -> obj("from" to d(h.from), "rateBp" to h.rateBp, "minPctBp" to h.minPctBp, "minFixed" to h.minFixed, "cashRateBp" to h.cashRateBp) },
+                "repayOrder" to c.repayOrder.name.takeIf { c.repayOrder != RepayOrder.PURCHASES_FIRST })
         })
     private fun acc(o: JsonObject) = Account(o.string("name"), Account.Kind.valueOf(o.string("kind")), o.long("balance"), o.longOrNull("limit") ?: 0,
         o.objOrNull("card")?.let { c ->
@@ -124,7 +125,8 @@ object ProfileJson {
                 c.objOrNull("cash")?.let { k -> CashTerms(k.longOrNull("rateBp")?.toInt() ?: 0, k.longOrNull("feePctBp")?.toInt() ?: 0, k.longOrNull("feeMin") ?: 0L, k.bool("grace", false)) },
                 c.array("changes").map { it as JsonObject }.map { h ->
                     CardChange(pd(h.string("from")), h.long("rateBp").toInt(), h.long("minPctBp").toInt(), h.long("minFixed"), h.longOrNull("cashRateBp")?.toInt())
-                })
+                },
+                c.stringOrNull("repayOrder")?.let { RepayOrder.valueOf(it) } ?: RepayOrder.PURCHASES_FIRST)
         })
 
     private fun JsonObject.objs(key: String) = array(key).map { it as JsonObject }
@@ -192,7 +194,7 @@ object ProfileJson {
             accounts = accounts,
             balancesAt = o.stringOrNull("balancesAt")?.let { pd(it) } ?: start.first,
             ops = o.objs("ops").map { Op(it.string("id"), pd(it.string("date")), it.long("amount"), it.string("account"), it.stringOrNull("category") ?: "", it.stringOrNull("note") ?: "", it.bool("inBalance", false),
-                it.stringOrNull("refundOf") ?: "", it.objs("split").map { l -> SplitLine(l.string("category"), l.long("amount")) }, it.stringOrNull("reconOn")?.let { r -> pd(r) }) },
+                it.stringOrNull("refundOf") ?: "", it.objs("split").map { l -> SplitLine(l.string("category"), l.long("amount")) }, it.stringOrNull("reconOn")?.let { r -> pd(r) }, it.stringOrNull("pair") ?: "") },
             overspendThresholdBp = o.longOrNull("overspendThresholdBp")?.toInt() ?: 2500,
             planFrom = o.stringOrNull("planFrom")?.let { pd(it) },
             reconciledAt = reconciledAt,

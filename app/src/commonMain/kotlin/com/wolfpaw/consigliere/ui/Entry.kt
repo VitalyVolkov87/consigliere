@@ -644,6 +644,7 @@ fun OpSheet(model: AppModel, op: Op, onClose: () -> Unit, refund0: Boolean = fal
     if (ask) Dialog({ ask = false }) {
         T("Удалить «${op.note.ifBlank { op.category }}»?", 18, 700)
         Sub("${dayMonth(op.date)} · ${money(kotlin.math.abs(op.amount))} ₽ · ${op.account}", size = 14)
+        if (op.pair.isNotEmpty()) Sub("Удалится весь перевод: обе записи и комиссия", size = 14)
         Row { Btn2("Удалить", red = true, bg = C.raised2) { model.deleteOp(op.id); ask = false; onClose() } }
         Row(Modifier.fillMaxWidth().height(44.dp).clickable { ask = false }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { T("Отмена", 15, 600) }
     }

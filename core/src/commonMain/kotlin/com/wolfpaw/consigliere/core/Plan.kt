@@ -22,11 +22,27 @@ data class LoanMonth(val ym: YearMonth, val payments: Kop, val prepay: Kop, val 
                      val repaid: List<Kop> = emptyList())
 
 /**
+ * Долг вне списка кредитов, который стоит в очереди досрочки наравне с кредитами: снятие с кредитки без льготы (FIN-CARD-CASH, задача №14).
+ * Остаток и проценты ведёт сам долг (карта считает по дням), очередь только раздаёт ему деньги.
+ */
+interface ExtDebt {
+    /** Ставка в год (bp) для порядка «сначала дорогие». */
+    val rateBp: Int
+    /** Размер долга для порядка «сначала маленькие». */
+    val size: Kop
+    /** Сколько долга можно погасить досрочно в месяце [ym], в день досрочки (20-е). 0 — погашать нечего. */
+    fun room(ym: YearMonth): Kop
+    /** Досрочка [x] месяца [ym] отдана этому долгу. */
+    fun repay(ym: YearMonth, x: Kop)
+}
+
+/**
  * Погашение (FIN-PAYOFF): каждый месяц — проценты и обязательные платежи, затем досрочка [extra]
  * плюс платежи уже закрытых кредитов идут по порядку [loans] (порядок задаёт стратегия: «сначала дорогие» и т. п.).
  * Проценты — месячные от остатка на начало, с округлением до копейки; по дням в двух случаях (см. [periodInterest]).
  */
-fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<YearMonth, List<Pair<Int, Kop>>> = emptyMap(), order: List<Int> = loans.indices.toList()): List<LoanMonth> {
+fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<YearMonth, List<Pair<Int, Kop>>> = emptyMap(), order: List<Int> = loans.indices.toList(),
+           ext: List<ExtDebt> = emptyList()): List<LoanMonth> {
     val first = months.firstOrNull()
     // Кредит, который откроется позже начала расчёта, до своего месяца не имеет долга.
     val bal = loans.map { l -> if (l.startsOn != null && first != null && l.startsOn.ym > first) 0L else l.balance }.toLongArray()
@@ -67,6 +83,12 @@ fun payoff(loans: List<Loan>, extra: Kop, months: List<YearMonth>, once: Map<Yea
         closing.filter { it !in takesExtra }.forEach { bal[it] = 0 }
         var budget = extra + freed
         for (i in order) {
+            // Номера после кредитов — долги вне списка ([ext]): им достаётся то, что осталось от кредитов, стоящих раньше в очереди.
+            if (i >= loans.size) {
+                val e = ext.getOrNull(i - loans.size)
+                if (e != null && budget > 0) { val x = minOf(budget, e.room(ym)); if (x > 0) { e.repay(ym, x); budget -= x } }
+                continue
+            }
             // Кредит, открытый рефинансированием, принимает досрочку только с месяца первого платежа.
             if (loans[i].firstPayMonth()?.let { ym < it } == true) continue
             val x = minOf(budget, bal[i]); bal[i] -= x; budget -= x; prep += x; eachPre[i] += x
@@ -162,10 +184,14 @@ private object PlanMath {
 /**
  * Порядок досрочки (FIN-PAYOFF-STRATEGY): rate — сначала дорогие, small — сначала маленькие,
  * free — сначала тот, что быстрее освободит платёж (остаток / платёж), custom — как в списке.
+ * Долги вне списка [ext] получают номера после кредитов; своего платежа у них нет, в списке они последние.
  */
-fun payoffOrder(loans: List<Loan>, strategy: String): List<Int> = when (strategy) {
-    "rate" -> loans.indices.sortedByDescending { loans[it].rateBp }
-    "small" -> loans.indices.sortedBy { loans[it].balance }
-    "free" -> loans.indices.sortedBy { if (loans[it].payment > 0) loans[it].balance * 1000 / loans[it].payment else Long.MAX_VALUE }
-    else -> loans.indices.toList()
+fun payoffOrder(loans: List<Loan>, strategy: String, ext: List<ExtDebt> = emptyList()): List<Int> {
+    val all = loans.indices.toList() + ext.indices.map { loans.size + it }
+    return when (strategy) {
+        "rate" -> all.sortedByDescending { if (it < loans.size) loans[it].rateBp else ext[it - loans.size].rateBp }
+        "small" -> all.sortedBy { if (it < loans.size) loans[it].balance else ext[it - loans.size].size }
+        "free" -> all.sortedBy { if (it < loans.size && loans[it].payment > 0) loans[it].balance * 1000 / loans[it].payment else Long.MAX_VALUE }
+        else -> all
+    }
 }

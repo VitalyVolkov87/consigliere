@@ -28,6 +28,14 @@ enum class GraceMode {
 enum class MissPolicy { ALL_OPEN, UNPAID_ONLY, KEEP_WITH_FINE }
 
 /**
+ * Порядок погашения частей долга карты, когда платёж меньше всего долга (FIN-CARD-CASH): как в договоре банка.
+ * [PURCHASES_FIRST] — сначала покупки, снятие под своей ставкой гасится последним: проценты не занижены (по умолчанию, худший для плана случай);
+ * [CASH_FIRST] — сначала снятие. Проценты в любом случае гасятся раньше основного долга. К сроку льготы план в обоих случаях вносит
+ * всю оставшуюся сумму покупок этого срока, так что льгота не теряется.
+ */
+enum class RepayOrder { PURCHASES_FIRST, CASH_FIRST }
+
+/**
  * Строка из банка. [min] = false: «без процентов: сумма, до даты» — группа с этим сроком;
  * [min] = true: «минимум: сумма, до даты» — минимальный платёж из банка.
  */
@@ -61,6 +69,7 @@ data class CardChange(val from: Date, val rateBp: Int, val minPctBp: Int, val mi
  * [penaltyBp] — годовая неустойка на просроченный платёж с дня после даты платежа (3600 = 36%; 0 — не считать).
  * Обязательный платёж = [minPctBp] от основного долга (не меньше [minFixed]; если долга меньше — весь долг) плюс начисленные проценты и неустойка.
  * [cash] — условия снятия наличных и переводов (null — как покупка); [changes] — смена условий с даты (ставка, минимум, ставка снятия).
+ * [repayOrder] — порядок погашения частей долга (покупки и снятие).
  */
 data class CardTerms(
     val id: String,
@@ -79,6 +88,7 @@ data class CardTerms(
     val penaltyBp: Int = 0,
     val cash: CashTerms? = null,
     val changes: List<CardChange> = emptyList(),
+    val repayOrder: RepayOrder = RepayOrder.PURCHASES_FIRST,
 ) {
     init {
         require(grace >= 0 && statementDay in 1..31 && minDay in 1..31) { "условия карты: дни" }
@@ -190,9 +200,11 @@ object CardLedger {
 
     /**
      * Ссылка плановой строки: cardpay и cardmin — проценты и группы из строк банка (входят в план), cardcash и cardmincash —
-     * основной долг записанных покупок (покупка уже потратила жизнь, в план не входит), cardmin — минимальный платёж.
+     * основной долг записанных покупок (покупка уже потратила жизнь, в план не входит), cardmin — минимальный платёж,
+     * cardpre — досрочка в снятие без льготы из очереди FIN-PAYOFF (входит в план). Снятие без льготы гасится как кредит:
+     * его основной долг в минимальном платеже тоже входит в план (строка cardmin).
      */
-    fun inPlan(f: Flow) = f.ref.startsWith("cardpay:") || f.ref.startsWith("cardmin:")
+    fun inPlan(f: Flow) = f.ref.startsWith("cardpay:") || f.ref.startsWith("cardmin:") || f.ref.startsWith("cardpre:")
     fun isCard(f: Flow) = inPlan(f) || f.ref.startsWith("cardcash:") || f.ref.startsWith("cardmincash:")
     /** Ключ платежа целиком: обе части платежа отмечаются и правятся вместе. */
     fun eventRef(ref: String) = when {
@@ -219,11 +231,17 @@ data class CashQuote(val amount: Kop, val fee: Kop, val rateBp: Int, val graceUn
  * Расходом на жизнь становится только комиссия ([OpCat.FEE]) и проценты по плану; сами деньги тратятся с того счёта, куда пришли.
  */
 object CardCash {
-    /** Начало названия записи-комиссии: по нему расчёт карты узнаёт комиссию за снятие. */
+    /** Начало названия записи-комиссии, которую пишет [transfer]. Расчёт узнаёт комиссию по [Op.pair] и категории, название нужно только старым записям без связи. */
     const val FEE_NOTE = "Комиссия за снятие"
 
+    /**
+     * Запись-комиссия за снятие или перевод: категория «Комиссии банков» и связь с переводом ([Op.pair]).
+     * В старых файлах связи нет, там комиссия узнаётся по началу названия, как раньше.
+     */
+    fun isFee(op: Op): Boolean = op.amount < 0 && op.category == OpCat.FEE && (op.pair.isNotEmpty() || op.note.startsWith(FEE_NOTE))
+
     /** Запись по карте — снятие или перевод с неё (и комиссия за них): расчёт ведёт их отдельной группой со своей ставкой. */
-    fun isCash(op: Op): Boolean = op.amount < 0 && (op.category == OpCat.TRANSFER || (op.category == OpCat.FEE && op.note.startsWith(FEE_NOTE)))
+    fun isCash(op: Op): Boolean = op.amount < 0 && (op.category == OpCat.TRANSFER || isFee(op))
 
     /** Сколько стоит снять или перевести [amount] [date]; null — у карты нет условий снятия. */
     fun quote(t: CardTerms, amount: Kop, date: Date): CashQuote? {
@@ -235,17 +253,53 @@ object CardCash {
     /**
      * Перевод [amount] со счёта [from] на счёт [to]: две записи «Перевод» и, если [from] — карта с условиями снятия и комиссия не нулевая,
      * третья — комиссия с карты расходом («Комиссии банков»). Комиссия берётся с карты и увеличивает её долг.
+     * Все записи связаны ([Op.pair] — номер записи списания): удаляются и правятся вместе ([Purchases.delete], [replace]).
      */
     fun transfer(p: Profile, from: String, to: String, amount: Kop, date: Date, note: String, newId: () -> String): Profile {
         if (amount <= 0 || from == to) return p
         val fee = p.accounts.firstOrNull { it.name == from && it.kind == Account.Kind.CARD }?.card?.cash?.fee(amount) ?: 0L
-        val ops = arrayListOf(Op(newId(), date, -amount, from, OpCat.TRANSFER, note), Op(newId(), date, amount, to, OpCat.TRANSFER, note))
-        if (fee > 0) ops += Op(newId(), date, -fee, from, OpCat.FEE, "$FEE_NOTE: $note")
+        val pair = newId()
+        val ops = arrayListOf(Op(pair, date, -amount, from, OpCat.TRANSFER, note, pair = pair), Op(newId(), date, amount, to, OpCat.TRANSFER, note, pair = pair))
+        if (fee > 0) ops += Op(newId(), date, -fee, from, OpCat.FEE, "$FEE_NOTE: $note", pair = pair)
         return p.copy(ops = p.ops + ops)
+    }
+
+    /** Запись, с которой связана [op] (та же [Op.pair], не она сама): для перевода — вторая сторона, для списания — зачисление. */
+    fun receiver(p: Profile, op: Op): Op? {
+        if (op.pair.isEmpty()) {
+            // Старая запись без связи: вторая сторона — «Перевод» на другой счёт в тот же день на ту же сумму с тем же названием.
+            return p.ops.firstOrNull { x -> x.id != op.id && x.account != op.account && x.category == OpCat.TRANSFER && x.date == op.date && x.amount == -op.amount && x.note == op.note }
+        }
+        return p.ops.firstOrNull { x -> x.pair == op.pair && x.id != op.id && x.category == OpCat.TRANSFER && x.amount > 0 }
+    }
+
+    /**
+     * Правка записи [op] из связанных ([Op.pair]): сумма, день и название переходят на все три записи, комиссия пересчитывается
+     * по условиям карты (нет условий, комиссия остаётся как была). Если правится сама комиссия, меняется только она, а день общий у всех.
+     * Категория и счёт у связанных записей не правятся.
+     */
+    fun replace(p: Profile, op: Op): Profile {
+        val old = p.ops.firstOrNull { it.id == op.id } ?: return p
+        if (old.pair.isEmpty()) return p.copy(ops = p.ops.map { if (it.id == op.id) op else it })
+        if (isFee(old)) return p.copy(ops = p.ops.map { if (it.id == op.id) old.copy(amount = op.amount, note = op.note, date = op.date) else if (it.pair == old.pair) it.copy(date = op.date) else it })
+        val amount = kotlin.math.abs(op.amount)
+        val debit = p.ops.firstOrNull { it.pair == old.pair && it.category == OpCat.TRANSFER && it.amount < 0 }
+        val fee = p.accounts.firstOrNull { a -> a.name == debit?.account && a.kind == Account.Kind.CARD }?.card?.cash?.fee(amount)
+        val out = ArrayList<Op>()
+        for (o in p.ops) {
+            if (o.pair != old.pair) { out.add(o); continue }
+            if (isFee(o)) {
+                // Нет условий снятия: комиссия остаётся как была; комиссия 0 — записи комиссии больше нет.
+                if (fee == null) out.add(o.copy(date = op.date, note = "$FEE_NOTE: ${op.note}"))
+                else if (fee > 0) out.add(o.copy(amount = -fee, date = op.date, note = "$FEE_NOTE: ${op.note}"))
+            } else out.add(o.copy(amount = if (o.amount < 0) -amount else amount, date = op.date, note = op.note))
+        }
+        return p.copy(ops = out)
     }
 }
 
-private class G(var deadline: Date?, val planned: Boolean, var lost: Boolean, val cash: Boolean = false) {
+/** [credit] — снятие без льготы: гасится как кредит, его основной долг входит в план и в очередь досрочки (FIN-CARD-CASH). */
+private class G(var deadline: Date?, val planned: Boolean, var lost: Boolean, val cash: Boolean = false, val credit: Boolean = false) {
     var principal = 0L
     var paid = 0L
     var extra = 0L
@@ -283,9 +337,13 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
     private var overdue = 0L
     private val penBd = HashMap<Int, Long>()
     private val pen = G(null, true, false)
+    private val byDay = HashMap<Date, MutableList<Op>>()
+    /** Следующий день, который ещё не посчитан: расчёт идёт по дням и может остановиться, чтобы очередь досрочки дала деньги (см. [CashQueue]). */
+    private var next: Date = s
+    /** Досрочка в снятие без льготы по дням: сумма вносится в этот день после записей (день погашения проценты не копит). */
+    private val prepaid = HashMap<Date, Kop>()
 
-    fun run(): CardRun {
-        val byDay = HashMap<Date, MutableList<Op>>()
+    init {
         p.ops.filter { it.account == acc.name && !it.inBalance }.forEach { byDay.getOrPut(maxOf(it.date, s)) { ArrayList() }.add(it) }
         // Долг на дату остатков без сроков — старый: проценты идут со следующего дня.
         val old = G(null, true, true)
@@ -294,13 +352,29 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
         groups.add(old)
         groups.add(pen)
         t.lines.filter { it.min && it.until > at }.forEach { dues.add(Due(it.until, it.amount, at)) }
-        var d = s
-        while (d <= end) {
-            step(d, byDay[d] ?: emptyList())
-            d = d.plusDays(1)
+    }
+
+    /** День остатков: раньше этого дня досрочку внести нельзя. */
+    val start: Date get() = s
+
+    /** Посчитать дни до [to] включительно (но не дальше конца расчёта). */
+    fun advance(to: Date) {
+        while (next <= to && next <= end) {
+            step(next, byDay[next] ?: emptyList())
+            next = next.plusDays(1)
         }
+    }
+
+    fun run(): CardRun {
+        advance(end)
         return CardRun(t, acc.name, s, states, flows, mins, events)
     }
+
+    /** Основной долг снятия без льготы на конец последнего посчитанного дня: столько можно погасить досрочно. */
+    fun creditPrincipal(): Kop = groups.filter { it.credit }.sumOf { it.principal }
+
+    /** Внести досрочку [x] в снятие без льготы в день [d]; день ещё не посчитан. */
+    fun prepay(d: Date, x: Kop) { prepaid[d] = (prepaid[d] ?: 0L) + x }
 
     private fun accrued(g: G): Kop = g.extra + g.bd.entries.sumOf { e ->
         val year = (e.key / 1_000_000L).toInt()
@@ -322,6 +396,7 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
     private fun step(d: Date, ops: List<Op>) {
         ops.filter { it.amount < 0 }.forEach { purchase(it, d) }
         ops.filter { it.amount > 0 }.forEach { pay(it.amount, d) }
+        prepaid[d]?.let { prepayCredit(it, d) }
         var hit: List<G> = emptyList()
         if (d > s) {
             repayDeadlines(d)
@@ -353,12 +428,18 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
         val unknown = !noGrace && unrecorded && t.mode != GraceMode.MONTHS
         val dl = if (noGrace || unknown) null else t.deadline(op.date)
         val g = groups.firstOrNull { !it.planned && it.deadline == dl && it.lost == noGrace && it.cash == cash }
-            ?: G(dl, false, noGrace, cash).also { groups.add(it) }
+            ?: G(dl, false, noGrace, cash, credit = cash && noGrace).also { groups.add(it) }
         g.principal += a
         g.ev.add(d to a)
     }
 
-    private fun order(): List<G> = groups.sortedWith(compareBy<G>({ it.deadline == null }, { it.deadline?.epochDay ?: 0L }, { !it.planned }))
+    /**
+     * Порядок погашения основного долга: по настройке карты ([CardTerms.repayOrder]) сначала покупки или сначала снятие,
+     * внутри — по срокам (раньше срок, раньше погашение), группы без срока последние. Без снятия все группы «покупки»: порядок по срокам, как раньше.
+     */
+    private fun order(): List<G> = groups.sortedWith(compareBy<G>(
+        { if (t.repayOrder == RepayOrder.CASH_FIRST) !it.cash else it.cash },
+        { it.deadline == null }, { it.deadline?.epochDay ?: 0L }, { !it.planned }))
 
     /**
      * Разнести [amount] по группам [gs] в порядке 353-ФЗ (ст. 5, п. 20): сначала проценты, потом основной долг;
@@ -375,7 +456,7 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
             val x = minOf(left, g.principal)
             if (x > 0) {
                 g.principal -= x; g.ev.add(d to -x); left -= x
-                if (g.planned) r.plan += x else r.cash += x
+                if (g.planned || g.credit) r.plan += x else r.cash += x
             }
         }
         return r
@@ -387,6 +468,23 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
         if (r.total > 0) payments.add(d to r.total)
         overdue = maxOf(0L, overdue - r.total)
         return r
+    }
+
+    /**
+     * Досрочка из очереди FIN-PAYOFF: [x] идёт в основной долг снятия без льготы (проценты платятся минимальным платежом). Строка плана
+     * `cardpre`; внесённое засчитывается в минимальный платёж, как любой платёж по карте.
+     */
+    private fun prepayCredit(x: Kop, d: Date) {
+        var left = x
+        for (g in groups.filter { it.credit && it.principal > 0 }) {
+            val y = minOf(left, g.principal)
+            g.principal -= y; g.ev.add(d to -y); left -= y
+        }
+        val paid = x - left
+        if (paid <= 0) return
+        payments.add(d to paid)
+        overdue = maxOf(0L, overdue - paid)
+        flows.add(Flow(d, "${acc.name}: досрочно, снятие", paid, Flow.Kind.PREPAY, "cardpre:${t.id}:$d"))
     }
 
     /** Платёж одной суммой: в плане проценты и группы из строк банка, деньги на покупки жизни идут отдельной строкой вне плана. */
@@ -525,6 +623,35 @@ private class Sim(val p: Profile, val acc: Account, val t: CardTerms, val end: D
             .sortedWith(compareBy<CardGroup>({ it.deadline == null }, { it.deadline?.epochDay ?: 0L }))
         return CardState(d, gs, groups.sumOf { accrued(it) })
     }
+}
+
+/**
+ * Расчёт карты вместе с очередью досрочки (FIN-CARD-CASH, задача №14): снятие без льготы гасится как кредит, и досрочка плана
+ * ([Profile.prepay] и платежи закрытых кредитов) идёт в него по стратегии наравне с кредитами ([payoff] зовёт [room] и [repay]
+ * по порядку [payoffOrder]). Расчёт карты идёт по дням и по ходу очереди; [run] досчитывает до конца плана.
+ * Один объект — один расчёт: [Engine] строит его один раз, сначала график кредитов, потом [run].
+ */
+class CashQueue internal constructor(p: Profile, acc: Account, end: Date) : ExtDebt {
+    private val t: CardTerms = acc.card ?: error("У счёта «${acc.name}» нет условий льготы")
+    private val sim = Sim(p, acc, t, end)
+
+    /** Есть ли у карты снятие без льготы (без условий снятия или с льготой снятие в очередь не встаёт). */
+    val active: Boolean = t.cash.let { c -> c != null && (t.grace <= 0 || !c.grace) }
+
+    override val rateBp: Int = t.cashRateOn(p.balancesAt)
+    override val size: Kop = p.ops.filter { it.account == acc.name && !it.inBalance && CardCash.isCash(it) }.sumOf { -it.amount }
+
+    override fun room(ym: YearMonth): Kop {
+        if (!active) return 0L
+        val d = ym.day(20)
+        if (d <= sim.start) return 0L
+        sim.advance(d.plusDays(-1))
+        return sim.creditPrincipal()
+    }
+
+    override fun repay(ym: YearMonth, x: Kop) = sim.prepay(ym.day(20), x)
+
+    fun run(): CardRun = sim.run()
 }
 
 /** Вопрос после сверки: плановое погашение карты «прошло?». [today] — день сверки. */

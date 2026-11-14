@@ -198,7 +198,7 @@ fun CardChangeSheet(model: AppModel, name: String, onBack: () -> Unit, date0: Da
     val ok = r != null && mp != null && mf != null && (t.cash == null || cr != null) && date >= today
     val changed = ok && (r != t.rateOn(date) || mp != t.minPctOn(date) || mf != t.minFixedOn(date) || (t.cash != null && cr != t.cashRateOn(date)))
     val after: Profile? = remember(p, date, r, mp, mf, cr) {
-        if (ok && changed) AccountEdits.changeCardFrom(p, name, date, r, mp, mf, if (t.cash != null) cr else null) else null
+        if (ok && changed) AccountEdits.changeCardFrom(p, name, date, today, r, mp, mf, if (t.cash != null) cr else null) else null
     }
     val before = remember(p) { Engine(p).cards[name] }
     val next = remember(after) { after?.let { Engine(it).cards[name] } }
@@ -294,6 +294,8 @@ fun CardTermsSheet(model: AppModel, name: String, onClose: () -> Unit, onDone: (
     var feePct by remember { mutableStateOf(amountText((c0?.feePctBp ?: 0).toLong())) }
     var feeMin by remember { mutableStateOf(amountText(c0?.feeMin ?: 0L)) }
     var cashGrace by remember { mutableStateOf(c0?.grace ?: false) }
+    // Порядок погашения частей долга: по умолчанию худший для плана случай (сначала покупки, снятие гасится последним).
+    var order by remember { mutableStateOf(cur?.repayOrder ?: RepayOrder.PURCHASES_FIRST) }
     val g = grace.toIntOrNull()
     val sd = stmt.toIntOrNull()
     val md = minDay.toIntOrNull()
@@ -309,7 +311,8 @@ fun CardTermsSheet(model: AppModel, name: String, onClose: () -> Unit, onDone: (
     val terms = if (g != null && g >= 0 && sd != null && sd in 1..31 && md != null && md in 1..31 && r != null && mp != null && mp <= 10_000 && mf != null &&
         (onMiss != MissPolicy.KEEP_WITH_FINE || (fn != null && fb != null && fb <= 10_000)) && (!cashOn || cash != null))
         (cur ?: CardTerms(newId)).copy(mode = mode, grace = g, statementDay = sd, rateBp = r.toInt(), minPctBp = mp.toInt(), minFixed = mf, minDay = md, penaltyBp = pen,
-            onMiss = onMiss, missFine = if (onMiss == MissPolicy.KEEP_WITH_FINE) fn ?: 0L else 0L, missFineBp = if (onMiss == MissPolicy.KEEP_WITH_FINE) fb?.toInt() ?: 0 else 0, cash = cash) else null
+            onMiss = onMiss, missFine = if (onMiss == MissPolicy.KEEP_WITH_FINE) fn ?: 0L else 0L, missFineBp = if (onMiss == MissPolicy.KEEP_WITH_FINE) fb?.toInt() ?: 0 else 0, cash = cash,
+            repayOrder = order) else null
     Sheet(onClose, gap = 10) {
         Column {
             H1("Льготный период")
@@ -372,6 +375,17 @@ fun CardTermsSheet(model: AppModel, name: String, onClose: () -> Unit, onDone: (
                     Sub(if (cashGrace) "Проценты не идут до срока, как у покупок." else "Проценты идут со дня снятия.", size = 12)
                 }
                 Toggle(cashGrace) { cashGrace = !cashGrace }
+            }
+            Lbl("Что гасится первым")
+            listOf(
+                Triple(RepayOrder.PURCHASES_FIRST, "Сначала покупки", "Снятие гасится последним, проценты по нему не занижены."),
+                Triple(RepayOrder.CASH_FIRST, "Сначала снятие", "Как в договоре, если банк гасит снятие раньше."),
+            ).forEachIndexed { k, (o, title, hint) ->
+                Li(60, divider = k < 1, onClick = { order = o }) {
+                    Dot(if (order == o) C.accent else C.line2)
+                    Column(Modifier.weight(1f)) { T(title, 15, if (order == o) 700 else 400); Sub(hint, size = 12) }
+                    if (order == o) Ic("check", C.accent, 18)
+                }
             }
         }
         Spacer(Modifier.weight(1f))

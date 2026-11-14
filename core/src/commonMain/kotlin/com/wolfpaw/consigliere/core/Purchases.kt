@@ -173,16 +173,23 @@ object Purchases {
         return null
     }
 
-    /** Правка записи: у траты «уже в остатке» забранная недостача пересчитывается. null, если правка не проходит ([editError]). */
+    /**
+     * Правка записи: у траты «уже в остатке» забранная недостача пересчитывается, у связанных записей перевода ([Op.pair]) правятся
+     * все (списание, зачисление, комиссия; [CardCash.replace]). null, если правка не проходит ([editError]).
+     */
     fun replace(e: Engine, op: Op): Profile? {
         val p = e.profile
         if (editError(p, op) != null) return null
+        if (p.ops.firstOrNull { it.id == op.id }?.pair?.isNotEmpty() == true) return CardCash.replace(p, op)
         val had = p.ops.any { isTakeoverOf(it, op.id) }
         val clean = p.copy(ops = p.ops.filterNot { isTakeoverOf(it, op.id) }.map { if (it.id == op.id) op else it })
         if (!had || op.amount >= 0L) return clean
         return clean.copy(ops = clean.ops + takeovers(op, shortfalls(clean, op.account, op.date, op.id)))
     }
 
-    /** Удаление записи: вместе с её недостачей «уже в остатке» и возвратами по ней. */
-    fun delete(p: Profile, id: String): Profile = p.copy(ops = p.ops.filterNot { it.id == id || isTakeoverOf(it, id) || it.refundOf == id })
+    /** Удаление записи: вместе с её недостачей «уже в остатке», возвратами по ней и остальными записями перевода ([Op.pair]). */
+    fun delete(p: Profile, id: String): Profile {
+        val pair = p.ops.firstOrNull { it.id == id }?.pair.orEmpty()
+        return p.copy(ops = p.ops.filterNot { it.id == id || isTakeoverOf(it, id) || it.refundOf == id || (pair.isNotEmpty() && it.pair == pair) })
+    }
 }

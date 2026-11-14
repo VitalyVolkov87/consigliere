@@ -307,9 +307,14 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     /** Условия льготы кредитки; null — не считать льготу. Прежний кредит с тем же именем при включении убирается. */
     fun setCardTerms(name: String, terms: CardTerms?) = save(AccountEdits.setCardTerms(profile, name, terms))
     /** Условия карты с даты (задача №14): ставка, минимум, ставка снятия. Прошлое не меняется. */
-    fun changeCardFrom(name: String, from: Date, rateBp: Int?, minPctBp: Int?, minFixed: Kop?, cashRateBp: Int?) =
-        save(AccountEdits.changeCardFrom(profile, name, from, rateBp, minPctBp, minFixed, cashRateBp))
-    fun removeCardChange(name: String, from: Date) = save(AccountEdits.removeCardChange(profile, name, from))
+    fun changeCardFrom(name: String, from: Date, rateBp: Int?, minPctBp: Int?, minFixed: Kop?, cashRateBp: Int?) {
+        if (from < today) return
+        save(AccountEdits.changeCardFrom(profile, name, from, today, rateBp, minPctBp, minFixed, cashRateBp))
+    }
+    fun removeCardChange(name: String, from: Date) {
+        if (from <= today) return
+        save(AccountEdits.removeCardChange(profile, name, from, today))
+    }
     /** Вопрос после сверки: плановое погашение кредитки «прошло?». */
     fun cardQuestion(): CardQuestion? = CardQuestions.pending(engine, today)
     fun answerCard(q: CardQuestion, paid: Kop) = save(CardQuestions.answer(profile, q, paid))

@@ -26,6 +26,9 @@ class CardCashShotsTest {
     /** Высокий снимок: для форм и листов, которые на обычном экране прокручиваются. */
     private fun shotTall(name: String, content: @Composable () -> Unit) = render(name, 2600, content)
 
+    /** Очень высокий снимок: лист условий карты с блоком снятия и порядком погашения не помещается в обычную высоту. */
+    private fun shotXTall(name: String, content: @Composable () -> Unit) = render(name, 3700, content)
+
     private fun render(name: String, height: Int, content: @Composable () -> Unit) {
         val scene = ImageComposeScene(780, height, Density(2f), content = content)
         try {
@@ -78,6 +81,9 @@ class CardCashShotsTest {
         // Условия карты: пропуск минимума, три варианта; снятие и переводы со своей ставкой и комиссией.
         shotTall("CardCashTerms", direct { CardTermsSheet(model(cardProfile(fast.copy(onMiss = MissPolicy.KEEP_WITH_FINE, missFine = rub(500), missFineBp = 100,
             cash = cash.copy(grace = true)), rub(40_000))), "Кредитка", {}, {}) })
+        // Порядок погашения: выбран «сначала снятие» (по умолчанию «сначала покупки»), снятие без льготы; низ листа целиком.
+        shotXTall("CardCashTermsOrder", direct { CardTermsSheet(model(cardProfile(fast.copy(repayOrder = RepayOrder.CASH_FIRST), rub(40_000))), "Кредитка", {}, {}) })
+        shotXTall("CardCashTermsOrderDefault", direct { CardTermsSheet(model(cardProfile(fast, rub(40_000))), "Кредитка", {}, {}) })
         shotTall("CardCashTermsDefault", direct { CardTermsSheet(model(cardProfile(slow.copy(cash = null), rub(40_000))), "Кредитка", {}, {}) })
         // Форма перевода с кредитки: сколько это стоит. Без льготы, с льготой, на накопления, без условий снятия, без суммы.
         val form = cardProfile(fast, rub(40_000))

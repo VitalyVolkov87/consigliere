@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.core
 import com.wolfpaw.consigliere.core.store.ProfileJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -18,11 +19,15 @@ class CardCashTest {
     private val today = Demo.today
     private val cashT = CashTerms(5990, 390, rub(390), false)
 
-    private fun terms(cash: CashTerms? = cashT, grace: Int = 4) = CardTerms("c1", GraceMode.MONTHS, grace, 5, 2790, 0, 0, 25, cash = cash)
+    private fun terms(cash: CashTerms? = cashT, grace: Int = 4, minPct: Int = 0, order: RepayOrder = RepayOrder.PURCHASES_FIRST) =
+        CardTerms("c1", GraceMode.MONTHS, grace, 5, 2790, minPct, 0, 25, cash = cash, repayOrder = order)
 
-    /** Учебный пример с кредиткой [t] и долгом [debt] (прежний кредит с этим именем убран). */
-    private fun card(t: CardTerms, debt: Kop = 0, ops: List<Op> = emptyList()): Profile {
-        val base = Demo.profile.copy(demo = false)
+    /**
+     * Учебный пример с кредиткой [t] и долгом [debt] (прежний кредит с этим именем убран). Ежемесячная досрочка [prepay] по умолчанию 0:
+     * иначе очередь досрочки (снятие без льготы стоит в ней по стратегии) гасила бы снятие, и числа тестов ниже зависели бы от учебного примера.
+     */
+    private fun card(t: CardTerms, debt: Kop = 0, ops: List<Op> = emptyList(), prepay: Kop = 0): Profile {
+        val base = Demo.profile.copy(demo = false, prepay = prepay)
         val p = base.copy(accounts = base.accounts.map { if (it.kind == Account.Kind.CARD) it.copy(balance = -debt) else it })
         val q = AccountEdits.setCardTerms(p, name, t)
         return q.copy(ops = q.ops + ops)
@@ -224,11 +229,24 @@ class CardCashTest {
     /** Запись с той же датой заменяется, будущую можно убрать; что не задано, берётся из условий на эту дату. */
     @Test fun changesReplaceAndRemove() {
         val p = card(terms(cash = null))
-        val a = AccountEdits.changeCardFrom(p, name, Date(2027, 1, 1), rateBp = 2000)
-        val b = AccountEdits.changeCardFrom(a, name, Date(2027, 1, 1), rateBp = 1900, minPctBp = 300)
+        val a = AccountEdits.changeCardFrom(p, name, Date(2027, 1, 1), today, rateBp = 2000)
+        val b = AccountEdits.changeCardFrom(a, name, Date(2027, 1, 1), today, rateBp = 1900, minPctBp = 300)
         val t = b.accounts.first { it.name == name }.card ?: error("нет карты")
         assertEquals(listOf(CardChange(Date(2027, 1, 1), 1900, 300, 0, null)), t.changes)
-        assertEquals(p, AccountEdits.removeCardChange(b, name, Date(2027, 1, 1)))
+        assertEquals(p, AccountEdits.removeCardChange(b, name, Date(2027, 1, 1), today))
+    }
+
+    /**
+     * Прошлое не меняется и в ядре, как в форме: условия «с даты» не раньше сегодняшнего дня (сегодня 18 ноября 2026 можно, 17-го нельзя),
+     * убрать можно только запись позже сегодняшнего дня.
+     */
+    @Test fun changeFromDateRefusesThePast() {
+        val p = card(terms(cash = null))
+        assertFailsWith<IllegalArgumentException> { AccountEdits.changeCardFrom(p, name, Date(2026, 11, 17), today, rateBp = 2000) }
+        val now = AccountEdits.changeCardFrom(p, name, today, today, rateBp = 2000)
+        assertEquals(listOf(CardChange(today, 2000, 0, 0, null)), now.accounts.first { it.name == name }.card?.changes)
+        assertFailsWith<IllegalArgumentException> { AccountEdits.removeCardChange(now, name, today, today) }
+        assertEquals(p, AccountEdits.removeCardChange(now, name, today, today.plusDays(-1)))
     }
 
     // ---------- Закрытие долга ----------
@@ -255,5 +273,225 @@ class CardCashTest {
         val empty = card(terms(CashTerms()))
         assertEquals(empty, ProfileJson.read(ProfileJson.write(empty)))
         assertEquals(CashTerms(), ProfileJson.read(ProfileJson.write(empty)).accounts.first { it.name == name }.card?.cash)
+    }
+
+    // ---------- Порядок погашения частей долга ----------
+
+    private val sale = Date(2026, 11, 20)
+    private val purchase50 = Op("b", sale, -rub(50_000), name, "Продукты", "Покупка")
+
+    /**
+     * Покупка 50 000 и снятие 50 000 с комиссией 1 950 (долг снятия 51 950) 20 ноября; минимум 3% от долга, выписка 5-го, платёж до 25-го,
+     * срок льготы покупки 28 февраля 2027. Порядок «сначала покупки» (по умолчанию, худший для плана случай): платежи до срока идут в покупки,
+     * снятие гасится последним. Минимум каждый месяц = 3% от основного долга + проценты на день выписки, платёж 25-го гасит сначала
+     * проценты (по день платежа), остаток идёт в покупки:
+     *  25 дек: минимум 3 058,50 + 1 364,08 = 4 422,58; проценты снятия на 25-е 36 дней = 2 983,92, в покупки 1 438,66;
+     *  25 янв: проценты 2 642,91, в покупки 1 395,49; 25 фев: проценты 2 642,90, в покупки 1 353,64.
+     * К сроку 28 февраля план вносит остаток покупок: 50 000 − 1 438,66 − 1 395,49 − 1 353,64 = 45 812,21. Итого покупок погашено 50 000,
+     * льгота не потеряна (проценты по покупкам 0). Снятие не уменьшалось ни рублём: 51 950, проценты по нему 59,9% с 20 ноября:
+     * на 27 февраля 8 525,50 (как в cashWithoutGraceChargesInterestFromDay), на 28 февраля 8 610,75, из них 8 269,73 уплачено минимумами,
+     * не уплачено 341,02 (3 дня после платежа 25-го).
+     */
+    @Test fun purchasesFirstKeepsGraceAndCashGoesLast() {
+        val p = send(card(terms(minPct = 300), ops = listOf(purchase50)), 50_000, sale)
+        val r = run(p)
+        val toPurchases = r.flows.filter { it.ref.startsWith("cardmincash:") || it.ref.startsWith("cardcash:") }
+        assertEquals(listOf(Date(2026, 12, 25) to 143_866L, Date(2027, 1, 25) to 139_549L, Date(2027, 2, 25) to 135_364L, Date(2027, 2, 28) to 4_581_221L),
+            toPurchases.map { it.date to it.amount })
+        assertEquals(rub(50_000), toPurchases.sumOf { it.amount })
+        // Накануне срока покупки ещё в льготе и без процентов; в срок погашены, группы покупок нет, снятие не тронуто.
+        assertEquals(CardGroup(Date(2027, 2, 28), 4_581_221L, 0, false, false, false), r.at(Date(2027, 2, 27)).groups.first())
+        assertEquals(listOf(CardGroup(null, rub(51_950), 34_102, true, false, true)), r.at(Date(2027, 2, 28)).groups)
+        assertEquals(852_550L, r.at(Date(2027, 2, 27)).accrued)
+        assertEquals(861_075L, r.at(Date(2027, 2, 28)).accrued)
+    }
+
+    /**
+     * То же при порядке «сначала снятие»: минимальные платежи идут в снятие, а покупки к сроку погашает план.
+     * 25 дек: 4 422,58 целиком в плане (проценты 2 983,92 и основной долг снятия 1 438,66), покупкам ничего; 25 янв: 4 010,07 (в снятие 1 440,36);
+     * 25 фев: 3 938,50 (в снятие 1 442,06). К 28 февраля снятие 51 950 − 1 438,66 − 1 440,36 − 1 442,06 = 47 628,92, проценты по нему
+     * 8 362,73 за всё время (при порядке «сначала покупки» 8 610,75: разница 248,02 — как раз проценты на погашенное раньше), к сроку покупки
+     * вносятся целиком 50 000 одной строкой.
+     */
+    @Test fun cashFirstPaysCashFromMinimums() {
+        val p = send(card(terms(minPct = 300, order = RepayOrder.CASH_FIRST), ops = listOf(purchase50)), 50_000, sale)
+        val r = run(p)
+        assertTrue(r.flows.none { it.ref.startsWith("cardmincash:") })
+        assertEquals(listOf(Date(2027, 2, 28) to rub(50_000)), r.flows.filter { it.ref.startsWith("cardcash:") }.map { it.date to it.amount })
+        // Минимум — одна строка плана, в ней и основной долг снятия без льготы (гасится как кредит).
+        val mins = r.flows.filter { it.ref.startsWith("cardmin:") }.take(3)
+        assertEquals(listOf(Date(2026, 12, 25) to 442_258L, Date(2027, 1, 25) to 401_007L, Date(2027, 2, 25) to 393_850L), mins.map { it.date to it.amount })
+        assertTrue(mins.all { CardLedger.inPlan(it) })
+        assertEquals(listOf(CardGroup(null, 4_762_892L, 31_266L, true, false, true)), r.at(Date(2027, 2, 28)).groups)
+        assertEquals(836_273L, r.at(Date(2027, 2, 28)).accrued)
+        assertEquals(24_802L, run(send(card(terms(minPct = 300), ops = listOf(purchase50)), 50_000, sale)).at(Date(2027, 2, 28)).accrued - r.at(Date(2027, 2, 28)).accrued)
+    }
+
+    /** Порядок погашения хранится в файле, когда он не по умолчанию; по умолчанию поле не пишется, старые файлы читаются как «сначала покупки». */
+    @Test fun repayOrderSurvivesBackup() {
+        val first = card(terms())
+        assertFalse(ProfileJson.write(first).contains("repayOrder"))
+        assertEquals(RepayOrder.PURCHASES_FIRST, ProfileJson.read(ProfileJson.write(first)).accounts.first { it.name == name }.card?.repayOrder)
+        val cashFirst = card(terms(order = RepayOrder.CASH_FIRST))
+        assertTrue(ProfileJson.write(cashFirst).contains("\"repayOrder\""))
+        assertEquals(cashFirst, ProfileJson.read(ProfileJson.write(cashFirst)))
+    }
+
+    // ---------- Очередь досрочки ----------
+
+    /** Снятие 50 000 + комиссия 1 950 20 ноября, без льготы, минимум 3%, без кредитов: вся досрочка плана [prepay] идёт в снятие. */
+    private fun queued(prepay: Long, strategy: String = "rate", withLoan: Boolean = false): Profile {
+        val base = send(card(terms(minPct = 300), prepay = rub(prepay)), 50_000, sale)
+        return base.copy(strategy = strategy, loans = if (withLoan) base.loans else emptyList())
+    }
+
+    /**
+     * Досрочка 15 000 в месяц, 20-го числа, с декабря (20 ноября снятие ещё не сделано на день досрочки, 20-е): 15 000 + 15 000 + 15 000 в декабре,
+     * январе и феврале, в марте остаток 51 950 − 45 000 = 6 950. Платежи 25-го закрыты самой досрочкой (внесённое засчитывается в минимум).
+     * Проценты за все месяцы, 5 873,48, вносит минимальный платёж 25 апреля: в этот день долга больше нет. При досрочке 20 000: 20 000, 20 000 и
+     * 11 950 в феврале, проценты вносит минимум 25 марта. Без досрочки минимум вносит только проценты (платёж 25-го меньше процентов за месяц на
+     * счёте 59,9%), основной долг 51 950 остаётся до конца плана: закрытия нет.
+     */
+    @Test fun cashWithoutGraceClosesByPrepay() {
+        val a = run(queued(15_000))
+        assertEquals(listOf(Date(2026, 12, 20) to rub(15_000), Date(2027, 1, 20) to rub(15_000), Date(2027, 2, 20) to rub(15_000), Date(2027, 3, 20) to rub(6_950)),
+            a.flows.filter { it.ref.startsWith("cardpre:") }.map { it.date to it.amount })
+        assertTrue(a.flows.filter { it.ref.startsWith("cardpre:") }.all { CardLedger.inPlan(it) && it.kind == Flow.Kind.PREPAY })
+        assertEquals(listOf(Date(2027, 4, 25) to 587_348L), a.flows.filter { it.ref.startsWith("cardmin:") }.map { it.date to it.amount })
+        assertEquals(Date(2027, 4, 25), a.closedOn(today))
+        val b = run(queued(20_000))
+        assertEquals(listOf(Date(2026, 12, 20) to rub(20_000), Date(2027, 1, 20) to rub(20_000), Date(2027, 2, 20) to rub(11_950)),
+            b.flows.filter { it.ref.startsWith("cardpre:") }.map { it.date to it.amount })
+        assertEquals(Date(2027, 3, 25), b.closedOn(today))
+        val none = run(queued(0))
+        assertTrue(none.flows.none { it.ref.startsWith("cardpre:") })
+        assertNull(none.closedOn(today))
+        assertEquals(rub(51_950), none.at(Date(2028, 10, 31)).principal)
+    }
+
+    /**
+     * Очередь идёт по стратегии: «сначала дорогие» — снятие под 59,9% впереди потребкредита под 14,9%, и 20 декабря всю досрочку 15 000 получает карта
+     * (потребкредит ничего); «как в списке» — карта в конце списка, 15 000 уходят в потребкредит, карта получает деньги, только когда он закрыт.
+     */
+    @Test fun prepayQueueFollowsStrategy() {
+        val dec = YearMonth(2026, 12)
+        fun amounts(p: Profile, prefix: String) = Engine(p).fixed(dec).filter { it.ref.startsWith(prefix) }.map { it.amount }
+        val rate = queued(15_000, "rate", withLoan = true)
+        assertEquals(listOf(rub(15_000)), amounts(rate, "cardpre:"))
+        assertEquals(emptyList(), amounts(rate, "prepay:"))
+        assertEquals(Date(2027, 4, 25), run(rate).closedOn(today))
+        val list = queued(15_000, "custom", withLoan = true)
+        assertEquals(emptyList(), amounts(list, "cardpre:"))
+        assertEquals(listOf(rub(15_000)), amounts(list, "prepay:"))
+        val late = run(list).closedOn(today)
+        assertTrue(late == null || late > Date(2027, 4, 25))
+    }
+
+    /** Снятие с льготой и карты без снятия в очередь не встают: досрочки карте нет, график кредитов учебного примера прежний. */
+    @Test fun cashWithGraceStaysOutOfTheQueue() {
+        val withGrace = send(card(terms(cashT.copy(grace = true), minPct = 300), prepay = rub(15_000)), 50_000, sale)
+        assertTrue(Engine(withGrace).fixed(YearMonth(2026, 12)).none { it.ref.startsWith("cardpre:") })
+        assertEquals(Demo.loanMonths.map { it.balances }, Engine(Demo.profile).loanMonths.map { it.balances })
+    }
+
+    // ---------- Взятые деньги: у кого они лежат ----------
+
+    private fun capitalAt(p: Profile, ym: YearMonth): Kop {
+        val e = Engine(p)
+        return e.plan.first { it.ym == ym }.reserveEnd + e.savings(e.balances(today), today, today.ym, ym).values.sum() + e.cardBorrowed(ym) - e.cardDebts(ym).sum()
+    }
+
+    /**
+     * Карта без условий снятия, перевод 20 000 на накопительный «Вклад»: в долге покупок 20 000, накопления тоже выросли на 20 000 —
+     * капитал на конец декабря не меняется (взятые деньги 0, они не лежат на счёте для жизни). Перевод на свой счёт «Карта» тоже
+     * капитал не меняет: 20 000 лежат на свободном счёте и входят во взятые деньги.
+     */
+    @Test fun transferWithoutCashTermsToSavingsDoesNotGrowCapital() {
+        val dec = YearMonth(2026, 12)
+        val p0 = card(terms(cash = null))
+        val base = capitalAt(p0, dec)
+        val toSavings = send(p0, 20_000, today, to = "Вклад")
+        assertEquals(rub(20_000), Engine(toSavings).cardDebts(dec).sum())
+        assertEquals(0L, Engine(toSavings).cardBorrowed(dec))
+        assertEquals(base, capitalAt(toSavings, dec))
+        val toOwn = send(p0, 20_000, today)
+        assertEquals(rub(20_000), Engine(toOwn).cardBorrowed(dec))
+        assertEquals(base, capitalAt(toOwn, dec))
+    }
+
+    /**
+     * Снятие без льготы гасится из плана (досрочкой, она уменьшает резерв): взятые деньги при этом остаются на счёте, а долг убывает,
+     * поэтому «взятые деньги» не убывают вместе с долгом. Перевод 50 000 с комиссией 1 950 на свой счёт, досрочка 15 000 20 декабря и 20 января:
+     * на конец января основной долг 51 950 − 30 000 = 21 950, взятые деньги по-прежнему 51 950.
+     */
+    @Test fun creditCashBorrowedStaysWhileRepaidFromPlan() {
+        val jan = YearMonth(2027, 1)
+        val e = Engine(queued(15_000))
+        assertEquals(rub(21_950), e.cards.getValue(name).at(jan.last).principal)
+        assertEquals(rub(51_950), e.cardBorrowed(jan))
+    }
+
+    // ---------- Связь записей перевода ----------
+
+    /** Три записи перевода (списание, зачисление, комиссия) связаны одной ссылкой; запись без связи (старая, обычная трата) остаётся одна. */
+    @Test fun transferOpsAreLinked() {
+        val p = send(card(terms()), 50_000, sale)
+        val three = p.ops.takeLast(3)
+        assertEquals(listOf("t0"), three.map { it.pair }.distinct())
+        assertEquals(listOf("t0", "t1", "t2"), three.map { it.id })
+        // Без комиссии (нет условий снятия) связаны две.
+        assertEquals(listOf("t3"), send(card(terms(cash = null)), 50_000, sale).ops.takeLast(2).map { it.pair }.distinct())
+        assertEquals("", Demo.profile.ops.first().pair)
+        // Запись-комиссия узнаётся по связи и категории, а не по названию: правка названия её не прячет; своя трата «Комиссии банков» не снятие.
+        val fee = three.last().copy(note = "Моя комиссия")
+        assertTrue(CardCash.isFee(fee) && CardCash.isCash(fee))
+        assertFalse(CardCash.isFee(fee.copy(pair = "")))
+        assertTrue(CardCash.isFee(fee.copy(pair = "", note = "${CardCash.FEE_NOTE}: старый перевод")))
+        val renamed = p.copy(ops = p.ops.map { if (it.id == "t2") fee else it })
+        assertEquals(run(p).at(sale).groups, run(renamed).at(sale).groups)
+        assertEquals(rub(51_950), run(renamed).at(sale).principal)
+    }
+
+    /** Связь хранится в файле: запись → чтение; у обычных записей поле не пишется. */
+    @Test fun pairSurvivesBackup() {
+        val p = send(card(terms()), 50_000, sale)
+        assertEquals(p, ProfileJson.read(ProfileJson.write(p)))
+        assertEquals(3, Regex("\"pair\"").findAll(ProfileJson.write(p)).count())
+        assertFalse(ProfileJson.write(Demo.profile).contains("\"pair\""))
+    }
+
+    /** Удаление любой из трёх записей удаляет все три; запись без связи удаляется одна. */
+    @Test fun deletingOneTransferOpDeletesAllThree() {
+        val p = send(card(terms()), 50_000, sale)
+        val before = card(terms()).ops
+        assertEquals(before, Purchases.delete(p, "t0").ops)
+        assertEquals(before, Purchases.delete(p, "t1").ops)
+        assertEquals(before, Purchases.delete(p, "t2").ops)
+        // Старые записи без связи: как раньше, только выбранная.
+        val old = p.copy(ops = p.ops.map { if (it.pair.isNotEmpty()) it.copy(pair = "") else it })
+        assertEquals(old.ops.size - 1, Purchases.delete(old, "t1").ops.size)
+    }
+
+    /**
+     * Правка любой из трёх записей правит все: сумма 50 000 → 30 000, день 22 ноября, название. Комиссия пересчитывается по условиям карты:
+     * 3,9% от 30 000 = 1 170 (больше минимума 390). Правка комиссии меняет только её (сумму и название), день общий у всех трёх.
+     */
+    @Test fun editingOneTransferOpEditsAllThree() {
+        val p = send(card(terms()), 50_000, sale)
+        val day = Date(2026, 11, 22)
+        val edited = Purchases.replace(Engine(p), p.ops.first { it.id == "t1" }.copy(amount = rub(30_000), date = day, note = "На подарок")) ?: error("правка не прошла")
+        val three = edited.ops.takeLast(3)
+        assertEquals(listOf(-rub(30_000), rub(30_000), -rub(1_170)), three.map { it.amount })
+        assertEquals(listOf(day), three.map { it.date }.distinct())
+        assertEquals(listOf("На подарок", "На подарок", "${CardCash.FEE_NOTE}: На подарок"), three.map { it.note })
+        assertEquals(listOf(name, "Карта", name), three.map { it.account })
+        assertEquals(p.ops.size, edited.ops.size)
+        val fee = Purchases.replace(Engine(p), p.ops.first { it.id == "t2" }.copy(amount = -rub(2_000), date = day)) ?: error("правка не прошла")
+        assertEquals(listOf(-rub(50_000), rub(50_000), -rub(2_000)), fee.ops.takeLast(3).map { it.amount })
+        assertEquals(listOf(day), fee.ops.takeLast(3).map { it.date }.distinct())
+        // Без комиссии (нет условий снятия) правятся две записи.
+        val plain = send(card(terms(cash = null)), 50_000, sale)
+        val e2 = Purchases.replace(Engine(plain), plain.ops.first { it.id == "t3" }.copy(amount = -rub(10_000))) ?: error("правка не прошла")
+        assertEquals(listOf(-rub(10_000), rub(10_000)), e2.ops.takeLast(2).map { it.amount })
     }
 }

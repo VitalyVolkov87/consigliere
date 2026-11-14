@@ -36,9 +36,9 @@ fun Loan.withoutChangeFrom(from: Date): Loan = copy(terms = terms.filter { it.fr
 private fun YearMonth.plus(n: Int): YearMonth { var r = this; repeat(n) { r = r.next() }; return r }
 private fun monthsBetween(a: YearMonth, b: YearMonth) = (b.y - a.y) * 12 + b.m - a.m
 
-/** Расчёт погашения по профилю на месяцы [months]: то же, что [Engine.loanMonths]. */
-fun Profile.loanSchedule(months: List<YearMonth>): List<LoanMonth> =
-    payoff(loans, prepay, months, prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } }, payoffOrder(loans, strategy))
+/** Расчёт погашения по профилю на месяцы [months]: то же, что [Engine.loanMonths]. [ext] — снятие кредиток без льготы в очереди досрочки. */
+fun Profile.loanSchedule(months: List<YearMonth>, ext: List<ExtDebt> = emptyList()): List<LoanMonth> =
+    payoff(loans, prepay, months, prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } }, payoffOrder(loans, strategy, ext), ext)
 
 private fun Profile.monthsThrough(last: YearMonth): List<YearMonth> = generateSequence(startMonth) { it.next() }.takeWhile { it <= last }.toList()
 
