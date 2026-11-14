@@ -161,8 +161,15 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun setChoice(partStart: Date, mode: String?) =
         save(profile.copy(choices = if (mode == null) profile.choices - partStart else profile.choices + (partStart to mode)))
 
-    fun saveGoal(g: Goal) = save(profile.copy(goals = if (profile.goals.any { it.id == g.id }) profile.goals.map { if (it.id == g.id) g else it } else profile.goals + g))
-    fun deleteGoal(id: String) = save(profile.copy(goals = profile.goals.filterNot { it.id == id }))
+    fun saveGoal(g: Goal) = save(GoalEdits.add(profile.copy(goals = if (profile.goals.any { it.id == g.id }) profile.goals.map { if (it.id == g.id) g else it } else profile.goals + g), GoalKey.goal(g.id)))
+    fun deleteGoal(id: String) = save(GoalEdits.remove(profile.copy(goals = profile.goals.filterNot { it.id == id }), GoalKey.goal(id)))
+
+    // ---------- Цели по порядку (задача №40) ----------
+    fun setAllocMode(mode: String) = save(GoalEdits.setMode(profile, mode, engine.plan.first().life))
+    fun setAllocAmount(k: Kop) = save(GoalEdits.setAmount(profile, k))
+    fun moveGoal(key: String, delta: Int) = save(GoalEdits.move(profile, key, delta))
+    /** Порядок целей после перетаскивания долгим нажатием. */
+    fun setGoalOrder(keys: List<String>) = save(GoalEdits.reorder(profile, keys))
 
     fun tipSeen(id: String) = save(profile.copy(tipsSeen = profile.tipsSeen + id))
 
@@ -206,6 +213,9 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         save(acceptRefinance(profile, i, o, newKey("b")))
     }
     fun setCushion(months: Int, account: String?) = save(profile.copy(cushionMonths = months, cushionAccount = account))
+    /** Подушка целиком (задача №40): месяцы расходов или сумма, счёт, «копить с», «накопить к». */
+    fun setCushionPlan(months: Int, target: Kop, account: String?, from: YearMonth?, by: YearMonth?) =
+        save(GoalEdits.setCushion(profile, months, target, account, from, by))
 
     fun deleteOp(id: String) = save(Purchases.delete(profile, id))
 

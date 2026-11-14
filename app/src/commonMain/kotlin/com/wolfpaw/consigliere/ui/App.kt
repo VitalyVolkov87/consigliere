@@ -144,7 +144,7 @@ private fun AppContent(model: AppModel, ui: UiState) {
             LoanTermsSheet(model, li, sh.kind == "loanrefi", onBack = { ui.sheet = SheetReq("loan", id = "$li") }, onRates = { ui.sheet = SheetReq("loanrates", id = "$li") },
                 onAccepted = { ni -> ui.sheet = SheetReq("loan", id = "$ni") }) }
         sh.kind == "loanrates" -> { val li = sh.id?.toIntOrNull() ?: 0; LoanRatesSheet(model, li, onBack = { ui.sheet = SheetReq("loan", id = "$li") }) }
-        sh.kind == "cushion" -> CushionSheet(model, engine, now, close)
+        sh.kind == "cushion" -> CushionSheet(model, engine, now, close, onNewAccount = { ui.sheet = SheetReq("account") })
         sh.kind == "capital" -> CapitalSheet(engine, now, close)
         sh.kind == "invest" -> InvestSheet(close)
         sh.kind == "whatif" -> WhatIfSheet(model, close, sh.id?.substringBefore(":"), sh.id?.substringAfter(":", "0")?.toIntOrNull() ?: 0)

@@ -195,6 +195,23 @@ data class Profile(
     /** Подушка: на сколько месяцев расходов и на каком счёте; 0 — не настроена. */
     val cushionMonths: Int = 0,
     val cushionAccount: String? = null,
+    /**
+     * Цели по порядку (задача №40): ключи [GoalKey] в порядке важности. Каждый месяц деньги идут в первую незакрытую цель,
+     * набранная отдаёт остаток следующей. Пусто — как раньше: досрочка [prepay] и взносы целей [Goal.monthly].
+     */
+    val goalOrder: List<String> = emptyList(),
+    /** Как считать деньги на цели: [AllocMode.GOALS] — на цели [goalsBudget] в месяц, остальное на жизнь; [AllocMode.LIFE] — держать на жизнь [lifeTarget], всё сверх идёт в цели. */
+    val allocMode: String = AllocMode.GOALS,
+    /** Режим «Держать на жизнь»: сколько оставлять на жизнь в месяц. */
+    val lifeTarget: Kop = 0,
+    /** Режим «На цели в месяц»: сколько отдавать целям в месяц. */
+    val goalsBudget: Kop = 0,
+    /** Подушка суммой; 0 — по числу месяцев расходов [cushionMonths]. */
+    val cushionTarget: Kop = 0,
+    /** Подушка копится с этого месяца; null — с начала плана. */
+    val cushionFrom: YearMonth? = null,
+    /** Желаемый срок подушки: к этому месяцу хотелось бы набрать. Деньги по нему не меняются, приложение только показывает, успеваем ли. */
+    val cushionBy: YearMonth? = null,
     /** Разовые досрочные погашения: кредит по номеру в [loans], дата, сумма, счёт. */
     val prepayOnce: List<OncePrepay> = emptyList(),
     /** Разовые изменения плановых строк: ключ «ref@гггг-мм», значение — сумма (0 — пропустить в этом месяце). */
@@ -964,7 +981,10 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         return withhold(job, pay, pays)
     }
 
-    fun incomes(ym: YearMonth): List<Flow> {
+    fun incomes(ym: YearMonth): List<Flow> = incomesBuild(ym, true)
+
+    /** Доходы месяца; [capped] = false — перевод с накоплений не урезан до остатка (так их видит лента целей, чтобы не ходить по кругу через взносы в накопления). */
+    private fun incomesBuild(ym: YearMonth, capped: Boolean): List<Flow> {
         val out = ArrayList<Flow>()
         val two = profile.jobs.size > 1
         for (job in profile.jobs) {
@@ -976,7 +996,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         // Перевод с накоплений на свой счёт — плановый доход (деньги на жизнь растут), см. [transferLife], но не больше прогнозного
         // остатка накопительного счёта на дату перевода: сверх остатка денег нет (задача №20). Доход на накопительный счёт сюда не входит:
         // он меняет только накопления, см. [savingsOps].
-        val fromSavings = recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.INCOME }.mapNotNull(::capBySavings)
+        val fromSavings = recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.INCOME }.let { l -> if (capped) l.mapNotNull(::capBySavings) else l }
         // Новый кредит (задача №33): в день получения деньги приходят на счёт кредита как обычный плановый доход.
         profile.loans.forEachIndexed { i, l ->
             val d = l.startsOn
@@ -1084,10 +1104,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         val ev = ArrayList<SavEvent>()
         profile.ops.filter { !it.inBalance && it.account in names }.forEach { o -> ev += SavEvent(maxOf(o.date, start.plusDays(1)), o.account, o.amount, "", false) }
         for (ym in months) {
-            for (g in profile.goals) {
-                val a = g.account ?: continue
-                val d = ym.day(g.day)
-                if (a in names && ym <= g.until && d > start && (profile.planFrom == null || d > profile.planFrom)) ev += SavEvent(d, a, g.monthly, "", false)
+            for (c in contribs(ym)) {
+                val d = ym.day(c.day)
+                if (c.account in names && d > start && (profile.planFrom == null || d > profile.planFrom)) ev += SavEvent(d, c.account, c.amount, "", false)
             }
             for (f in (recMonth(ym, RecKind.TRANSFER) + recMonth(ym, RecKind.INCOME) + recMonth(ym, RecKind.SPEND)).filter(::inPlan)) {
                 if (f.date <= start) continue
@@ -1130,10 +1149,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         val names = accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
         val moved = HashMap<String, Kop>()
         for (m in plan.map { it.ym }.filter { it in from..ym }) {
-            for (g in profile.goals) {
-                val a = g.account ?: continue
-                if (a !in names || m > g.until || (m == from && g.day <= today.d)) continue
-                moved[a] = (moved[a] ?: 0L) + g.monthly
+            for (c in contribs(m)) {
+                if (c.account !in names || (m == from && c.day <= today.d)) continue
+                moved[c.account] = (moved[c.account] ?: 0L) + c.amount
             }
             // Перевод идёт строкой плана: на накопления — в [fixed], с накоплений — в [incomes], между накопительными — в [transfers].
             // Туда же: повторяющийся доход на накопительный счёт (плюс) и трата с него (минус), задача №20 (остаток №18): они в [savingsOps].
@@ -1218,7 +1236,112 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         return gs.filter { !it.cash }.sumOf { it.principal } + onCash
     }
 
-    val loanMonths: List<LoanMonth> by lazy { profile.loanSchedule(months, cardQueues.values.filter { it.active }) }
+    val loanMonths: List<LoanMonth> by lazy { profile.loanSchedule(months, cardQueues.values.filter { it.active }, feed) }
+
+    /** Лента целей по порядку (задача №40); null — порядок не задан, всё как раньше. */
+    private val feed: GoalFeed? by lazy {
+        if (profile.goalOrder.isEmpty()) null
+        else GoalFeed(profile, months, { cushionTargetSum }, { ym -> incomesBuild(ym, false).sumOf { it.amount } }, { ym -> fixedBuild(ym, false).sumOf { it.amount } },
+            { ym -> baseLoans[ym]?.let { it.payments + it.prepay } ?: 0L }, ::savingsDrain)
+    }
+
+    /** Кредиты по графику без досрочки (только платежи и разовые погашения): верхняя оценка будущих платежей для ленты целей. */
+    private val baseLoans: Map<YearMonth, LoanMonth> by lazy {
+        payoff(profile.loans, 0L, months, profile.prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } },
+            payoffOrder(profile.loans, profile.strategy), emptyList(), { true }).associateBy { it.ym }
+    }
+
+    /**
+     * Траты и переводы с накопительных счетов в месяце [ym] (счёт, сумма): записанные операции после даты остатков, повторяющиеся траты
+     * и переводы с накоплений (FIN-SAVINGS-OPS). Без урезания по остатку: оно зависит от взносов, а лента целей считается раньше.
+     * Взносы в цели сюда не входят. Каждая такая трата уменьшает долю целей на счёте.
+     */
+    private fun savingsDrain(ym: YearMonth): Map<String, Kop> {
+        val names = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
+        if (names.isEmpty()) return emptyMap()
+        val out = HashMap<String, Kop>()
+        fun add(a: String?, x: Kop) { if (a != null && a in names && x > 0L) out[a] = (out[a] ?: 0L) + x }
+        val start = profile.balancesAt
+        profile.ops.filter { !it.inBalance && it.amount < 0L }.forEach { o -> if (maxOf(o.date, start.plusDays(1)).ym == ym) add(o.account, -o.amount) }
+        val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
+        for (f in (recMonth(ym, RecKind.TRANSFER) + recMonth(ym, RecKind.SPEND)).filter(::inPlan)) {
+            if (f.date <= start) continue
+            val r = recOf(f.ref) ?: continue
+            when (r.kind) {
+                RecKind.SPEND -> add(r.account, f.amount)
+                RecKind.TRANSFER -> if (transferLife(r) != null) add(r.account ?: main, f.amount)
+                else -> {}
+            }
+        }
+        return out
+    }
+
+    /**
+     * Обязательные платежи месяца [ym]: кредиты по графику (без досрочки), минимальные платежи и погашения кредиток по плану, регулярные
+     * платежи (счета, налоги, удержания «плачу сам», траты). Без досрочки, взносов в цели и разовых погашений. По ним считается подушка в месяцах расходов.
+     */
+    fun mandatory(ym: YearMonth): Kop =
+        fixedBuild(ym, false).filter { it.kind == Flow.Kind.PAYMENT || it.kind == Flow.Kind.LOAN }.sumOf { it.amount } + (baseLoans[ym]?.payments ?: 0L)
+
+    /**
+     * Куда пошли деньги на цели по месяцам (задача №40); пусто, если порядок целей не задан.
+     * [AllocMonth.shares] — взносы по ключам [GoalKey] в порядке целей.
+     */
+    val allocation: List<AllocMonth> by lazy { loanMonths; feed?.result ?: emptyList() }
+
+    /** Строка плана для взноса [sh] цели по порядку; у досрочки её нет: досрочка идёт строками кредитов. */
+    private fun allocFlow(ym: YearMonth, sh: AllocShare): Flow? = when {
+        sh.amount <= 0L || sh.key == GoalKey.PREPAY -> null
+        sh.key == GoalKey.CUSHION -> Flow(ym.day(GoalKey.CUSHION_DAY), "Подушка", sh.amount, Flow.Kind.GOAL, GoalKey.CUSHION)
+        else -> profile.goals.firstOrNull { GoalKey.goal(it.id) == sh.key }?.let { g -> Flow(ym.day(g.day), g.name, sh.amount, Flow.Kind.GOAL, sh.key) }
+    }
+
+    /** Взносы месяца [ym] на счета целей: счёт, день, сумма. Свои взносы старых целей и взносы по порядку (задача №40). */
+    private class Contrib(val account: String, val day: Int, val amount: Kop)
+
+    private fun contribs(ym: YearMonth): List<Contrib> = buildList {
+        for (g in profile.goals) {
+            val a = g.account ?: continue
+            if (GoalKey.goal(g.id) !in goalKeys && ym <= g.until) add(Contrib(a, g.day, g.monthly))
+        }
+        allocOf(ym)?.shares?.forEach { sh ->
+            if (sh.amount <= 0L) return@forEach
+            if (sh.key == GoalKey.CUSHION) profile.cushionAccount?.let { add(Contrib(it, GoalKey.CUSHION_DAY, sh.amount)) }
+            else profile.goals.firstOrNull { GoalKey.goal(it.id) == sh.key }?.let { g -> g.account?.let { add(Contrib(it, g.day, sh.amount)) } }
+        }
+    }
+
+    /** Раздача месяца [ym]; null — порядок не задан или месяца нет в плане. */
+    fun allocOf(ym: YearMonth): AllocMonth? = if (profile.goalOrder.isEmpty()) null else allocation.firstOrNull { it.ym == ym }
+
+    /** Ключи целей по порядку без устаревших (цель удалена). */
+    val goalKeys: List<String> by lazy { profile.goalOrder.filter { GoalKey.goalId(it)?.let { id -> profile.goals.any { g -> g.id == id } } ?: true }.distinct() }
+
+    /** Сколько нужно накопить по цели [key]: подушка, накопление; у досрочки — 0 (долг считает график). */
+    fun goalTarget(key: String): Kop = feed?.target(key) ?: 0L
+
+    /** Сколько уже есть к началу плана по цели [key] (остаток счёта цели или введённое «уже есть»). */
+    fun goalHaveStart(key: String): Kop = feed?.haveStart(key) ?: 0L
+
+    /** Месяц, когда цель [key] набрана; для досрочки — когда закрыты все кредиты; null — позже плана или цели нет. */
+    fun goalCloses(key: String): YearMonth? {
+        loanMonths
+        return if (key == GoalKey.PREPAY) allLoansClosed else feed?.closedAt?.get(key)
+    }
+
+    /**
+     * Подушка суммой: [Profile.cushionTarget] или число месяцев расходов × расходы в месяц (деньги на жизнь и все обязательные платежи месяца, см. [mandatory]), вверх до 100 ₽.
+     * В режиме «Держать на жизнь» деньги на жизнь известны сразу, иначе — из расчёта без подушки.
+     */
+    val cushionTargetSum: Kop by lazy {
+        if (profile.cushionTarget > 0) return@lazy profile.cushionTarget
+        if (profile.cushionMonths <= 0) return@lazy 0L
+        val first = months.first()
+        val bills = mandatory(first)
+        val life = if (profile.allocMode == AllocMode.LIFE && profile.lifeTarget > 0) profile.lifeTarget
+            else Engine(profile.copy(goalOrder = profile.goalOrder - GoalKey.CUSHION), cal, months.size).plan.first().life
+        ((life + bills) * profile.cushionMonths + 9_999) / 10_000 * 10_000
+    }
 
     /** Месяц закрытия кредита [i] (первый месяц с нулевым долгом после открытия); null — позже плана. */
     fun loanEnd(i: Int): YearMonth? = loanEndMonth(profile.loans, loanMonths, i)
@@ -1251,7 +1374,18 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
         return loanDebtAt(l, i, lm, d, profile.prepayOnce)
     }
 
-    fun fixed(ym: YearMonth): List<Flow> {
+    fun fixed(ym: YearMonth): List<Flow> = fixedBuild(ym, true)
+
+    /** Кредитки с льготой без досрочки в снятие: платежи карт для расчёта целей по порядку, который идёт до расчёта очереди досрочки. */
+    private val cardsEstimate: Map<String, CardRun> by lazy {
+        profile.accounts.filter { it.kind == Account.Kind.CARD && it.card != null }.associate { it.name to CashQueue(profile, it, months.last().last).run() }
+    }
+
+    /**
+     * Обязательное и отложенное месяца. [full] = false — без кредитов и целей: то, что не зависит от расчёта досрочки
+     * (по нему лента целей считает, сколько денег остаётся, задача №40).
+     */
+    private fun fixedBuild(ym: YearMonth, full: Boolean): List<Flow> {
         val out = ArrayList<Flow>()
         profile.bills.filter { it.active(ym) }.forEach { b ->
             val amt = profile.overrides["bill:${b.id}@$ym"] ?: b.amount
@@ -1262,7 +1396,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
             val n = NpdIncome(x.day(it.day), sideAmount(it, x), it.rateBp)
             if (n.gross > 0 && n.taxDate(cal).ym == ym) out += Flow(n.taxDate(cal), "Налог НПД · ${it.name}", n.tax, Flow.Kind.PAYMENT, "npd:${it.id}")
         }
-        loanMonths.firstOrNull { it.ym == ym }?.let { lm ->
+        if (full) loanMonths.firstOrNull { it.ym == ym }?.let { lm ->
             profile.loans.forEachIndexed { i, l ->
                 lm.pays.getOrNull(i)?.takeIf { it > 0 }?.let { out += Flow(ym.day(l.day), "Платёж: ${l.name}", it, Flow.Kind.LOAN, "loan:$i") }
                 val once = profile.prepayOnce.filter { it.loan == i && it.date.ym == ym }
@@ -1278,9 +1412,13 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
             if (l.paysOut && l.purpose == LoanEntry.BUY && d != null && d.ym == ym)
                 out += Flow(d, "Покупка: ${l.purposeCategory.ifEmpty { l.name }}", l.amount, Flow.Kind.PAYMENT, "loanbuy:$i")
         }
-        profile.goals.filter { ym <= it.until }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL, "goal:${it.id}") }
+        if (full) {
+            profile.goals.filter { ym <= it.until && GoalKey.goal(it.id) !in goalKeys }.forEach { out += Flow(ym.day(it.day), it.name, it.monthly, Flow.Kind.GOAL, "goal:${it.id}") }
+            // Цели по порядку: взносы по разбивке месяца (задача №40).
+            allocOf(ym)?.shares?.forEach { sh -> allocFlow(ym, sh)?.let { out += it } }
+        }
         // Кредитки с льготой: погашение групп из плана и минимальные платежи.
-        cards.values.forEach { r -> out += r.flows.filter { it.date.ym == ym && CardLedger.inPlan(it) } }
+        (if (full) cards else cardsEstimate).values.forEach { r -> out += r.flows.filter { it.date.ym == ym && CardLedger.inPlan(it) } }
         // Удержания «плачу сам»: платёж на выбранный день месяца той же суммой, что удержал бы работодатель (без предела), с выплат месяца.
         for (job in profile.jobs) {
             if (job.withholds.none { it.self }) continue
@@ -1353,7 +1491,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
             f.ref.startsWith("bill:") -> profile.bills.firstOrNull { "bill:${it.id}" == f.ref }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
             else -> main
         }
-        val to = if (f.kind == Flow.Kind.GOAL) profile.goals.firstOrNull { it.name == f.title }?.account else null
+        val to = if (f.kind != Flow.Kind.GOAL) null else if (f.ref == GoalKey.CUSHION) profile.cushionAccount?.takeIf { hasAccount(it) } else profile.goals.firstOrNull { it.name == f.title }?.account
         return listOfNotNull(from to -f.amount, to?.let { it to f.amount })
     }
 

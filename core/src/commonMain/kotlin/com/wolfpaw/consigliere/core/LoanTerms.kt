@@ -37,8 +37,10 @@ private fun YearMonth.plus(n: Int): YearMonth { var r = this; repeat(n) { r = r.
 private fun monthsBetween(a: YearMonth, b: YearMonth) = (b.y - a.y) * 12 + b.m - a.m
 
 /** Расчёт погашения по профилю на месяцы [months]: то же, что [Engine.loanMonths]. [ext] — снятие кредиток без льготы в очереди досрочки. */
-fun Profile.loanSchedule(months: List<YearMonth>, ext: List<ExtDebt> = emptyList()): List<LoanMonth> =
-    payoff(loans, prepay, months, prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } }, payoffOrder(loans, strategy, ext), ext) { noPrepayIn(it) }
+fun Profile.loanSchedule(months: List<YearMonth>, ext: List<ExtDebt> = emptyList(), feed: PrepayFeed? = null): List<LoanMonth> =
+    // Цели по порядку (задача №40): сумма досрочки зависит от доходов и целей, её считает Engine; без ленты берём его расчёт.
+    if (goalOrder.isNotEmpty() && feed == null) Engine(this, horizon = months.size).loanMonths
+    else payoff(loans, prepay, months, prepayOnce.groupBy { it.date.ym }.mapValues { (_, v) -> v.map { it.loan to it.amount } }, payoffOrder(loans, strategy, ext), ext, { noPrepayIn(it) }, feed)
 
 /** Месяц без досрочки (задача №32): раньше [Profile.prepayFrom] или среди [Profile.prepaySkip]. */
 fun Profile.noPrepayIn(ym: YearMonth): Boolean = (prepayFrom?.let { ym < it } == true) || ym in prepaySkip
