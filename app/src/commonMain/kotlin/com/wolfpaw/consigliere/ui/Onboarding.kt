@@ -560,7 +560,7 @@ private fun OnbDone(p: Profile, today: Date, edit: Boolean, onOpen: () -> Unit) 
             T("${money(now.monthLeft)} ₽", 40, 800)
             Sub(now.parts.indices.filter { !now.closed(it) }.mapIndexed { k, i -> val pp = now.parts[i]; (if (k == 0) "до ${pp.end.d}-го: " else "с ${pp.start.d}-го: ") + money(now.partLeft(i)) }.joinToString(" · ") + " · все платежи уже вычтены", size = 12)
         }
-        val next = now.flows.firstOrNull { it.kind == Flow.Kind.INCOME && it.date > today } ?: e.incomes(today.ym.next()).firstOrNull()
+        val next = now.flows.firstOrNull { it.kind == Flow.Kind.INCOME && !e.isTransfer(it) && it.date > today } ?: e.incomes(today.ym.next()).firstOrNull()
         val close = p.loans.indices.mapNotNull { i -> e.loanMonths.firstOrNull { it.balances[i] == 0L }?.ym?.let { p.loans[i].name to it } }.minByOrNull { it.second }
         val narrow = narrowMonth(e.plan, today.ym)
         Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

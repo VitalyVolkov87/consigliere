@@ -96,6 +96,8 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
                 ended.forEach { b -> ArchiveRow(b.name, "последний платёж ${monthShort(b.until!!)}") { act.sheet(SheetReq("bill", id = b.id)) } }
             }
 
+            RecurringSection(model, act)
+
             Section("КРЕДИТЫ И КАРТЫ", "Кредит") { act.editStep(loansStep(p)) }
             CardBox(gap = 0, padV = 2, padH = 12) {
                 if (p.loans.isEmpty()) Li(52, false) { Sub("Кредитов нет") }
@@ -198,7 +200,7 @@ fun DataScreen(model: AppModel, now: Now, act: DataActions) {
 }
 
 @Composable
-private fun Section(title: String, add: String, onAdd: () -> Unit) {
+internal fun Section(title: String, add: String, onAdd: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Lbl(title, Modifier.weight(1f))
         Row(Modifier.clickable(onClick = onAdd).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -208,7 +210,7 @@ private fun Section(title: String, add: String, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun Archive(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Archive(title: String, content: @Composable ColumnScope.() -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -219,7 +221,7 @@ private fun Archive(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 @Composable
-private fun ArchiveRow(title: String, sub: String, onClick: () -> Unit) {
+internal fun ArchiveRow(title: String, sub: String, onClick: () -> Unit) {
     Li(48, divider = false, onClick = onClick) {
         Ic("history", C.faint, 18)
         Column(Modifier.weight(1f)) { T(title, 14, color = C.muted, lines = 1); Sub(sub, size = 12) }

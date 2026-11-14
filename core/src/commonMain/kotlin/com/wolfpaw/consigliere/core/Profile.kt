@@ -155,6 +155,8 @@ data class Profile(
     val incomeAccount: Map<String, String> = emptyMap(),
     /** Свои категории и правки библиотеки (название, значок, цвет, скрыта). Пусто — библиотека как есть. */
     val cats: List<CatDef> = emptyList(),
+    /** Свои повторяющиеся операции: трата, доход, перевод (задача №18). Правки отдельных дат лежат в [overrides]. */
+    val recurring: List<Recurring> = emptyList(),
 )
 
 /** Накопленные с 1 января базы работы (основная и районная) до и после выплат месяца: пояснение к НДФЛ. */
@@ -444,7 +446,84 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             pays.forEach { pay -> out += Flow(pay.date, pay.title + tag, pay.net - withhold(job, pay, pays).total, Flow.Kind.INCOME, pay.ref) }
         }
         profile.side.filter { it.active(ym) }.forEach { s -> sideAmount(s, ym).takeIf { it > 0 }?.let { out += Flow(ym.day(s.day), s.name, it, Flow.Kind.INCOME, "side:${s.id}") } }
-        return out.map(::planned).filter(::inPlan).sortedBy { it.date }
+        // Перевод с накоплений на свой счёт — плановый доход (деньги на жизнь растут), см. [transferLife].
+        return (out.map(::planned) + recMonth(ym, RecKind.INCOME) + recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.INCOME }).filter(::inPlan).sortedBy { it.date }
+    }
+
+    /**
+     * Повторение правила [r] на дату [d] как строка плана: ref «rec:id:дата». Перевод со своего счёта на накопительный
+     * идёт как взнос в цель ([Flow.Kind.GOAL], уменьшает деньги на жизнь), с накопительного на свой — как доход
+     * ([Flow.Kind.INCOME]); нейтральный остаётся [Flow.Kind.TRANSFER].
+     */
+    private fun recFlow(r: Recurring, d: Date): Flow = Flow(d, r.name, r.amount, when (r.kind) {
+        RecKind.SPEND -> Flow.Kind.PAYMENT
+        RecKind.INCOME -> Flow.Kind.INCOME
+        RecKind.TRANSFER -> when (transferLife(r)) { -1 -> Flow.Kind.GOAL; 1 -> Flow.Kind.INCOME; else -> Flow.Kind.TRANSFER }
+    }, r.ref(d))
+
+    /** Повторения своих правил вида [kind] в месяце [ym] с правками отдельных дат; пропущенные (сумма 0) не входят. */
+    private fun recMonth(ym: YearMonth, kind: RecKind): List<Flow> =
+        profile.recurring.filter { it.kind == kind }.flatMap { r -> r.dates(ym.first, ym.last).map { d -> planned(recFlow(r, d)) } }.filter { it.amount > 0 }
+
+    /** Повторения правила [r] от даты [from] (по плановой дате) до конца плана, с правками; пропущенные не входят. */
+    fun occurrences(r: Recurring, from: Date): List<Flow> =
+        months.flatMap { ym -> r.dates(maxOf(from, ym.first), ym.last) }.map { planned(recFlow(r, it)) }.filter { it.amount > 0 }
+
+    /** Правило, которому принадлежит строка плана «rec:id:дата»; null — строка не из повторяющихся. */
+    fun recOf(ref: String): Recurring? = Recurring.idOf(ref)?.let { id -> profile.recurring.firstOrNull { it.id == id } }
+
+    /** Строка плана — повторяющийся перевод (в плане и лесенке он идёт как цель или доход, но это не взнос и не заработок). */
+    fun isTransfer(f: Flow): Boolean = recOf(f.ref)?.kind == RecKind.TRANSFER
+
+    private fun hasAccount(name: String?) = name != null && profile.accounts.any { it.name == name }
+
+    /**
+     * Как повторяющийся перевод [r] действует на деньги на жизнь. -1: со своего счёта на накопительный, плановый расход
+     * в свою дату, как взнос в цель. 1: с накопительного на свой, плановый доход. 0: между двумя счетами одного рода
+     * (оба для жизни или оба накопительные), только остатки. null: перевод не считается: нет счёта «куда», он закрыт,
+     * совпадает со счётом «откуда» или кредитка и кредит стоят в «куда» или в «откуда» (погашение идёт по плану карты
+     * и графику кредита; снятие и переводы с кредитки — отдельная задача №14).
+     */
+    fun transferLife(r: Recurring): Int? {
+        val from = profile.accounts.firstOrNull { it.name == r.account } ?: profile.accounts.firstOrNull { it.kind == Account.Kind.OWN } ?: return null
+        val to = profile.accounts.firstOrNull { it.name == r.to } ?: return null
+        if (from.name == to.name) return null
+        if (to.kind == Account.Kind.CARD || profile.loans.any { it.name == to.name }) return null
+        if (from.kind == Account.Kind.CARD || profile.loans.any { it.name == from.name }) return null
+        val a = from.kind == Account.Kind.SAVINGS
+        val b = to.kind == Account.Kind.SAVINGS
+        return when { b && !a -> -1; a && !b -> 1; else -> 0 }
+    }
+
+    /**
+     * Повторяющиеся переводы между счетами одного рода (оба для жизни или оба накопительные) в месяце [ym]. Деньги на жизнь
+     * не меняют, в план не входят: двигают только остатки. Переводы на накопления и с них идут в [fixed] и [incomes].
+     */
+    fun transfers(ym: YearMonth): List<Flow> = recMonth(ym, RecKind.TRANSFER).filter(::inPlan).filter { f ->
+        f.kind == Flow.Kind.TRANSFER && recOf(f.ref)?.let { transferLife(it) } == 0
+    }.sortedBy { it.date }
+
+    /**
+     * Накопления на счетах накоплений на конец месяца [ym] (без процентов). Идут от остатков [accounts] на [today] и
+     * прибавляют всё, что ещё впереди с месяца [from]: взносы в цели; повторяющиеся переводы на накопления (плюс счёту
+     * «куда»); повторяющиеся переводы с накоплений (минус со счёта «откуда»); между двумя накопительными счетами — и то и другое.
+     * Что уже случилось к [today] или отмечено выполненным, в остатках есть и второй раз не считается.
+     */
+    fun savings(accounts: List<Account>, today: Date, from: YearMonth, ym: YearMonth): Map<String, Kop> {
+        val names = accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
+        val moved = HashMap<String, Kop>()
+        for (m in plan.map { it.ym }.filter { it in from..ym }) {
+            for (g in profile.goals) {
+                val a = g.account ?: continue
+                if (a !in names || m > g.until || (m == from && g.day <= today.d)) continue
+                moved[a] = (moved[a] ?: 0L) + g.monthly
+            }
+            // Перевод идёт строкой плана: на накопления — в [fixed], с накоплений — в [incomes], между накопительными — в [transfers].
+            (fixed(m) + incomes(m) + transfers(m)).filter { isTransfer(it) && it.date > today && !(m <= today.ym && done(it)) }.forEach { f ->
+                moves(f).forEach { (acc, k) -> if (acc in names) moved[acc] = (moved[acc] ?: 0L) + k }
+            }
+        }
+        return accounts.filter { it.name in names }.associate { it.name to it.balance + (moved[it.name] ?: 0L) }
     }
 
     /**
@@ -453,7 +532,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      */
     private fun planned(f: Flow): Flow {
         val a = profile.overrides["${f.ref}@${f.date.ym}"]
-        val d = profile.overrides["$DATE_KEY${f.ref}@${f.date.ym}"]
+        val d = profile.overrides["$DATE_KEY${f.ref}@${f.date.ym}"] ?: profile.overrides["$MOVE_KEY${f.ref}@${f.date.ym}"]
         if (a == null && d == null) return f
         return f.copy(amount = a ?: f.amount, date = d?.let { Date.fromEpochDay(it) } ?: f.date)
     }
@@ -517,6 +596,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 if (amt > 0) out += Flow(maxOf(ym.day(w.payDay.coerceIn(1, 31)), src.minOf { it.date }), "${w.name}, плачу сам$tag", amt, Flow.Kind.PAYMENT, "wh:${job.id}:${w.key}")
             }
         }
+        out += recMonth(ym, RecKind.SPEND)
+        // Перевод со своего счёта на накопительный: плановый расход в свою дату, как взнос в цель.
+        out += recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.GOAL }
         return out.filter(::inPlan).sortedBy { it.date }
     }
 
@@ -538,7 +620,14 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
      */
     fun moves(f: Flow): List<Pair<String, Kop>> {
         val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: return emptyList()
-        if (f.kind == Flow.Kind.INCOME) return listOf((profile.incomeAccount["${f.ref}@${f.planDate.ym}"]?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main) to f.amount)
+        // Повторяющийся перевод: со своего счёта на счёт «куда», в плане он расход, доход или нейтрален (см. [transferLife]).
+        recOf(f.ref)?.takeIf { it.kind == RecKind.TRANSFER }?.let { r ->
+            if (transferLife(r) == null) return emptyList()
+            val dest = r.to ?: return emptyList()
+            return listOf((r.account?.takeIf { hasAccount(it) } ?: main) to -f.amount, dest to f.amount)
+        }
+        if (f.kind == Flow.Kind.INCOME) return listOf((profile.incomeAccount["${f.ref}@${f.planDate.ym}"]?.takeIf { a -> profile.accounts.any { it.name == a } }
+            ?: recOf(f.ref)?.account?.takeIf { hasAccount(it) } ?: main) to f.amount)
         // Погашение кредитки: со своего счёта на карту, долг уменьшается.
         if (CardLedger.isCard(f)) {
             val card = profile.accounts.firstOrNull { it.card?.id == f.ref.split(':').getOrNull(1) }?.name
@@ -546,6 +635,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         }
         val from = when {
             f.ref.startsWith("once:") -> profile.prepayOnce.firstOrNull { "once:${it.id}" == f.ref }?.account ?: main
+            f.ref.startsWith("rec:") -> recOf(f.ref)?.account?.takeIf { hasAccount(it) } ?: main
             f.ref.startsWith("bill:") -> profile.bills.firstOrNull { "bill:${it.id}" == f.ref }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
             else -> main
         }
@@ -563,7 +653,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         // До следующего месяца включительно: «да, это он» мог перенести плановый доход на более раннюю дату (задача №26).
         while (ym <= today.ym.next() && ym <= months.last()) {
             if (ym >= profile.startMonth) {
-                (incomes(ym) + fixed(ym) + cardCash(ym)).filter { it.date > profile.balancesAt && (it.date <= today || (ym <= today.ym && done(it))) }.forEach { f ->
+                (incomes(ym) + fixed(ym) + cardCash(ym) + transfers(ym)).filter { it.date > profile.balancesAt && (it.date <= today || (ym <= today.ym && done(it))) }.forEach { f ->
                     moves(f).forEach { (acc, k) -> add(acc, k) }
                 }
             }
@@ -640,7 +730,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 carry(overspend(parts, i, diff, future, narrowEnd, profile.overspendThresholdBp, profile.choices[parts[i].start]))
             }
             if (pm.ym == target) {
-                return Now(today, pm, parts, spent, accounts, (incomes(pm.ym) + fixed(pm.ym) + cardCash(pm.ym)).sortedBy { it.date },
+                return Now(today, pm, parts, spent, accounts, (incomes(pm.ym) + fixed(pm.ym) + cardCash(pm.ym) + transfers(pm.ym)).sortedBy { it.date },
                     profile.ops.filter { it.date.ym == pm.ym }, moved, incoming, adj.filterKeys { it > pm.ym })
             }
         }
@@ -660,6 +750,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     companion object {
         /** Начало ключа правки даты планового дохода в [Profile.overrides]; значение — номер дня. */
         const val DATE_KEY = "date:"
+        /** Начало ключа ручного переноса даты одной выплаты в [Profile.overrides]; значение — номер дня. В отличие от [DATE_KEY] не значит «исполнено». */
+        const val MOVE_KEY = "move:"
         private val NAMES = listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь")
         fun monthName(ym: YearMonth) = NAMES[ym.m - 1]
     }

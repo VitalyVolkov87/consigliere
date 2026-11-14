@@ -73,6 +73,12 @@ object ProfileJson {
         "remindReconcile" to p.remindReconcile.takeIf { !it },
         "incomeAccount" to p.incomeAccount.entries.sortedBy { it.key }.map { obj("key" to it.key, "account" to it.value) }.takeIf { it.isNotEmpty() },
         "cats" to p.cats.takeIf { it.isNotEmpty() }?.map { obj("name" to it.name, "group" to it.group, "icon" to it.icon, "color" to it.color, "hidden" to it.hidden.takeIf { h -> h }, "base" to it.base) },
+        // Значения по умолчанию не пишем: старые файлы читаются так же.
+        "recurring" to p.recurring.takeIf { it.isNotEmpty() }?.map { r ->
+            obj("id" to r.id, "name" to r.name, "kind" to r.kind.name, "amount" to r.amount, "start" to d(r.start),
+                "period" to r.period.name.takeIf { r.period != RecPeriod.MONTH }, "days" to r.days.takeIf { it > 0 }, "until" to r.until?.let { d(it) },
+                "account" to r.account, "to" to r.to, "category" to r.category.takeIf { it.isNotEmpty() }, "amountMax" to r.amountMax.takeIf { it > 0 })
+        },
     )
 
     private fun acc(a: Account) = obj("name" to a.name, "kind" to a.kind.name, "balance" to a.balance, "limit" to a.limit,
@@ -163,6 +169,11 @@ object ProfileJson {
             remindReconcile = o.bool("remindReconcile", true),
             incomeAccount = o.objs("incomeAccount").associate { it.string("key") to it.string("account") },
             cats = o.objs("cats").map { CatDef(it.string("name"), it.string("group"), it.stringOrNull("icon") ?: "more", it.longOrNull("color") ?: 0xFF9AA3B2, it.bool("hidden", false), it.stringOrNull("base")) },
+            recurring = o.objs("recurring").map { r ->
+                Recurring(r.string("id"), r.string("name"), RecKind.valueOf(r.string("kind")), r.long("amount"), pd(r.string("start")),
+                    r.stringOrNull("period")?.let { RecPeriod.valueOf(it) } ?: RecPeriod.MONTH, r.longOrNull("days")?.toInt() ?: 0,
+                    r.stringOrNull("until")?.let { pd(it) }, r.stringOrNull("account"), r.stringOrNull("to"), r.stringOrNull("category") ?: "", r.longOrNull("amountMax") ?: 0)
+            },
         )
     }
 }

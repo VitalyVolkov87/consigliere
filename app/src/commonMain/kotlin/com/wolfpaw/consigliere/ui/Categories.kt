@@ -57,4 +57,5 @@ fun flowCat(f: Flow): Cat = when (f.kind) {
         else -> c("home", 0xFFB59BFF, "")
     }
     Flow.Kind.SPEND -> catOf(f.title)
+    Flow.Kind.TRANSFER -> c("swap", 0xFF8FA8FF, "")
 }

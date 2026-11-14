@@ -11,7 +11,8 @@ data class Account(val name: String, val kind: Kind, val balance: Kop, val limit
 /** [ref] — откуда строка: bill:id, side:id, goal:id, loan:i, prepay:i, salary:job, advance:job, vacation:job:начало, sick:job:дата[:sfr], npd:id. */
 /** [planDate] — дата по плану: она задаёт части месяца и ключи правок; [date] может отличаться, если доход пришёл в другой день (задача №26). */
 data class Flow(val date: Date, val title: String, val amount: Kop, val kind: Kind, val ref: String = "", val planDate: Date = date) {
-    enum class Kind { INCOME, LOAN, PAYMENT, PREPAY, GOAL, SPEND }
+    /** TRANSFER — повторяющийся перевод между своими счетами: двигает остатки, деньги на жизнь не меняет. */
+    enum class Kind { INCOME, LOAN, PAYMENT, PREPAY, GOAL, SPEND, TRANSFER }
 }
 
 /** Всё, что видит «Сейчас» на дату [today]. */

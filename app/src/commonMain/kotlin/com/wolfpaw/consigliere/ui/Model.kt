@@ -263,6 +263,21 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         save(profile.copy(bills = bills))
     }
 
+    // ---------- Повторяющиеся операции (задача №18) ----------
+
+    /** Новая повторяющаяся операция; номер ей выдаёт приложение. */
+    fun addRecurring(r: Recurring) { if (r.amount > 0) save(RecurringEdits.add(profile, r.copy(id = newKey("r")))) }
+    /** Только это повторение [date] (плановая дата): другая сумма и дата. */
+    fun editRecurringOne(r: Recurring, date: Date, amount: Kop, newDate: Date = date) = save(RecurringEdits.editOne(profile, r, date, amount, newDate))
+    /** Это повторение и все следующие: старая запись заканчивается накануне, начинается новая. */
+    fun editRecurringFrom(r: Recurring, date: Date, e: RecEdit) = save(RecurringEdits.editFrom(profile, r, date, e, newKey("r")))
+    fun deleteRecurringOne(r: Recurring, date: Date) = save(RecurringEdits.deleteOne(profile, r, date))
+    fun endRecurringFrom(r: Recurring, date: Date) = save(RecurringEdits.endFrom(profile, r, date))
+    fun restoreRecurringOne(r: Recurring, date: Date) = save(RecurringEdits.restoreOne(profile, r, date))
+    /** Перенести дату одной выплаты (зарплата, аванс, отпускные); [PayMove.warnings] показывает предупреждения. */
+    fun moveFlow(f: Flow, to: Date) = save(PayMove.move(profile, f, to))
+    fun clearMove(f: Flow) = save(PayMove.clear(profile, f))
+
     /** Последний месяц платежа, если закончить сейчас: этот, если в этом месяце он уже прошёл, иначе прошлый. */
     fun lastBillMonth(b: Bill): YearMonth = if (b.day <= today.d) today.ym else today.ym.prev()
     fun endBill(b: Bill, last: YearMonth) = updateBill(b.copy(until = last))

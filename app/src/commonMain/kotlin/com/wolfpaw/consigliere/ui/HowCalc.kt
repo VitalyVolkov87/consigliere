@@ -56,7 +56,7 @@ fun HowCalcMonth(engine: Engine, now: Now, onClose: () -> Unit, onPlan: () -> Un
             if (loans > 0) add(Triple("Кредиты: платежи по графику", money(-loans), C.text))
             if (bills > 0) add(Triple("Обязательные платежи" + if (flows.any { it.ref.startsWith("npd:") }) " и налог НПД" else "", money(-bills), C.text))
             flows.filter { it.kind == Flow.Kind.PREPAY }.forEach { add(Triple("Досрочно: ${it.title.substringAfter(": ")}", money(-it.amount), C.text)) }
-            flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple("Цель «${it.title}»", money(-it.amount), C.text)) }
+            flows.filter { it.kind == Flow.Kind.GOAL }.forEach { add(Triple(if (it.ref.startsWith(Recurring.REF)) "Перевод на накопления «${it.title}»" else "Цель «${it.title}»", money(-it.amount), C.text)) }
             add(Triple("Резерв на $reserveFor, не трогать", money(-pm.reserveEnd), C.violet))
             add(Triple("Остаётся на жизнь", money(pm.life), C.text))
         }
@@ -92,7 +92,7 @@ fun HowCalcPart(engine: Engine, now: Now, i: Int, onClose: () -> Unit, onMonth: 
             val planned = now.ops.filter { p.contains(it.date) && it.date > now.today && it.amount < 0 }.sumOf { -it.amount }
             Expand("Запланировано трат до ${p.end.d}-го", money(planned), C.faint, false) {}
         }
-        val fixed = now.flows.filter { it.kind != Flow.Kind.INCOME && p.contains(it.date) }
+        val fixed = now.flows.filter { it.kind != Flow.Kind.INCOME && it.kind != Flow.Kind.TRANSFER && p.contains(it.date) }
         if (fixed.isNotEmpty()) {
             Lbl("УЖЕ ВЫЧТЕНО ИЗ ДЕНЕГ ПЕРИОДА, НЕ ТРОГАТЬ")
             Kv(fixed.map { "${it.title}, ${dayMonth(it.date)}" to money(it.amount) })
@@ -123,7 +123,7 @@ private fun SubRow(k: String, v: String) {
 
 /** Выплата по работе (макет OpSalary): сумма, дата, расчётный листок. */
 @Composable
-fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, SickLeave) -> Unit = { _, _ -> }, onWork: () -> Unit) {
+fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, SickLeave) -> Unit = { _, _ -> }, moveTo0: Date? = null, onWork: () -> Unit) {
     val engine = model.engine
     val parts = f.ref.split(':')
     val job = model.profile.jobs.firstOrNull { it.id == parts.getOrNull(1) } ?: model.profile.jobs.firstOrNull()
@@ -134,7 +134,7 @@ fun SalarySheet(model: AppModel, f: Flow, onClose: () -> Unit, onSick: (Job, Sic
             Column { T(f.title, 18, 700); Sub("${job?.name ?: "Работа"} · рассчитана · на «$main»") }
         }
         T("${money(f.amount)} ₽", 40, 800, C.green)
-        DateField(f.date, model.today, false, {}) {}
+        SalaryDate(model, f, onClose, moveTo0)
         if (job == null) { Btn("Закрыть", onClick = onClose); return@Sheet }
         val t = job.termsAt(f.date)
         if (!f.ref.startsWith("vacation")) Sub("Правило: ${if (f.ref.startsWith("advance")) t.advanceDay else t.salaryDay}-го; если выходной или праздник, в рабочий день до него.")

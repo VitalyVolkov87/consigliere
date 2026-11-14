@@ -138,7 +138,9 @@ object Reconcile {
     fun markKey(f: Flow): String = "${f.ref.takeIf { !it.startsWith("vacation:") } ?: f.ref.split(':').take(2).joinToString(":")}@${f.date}"
 
     /** Ключ правки «в этом месяце» (сумма 0 — пропустить); null, если у такой строки одного повторения не отменить. */
-    fun cancelKey(f: Flow): String? = if (f.ref.startsWith("bill:") || f.ref.startsWith("side:")) "${f.ref}@${f.date.ym}" else null
+    fun cancelKey(f: Flow): String? =
+        if (f.ref.startsWith("bill:") || f.ref.startsWith("side:")) "${f.ref}@${f.date.ym}"
+        else if (f.ref.startsWith(Recurring.REF)) "${f.ref}@${f.planDate.ym}" else null
 
     private fun parts(e: Engine, ym: YearMonth): List<Part> {
         val from = e.profile.planFrom?.takeIf { it.ym == ym } ?: ym.first
@@ -290,7 +292,7 @@ object Reconcile {
         if (amount <= 0L || e.profile.accounts.firstOrNull { it.name == account }?.kind != Account.Kind.OWN) return null
         return listOf(date.ym.prev(), date.ym, date.ym.next()).filter { it >= e.profile.startMonth && it <= e.months.last() }
             .flatMap { e.incomes(it) }
-            .filter { it.kind == Flow.Kind.INCOME && abs(it.date.epochDay - date.epochDay) <= 3 && !e.executed(it) && abs(it.amount - amount) * 100 <= it.amount * 30 }
+            .filter { it.kind == Flow.Kind.INCOME && !e.isTransfer(it) && abs(it.date.epochDay - date.epochDay) <= 3 && !e.executed(it) && abs(it.amount - amount) * 100 <= it.amount * 30 }
             .minWithOrNull(compareBy<Flow>({ abs(it.date.epochDay - date.epochDay) }, { abs(it.amount - amount) }, { it.date }))
     }
 

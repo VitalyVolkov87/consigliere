@@ -110,7 +110,7 @@ fun NowScreen(model: AppModel, part: Int?, onPart: (Int?) -> Unit, monthShift: I
                     } else {
                         TopCard(now, p, onPart, topOpen) { act.howCalc(p) }
                         if (p == now.partIndex) OverspendCard(now, engine, act)
-                        val fixedNames = now.flows.filter { it.kind != Flow.Kind.INCOME && now.parts[p].contains(it.date) && it.date > now.today }.map { it.title.lowercase() }.distinct()
+                        val fixedNames = now.flows.filter { it.kind != Flow.Kind.INCOME && it.kind != Flow.Kind.TRANSFER && now.parts[p].contains(it.date) && it.date > now.today }.map { it.title.lowercase() }.distinct()
                         Fresh(now, profile, if (fixedNames.isEmpty()) "все платежи ${GEN[now.month.ym.m - 1]} уже вычтены" else fixedNames.take(2).joinToString(" и ") + " уже вычтены")
                         FeedHead("${partLong(now.parts[p])} по дням") { act.add() }
                         PartFeed(now, profile, p, act)
@@ -171,18 +171,23 @@ private fun Upcoming(now: Now, profile: Profile, act: NowActions) {
 /** Плановая строка: доход, платёж, досрочка, цель. */
 @Composable
 fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = false, onClick: (() -> Unit)? = null) {
-    val cat = flowCat(f)
+    val rule = Recurring.idOf(f.ref)?.let { id -> profile.recurring.firstOrNull { it.id == id } }
+    val cat = when {
+        rule != null && rule.kind == RecKind.SPEND && rule.category.isNotEmpty() -> catOf(rule.category, profile.cats)
+        rule != null && rule.kind == RecKind.TRANSFER -> catOf("Перевод", profile.cats)
+        else -> flowCat(f)
+    }
     val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "Карта"
     val income = f.kind == Flow.Kind.INCOME
-    val sub = when (f.kind) {
+    val sub = if (rule != null) recSub(rule, planned) else when (f.kind) {
         Flow.Kind.INCOME -> "по расчёту · $main"
         Flow.Kind.PREPAY -> "по плану · уже вычтено"
         Flow.Kind.LOAN -> "по графику" + if (planned) " · уже вычтено" else ""
         Flow.Kind.GOAL -> profile.goals.firstOrNull { it.name == f.title }?.account?.let { "перевод на $it" } ?: "отложить"
         else -> "каждый месяц" + if (planned) " · уже вычтено" else ""
     }
-    val title = (if (f.kind == Flow.Kind.GOAL) "В цель «${f.title.removePrefix("Цель «").removeSuffix("»")}»" else f.title) + if (withDate) " · ${dayMonth(f.date)}" else ""
-    OpRow(cat.icon, cat.color, tint(cat.color), title, (if (income) "+" else "−") + money(f.amount), sub, if (income) C.green else C.text, planned, onClick)
+    val title = (if (f.kind == Flow.Kind.GOAL && rule == null) "В цель «${f.title.removePrefix("Цель «").removeSuffix("»")}»" else f.title) + if (withDate) " · ${dayMonth(f.date)}" else ""
+    OpRow(cat.icon, cat.color, tint(cat.color), title, (if (income) "+" else if (f.kind == Flow.Kind.TRANSFER) "" else "−") + money(f.amount), sub, if (income) C.green else C.text, planned, onClick)
 }
 
 @Composable
