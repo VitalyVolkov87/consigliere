@@ -126,11 +126,13 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
         return result
     }
 
-    /** Перевод между своими счетами: на деньги на жизнь не влияет. */
+    /**
+     * Перевод между своими счетами: на деньги на жизнь не влияет. С кредитки это заём: долг карты и деньги на счёте растут,
+     * комиссию по условиям снятия карты берёт [CardCash.transfer] отдельной записью-расходом.
+     */
     fun addTransfer(amount: Kop, from: String, to: String, date: Date = today, note: String = "") {
         if (amount <= 0 || from == to) return
-        val t = note.ifBlank { "$from → $to" }
-        save(profile.copy(ops = profile.ops + Op(newId(), date, -amount, from, "Перевод", t) + Op(newId(), date, amount, to, "Перевод", t)))
+        save(CardCash.transfer(profile, from, to, amount, date, note.ifBlank { "$from → $to" }) { newId() })
     }
 
     fun addBill(b: Bill) = save(profile.copy(bills = profile.bills + b))
@@ -304,6 +306,15 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     /** Условия льготы кредитки; null — не считать льготу. Прежний кредит с тем же именем при включении убирается. */
     fun setCardTerms(name: String, terms: CardTerms?) = save(AccountEdits.setCardTerms(profile, name, terms))
+    /** Условия карты с даты (задача №14): ставка, минимум, ставка снятия. Прошлое не меняется. */
+    fun changeCardFrom(name: String, from: Date, rateBp: Int?, minPctBp: Int?, minFixed: Kop?, cashRateBp: Int?) {
+        if (from < today) return
+        save(AccountEdits.changeCardFrom(profile, name, from, today, rateBp, minPctBp, minFixed, cashRateBp))
+    }
+    fun removeCardChange(name: String, from: Date) {
+        if (from <= today) return
+        save(AccountEdits.removeCardChange(profile, name, from, today))
+    }
     /** Вопрос после сверки: плановое погашение кредитки «прошло?». */
     fun cardQuestion(): CardQuestion? = CardQuestions.pending(engine, today)
     fun answerCard(q: CardQuestion, paid: Kop) = save(CardQuestions.answer(profile, q, paid))

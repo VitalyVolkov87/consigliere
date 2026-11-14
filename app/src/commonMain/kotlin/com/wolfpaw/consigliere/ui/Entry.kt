@@ -200,7 +200,7 @@ fun CalendarGrid(sel: Date, today: Date, onPick: (Date) -> Unit, min: Date? = nu
  */
 @Composable
 fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: String?, onClose: () -> Unit, text0: String = "", src0: String? = null, yes0: Boolean = true,
-               rep0: Int = 0, repEnd0: Date? = null, split0: List<Pair<String, String>>? = null, ask0: ReconAsk? = null) {
+               rep0: Int = 0, repEnd0: Date? = null, split0: List<Pair<String, String>>? = null, ask0: ReconAsk? = null, to0: String? = null) {
     var kind by remember { mutableStateOf(start) }
     var text by remember { mutableStateOf(text0) }
     var date by remember { mutableStateOf(date0 ?: model.today) }
@@ -214,7 +214,7 @@ fun EntrySheet(model: AppModel, now: Now, start: String, date0: Date?, acc0: Str
         when (kind) {
             "spend" -> SpendBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, { allCats = true }, onClose, rep0, repEnd0, { ask = it }, split0)
             "income" -> IncomeBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose, src0, yes0, rep0, repEnd0)
-            "transfer" -> TransferBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, onClose, rep0, repEnd0)
+            "transfer" -> TransferBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, acc0, onClose, rep0, repEnd0, to0)
             else -> PayoffBody(model, now, amount, text, { text = it }, date, { date = it }, calOpen, { calOpen = !calOpen }, onClose)
         }
     }
@@ -426,7 +426,7 @@ private fun PlanMatchBox(plan: Flow, amount: Kop, date: Date, yes: Boolean, onPi
 
 @Composable
 private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, text: String, onText: (String) -> Unit, date: Date, onDate: (Date) -> Unit,
-                                     calOpen: Boolean, onCal: () -> Unit, acc0: String?, onClose: () -> Unit, rep0: Int = 0, repEnd0: Date? = null) {
+                                     calOpen: Boolean, onCal: () -> Unit, acc0: String?, onClose: () -> Unit, rep0: Int = 0, repEnd0: Date? = null, to0: String? = null) {
     val accs = now.accounts
     val rep = remember { RepeatState(rep0, repEnd0) }
     var name by remember { mutableStateOf("") }
@@ -440,7 +440,7 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
         val id = accs.firstOrNull { it.name == to }?.card?.id ?: return null
         return plan.filter { CardLedger.isCard(it) && it.ref.split(':').getOrNull(1) == id }.minByOrNull { it.date }?.ref
     }
-    var to by remember { mutableStateOf(accs.firstOrNull { it.name != from && it.card != null && cardMatch(it.name) != null }?.name
+    var to by remember { mutableStateOf(to0 ?: accs.firstOrNull { it.name != from && it.card != null && cardMatch(it.name) != null }?.name
         ?: accs.firstOrNull { it.name != from && it.kind != Account.Kind.OWN }?.name ?: accs.firstOrNull { it.name != from }?.name ?: "") }
     var match by remember { mutableStateOf(cardMatch(to)) }
     LaunchedEffect(match) { if (match != null && text.isBlank()) plan.firstOrNull { it.ref == match }?.let { onText(amountText(it.amount)) } }
@@ -454,17 +454,20 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
     RepeatPicker(rep, date, model.today, withOnce = true)
     val toCard = accs.firstOrNull { it.name == to }?.kind == Account.Kind.CARD
     val fromCard = accs.firstOrNull { it.name == from }?.kind == Account.Kind.CARD
+    // Снятие и перевод с кредитки (задача №14): комиссия и проценты по условиям карты, показываем, сколько это стоит.
+    if (fromCard && !rep.repeats) CardCashCost(accs.first { it.name == from }, amount, date, toSavings = accs.firstOrNull { it.name == to }?.kind == Account.Kind.SAVINGS,
+        before = model.engine.cards[from]?.at(date))
     if (rep.repeats) {
         Column { Lbl("Название"); Spacer(Modifier.height(6.dp)); TextIn(name, { name = it }, "Например, откладываю") }
         if (toCard) Note("Погашение кредитки идёт по плану карты, повторять перевод на неё не нужно.", "warn")
-        else if (fromCard) Note("Переводы с кредитки пока повторять нельзя, выберите другой счёт.", "warn")
+        else if (fromCard) Note("Повторять переводы с кредитки нельзя: у каждого своя комиссия и проценты. Запишите разовый перевод.", "warn")
         else {
             val fromSave = accs.firstOrNull { it.name == from }?.kind == Account.Kind.SAVINGS
             val toSave = accs.firstOrNull { it.name == to }?.kind == Account.Kind.SAVINGS
             Note(repeatNote(rep, date, RecKind.TRANSFER, if (toSave && !fromSave) -1 else if (fromSave && !toSave) 1 else 0), "info")
         }
     }
-    if (plan.isNotEmpty() && !rep.repeats) {
+    if (plan.isNotEmpty() && !rep.repeats && !fromCard) {
         Sub("Это что-то из плана?")
         Column {
             (plan.map { it.ref to "${titleOf(it)}, ${dayMonth(it.date)} · ${money(it.amount)}" } + (null to "Нет, отдельный перевод")).forEachIndexed { k, (ref, t) ->
@@ -489,6 +492,42 @@ private fun ColumnScope.TransferBody(model: AppModel, now: Now, amount: Kop, tex
         onClose()
     }
 }
+
+/**
+ * Сколько стоит снять или перевести [amount] с кредитки [card] (задача №14): комиссия, проценты, что спишется с карты.
+ * Это заём: деньги на жизнь не меняются, расходом становится только комиссия. Без условий снятия перевод считается покупкой.
+ */
+@Composable
+private fun ColumnScope.CardCashCost(card: Account, amount: Kop, date: Date, toSavings: Boolean, before: CardState? = null) {
+    val t = card.card
+    val q = if (t == null || amount <= 0) null else CardCash.quote(t, amount, date)
+    when {
+        t == null -> Note("У карты нет условий льготы и снятия: долг растёт на сумму перевода, комиссии и процентов нет.", "info")
+        t.cash == null -> Note("Условия снятия не заданы, перевод считается обычной покупкой по карте. Задайте их в условиях карты.", "info")
+        q == null -> Sub("Введите сумму, и здесь появится, сколько это стоит: комиссия и проценты.", size = 13)
+        else -> {
+            val c = t.cash
+            InfoBox {
+                T("Это заём: сумма перевода деньги на жизнь не меняет.", 14, 700)
+                val rows = ArrayList<Pair<String, String>>()
+                rows += "Долг карты вырастет на" to money(q.amount + q.fee) + " ₽"
+                rows += (if (c != null && c.feePctBp > 0) "Комиссия ${pctShort(c.feePctBp)}" + (if (c.feeMin > 0) ", не меньше ${money(c.feeMin)} ₽" else "") else "Комиссия") to money(q.fee) + " ₽"
+                rows += (q.graceUntil?.let { "Без процентов до ${dayMonth(it)}" } ?: "Проценты ${pctShort(q.rateBp)}") to
+                    (if (q.graceUntil != null) "0 ₽" else "≈ ${money(q.monthInterest)} ₽ в месяц")
+                rows += "Обойдётся в первый месяц" to money(q.firstMonth) + " ₽"
+                Kv(rows, total = true)
+                Sub("Комиссия уменьшит деньги на жизнь части." + (if (q.graceUntil != null) " После срока проценты ${pctShort(q.rateBp)}." else "") + (if (toSavings) " Деньги пойдут на накопления: на жизнь их не прибавится." else ""), size = 12)
+            }
+            // Платя только минимум, снятие без льготы не уменьшится: проценты за месяц больше минимума (с учётом долга карты до перевода).
+            if (q.graceUntil == null && t.minBelowCashInterest((before?.principal ?: 0L) + q.amount + q.fee,
+                    (before?.groups?.filter { it.lost && it.cash }?.sumOf { it.principal } ?: 0L) + q.amount + q.fee, date))
+                Note("Минимальный платёж меньше процентов: долг снятия не уменьшается.", "warn")
+        }
+    }
+}
+
+/** Ставка: 5990 → «59,9%». */
+private fun pctShort(bp: Int): String = "${bp / 100}" + (if (bp % 100 == 0) "" else "," + (bp % 100).toString().padStart(2, '0').trimEnd('0')) + "%"
 
 private fun titleOf(f: Flow) = if (CardLedger.isCard(f) || f.ref.startsWith(Recurring.REF) || f.ref.startsWith("loanclose:")) f.title else when (f.kind) {
     Flow.Kind.PREPAY -> "Досрочно в «${f.title.substringAfter(": ")}»"
@@ -610,6 +649,7 @@ fun OpSheet(model: AppModel, op: Op, onClose: () -> Unit, refund0: Boolean = fal
     if (ask) Dialog({ ask = false }) {
         T("Удалить «${op.note.ifBlank { op.category }}»?", 18, 700)
         Sub("${dayMonth(op.date)} · ${money(kotlin.math.abs(op.amount))} ₽ · ${op.account}", size = 14)
+        if (op.pair.isNotEmpty()) Sub("Удалится весь перевод: обе записи и комиссия", size = 14)
         Row { Btn2("Удалить", red = true, bg = C.raised2) { model.deleteOp(op.id); ask = false; onClose() } }
         Row(Modifier.fillMaxWidth().height(44.dp).clickable { ask = false }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) { T("Отмена", 15, 600) }
     }

@@ -131,8 +131,9 @@ data class Goal(val id: String, val name: String, val monthly: Kop, val until: Y
 /** [inBalance] — уже учтена в остатке счёта на дату сверки (записана задним числом или до сверки). */
 /** [refundOf] — номер покупки, к которой относится возврат (задача №19); пусто — обычная запись. [split] — разбивка чека по категориям (пусто — одна категория). */
 /** [reconOn] — день сверки, которая записала недостачу или лишние деньги: куски одной сверки лежат в разных частях, а день у них один. null — не из сверки (или старый файл). */
+/** [pair] — связь записей одного перевода: у списания, зачисления и комиссии одна и та же ссылка (задача №14); пусто — не связана (обычная запись или старый файл). */
 data class Op(val id: String, val date: Date, val amount: Kop, val account: String, val category: String = "", val note: String = "", val inBalance: Boolean = false,
-              val refundOf: String = "", val split: List<SplitLine> = emptyList(), val reconOn: Date? = null) {
+              val refundOf: String = "", val split: List<SplitLine> = emptyList(), val reconOn: Date? = null, val pair: String = "") {
     /** Категории записи с суммами без знака: разбивка чека или одна строка. */
     fun lines(): List<SplitLine> = split.ifEmpty { listOf(SplitLine(category, kotlin.math.abs(amount))) }
 }
@@ -757,7 +758,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
      * в свою дату, как взнос в цель. 1: с накопительного на свой, плановый доход. 0: между двумя счетами одного рода
      * (оба для жизни или оба накопительные), только остатки. null: перевод не считается: нет счёта «куда», он закрыт,
      * совпадает со счётом «откуда» или кредитка и кредит стоят в «куда» или в «откуда» (погашение идёт по плану карты
-     * и графику кредита; снятие и переводы с кредитки — отдельная задача №14).
+     * и графику кредита; повторять снятие и переводы с кредитки нельзя: у каждого своя комиссия и проценты, задача №14 ведёт только разовые).
      */
     fun transferLife(r: Recurring): Int? {
         val from = profile.accounts.firstOrNull { it.name == r.account } ?: profile.accounts.firstOrNull { it.kind == Account.Kind.OWN } ?: return null
@@ -908,16 +909,57 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = profile.calenda
 
     private fun inPlan(f: Flow) = profile.planFrom == null || f.planDate > profile.planFrom
 
+    /** Расчёт кредиток с льготным периодом по именам счетов: идёт вместе с графиком кредитов, потому что снятие без льготы стоит в очереди досрочки. */
+    private val cardQueues: Map<String, CashQueue> by lazy {
+        profile.accounts.filter { it.kind == Account.Kind.CARD && it.card != null }.associate { it.name to CashQueue(profile, it, months.last().last) }
+    }
+
     /** Кредитки с льготным периодом: расчёт по дням до конца плана, по имени счёта. */
     val cards: Map<String, CardRun> by lazy {
-        profile.accounts.filter { it.kind == Account.Kind.CARD && it.card != null }.associate { it.name to CardLedger.run(profile, it, months.last().last) }
+        loanMonths // сначала очередь досрочки: она вносит деньги в снятие по ходу расчёта карты
+        cardQueues.mapValues { (_, q) -> q.run() }
     }
 
     /** Погашение покупок жизни по карте: деньги уходят в свою дату, но в план и в деньги на жизнь не входят (покупка уже потратила жизнь). */
     fun cardCash(ym: YearMonth): List<Flow> =
         cards.values.flatMap { r -> r.flows.filter { it.date.ym == ym && !CardLedger.inPlan(it) } }.filter(::inPlan).sortedBy { it.date }
 
-    val loanMonths: List<LoanMonth> by lazy { profile.loanSchedule(months) }
+    /** Долг кредиток с льготой на конец месяца [ym] (основной долг и проценты), в порядке [cards]. */
+    fun cardDebts(ym: YearMonth): List<Kop> = cards.values.map { it.at(ym.last).debt }
+
+    /**
+     * Деньги, взятые по кредиткам и уже лежащие на своих счетах для жизни, на конец месяца [ym]: основной долг покупок
+     * (деньги на жизнь уже потрачены, а платёж по ним в план не входит) и доля снятий и переводов, пришедшая на свой счёт.
+     * Резерв плана этих денег не знает, поэтому в капитале они прибавляются к деньгам, а весь долг карты вычитается: заём капитал не меняет.
+     * «На свой счёт» определяет счёт получателя у связанной записи перевода ([CardCash.receiver]), с условиями снятия карты или без них.
+     * Перевод на накопления и на другую карту «взятыми деньгами» не считается (накопления в капитале уже учтены, карта только переносит долг).
+     * Комиссия считается взятой: она потратила деньги на жизнь, а долг вырос.
+     *
+     * Без условий снятия перевод лежит в долге покупок: из него вычитается всё, что ушло не на свой счёт.
+     * Со снятием по льготе доля считается от остатка долга снятия (платёж по сроку в план не входит, долг и взятые деньги убывают вместе).
+     * Со снятием без льготы платежи по нему входят в план и уменьшают резерв, поэтому взятые деньги не убывают, пока они лежат на счетах.
+     */
+    fun cardBorrowed(ym: YearMonth): Kop = cards.entries.sumOf { (name, r) -> borrowedOn(ym, name, r) }
+
+    private fun borrowedOn(ym: YearMonth, name: String, r: CardRun): Kop {
+        val gs = r.at(ym.last).groups.filter { !it.planned }
+        val moved = profile.ops.filter { o -> o.account == name && !o.inBalance && o.date <= ym.last && o.category == OpCat.TRANSFER && o.amount < 0 }
+        val toOwn = moved.filter { o -> CardCash.receiver(profile, o)?.let { x -> profile.accounts.any { a -> a.name == x.account && a.kind == Account.Kind.OWN } } == true }
+        val c = r.terms.cash
+        if (c == null) return maxOf(0L, gs.sumOf { it.principal } - (-moved.sumOf { it.amount } + toOwn.sumOf { it.amount }))
+        val fees = profile.ops.filter { o -> o.account == name && !o.inBalance && o.date <= ym.last && CardCash.isFee(o) }.sumOf { -it.amount }
+        val all = -moved.sumOf { it.amount } + fees
+        val share = -toOwn.sumOf { it.amount } + fees
+        val cash = gs.filter { it.cash }.sumOf { it.principal }
+        val onCash = when {
+            all <= 0 -> 0L
+            r.terms.grace <= 0 || !c.grace -> share
+            else -> divRound(cash * share, all)
+        }
+        return gs.filter { !it.cash }.sumOf { it.principal } + onCash
+    }
+
+    val loanMonths: List<LoanMonth> by lazy { profile.loanSchedule(months, cardQueues.values.filter { it.active }) }
 
     /** Месяц закрытия кредита [i] (первый месяц с нулевым долгом после открытия); null — позже плана. */
     fun loanEnd(i: Int): YearMonth? = loanEndMonth(profile.loans, loanMonths, i)

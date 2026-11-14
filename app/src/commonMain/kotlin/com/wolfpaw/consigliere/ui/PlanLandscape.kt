@@ -41,7 +41,7 @@ fun planCols(d: PlanData, set: Int): List<PlanCol> {
             PlanCol("cap", "Капитал,\nтыс. ₽", { signed(capital(d, it).third) }, bold = true))
         0 -> listOf(life, delta, reserve, income, PlanCol("fixed", "Обязат.\nи цели", { money(it.fixed) }))
         2 -> listOf(PlanCol("loans", "Платежи", { money(d.loans(it.ym)) }), PlanCol("prepay", "Досрочно", { money(d.prepay(it.ym)) }, { C.accent })) +
-            loans.mapIndexed { i, l -> PlanCol("debt:$i", "${l.name},\nтыс. ₽", { thou(d.debt(it.ym)[i]) }, { LOAN_COLORS[i % LOAN_COLORS.size] }) }
+            d.debtNames.mapIndexed { i, n -> PlanCol("debt:$i", "$n,\nтыс. ₽", { thou(d.debt(it.ym)[i]) }, { LOAN_COLORS[i % LOAN_COLORS.size] }) }
         3 -> savAcc.map { a -> PlanCol("sav:${a.name}", "${a.name},\nтыс. ₽", { thou(d.savings(it.ym)[a.name] ?: 0) }, { C.violet }) } +
             PlanCol("sav", "Всего,\nтыс. ₽", { thou(d.savings(it.ym).values.sum()) }, bold = true)
         4 -> listOf(PlanCol("money", "Деньги,\nтыс. ₽", { thou(capital(d, it).first) }, { C.green }), PlanCol("debt", "Долги,\nтыс. ₽", { thou(capital(d, it).second) }, { C.red }),
@@ -120,10 +120,12 @@ fun HowCellSheet(engine: Engine, now: Now, ym: YearMonth, key: String, onClose: 
             add("Остаётся на жизнь" to money(d.life(pm)))
         }
         key == "delta" || key == "reserve" -> listOf("Резерв на начало" to money(pm.reserveStart), "За месяц" to money(pm.reserveDelta, true), "Резерв на конец" to money(pm.reserveEnd))
-        key == "debt" || key.startsWith("debt:") -> loans.mapIndexed { i, l -> l.name to money(d.debt(ym)[i]) } + ("Всего" to money(d.debt(ym).sum()))
+        key == "debt" || key.startsWith("debt:") -> d.debtNames.mapIndexed { i, n -> n to money(d.debt(ym)[i]) } + ("Всего" to money(d.debt(ym).sum()))
         key == "sav" || key.startsWith("sav:") -> d.savings(ym).map { (n, v) -> n to money(v) } + ("Всего" to money(d.savings(ym).values.sum()))
         key == "money" || key == "cap" -> { val (m, debt, cap) = capital(d, pm)
-            listOf("Резерв" to money(pm.reserveEnd), "Накопления" to money(m - pm.reserveEnd), "Деньги" to money(m), "Долги" to money(-debt), "Капитал" to money(cap)) }
+            val sav = d.savings(ym).values.sum(); val lent = d.borrowed(ym)
+            listOf("Резерв" to money(pm.reserveEnd), "Накопления" to money(sav)) + (if (lent > 0) listOf("Взято по кредиткам, лежит на счетах" to money(lent)) else emptyList()) +
+                listOf("Деньги" to money(m), "Долги" to money(-debt), "Капитал" to money(cap)) }
         else -> { val s = d.incomeSplit(ym); listOf("Зарплата" to money(s[0]), "Аванс" to money(s[1]), "Другое" to money(s[2]), "Всего" to money(s.sum())) }
     }
     Sheet(onClose) {
