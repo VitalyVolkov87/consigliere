@@ -54,6 +54,9 @@ fun fmtBp(bp: Int): String {
     return "${bp / 100}" + (if (frac.isEmpty()) "" else ",$frac") + "%"
 }
 
+/** Размер премии для подписей: «20%» или «50 000 ₽». */
+fun Bonus.sizeText(): String = if (fixed > 0) fmtExact(fixed) + "\u00A0₽" else fmtBp(bp)
+
 /** Районный коэффициент как множитель: 2000 bp → «1,2», 1500 bp → «1,15», 0 → «нет». */
 fun fmtCoef(bp: Int): String {
     if (bp <= 0) return "нет"
@@ -81,10 +84,10 @@ fun termsDiff(prev: JobTerms, t: JobTerms): List<TermChange> = buildList {
     if (t.northBp != prev.northBp) add(TermChange("Северная надбавка", fmtBp(prev.northBp), fmtBp(t.northBp)))
     for (b in t.bonuses) {
         val was = prev.bonuses.firstOrNull { it.name == b.name }
-        if (was == null) add(TermChange("Премия «${b.name}»", null, fmtBp(b.bp)))
-        else if (was.bp != b.bp) add(TermChange("Премия «${b.name}»", fmtBp(was.bp), fmtBp(b.bp)))
+        if (was == null) add(TermChange("Премия «${b.name}»", null, b.sizeText()))
+        else if (was.bp != b.bp || was.fixed != b.fixed) add(TermChange("Премия «${b.name}»", was.sizeText(), b.sizeText()))
     }
-    for (b in prev.bonuses) if (t.bonuses.none { it.name == b.name }) add(TermChange("Премия «${b.name}»", fmtBp(b.bp), "нет"))
+    for (b in prev.bonuses) if (t.bonuses.none { it.name == b.name }) add(TermChange("Премия «${b.name}»", b.sizeText(), "нет"))
     if (t.advanceDay != prev.advanceDay) add(TermChange("День аванса", "${prev.advanceDay}-го", "${t.advanceDay}-го"))
     if (t.salaryDay != prev.salaryDay) add(TermChange("День зарплаты", "${prev.salaryDay}-го", "${t.salaryDay}-го"))
     if (t.advancePctBp != prev.advancePctBp || t.advanceFixed != prev.advanceFixed) add(TermChange("Аванс", advanceText(prev), advanceText(t)))
@@ -94,7 +97,7 @@ fun termsDiff(prev: JobTerms, t: JobTerms): List<TermChange> = buildList {
 /** Коротко об условиях: «оклад 50 000 · премия 20% · районный 1,2 · северная 16%». */
 fun termsSummary(t: JobTerms): String = buildList {
     add("оклад ${fmtExact(t.salary)}")
-    t.bonuses.forEach { add("премия ${fmtBp(it.bp)}") }
+    t.bonuses.forEach { add("премия ${it.sizeText()}") }
     if (t.districtBp > 0) add("районный ${fmtCoef(t.districtBp)}")
     if (t.northBp > 0) add("северная ${fmtBp(t.northBp)}")
 }.joinToString(" · ")
