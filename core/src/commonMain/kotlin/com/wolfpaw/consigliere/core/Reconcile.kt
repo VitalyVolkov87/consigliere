@@ -274,12 +274,12 @@ object Reconcile {
      * уменьшают «Без категории» части ([noCat] — сколько там потрачено), остаток — доход категории [incomeCat],
      * который идёт по дням до узкого месяца. Сумма записей равна [x].
      */
-    fun surplus(account: String, date: Date, x: Kop, noCat: Kop, note: String, incomeCat: String, newId: () -> String): Surplus {
+    fun surplus(account: String, date: Date, x: Kop, noCat: Kop, note: String, incomeCat: String, newId: () -> String, reconOn: Date? = null): Surplus {
         if (x <= 0L) return Surplus(0L, 0L, emptyList())
         val back = split(x, noCat).first
         val ops = ArrayList<Op>()
-        if (back > 0L) ops += Op(newId(), date, back, account, OpCat.NONE, "$note: вернули в «Без категории»")
-        if (x - back > 0L) ops += Op(newId(), date, x - back, account, incomeCat, note)
+        if (back > 0L) ops += Op(newId(), date, back, account, OpCat.NONE, "$note: вернули в «Без категории»", reconOn = reconOn)
+        if (x - back > 0L) ops += Op(newId(), date, x - back, account, incomeCat, note, reconOn = reconOn)
         return Surplus(back, x - back, ops)
     }
 
@@ -452,7 +452,7 @@ object Reconcile {
                 for (s in 0 until n) {
                     val x = pieces.getValue(name)[s]
                     if (x == 0L) continue
-                    ops += Op(newId(), d.spans[s].to, x, name, OpCat.NONE, NOTE)
+                    ops += Op(newId(), d.spans[s].to, x, name, OpCat.NONE, NOTE, reconOn = d.today)
                     noCat[s] = noCat[s] - x
                     spent[s] += -x
                 }
@@ -462,7 +462,7 @@ object Reconcile {
                 for (s in 0 until n) {
                     val x = pieces.getValue(name)[s]
                     if (x <= 0L) continue
-                    val sp = surplus(name, d.spans[s].to, x, noCat[s], NOTE, OpCat.RECON_INCOME, newId)
+                    val sp = surplus(name, d.spans[s].to, x, noCat[s], NOTE, OpCat.RECON_INCOME, newId, d.today)
                     ops += sp.ops
                     noCat[s] = noCat[s] - sp.back
                     refund[s] += sp.back
