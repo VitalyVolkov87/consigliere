@@ -81,7 +81,7 @@ class AvgEarningsShotsTest {
         shotTall("AvgJobEndSum", direct { Column(Modifier.padding(16.dp)) { JobEndBlock(model(withJob(leaving)), leaving, {}, sevMode0 = 1, sevText0 = "400 000") } })
         shotTall("AvgJobEndDays", direct { Column(Modifier.padding(16.dp)) { JobEndBlock(model(withJob(leaving)), leaving, {}, sevMode0 = 2, sevText0 = "60") } })
         val ended = leaving.copy(endedOn = Date(2026, 11, 30), endedEnteredOn = today, severanceSum = rub(400_000))
-        shotTall("AvgWorkEnded") { App(model(withJob(ended)), UiState(tab = 2, sheet = SheetReq("work", id = "job"))) }
+        shotLong("AvgWorkEnded") { App(model(withJob(ended)), UiState(tab = 2, sheet = SheetReq("work", id = "job"))) }
 
         // Последняя зарплата 10 декабря: строки компенсации, пособия и НДФЛ с них.
         val m3 = model(withJob(ended))
