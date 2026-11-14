@@ -157,7 +157,8 @@ private fun AllocBlock(model: AppModel, engine: Engine, d: GoalsData, open: (She
     var local by remember(keys) { mutableStateOf(keys) }
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragDy by remember { mutableStateOf(0f) }
-    var rowPx by remember { mutableStateOf(with(LocalDensity.current) { 65.dp.toPx() }) }
+    val density = LocalDensity.current
+    var rowPx by remember { mutableStateOf(with(density) { 65.dp.toPx() }) }
     CardBox(gap = 0, padV = 2, padH = 12) {
         local.forEachIndexed { k, gk ->
             key(gk) {
