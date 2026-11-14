@@ -75,7 +75,7 @@ fun acceptRefinance(p: Profile, i: Int, o: RefiOffer, billId: String): Profile {
     val c = compareRefinance(p, i, o)
     val old = p.loans[i]
     val name = refinancedName(p, old.name)
-    val fresh = Loan(name, c.newDebt, o.rateBp, c.new.payment, old.day, startsOn = o.date)
+    val fresh = Loan(name, c.newDebt, o.rateBp, c.new.payment, old.day, startsOn = o.date, account = old.account)
     val loans = p.loans.mapIndexed { k, x -> if (k == i) x.copy(closedOn = o.date) else x } + fresh
     val first = fresh.firstPayMonth() ?: o.date.ym
     var last = first; repeat(o.months - 1) { last = last.next() }

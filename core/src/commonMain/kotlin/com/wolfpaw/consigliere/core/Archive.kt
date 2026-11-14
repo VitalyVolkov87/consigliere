@@ -58,7 +58,7 @@ object ArchiveEdits {
         require(from >= closed) { "возврат не раньше даты закрытия" }
         var name = "${old.name} · снова"; var n = 2
         while (p.loans.any { it.name == name }) name = "${old.name} · снова ${n++}"
-        val fresh = Loan(name, balance, old.rateOn(closed), old.paymentOn(closed), old.day, startsOn = from)
+        val fresh = Loan(name, balance, old.rateOn(closed), old.paymentOn(closed), old.day, startsOn = from, account = old.account)
         return p.copy(loans = p.loans + fresh)
     }
 

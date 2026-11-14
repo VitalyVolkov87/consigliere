@@ -172,14 +172,20 @@ private fun Upcoming(now: Now, profile: Profile, act: NowActions) {
 @Composable
 fun FlowOp(f: Flow, profile: Profile, planned: Boolean, withDate: Boolean = false, onClick: (() -> Unit)? = null) {
     val rule = Recurring.idOf(f.ref)?.let { id -> profile.recurring.firstOrNull { it.id == id } }
+    // Покупка на деньги нового кредита (задача №33): категория хранится в кредите.
+    val buyCat = if (f.ref.startsWith("loanbuy:")) f.ref.removePrefix("loanbuy:").toIntOrNull()?.let { profile.loans.getOrNull(it) }?.purposeCategory?.takeIf { it.isNotEmpty() } else null
     val cat = when {
+        buyCat != null -> catOf(buyCat, profile.cats)
         rule != null && rule.kind == RecKind.SPEND && rule.category.isNotEmpty() -> catOf(rule.category, profile.cats)
         rule != null && rule.kind == RecKind.TRANSFER -> catOf("Перевод", profile.cats)
         else -> flowCat(f)
     }
     val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name ?: "Карта"
     val income = f.kind == Flow.Kind.INCOME
-    val sub = if (rule != null) recSub(rule, planned) else when (f.kind) {
+    // Приход и покупка нового кредита (задача №33): подпись про кредит, счёт — со счёта кредита.
+    val newLoan = if (f.ref.startsWith("loanin:")) f.ref.removePrefix("loanin:").toIntOrNull() else if (f.ref.startsWith("loanbuy:")) f.ref.removePrefix("loanbuy:").toIntOrNull() else null
+    val loanAcc = newLoan?.let { profile.loans.getOrNull(it) }?.account?.takeIf { a -> profile.accounts.any { it.name == a } } ?: main
+    val sub = if (newLoan != null) ("новый кредит · $loanAcc" + (if (f.kind == Flow.Kind.PAYMENT && planned) " · уже вычтено" else "")) else if (rule != null) recSub(rule, planned) else when (f.kind) {
         Flow.Kind.INCOME -> "по расчёту · $main"
         Flow.Kind.PREPAY -> "по плану · уже вычтено"
         Flow.Kind.LOAN -> "по графику" + if (planned) " · уже вычтено" else ""

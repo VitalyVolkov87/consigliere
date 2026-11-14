@@ -10,7 +10,19 @@ package com.wolfpaw.consigliere.core
 data class Loan(val name: String, val balance: Kop, val rateBp: Int, val payment: Kop, val day: Int = 25,
                 val terms: List<LoanTerms> = emptyList(), val startsOn: Date? = null, val closedOn: Date? = null,
                 /** Закрыт самим человеком датой в «Моих данных» (не рефинансированием): его можно вернуть из архива (задача №20). */
-                val closedByUser: Boolean = false)
+                val closedByUser: Boolean = false,
+                /** Счёт, с которого списываются платежи и досрочка (задача №33); null — основной свой счёт. Ссылка по имени: см. [AccountEdits]. */
+                val account: String? = null,
+                /** Дата выдачи действующего кредита (задача №33): платежи от неё считаются по графику, остаток на начало плана — тоже ([LoanEntry]). */
+                val issuedOn: Date? = null,
+                /** Исходная сумма кредита: у кредита с датой выдачи и у нового (0 — не задана). */
+                val amount: Kop = 0,
+                /** Срок в месяцах (число платежей) при вводе кредита по сумме и сроку; 0 — не задан. */
+                val termMonths: Int = 0,
+                /** Новый кредит, который человек планирует взять в [startsOn]: [LoanEntry.BUY] — деньги уходят на покупку, [LoanEntry.CASH] — приходят на руки; пусто — приходов нет. */
+                val purpose: String = "",
+                /** Категория покупки при [LoanEntry.BUY]. */
+                val purposeCategory: String = "")
 
 /**
  * Месяц погашения: всего и по каждому кредиту ([pays] — по графику, [prepays] — досрочно).

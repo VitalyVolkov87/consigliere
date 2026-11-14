@@ -51,8 +51,14 @@ private fun ColumnScope.ChangeBody(model: AppModel, i: Int, l: Loan, date: Date,
     val p = model.profile
     val today = model.today
     Sub("Тот же кредит, те же деньги: банк снизил ставку, пересчитал платёж или срок. Прошлые платежи не меняются, новое действует с даты.", size = 14)
-    DateField(date, today, calOpen, onCal, "С какой даты", year = true, min = today) { onDate(it); onCal() }
-    var byTerm by remember { mutableStateOf(byTerm0) }
+    // Кредит с датой выдачи (задача №33): условия можно менять и с даты до начала плана, платежи там посчитаны по графику.
+    val pastFrom = l.issuedOn?.takeIf { it < p.startMonth.first }
+    DateField(date, today, calOpen, onCal, "С какой даты", year = true, min = pastFrom ?: today) { onDate(it); onCal() }
+    val badGap = date < today && !model.pastChangeOk(i, date)
+    if (badGap) Note("Месяцы плана задним числом не меняются: выберите дату до ${dayMonth(p.startMonth.first)} ${p.startMonth.first.y} или сегодня и позже", "warn")
+    var byTerm0s by remember { mutableStateOf(byTerm0) }
+    // Срок вместо платежа считается от долга на дату: для даты до начала плана (кредит с датой выдачи) только платёж.
+    val byTerm = byTerm0s && date >= today
     var rate by remember(date) { mutableStateOf(rate0 ?: rateField(l.rateOn(date))) }
     var pay by remember(date) { mutableStateOf(pay0 ?: amountText(l.paymentOn(date))) }
     val left = remember(p, i, date) { p.paymentsLeftFrom(i, date) }
@@ -62,9 +68,9 @@ private fun ColumnScope.ChangeBody(model: AppModel, i: Int, l: Loan, date: Date,
         if (!byTerm) Column(Modifier.weight(1f)) { Lbl("Платёж"); Spacer(Modifier.height(6.dp)); TextIn(pay, { pay = it }, "0", number = true, suffix = "₽") }
         else Column(Modifier.weight(1f)) { Lbl("Срок, мес."); Spacer(Modifier.height(6.dp)); TextIn(term, { term = it }, "0", number = true) }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Chip("Задать платёж", !byTerm, Modifier.weight(1f)) { byTerm = false }
-        Chip("Задать срок", byTerm, Modifier.weight(1f)) { byTerm = true }
+    if (date >= today) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Chip("Задать платёж", !byTerm, Modifier.weight(1f)) { byTerm0s = false }
+        Chip("Задать срок", byTerm, Modifier.weight(1f)) { byTerm0s = true }
     }
     val newRate = parseBp(rate)
     val months = term.toIntOrNull()?.takeIf { it in 1..600 }
@@ -72,7 +78,7 @@ private fun ColumnScope.ChangeBody(model: AppModel, i: Int, l: Loan, date: Date,
     val newPay: Kop? = remember(p, i, date, newRate, months, byTerm, pay) {
         if (!byTerm) parseRub(pay)?.takeIf { it > 0 } else if (newRate != null && months != null) p.paymentForTermFrom(i, date, newRate, months) else null
     }
-    val changedLoan = remember(p, i, date, newRate, newPay) { if (newRate != null && newPay != null) l.changedFrom(date, newRate, newPay) else null }
+    val changedLoan = remember(p, i, date, newRate, newPay) { if (newRate != null && newPay != null) l.changedFrom(date, newRate, newPay).settled(p.startMonth) else null }
     val pv = remember(changedLoan) { changedLoan?.let { p.termsPreview(i, it) } }
     val changed = changedLoan != null && (newRate != l.rateOn(date) || newPay != l.paymentOn(date))
     if (byTerm && newPay != null) Sub("Платёж ${money(newPay)} ₽ в месяц", size = 13, color = C.text)
@@ -92,7 +98,7 @@ private fun ColumnScope.ChangeBody(model: AppModel, i: Int, l: Loan, date: Date,
     Spacer(Modifier.weight(1f))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Btn2("Отмена", height = 56, size = 16, onClick = onBack)
-        Box(Modifier.weight(1f)) { Btn("Применить", changed) { model.changeLoanFrom(i, date, newRate, newPay); onBack() } }
+        Box(Modifier.weight(1f)) { Btn("Применить", changed && !badGap) { model.changeLoanFrom(i, date, newRate, newPay); onBack() } }
     }
 }
 

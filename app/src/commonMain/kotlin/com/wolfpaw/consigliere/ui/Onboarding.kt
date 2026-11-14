@@ -116,6 +116,10 @@ class OnbState(val today: Date, base: Profile?) {
     val accounts = mutableStateListOf<Account>()
     var prepay by mutableStateOf("")
     var prepayFrom by mutableStateOf<YearMonth?>(null)
+    /** Первый месяц плана: от него считается остаток кредита, введённого с даты выдачи (задача №33). */
+    val planStart: YearMonth = base?.takeIf { !it.demo }?.startMonth ?: today.ym
+    /** Свои счета по умолчанию для первого запуска: нужны уже в шаге кредитов (счёт списания). */
+    fun ensureAccounts() { if (accounts.isEmpty()) { accounts += Account("Карта", Account.Kind.OWN, 0); accounts += Account("Наличные", Account.Kind.OWN, 0) } }
     init {
         if (base != null && !base.demo) {
             jobs.addAll(base.jobs.map { JobDraft.from(it, today) }); counts["job"] = jobs.size
@@ -127,6 +131,8 @@ class OnbState(val today: Date, base: Profile?) {
             prepayFrom = base.prepayFrom
         }
     }
+    /** Счёт переименован или удалён в мастере: кредиты, списывающиеся с него, идут на новое имя или без счёта. */
+    fun dropAccountRef(old: String, new: String?) { for (i in loans.indices) { val l = loans[i]; if (l.account == old) loans[i] = l.copy(account = new) } }
     /** Подогнать черновики под отмеченные доходы. */
     fun sync() {
         val n = counts["job"] ?: 0
@@ -515,13 +521,12 @@ private fun StepBills(st: OnbState) {
 @Composable
 private fun StepLoans(st: OnbState) {
     StepHead("Шаг 9 из 10", "Кредиты и кредитные карты", "Если кредитов нет, нажмите «Пропустить».")
+    st.ensureAccounts()
     var editing by remember { mutableStateOf<Int?>(null) }
-    var name by remember { mutableStateOf("") }; var bal by remember { mutableStateOf("") }; var rate by remember { mutableStateOf("") }
-    var pay by remember { mutableStateOf("") }; var day by remember { mutableStateOf("25") }; var card by remember { mutableStateOf(false) }; var limit by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(LoanDraft()) }
     fun start(i: Int?) {
-        editing = i ?: -1; val l = i?.let { st.loans[it] }
-        name = l?.name ?: ""; bal = l?.let { amountText(it.balance) } ?: ""; rate = l?.let { "${it.rateBp / 100}" + if (it.rateBp % 100 != 0) ",${(it.rateBp % 100).toString().padStart(2, '0').trimEnd('0')}" else "" } ?: ""
-        pay = l?.let { amountText(it.payment) } ?: ""; day = "${l?.day ?: 25}"; card = l != null && st.cards.containsKey(l.name); limit = l?.let { st.cards[it.name] }?.let { amountText(it) } ?: ""
+        editing = i ?: -1
+        draft = i?.let { k -> st.loans[k].let { l -> LoanDraft.from(l, st.cards.containsKey(l.name), st.cards[l.name]) } } ?: LoanDraft()
     }
     Column {
         st.loans.forEachIndexed { i, l ->
@@ -530,31 +535,19 @@ private fun StepLoans(st: OnbState) {
                 Box(Modifier.size(36.dp).clip(CircleShape).background(C.raised), contentAlignment = Alignment.Center) { Ic(if (isCard) "card" else "bank", if (isCard) C.red else C.muted, 18) }
                 Column(Modifier.weight(1f)) {
                     T(l.name, 15, 700)
-                    Sub("${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0').trimEnd('0').ifEmpty { "0" }}% · " + if (isCard) "лимит ${money(st.cards[l.name] ?: 0)}" else "${money(l.payment)} ₽ ${l.day}-го")
+                    Sub("${l.rateBp / 100},${(l.rateBp % 100).toString().padStart(2, '0').trimEnd('0').ifEmpty { "0" }}% · " + when {
+                        isCard -> "лимит ${money(st.cards[l.name] ?: 0)}"
+                        l.mode == LoanMode.PLANNED -> "получу ${l.startsOn?.let { dayMonth(it) + " " + it.y } ?: ""}, платёж ${money(l.payment)} ₽"
+                        l.mode == LoanMode.ISSUED -> "выдан ${l.issuedOn?.let { dayMonth(it) + " " + it.y } ?: ""}, платёж ${money(l.payment)} ₽ ${l.day}-го"
+                        else -> "${money(l.payment)} ₽ ${l.day}-го"
+                    } + (l.account?.let { " · $it" } ?: ""))
                 }
                 T(money(l.balance), 15, 700)
             }
         }
     }
-    if (editing != null) Well(gap = 8) {
-        Seg(listOf("Кредит", "Кредитная карта"), if (card) 1 else 0) { card = it == 1 }
-        TextIn(name, { name = it }, if (card) "Например, Кредитка" else "Например, Потребкредит")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Box(Modifier.weight(1f)) { TextIn(bal, { bal = it }, if (card) "Долг" else "Остаток долга", true, suffix = "₽") }; Box(Modifier.width(110.dp)) { TextIn(rate, { rate = it }, "Ставка", true, suffix = "%") } }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Box(Modifier.weight(1f)) { TextIn(pay, { pay = it }, if (card) "Мин. платёж" else "Платёж", true, suffix = "₽") }; Box(Modifier.width(110.dp)) { TextIn(day, { day = it }, "Число", true, suffix = "-го") } }
-        if (card) TextIn(limit, { limit = it }, "Лимит", true, suffix = "₽")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (editing!! >= 0) Btn2("Удалить", red = true, height = 42, size = 14) { st.cards.remove(st.loans[editing!!].name); st.loans.removeAt(editing!!); editing = null }
-            Btn2("Сохранить", height = 42, size = 14) {
-                val b = parseRub(bal.replace(" ", "")) ?: 0
-                if (b > 0) {
-                    val l = Loan(name.ifBlank { if (card) "Кредитка" else "Кредит ${st.loans.size + 1}" }, b, ((parseRub(rate) ?: 0L)).toInt(), parseRub(pay.replace(" ", "")) ?: 0, day.toIntOrNull()?.coerceIn(1, 31) ?: 25)
-                    if (editing!! >= 0) { st.cards.remove(st.loans[editing!!].name); st.loans[editing!!] = l } else st.loans += l
-                    if (card) st.cards[l.name] = parseRub(limit.replace(" ", "")) ?: 0
-                }
-                editing = null
-            }
-        }
-    } else Row(Modifier.clickable { start(null) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 18); T("Добавить", 15, 600, C.accent) }
+    if (editing != null) LoanForm(st, draft, editing!!, onDone = { editing = null })
+    else Row(Modifier.clickable { start(null) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 18); T("Добавить", 15, 600, C.accent) }
     if (st.loans.isNotEmpty()) Column { Lbl("Досрочно в месяц, сверх платежей"); Spacer(Modifier.height(6.dp)); TextIn(st.prepay, { st.prepay = it }, "0", true, suffix = "₽") }
     if (st.loans.isNotEmpty()) Column { Lbl("Начать с"); Spacer(Modifier.height(6.dp)); PrepayFromChips(st.today.ym, st.prepayFrom) { st.prepayFrom = it } }
     InfoBox { T("Достаточно остатка долга, ставки и платежа, график посчитается сам. Можно взять цифры из приложения банка.", 13, color = C.soft) }
@@ -563,7 +556,7 @@ private fun StepLoans(st: OnbState) {
 @Composable
 private fun StepAccounts(st: OnbState) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { T("Сколько денег сейчас", 28, 800); T("На картах, в кошельке, на вкладах. Кредитки уже добавлены.", 15, color = C.muted) }
-    if (st.accounts.isEmpty()) { st.accounts += Account("Карта", Account.Kind.OWN, 0); st.accounts += Account("Наличные", Account.Kind.OWN, 0) }
+    st.ensureAccounts()
     var editing by remember { mutableStateOf<Int?>(null) }
     var name by remember { mutableStateOf("") }; var amt by remember { mutableStateOf("") }; var sav by remember { mutableStateOf(false) }
     Column {
@@ -581,10 +574,11 @@ private fun StepAccounts(st: OnbState) {
         TextIn(name, { name = it }, "Название")
         AmountInput(amt, { amt = it }, label = "Сколько сейчас", focus = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (editing!! >= 0) Btn2("Удалить", red = true, height = 42, size = 14) { st.accounts.removeAt(editing!!); editing = null }
+            if (editing!! >= 0) Btn2("Удалить", red = true, height = 42, size = 14) { st.dropAccountRef(st.accounts[editing!!].name, null); st.accounts.removeAt(editing!!); editing = null }
             Btn2("Сохранить", height = 42, size = 14) {
                 val a = Account(name.ifBlank { "Счёт" }, if (sav) Account.Kind.SAVINGS else Account.Kind.OWN, parseRub(amt.replace(" ", "")) ?: 0)
-                if (editing!! >= 0) st.accounts[editing!!] = a else st.accounts += a; editing = null
+                if (editing!! >= 0) { st.dropAccountRef(st.accounts[editing!!].name, a.name.takeIf { a.kind == Account.Kind.OWN }); st.accounts[editing!!] = a } else st.accounts += a
+                editing = null
             }
         }
     } else Row(Modifier.clickable { editing = -1; name = ""; amt = ""; sav = false }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ic("plus", C.accent, 18); T("Добавить", 15, 600, C.accent) }

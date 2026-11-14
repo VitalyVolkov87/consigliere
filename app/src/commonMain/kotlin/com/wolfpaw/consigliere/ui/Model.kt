@@ -165,8 +165,8 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
     fun setPrepayPlan(k: Kop, from: YearMonth?, skip: Set<YearMonth>) = save(profile.copy(prepay = k, prepayFrom = from, prepaySkip = skip))
     fun updateLoan(i: Int, l: Loan) = save(profile.copy(loans = profile.loans.mapIndexed { k, x -> if (k == i) l else x }))
     /** Исправление данных кредита [i]: ставка и платёж меняются только пока нет истории условий, иначе «Изменить с даты». */
-    fun fixLoan(i: Int, balance: Kop, rateBp: Int, payment: Kop, day: Int) =
-        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.corrected(balance, rateBp, payment, day) else l }))
+    fun fixLoan(i: Int, balance: Kop, rateBp: Int, payment: Kop, day: Int, account: String? = profile.loans.getOrNull(i)?.account) =
+        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.corrected(balance, rateBp, payment, day).copy(account = account).settled(profile.startMonth) else l }))
     // Архив (задача №20): работа и кредит закрываются датой и возвращаются с даты, прошлое не меняется.
     fun endJob(id: String, last: Date, severanceSum: Kop = 0, severanceDays: Int = 0) = save(ArchiveEdits.endJob(profile, id, last, today, severanceSum, severanceDays))
     fun returnJob(id: String, from: Date) = save(ArchiveEdits.returnJob(profile, id, from, today))
@@ -180,9 +180,14 @@ class AppModel(private val storage: Storage?, private val clock: () -> Date = ::
 
     /** Новые ставка и платёж кредита [i] с даты [from] (не раньше сегодня); прошлые месяцы не меняются. */
     fun changeLoanFrom(i: Int, from: Date, rateBp: Int?, payment: Kop?) {
-        if (from < today) return
-        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.changedFrom(from, rateBp, payment) else l }))
+        if (from < today && !pastChangeOk(i, from)) return
+        save(profile.copy(loans = profile.loans.mapIndexed { k, l -> if (k == i) l.changedFrom(from, rateBp, payment).settled(profile.startMonth) else l }))
     }
+    /**
+     * Кредит с датой выдачи (задача №33): условия можно менять с прошлой даты, но только до начала плана, где платежи не записаны,
+     * а посчитаны по графику; остаток на начало плана пересчитывается. Месяцы самого плана задним числом не меняются.
+     */
+    fun pastChangeOk(i: Int, from: Date): Boolean = profile.loans.getOrNull(i)?.let { l -> l.issuedOn?.let { from >= it } == true && from < profile.startMonth.first } == true
     /** Убрать будущую запись ставки кредита [i]; прошлые записи не удаляются. */
     fun removeLoanChange(i: Int, from: Date) {
         if (from <= today) return

@@ -65,7 +65,9 @@ object ProfileJson {
         "loans" to p.loans.map { l ->
             obj("name" to l.name, "balance" to l.balance, "rateBp" to l.rateBp, "payment" to l.payment, "day" to l.day,
                 "terms" to l.terms.map { t -> obj("from" to d(t.from), "rateBp" to t.rateBp, "payment" to t.payment) }.takeIf { it.isNotEmpty() },
-                "startsOn" to l.startsOn?.let { d(it) }, "closedOn" to l.closedOn?.let { d(it) }, "closedByUser" to l.closedByUser.takeIf { it })
+                "startsOn" to l.startsOn?.let { d(it) }, "closedOn" to l.closedOn?.let { d(it) }, "closedByUser" to l.closedByUser.takeIf { it },
+                "account" to l.account, "issuedOn" to l.issuedOn?.let { d(it) }, "amount" to l.amount.takeIf { it != 0L }, "termMonths" to l.termMonths.takeIf { it != 0 },
+                "purpose" to l.purpose.takeIf { it.isNotEmpty() }, "purposeCategory" to l.purposeCategory.takeIf { it.isNotEmpty() })
         },
         "strategy" to p.strategy,
         "setup" to p.setup,
@@ -197,7 +199,9 @@ object ProfileJson {
             loans = o.objs("loans").map { l ->
                 Loan(l.string("name"), l.long("balance"), l.int("rateBp"), l.long("payment"), l.longOrNull("day")?.toInt() ?: 25,
                     l.objs("terms").map { t -> LoanTerms(pd(t.string("from")), t.int("rateBp"), t.long("payment")) },
-                    l.stringOrNull("startsOn")?.let { pd(it) }, l.stringOrNull("closedOn")?.let { pd(it) }, l.bool("closedByUser", false))
+                    l.stringOrNull("startsOn")?.let { pd(it) }, l.stringOrNull("closedOn")?.let { pd(it) }, l.bool("closedByUser", false),
+                    l.stringOrNull("account"), l.stringOrNull("issuedOn")?.let { pd(it) }, l.longOrNull("amount") ?: 0, l.longOrNull("termMonths")?.toInt() ?: 0,
+                    l.stringOrNull("purpose") ?: "", l.stringOrNull("purposeCategory") ?: "")
             },
             strategy = o.stringOrNull("strategy") ?: "custom",
             setup = o.longOrNull("setup")?.toInt() ?: -1,
