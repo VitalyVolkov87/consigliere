@@ -26,6 +26,15 @@ class SavingsRecurringTest {
         val div = Recurring("div", "Проценты", RecKind.INCOME, rub(3_000), Date(2026, 11, 15), account = "Вклад")
         val fee = Recurring("fee", "Ведение счёта", RecKind.SPEND, rub(500), Date(2026, 11, 20), account = "Вклад")
         val e = Engine(profile(div, fee))
+        // Деньги на жизнь они не меняют (решение тим-лида, №20): как без них, чистыми 100 000 − 12 000 = 88 000,
+        // (120 000 + 24 · 88 000) / 24 = 93 000 на все 24 месяца. Ни в доходах, ни в платежах плана их нет.
+        assertEquals(List(24) { rub(93_000) }, e.plan.map { it.life })
+        assertEquals(List(24) { rub(93_000) }, Engine(profile()).plan.map { it.life })
+        assertTrue(e.incomes(nov).none { it.ref.startsWith("rec:div") } && e.fixed(nov).none { it.ref.startsWith("rec:fee") })
+        assertEquals(listOf("rec:div:2026-11-15", "rec:fee:2026-11-20"), e.savingsOps(nov).map { it.ref })
+        // Остатки идут как раньше. 12 декабря «Карта»: 50 000 + 2 · 100 000 − 12 000 = 238 000. 21 декабря «Вклад»: 10 000 + 2 · (3 000 − 500) = 15 000.
+        assertEquals(rub(238_000), e.balances(Date(2026, 12, 12)).first { it.name == "Карта" }.balance)
+        assertEquals(rub(15_000), e.balances(Date(2026, 12, 21)).first { it.name == "Вклад" }.balance)
         val acc = e.balances(today)
         assertEquals(rub(10_000), acc.first { it.name == "Вклад" }.balance)
         assertEquals(listOf(rub(12_500), rub(15_000), rub(17_500)),
@@ -43,15 +52,23 @@ class SavingsRecurringTest {
         val e = Engine(profile(back))
         val first = e.savingsShortfalls.first()
         assertEquals(Engine.SavingsShort("rec:back:2027-01-10", "Из накоплений", "Вклад", Date(2027, 1, 10), rub(5_000), 0L, 0L), first)
-        // Деньги на жизнь не урезаются: как в №18, 98 000 каждый месяц (вопрос Виталию в PR).
-        assertEquals(List(24) { rub(98_000) }, e.plan.map { it.life })
+        // Деньги на жизнь получают только взятое: 5 000 в ноябре и в декабре, дальше ничего (решение тим-лида, №20).
+        // (120 000 + 24 · 88 000 + 2 · 5 000) / 24 = 2 242 000 / 24 = 93 416,67, вниз до 100: 93 400.
+        assertEquals(List(24) { rub(93_400) }, e.plan.map { it.life })
+        assertEquals(listOf(rub(5_000), rub(5_000), 0L), listOf(nov, YearMonth(2026, 12), YearMonth(2027, 1)).map { m -> e.incomes(m).filter { it.ref.startsWith("rec:back") }.sumOf { it.amount } })
         val risk = Radar.risks(e, today, today, today).first { it.kind == "savings" }
         assertEquals(Date(2027, 1, 10), risk.date)
         assertEquals(rub(5_000), risk.amount)
         // Доход 2 000 на «Вклад» каждого 5-го с января: 5 января остаток 2 000, 10 января берётся 2 000 из 5 000.
         val dep = Recurring("dep", "Пополнение", RecKind.INCOME, rub(2_000), Date(2027, 1, 5), account = "Вклад")
-        val s = Engine(profile(back, dep)).savingsShortfalls.first()
-        assertEquals(Engine.SavingsShort("rec:back:2027-01-10", "Из накоплений", "Вклад", Date(2027, 1, 10), rub(5_000), rub(2_000), rub(2_000)), s)
+        val e2 = Engine(profile(back, dep))
+        assertEquals(Engine.SavingsShort("rec:back:2027-01-10", "Из накоплений", "Вклад", Date(2027, 1, 10), rub(5_000), rub(2_000), rub(2_000)), e2.savingsShortfalls.first())
+        // С января каждого месяца приходит 2 000 и берутся те же 2 000 (на 22 месяца), в ноябре и декабре по 5 000. Само пополнение жизнь не меняет:
+        // (120 000 + 24 · 88 000 + 10 000 + 22 · 2 000) / 24 = 2 286 000 / 24 = 95 250, вниз до 100: 95 200.
+        assertEquals(List(24) { rub(95_200) }, e2.plan.map { it.life })
+        // На «Вкладе» в конце каждого месяца с января 0: пополнение 2 000 ушло переводом.
+        val acc2 = e2.balances(today)
+        assertEquals(listOf(rub(5_000), 0L, 0L, 0L), listOf(nov, YearMonth(2026, 12), YearMonth(2027, 1), YearMonth(2027, 2)).map { e2.savings(acc2, today, nov, it)["Вклад"] })
     }
 
     @Test fun enoughSavingsNoWarning() {

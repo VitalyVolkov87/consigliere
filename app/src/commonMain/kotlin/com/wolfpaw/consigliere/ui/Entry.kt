@@ -388,7 +388,7 @@ private fun ColumnScope.IncomeBody(model: AppModel, now: Now, amount: Kop, text:
     if (src == "new") Column { Lbl("Сумма каждый раз"); Spacer(Modifier.height(6.dp)); Seg(listOf("Одинаковая", "Разная: от–до"), if (range) 1 else 0) { range = it == 1 } }
     if (match != null) PlanMatchBox(match, amount, date, isPlan) { isPlan = it }
     else if (side != null) Note("Это плановый доход: сумма заменит расчётную ${money(model.engine.sideAmount(side, date.ym))} за ${monthLow(date.ym)}, налог пересчитается.", "info")
-    else if (src == "new") Note(repeatNote(rep, date, RecKind.INCOME), "info")
+    else if (src == "new") Note(repeatNote(rep, date, RecKind.INCOME, onSavings = to.any { it.name == acc && it.kind == Account.Kind.SAVINGS }), "info")
     else Note("Зарплату и аванс сюда записывать не нужно: они считаются сами по данным о работе.", "info")
     Spacer(Modifier.weight(1f))
     Btn("Записать доход", amount > 0 && (src != "new" || rep.valid)) {

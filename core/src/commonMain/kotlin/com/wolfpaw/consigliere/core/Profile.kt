@@ -675,8 +675,11 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             pays.forEach { pay -> out += Flow(pay.date, pay.title + tag, pay.net - withhold(job, pay, pays).total, Flow.Kind.INCOME, pay.ref) }
         }
         profile.side.filter { it.active(ym) }.forEach { s -> sideAmount(s, ym).takeIf { it > 0 }?.let { out += Flow(ym.day(s.day), s.name, it, Flow.Kind.INCOME, "side:${s.id}") } }
-        // Перевод с накоплений на свой счёт — плановый доход (деньги на жизнь растут), см. [transferLife].
-        return (out.map(::planned) + recMonth(ym, RecKind.INCOME) + recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.INCOME }).filter(::inPlan).sortedBy { it.date }
+        // Перевод с накоплений на свой счёт — плановый доход (деньги на жизнь растут), см. [transferLife], но не больше прогнозного
+        // остатка накопительного счёта на дату перевода: сверх остатка денег нет (задача №20). Доход на накопительный счёт сюда не входит:
+        // он меняет только накопления, см. [savingsOps].
+        val fromSavings = recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.INCOME }.mapNotNull(::capBySavings)
+        return (out.map(::planned) + recMonth(ym, RecKind.INCOME).filterNot(::onSavings) + fromSavings).filter(::inPlan).sortedBy { it.date }
     }
 
     /**
@@ -732,6 +735,25 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         f.kind == Flow.Kind.TRANSFER && recOf(f.ref)?.let { transferLife(it) } == 0
     }.sortedBy { it.date }
 
+    /** Строка повторяющегося дохода или траты привязана к накопительному счёту: на деньги на жизнь она не действует (задача №20). */
+    private fun onSavings(f: Flow): Boolean {
+        val a = recOf(f.ref)?.takeIf { it.kind != RecKind.TRANSFER }?.account ?: return false
+        return profile.accounts.any { it.name == a && it.kind == Account.Kind.SAVINGS }
+    }
+
+    /**
+     * Повторяющиеся доход на накопительный счёт и трата с него в месяце [ym]: меняют только остатки и прогноз накоплений
+     * ([balances], [savings]), деньги на жизнь не трогают (решение тим-лида, задача №20). Как в сверке: операции на накоплениях жизнь не меняют.
+     */
+    fun savingsOps(ym: YearMonth): List<Flow> =
+        (recMonth(ym, RecKind.INCOME) + recMonth(ym, RecKind.SPEND)).filter(::onSavings).filter(::inPlan).sortedBy { it.date }
+
+    /** Перевод с накоплений на свой счёт, урезанный до прогнозного остатка на его дату; null — взять нечего. Остальные строки как есть. */
+    private fun capBySavings(f: Flow): Flow? {
+        val got = savingsTakes[f.ref]?.got ?: return f
+        return when { got >= f.amount -> f; got > 0L -> f.copy(amount = got); else -> null }
+    }
+
     /**
      * Перевод с накопительного счёта на свой, который больше прогнозного остатка накопительного: [wanted] — сколько задано,
      * [got] — сколько реально можно взять, [balance] — прогноз остатка перед переводом.
@@ -743,12 +765,13 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
     /**
      * Проверка переводов с накоплений на свой счёт (задача №20): остаток накопительного счёта
      * идёт от остатка на дату сверки по дням вперёд (взносы в цели, переводы, доходы и траты на счёте, записанные операции).
-     * Перевод берёт не больше остатка на его день. Только предупреждение: деньги на жизнь по плану не урезаются (вопрос Виталию в PR:
-     * старые тесты №18 держат 5 000 в месяц с 10 000 на 24 месяца). Не зависит от [incomes], поэтому не ходит по кругу.
+     * Перевод берёт не больше остатка на его день: деньги на жизнь получают только взятое ([incomes]), сверх — ничего
+     * (решение тим-лида, задача №20), а в радаре остаётся предупреждение. Сама проверка не зависит от [incomes], поэтому не ходит по кругу.
      */
-    val savingsShortfalls: List<SavingsShort> by lazy { savingsCheck.values.sortedBy { it.date } }
+    val savingsShortfalls: List<SavingsShort> by lazy { savingsTakes.values.filter { it.got < it.wanted }.sortedBy { it.date } }
 
-    private val savingsCheck: Map<String, SavingsShort> by lazy {
+    /** Все переводы с накоплений на свой счёт после даты остатков: ключ — ref строки плана, значение — сколько реально можно взять. */
+    private val savingsTakes: Map<String, SavingsShort> by lazy {
         val names = profile.accounts.filter { it.kind == Account.Kind.SAVINGS }.map { it.name }.toSet()
         if (names.isEmpty() || profile.recurring.none { it.kind == RecKind.TRANSFER }) return@lazy emptyMap<String, SavingsShort>()
         val main = profile.accounts.firstOrNull { it.kind == Account.Kind.OWN }?.name
@@ -788,10 +811,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
             if (!e.take) { bal[e.acc] = (bal[e.acc] ?: 0L) + e.delta; continue }
             val have = bal[e.acc] ?: 0L
             val got = minOf(e.delta, maxOf(0L, have))
-            if (got < e.delta) {
-                val r = recOf(e.ref)
-                out[e.ref] = SavingsShort(e.ref, r?.name ?: "", e.acc, e.date, e.delta, got, have)
-            }
+            out[e.ref] = SavingsShort(e.ref, recOf(e.ref)?.name ?: "", e.acc, e.date, e.delta, got, have)
             bal[e.acc] = have - got
         }
         out
@@ -813,8 +833,9 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 moved[a] = (moved[a] ?: 0L) + g.monthly
             }
             // Перевод идёт строкой плана: на накопления — в [fixed], с накоплений — в [incomes], между накопительными — в [transfers].
-            // Туда же: повторяющийся доход на накопительный счёт (плюс) и трата с него (минус), задача №20 (остаток №18).
-            (fixed(m) + incomes(m) + transfers(m)).filter { isTransfer(it) || recOf(it.ref)?.kind.let { k -> k == RecKind.INCOME || k == RecKind.SPEND } }
+            // Туда же: повторяющийся доход на накопительный счёт (плюс) и трата с него (минус), задача №20 (остаток №18): они в [savingsOps].
+            // Перевод с накоплений берётся в [incomes] уже урезанным до остатка: сверх остатка со счёта не уходит.
+            (fixed(m) + incomes(m) + transfers(m)).filter(::isTransfer).plus(savingsOps(m))
                 .filter { it.date > today && !(m <= today.ym && done(it)) }.forEach { f ->
                 moves(f).forEach { (acc, k) -> if (acc in names) moved[acc] = (moved[acc] ?: 0L) + k }
             }
@@ -902,7 +923,8 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
                 if (amt > 0) out += Flow(maxOf(ym.day(w.payDay.coerceIn(1, 31)), src.minOf { it.date }), "${w.name}, плачу сам$tag", amt, Flow.Kind.PAYMENT, "wh:${job.id}:${w.key}")
             }
         }
-        out += recMonth(ym, RecKind.SPEND)
+        // Трата с накопительного счёта в план жизни не входит: она меняет только накопления, см. [savingsOps].
+        out += recMonth(ym, RecKind.SPEND).filterNot(::onSavings)
         // Перевод со своего счёта на накопительный: плановый расход в свою дату, как взнос в цель.
         out += recMonth(ym, RecKind.TRANSFER).filter { it.kind == Flow.Kind.GOAL }
         return out.filter(::inPlan).sortedBy { it.date }
@@ -960,7 +982,7 @@ class Engine(val profile: Profile, val cal: ProductionCalendar = ProductionCalen
         // До следующего месяца включительно: «да, это он» мог перенести плановый доход на более раннюю дату (задача №26).
         while (ym <= today.ym.next() && ym <= months.last()) {
             if (ym >= profile.startMonth) {
-                (incomes(ym) + fixed(ym) + cardCash(ym) + transfers(ym)).filter { it.date > profile.balancesAt && (it.date <= today || (ym <= today.ym && done(it))) }.forEach { f ->
+                (incomes(ym) + fixed(ym) + cardCash(ym) + transfers(ym) + savingsOps(ym)).filter { it.date > profile.balancesAt && (it.date <= today || (ym <= today.ym && done(it))) }.forEach { f ->
                     moves(f).forEach { (acc, k) -> add(acc, k) }
                 }
             }
