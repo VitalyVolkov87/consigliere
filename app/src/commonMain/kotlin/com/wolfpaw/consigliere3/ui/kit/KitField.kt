@@ -1,0 +1,119 @@
+package com.wolfpaw.consigliere3.ui.kit
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Поле ввода кита: одно на всё приложение.
+ *
+ * Подпись сверху, единица измерения в конце строки подписи, ниже значение и линия.
+ * Знак рубля стоит в строке подписи, а не после числа: иначе в паре полей «Сумма | День месяца»
+ * он встаёт на месте числа соседа и поле читается как «₽ 10» (замечание ревью 28.11, пункт 3).
+ *
+ * Заглушка набирается тем же кеглем, что значение, но тише втрое: иначе «125 000» читается
+ * как уже введённые деньги, а строкой ниже стоит «0 ₽» (пункт 5).
+ *
+ * Касание по всей площади поля ставит курсор: подпись и линия тоже нажимаются.
+ */
+@Composable
+fun KitField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    unit: String? = null,
+    placeholder: String = "",
+    big: Boolean = false,
+    numeric: Boolean = false,
+    tag: String? = null,
+    description: String? = null,
+) {
+    val size = if (big) KitType.Number else KitType.Title
+    val focus = remember { FocusRequester() }
+    val spoken = description ?: if (unit == null) label else "$label, $unit"
+    // Значение и место курсора живут вместе. С одной строкой вместо TextFieldValue курсор
+    // остаётся на старой позиции, и следующая цифра встаёт в середину: «50000» превращалось
+    // в «50 007» (проверено на эмуляторе 28.11).
+    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    LaunchedEffect(value) {
+        if (typed.text != value) typed = TextFieldValue(value, TextRange(value.length))
+    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = Kit.Touch)
+            .clickable { focus.requestFocus() }
+            .semantics { contentDescription = spoken },
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
+            if (unit != null) Text(unit, color = Kit.Faint, fontSize = KitType.Label.sp)
+        }
+        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            if (typed.text.isEmpty() && placeholder.isNotEmpty()) {
+                Text(placeholder, color = Kit.Faint.copy(alpha = 0.55f), fontSize = size.sp)
+            }
+            BasicTextField(
+                value = typed,
+                onValueChange = { next ->
+                    // Курсор всегда в конце: число набирают слева направо, а разделитель разрядов
+                    // приходит из форматирования уже после ввода.
+                    typed = TextFieldValue(next.text, TextRange(next.text.length))
+                    onValueChange(next.text)
+                },
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = Kit.Text,
+                    fontSize = size.sp,
+                    fontWeight = if (big) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                cursorBrush = SolidColor(Kit.Accent),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .then(if (tag == null) Modifier else Modifier.testTag(tag)),
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
+    }
+
+}

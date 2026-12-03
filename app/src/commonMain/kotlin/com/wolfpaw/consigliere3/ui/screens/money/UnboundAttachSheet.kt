@@ -1,0 +1,195 @@
+package com.wolfpaw.consigliere3.ui.screens.money
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere3.core.model.AccountId
+import com.wolfpaw.consigliere3.core.model.Profile
+import com.wolfpaw.consigliere3.ui.AppState
+import com.wolfpaw.consigliere3.ui.kit.Kit
+import com.wolfpaw.consigliere3.ui.kit.KitLabel
+import com.wolfpaw.consigliere3.ui.kit.KitText
+import com.wolfpaw.consigliere3.ui.kit.KitType
+import com.wolfpaw.consigliere3.ui.kit.accessibleClick
+import com.wolfpaw.consigliere3.ui.kit.rubText
+
+/**
+ * Запись без счёта и то, как её привязать (решение владельца 02.12, пункт 6).
+ *
+ * До волны 128 кнопка «Счета» вела в настройки счетов: человек ждал привязки, а попадал в список
+ * счётов, и владелец это назвал ошибкой. Здесь список самих записей и выбор счёта для каждой:
+ * привязка это правка профиля, второго места для неё нет.
+ *
+ * Экран общий для всех видов: работа, доход, пенсия, платёж, кредит, цель, разовая и вычет.
+ * Сумма показывается там, где она есть: у работы её нет, у неё есть условия выплат.
+ */
+internal class UnboundItem(
+    val title: String,
+    /** Вид записи словами: «Работа», «Платёж», «Цель». */
+    val kind: String,
+    /** Сумма, если она есть у записи: у работы своя в условиях выплат. */
+    val amount: String?,
+    val account: AccountId?,
+    /** Чем привязка станет для профиля. */
+    val assign: (Profile, AccountId) -> Profile,
+)
+
+/**
+ * Что в профиле не привязано к счёту, по порядку разделов «Данных».
+ *
+ * Правило сводки то же, что у `unboundOf`: работа, доходы, пенсии, платежи, кредиты, цели,
+ * разовые и включённый вычет. Выключенный вычет ничего не приносит, и привязывать его нечего.
+ */
+internal fun unboundItems(profile: Profile): List<UnboundItem> = buildList {
+    profile.jobs.filter { it.account == null }.forEach { job ->
+        add(
+            UnboundItem(
+                title = job.name.ifBlank { "Работа" },
+                kind = "Работа",
+                amount = null,
+                account = job.account,
+                assign = { p, a -> p.copy(jobs = p.jobs.map { if (it.id == job.id) it.copy(account = a) else it }) },
+            ),
+        )
+    }
+    profile.incomes.filter { it.account == null }.forEach { income ->
+        add(
+            UnboundItem(
+                title = income.name.ifBlank { "Доход" },
+                kind = "Доход",
+                amount = rubText(income.planned()) + "\u00A0₽",
+                account = income.account,
+                assign = { p, a -> p.copy(incomes = p.incomes.map { if (it.id == income.id) it.copy(account = a) else it }) },
+            ),
+        )
+    }
+    profile.pensions.filter { it.account == null }.forEach { pension ->
+        add(
+            UnboundItem(
+                title = "Пенсия",
+                kind = "Пенсия",
+                amount = rubText(pension.amount) + "\u00A0₽",
+                account = pension.account,
+                assign = { p, a -> p.copy(pensions = p.pensions.map { if (it.id == pension.id) it.copy(account = a) else it }) },
+            ),
+        )
+    }
+    profile.bills.filter { it.account == null }.forEach { bill ->
+        add(
+            UnboundItem(
+                title = bill.name.ifBlank { "Платёж" },
+                kind = "Платёж",
+                amount = rubText(bill.amount) + "\u00A0₽",
+                account = bill.account,
+                assign = { p, a -> p.copy(bills = p.bills.map { if (it.id == bill.id) it.copy(account = a) else it }) },
+            ),
+        )
+    }
+    profile.loans.filter { it.account == null }.forEach { loan ->
+        add(
+            UnboundItem(
+                title = loan.name.ifBlank { "Кредит" },
+                kind = "Кредит",
+                amount = null,
+                account = loan.account,
+                assign = { p, a -> p.copy(loans = p.loans.map { if (it.id == loan.id) it.copy(account = a) else it }) },
+            ),
+        )
+    }
+    profile.goals.filter { it.account == null }.forEach { goal ->
+        add(
+            UnboundItem(
+                title = goal.name.ifBlank { "Цель" },
+                kind = "Цель",
+                amount = null,
+                account = goal.account,
+                assign = { p, a -> p.copy(goals = p.goals.map { if (it.id == goal.id) it.copy(account = a) else it }) },
+            ),
+        )
+    }
+    profile.oneOffs.filter { it.account == null && it.kind != com.wolfpaw.consigliere3.core.model.OneOffKind.INCOME }
+        .forEach { one ->
+            add(
+                UnboundItem(
+                    title = one.title.ifBlank { "Разовая" },
+                    kind = "Разовая",
+                    amount = rubText(one.amount) + "\u00A0₽",
+                    account = one.account,
+                    assign = { p, a -> p.copy(oneOffs = p.oneOffs.map { if (it.id == one.id) it.copy(account = a) else it }) },
+                ),
+            )
+        }
+    val deduction = profile.deduction
+    if (deduction.enabled && deduction.account == null) {
+        add(
+            UnboundItem(
+                title = "Вычет по ипотеке",
+                kind = "Вычет",
+                amount = null,
+                account = null,
+                assign = { p, a -> p.copy(deduction = p.deduction.copy(account = a)) },
+            ),
+        )
+    }
+}
+
+/**
+ * Экран привязки: строка записи и счета под ней. Нажали счёт, запись привязалась и ушла из списка.
+ *
+ * Пустой список это не ошибка: человек всё привязал, и экран говорит это словами.
+ */
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+internal fun UnboundAttachSheet(state: AppState, onClose: () -> Unit) {
+    val profile = state.profile ?: return
+    val items = unboundItems(profile)
+    val accounts = profile.accounts
+    ExplainSheet("Привязать к счёту", onClose) {
+        if (items.isEmpty()) {
+            KitLabel("Всё привязано: у каждой записи есть свой счёт.")
+            return@ExplainSheet
+        }
+        KitLabel("Выберите счёт для записи: остатки и проверка нехватки сразу его увидят.")
+        items.forEach { item ->
+            Column(Modifier.fillMaxWidth().testTag("unbound-" + item.kind)) {
+                KitText(item.title, color = Kit.Text, size = KitType.Body)
+                KitLabel(listOfNotNull(item.kind, item.amount).joinToString(" · "))
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    accounts.forEach { acc ->
+                        val on = item.account == acc.id
+                        val mark = Modifier
+                            .heightIn(min = Kit.Touch)
+                            .background(
+                                if (on) Kit.Selected else Kit.SurfaceHigh,
+                                androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusChip),
+                            )
+                            .accessibleClick(
+                                onClick = { state.edit { p -> item.assign(p, acc.id) } },
+                                description = item.title + ": счёт " + acc.name + if (on) ", выбран" else "",
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                        KitText(
+                            acc.name,
+                            mark,
+                            color = if (on) Kit.Accent else Kit.Text,
+                            size = KitType.Label,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

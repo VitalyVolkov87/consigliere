@@ -7,3 +7,7 @@ local.properties
 .DS_Store
 *.jks
 *.keystore
+ref/**/build/
+work/
+spec/golden/*.csv
+!spec/golden/excel-journal.csv

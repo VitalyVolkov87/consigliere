@@ -1,33 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-    <!-- Только для напоминания о сверке. Интернета у приложения нет: Омерта. -->
+    <!-- Интернета нет и не будет: данные только на телефоне. -->
+    <!-- Уведомление о сверке: местное, без сервера. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <application
-        android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="Консильери"
-        android:supportsRtl="true"
-        android:theme="@style/Theme.Consigliere">
-
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:windowSoftInputMode="adjustResize">
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <application android:label="Консильери" android:theme="@style/Theme.Consigliere" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:supportsRtl="true">
+        <!-- Тема запуска: глубокий кобальт и знак из комплекта assets/branding. -->
+        <!-- Волна 34: singleTop, чтобы нажатие на «плюс» открывало лист записи в уже открытом приложении. -->
+        <!-- Волна 72: adjustResize. Окно ужимается под клавиатуру, а не уводит содержимое вверх:
+             иначе в альбоме поле суммы и «Записать» уезжали за край (`B-186`). Полосы и клавиатуру
+             дальше снимает `safeDrawingPadding` в корне интерфейса, второй раз они не отнимают высоту. -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize" android:screenOrientation="portrait" android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" android:theme="@style/Theme.Consigliere.Launch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <receiver android:name=".sys.ReconcileReceiver" android:exported="false" />
-        <receiver android:name=".sys.BalanceWidget" android:exported="true" android:label="Консильери">
+        <!-- Виджет: две суммы, обновление при запуске и раз в сутки. -->
+        <receiver android:name=".sys.BalanceWidget" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/balance_widget_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
+        </receiver>
+        <!-- Раз в день: показать напоминание о сверке, если её не было неделю. -->
+        <receiver android:name=".sys.ReminderReceiver" android:exported="false" />
+        <!-- После перезагрузки будильники теряются: ставим заново. -->
+        <receiver android:name=".sys.BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
         </receiver>
     </application>
 </manifest>

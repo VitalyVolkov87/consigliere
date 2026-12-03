@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Экран запуска Android 12+: фон глубокий кобальт из комплекта, знак — отдельный
+      передний слой ic_splash_consigliere. Своё оформление не придумываем, берём готовые ресурсы.
+    -->
+    <style name="Theme.Consigliere.Launch" parent="Theme.Consigliere">
+        <item name="android:windowSplashScreenBackground">@color/consigliere_icon_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_consigliere</item>
+    </style>
+</resources>

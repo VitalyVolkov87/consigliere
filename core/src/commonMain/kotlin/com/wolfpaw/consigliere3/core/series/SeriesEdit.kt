@@ -1,0 +1,145 @@
+package com.wolfpaw.consigliere3.core.series
+
+import com.wolfpaw.consigliere3.core.Date
+import com.wolfpaw.consigliere3.core.Kop
+import com.wolfpaw.consigliere3.core.model.AccountId
+import com.wolfpaw.consigliere3.core.model.OpKind
+import com.wolfpaw.consigliere3.core.model.Profile
+import com.wolfpaw.consigliere3.core.model.SeriesAction
+import com.wolfpaw.consigliere3.core.model.SeriesException
+import com.wolfpaw.consigliere3.core.model.SeriesId
+import com.wolfpaw.consigliere3.core.model.SeriesVersion
+
+/**
+ * Правки серии: «только эта», «эта и дальше», пропуск вхождения и удаление серии.
+ *
+ * Ни один случай не переписывает прошлое: «только эта» оставляет исключение на исходной дате,
+ * «эта и дальше» закрывает прежнюю версию и открывает новую с выбранной даты. Исключения будущих
+ * вхождений при этом остаются на своих датах: они ключуются исходной датой, а не номером версии.
+ */
+
+/**
+ * «Только эта»: меняет одно вхождение, остальные месяцы считаются по прежним условиям.
+ *
+ * [originalDate] это ключ вхождения, а не выбранная дата. Перенос с 5-го на 7-е хранится как
+ * исключение с ключом 5-го и датой 7-го, поэтому следующее вхождение по-прежнему 5-го.
+ * Сумма, дата и заметка необязательны: null значит «как в версии». Если менять нечего, исключение
+ * убирается и вхождение возвращается к расчёту.
+ */
+fun Profile.replaceOccurrence(
+    seriesId: SeriesId,
+    originalDate: Date,
+    date: Date? = null,
+    amount: Kop? = null,
+    note: String? = null,
+): Profile {
+    val rest = seriesExceptions.filterNot { it.seriesId == seriesId && it.originalDate == originalDate }
+    val moved = date?.takeIf { it != originalDate }
+    if (moved == null && amount == null && note == null) return copy(seriesExceptions = rest)
+    return copy(
+        seriesExceptions = rest + SeriesException(
+            seriesId = seriesId,
+            originalDate = originalDate,
+            action = SeriesAction.REPLACE,
+            replacementDate = moved,
+            amount = amount,
+            note = note,
+        ),
+    )
+}
+
+/** «В этот раз не было»: вхождение убирается, соседние месяцы остаются на своих датах. */
+fun Profile.skipOccurrence(seriesId: SeriesId, originalDate: Date): Profile = copy(
+    seriesExceptions = seriesExceptions.filterNot { it.seriesId == seriesId && it.originalDate == originalDate } +
+        SeriesException(seriesId = seriesId, originalDate = originalDate, action = SeriesAction.SKIP),
+)
+
+/**
+ * «И дальше»: прежняя версия закрывается датой [from], с неё открывается новая.
+ *
+ * [from] это исходная дата вхождения, с которого начинаются новые условия. Версии, которые начинались
+ * позже, уходят: новые условия отменяют их целиком, а не спорят с ними. Исключения не трогаются:
+ * изменения отдельных будущих вхождений остаются на своих исходных датах.
+ *
+ * Не заданные поля берутся из действующей версии. Поэтому правка суммы не сдвигает день и периодичность,
+ * а правка дня не сдвигает сетку месяцев: квартальная серия остаётся квартальной.
+ */
+fun Profile.changeSeriesFrom(
+    seriesId: SeriesId,
+    from: Date,
+    amount: Kop? = null,
+    day: Int? = null,
+    everyMonths: Int? = null,
+    kind: OpKind? = null,
+    categoryId: String? = null,
+    categoryName: String? = null,
+    note: String? = null,
+    account: AccountId? = null,
+): Profile {
+    val current = activeVersion(seriesVersions, seriesId, from) ?: return this
+    val version = SeriesVersion(
+        seriesId = seriesId,
+        validFrom = from,
+        anchorMonth = from.ym,
+        day = day ?: current.day,
+        everyMonths = everyMonths ?: current.everyMonths,
+        kind = kind ?: current.kind,
+        amount = amount ?: current.amount,
+        categoryId = categoryId ?: current.categoryId,
+        categoryName = categoryName ?: current.categoryName,
+        note = note ?: current.note,
+        accountId = account ?: current.accountId,
+    )
+    val kept = seriesVersions
+        .filterNot { it.seriesId == seriesId && it.validFrom >= from }
+        .map { old ->
+            val covers = old.seriesId == seriesId && old.validFrom < from &&
+                (old.untilExclusive == null || old.untilExclusive > from)
+            if (covers) old.copy(untilExclusive = from) else old
+        }
+    val next = (kept + version).sortedBy { it.validFrom }
+    check(seriesVersionProblem(next) == null) { "версии серии не должны пересекаться" }
+    return copy(seriesVersions = next)
+}
+
+/** Удаление серии: уходят и версии, и исключения. Записанные человеком суммы остаются, они не серии. */
+fun Profile.deleteSeries(seriesId: SeriesId): Profile = copy(
+    seriesVersions = seriesVersions.filterNot { it.seriesId == seriesId },
+    seriesExceptions = seriesExceptions.filterNot { it.seriesId == seriesId },
+)
+
+/**
+ * Предпросмотр удаления серии: что именно изменится, если её убрать.
+ *
+ * [nextDates] это три ближайшие затронутые даты, [occurrencesToHorizon] число вхождений от [today]
+ * до [horizon] включительно, [monthChange] изменение доходов или записанных трат месяца первого
+ * вхождения со знаком: у доходной серии минус, у траты тоже минус, потому что трат станет меньше.
+ * [recorded] отдельно считает записи, которые уже ссылались на серию: их удаление не трогает.
+ */
+data class SeriesDeletePreview(
+    val seriesId: SeriesId,
+    val title: String,
+    val kind: OpKind,
+    val nextDates: List<Date>,
+    val occurrencesToHorizon: Int,
+    val monthChange: Kop,
+    val recorded: Int,
+)
+
+/** Предпросмотр удаления серии; null значит такой серии в профиле нет. */
+fun Profile.seriesDeletePreview(seriesId: SeriesId, today: Date, horizon: Date): SeriesDeletePreview? {
+    val first = seriesFirstVersion(seriesId) ?: return null
+    val entries = seriesEntries(seriesId, today, maxOf(horizon, today))
+    val month = entries.firstOrNull()?.date?.ym
+    val change = if (month == null) 0L else entries.filter { it.date.ym == month }.sumOf { it.amount.v }
+    return SeriesDeletePreview(
+        seriesId = seriesId,
+        title = first.note.ifBlank { "Серия" },
+        kind = first.kind,
+        nextDates = entries.take(3).map { it.date },
+        occurrencesToHorizon = entries.size,
+        monthChange = Kop(-change),
+        // Явная связь, а не догадка: записанная сумма хранит ссылку `series:<номер>:<исходная дата>`.
+        recorded = facts.count { it.ref.startsWith("series:${seriesId.v}:") },
+    )
+}

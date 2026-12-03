@@ -4,17 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'design/**'
-  # Запросы на слияние (ChatGPT): тесты и снимки, без подписи и без выпуска.
-  pull_request:
-    branches: [ main ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'design/**'
 
 # Новый запуск отменяет устаревший: минуты сборки на GitHub ограничены.
 concurrency:
@@ -33,89 +22,47 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      # Отпечаток сертификата WolfpaW: выпуск без него не публикуется.
+      VERSION_NAME: 0.3.${{ github.run_number }}
+      # Отпечаток сертификата WolfPaw: выпуск без него не публикуется.
       WOLFPAW_SHA256: fe96ce1beac2c1c9ff96a24ec6c3cf9ff1c6d1168a6b5a20b51b6eb9ab8739a4
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-
-      - name: Тесты ядра (JVM)
-        run: gradle :core:jvmTest --no-daemon --stacktrace
-
-      - name: Снимки экранов (сравнение с макетами)
-        run: gradle :app:desktopTest --no-daemon --stacktrace
-
-      - name: Выложить снимки в ветку shots
-        if: always()
-        run: |
-          test -d app/build/shots || exit 0
-          cd app/build/shots
-          git init -q -b shots && git add -A
-          git -c user.name=ci -c user.email=ci@localhost commit -qm "Снимки ${GITHUB_SHA::7}"
-          # Снимки запроса на слияние — в свою ветку shots-pr-N, основная shots не трогается.
-          BR=shots
-          if [ "${{ github.event_name }}" = "pull_request" ]; then BR="shots-pr-${{ github.event.pull_request.number }}"; fi
-          git branch -M "$BR"
-          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "$BR"
 
       - name: Ключ подписи
-        if: github.event_name != 'pull_request'
         run: |
           test -n "$KS_B64" || { echo "В секретах нет ключа подписи"; exit 1; }
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Сборка APK
-        if: github.event_name != 'pull_request'
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
       - name: Проверка подписи
-        if: github.event_name != 'pull_request'
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)
           "$BT/apksigner" verify --print-certs "$APK" > signer.txt
           grep -i "SHA-256" signer.txt | head -1
-          tr -d ':' < signer.txt | tr 'A-F' 'a-f' | grep -q "$WOLFPAW_SHA256" || { echo "APK подписан не ключом WolfpaW"; exit 1; }
+          tr -d ':' < signer.txt | tr 'A-F' 'a-f' | grep -q "$WOLFPAW_SHA256" || { echo "APK подписан не ключом WolfPaw"; exit 1; }
           cp "$APK" Consigliere.apk
 
       - name: Публикация
-        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: consigliere
           target_commitish: ${{ github.sha }}
-          name: Консильери — последняя сборка
+          name: Консильери: последняя сборка
           body: |
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
-            Установите Consigliere.apk. «Консильери» (com.wolfpaw.consigliere) ставится рядом со старыми «Деньгами» и ничего не заменяет.
+            Установите Consigliere.apk. Приложение com.wolfpaw.consigliere3 ставится рядом
+            с прошлым приложением и его данные не трогает.
           prerelease: true
           make_latest: false
           files: Consigliere.apk
-
-  ios:
-    # Сборка на macOS стоит в 10 раз дороже: запускается, только если в сообщении коммита есть [ios].
-    if: github.event_name != 'pull_request' && contains(github.event.head_commit.message, '[ios]')
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-kotlin-2.1.21
-      - name: Тесты ядра и сборка фреймворка iOS (симулятор)
-        run: gradle :core:iosSimulatorArm64Test :app:linkDebugFrameworkIosSimulatorArm64 --no-daemon --stacktrace

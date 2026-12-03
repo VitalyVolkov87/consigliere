@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="window_background">#0D1117</color>
-    <style name="Theme.Consigliere" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/window_background</item>
+    <!-- Свой интерфейс рисует Compose, поэтому системная шапка не нужна: она дублирует название. -->
+    <style name="Theme.Consigliere" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">#0D1117</item>
-        <item name="android:navigationBarColor">#161B23</item>
+        <item name="android:navigationBarColor">#0D1117</item>
+        <item name="android:windowBackground">#0D1117</item>
     </style>
+
+    <!--
+      Тема окна запуска. До Android 12 это обычная тёмная тема приложения: системного экрана
+      запуска там нет. На Android 12 и новее её перекрывает values-v31 с кобальтовым фоном
+      и знаком из комплекта assets/branding.
+    -->
+    <style name="Theme.Consigliere.Launch" parent="Theme.Consigliere" />
 </resources>

@@ -1,0 +1,454 @@
+package com.wolfpaw.consigliere3.core.debt
+
+import com.wolfpaw.consigliere3.core.Date
+import com.wolfpaw.consigliere3.core.Kop
+import com.wolfpaw.consigliere3.core.divRound
+import com.wolfpaw.consigliere3.core.model.Bp
+import com.wolfpaw.consigliere3.core.model.CardTerms
+import com.wolfpaw.consigliere3.core.model.GraceMode
+import com.wolfpaw.consigliere3.core.model.of
+
+/**
+ * Строка графика по карте: платёж в день [date], сколько в нём процентов и основного долга,
+ * и долг после платежа.
+ *
+ * [payment] = [interest] + [principal], [debtAfter] - остаток основного долга после строки.
+ * Проценты в модель долга не капитализируются: они начисляются за период и гасятся этой же строкой,
+ * поэтому сумма [principal] за весь график плюс разовые погашения равна исходному долгу до копейки.
+ *
+ * [cashInterest] это часть [interest], начисленная на снятие наличных по ставке снятия. Человек видит её
+ * отдельной строкой обязательств `card-cash:`, чтобы не путать с процентами за покупки.
+ * [cashBody] это долг снятия, на который уже идут проценты, после строки: по нему считается долг между
+ * строками. Комиссия входит и в него, и в базу процентов.
+ *
+ * [uncovered]: сколько начисленных процентов строка не покрыла: платёж меньше процентов (например,
+ * строка банка меньше начисленного за месяц). Такие проценты не уходят в тело и не делают погашение
+ * отрицательным: они стоят отдельным компонентом и переносятся на следующую строку, где гасятся первыми.
+ *
+ * [overpaid]: сколько погашения ушло сверх долга в эту дату. Это не платёж и не долг: излишек становится
+ * своими деньгами на карте ([CardMoney.own]), поэтому в [payment] и [debtAfter] его нет.
+ */
+data class CardRow(
+    val date: Date,
+    val payment: Kop,
+    val interest: Kop,
+    val principal: Kop,
+    val debtAfter: Kop,
+    val uncovered: Kop = Kop(0),
+    val cashInterest: Kop = Kop(0),
+    val cashBody: Kop = Kop(0),
+    val overpaid: Kop = Kop(0),
+    /**
+     * Основной долг записанных покупок, погашенный в этой строке. Эти деньги ушли на жизнь в день покупки,
+     * поэтому в план они второй раз не входят (решение владельца 28.11, `B-63`): в обязательство месяца
+     * из строки идёт [payment] минус это число. Ноль у карты без записанных покупок.
+     */
+    val purchasePaid: Kop = Kop(0),
+)
+
+/**
+ * Снятие наличных для графика: [date] это день записи, [body] это сумма на руки, [fee] это комиссия банка.
+ * Долг карты растёт на [rise], и весь этот рост приносит проценты по ставке снятия (решение владельца
+ * 28.11, B-02): комиссия тоже занятые у банка деньги. Так же считает график покупок, поэтому два
+ * расчёта карты дают одно число.
+ */
+data class CashDraw(val date: Date, val body: Kop, val fee: Kop = Kop(0)) {
+    init {
+        require(body.v > 0L) { "снятие должно быть положительным: $body" }
+        require(fee.v >= 0L) { "комиссия снятия не может быть отрицательной: $fee" }
+    }
+
+    /** Насколько вырос долг карты в день снятия. */
+    val rise: Kop get() = body + fee
+}
+
+/**
+ * График платежей по кредитке, когда известен только долг и условия, а истории покупок нет.
+ * Нужен, чтобы долг карты входил в обязательства месяца (FIN-CARD-DEBT) одним числом.
+ *
+ * Правила:
+ * - платёж раз в месяц в день [CardTerms.minDay]; первый платёж - первый такой день после начала расчёта
+ *   и после льготы, поэтому платежей внутри льготы нет: платить нечего, банк ждёт;
+ * - обязательный платёж = `max(долг × minPct, minFixed) + проценты`, но не больше остатка долга
+ *   (`min(owed, …)`) - долг закрывается и тогда, когда минимум больше остатка;
+ * - проценты по дням: `остаток × rateBp / 10000 × дни / 365`, округление половины от нуля до копейки
+ *   (`divRound`) один раз на отрезок; дни считаются от прошлого платежа, для первого - от начала начисления.
+ *   Ставка отрезка - `rateOn` дня платежа, то есть смена ставки с даты видна со следующего платежа;
+ * - строка банка с `min = true` задаёт сумму платежа: она применяется к последнему дню [CardTerms.minDay]
+ *   не позже своего срока [com.wolfpaw.consigliere3.core.model.BankLine.until] и не больше остатка долга.
+ *   Проценты при этом начисляются как обычно: строка задаёт платёж, а не отменяет проценты;
+ * - льгота: пока она идёт, проценты не начисляются (0). Режимы: [GraceMode.MONTHS] - `grace` календарных
+ *   месяцев от [from]; [GraceMode.STATEMENT] - от дня выписки первого месяца плюс `grace` дней;
+ *   [GraceMode.PURCHASE] - от [from] плюс `grace` дней;
+ * - разовые погашения [extras] гасят основной долг в свою дату: процент за отрезок считается до этой даты,
+ *   с этой даты - на уменьшенный остаток. Сама разовая сумма в [CardRow.principal] не попадает
+ *   (иначе она посчиталась бы дважды), поэтому в строке закрытия разовым погашением
+ *   [CardRow.principal] = 0, а [CardRow.payment] - только начисленные проценты. Сумма, которая больше долга,
+ *   гасит долг до нуля, а остаток становится своими деньгами на карте: он виден в [CardRow.overpaid]
+ *   и не теряется (решение владельца 25.11);
+ * - платёж меньше начисленных процентов (строка банка или минимум ниже процентов) не растит тело:
+ *   [CardRow.principal] = 0, а непокрытые проценты видны в [CardRow.uncovered] и переходят на следующую строку;
+ * - график заканчивается, когда долг стал 0 (последняя строка с [CardRow.debtAfter] = 0), или на [until];
+ * - снятие наличных [cash] это часть долга со своей ставкой: весь рост долга от снятия
+ *   [CashDraw.rise], то есть сумма на руки и комиссия, приносит проценты по `cashRateBp` со дня снятия
+ *   до погашения. Признак снятия [CardTerms.cashGrace] отодвигает начало на конец льготы карты:
+ *   в льготу процентов по снятию нет. Снятие гасится последним: платежи сначала закрывают
+ *   остальной долг, потом долг снятия. Проценты по снятию копятся в числителе «долг × ставка × дни»
+ *   и округляются до копейки один раз на строку. Ставка снятия ноль значит прежнее поведение:
+ *   долга снятия нет, лишних процентов и строк тоже.
+ *
+ * Допущения, которых требует отсутствие истории покупок (в расчёте с покупками - `cardRun` - их нет):
+ * - льгота отсчитывается от [from], а не от дня покупки: другого дня у нас нет;
+ * - льгота это отсрочка и процентов, и платежа: пока она идёт, обязательного платежа в графике нет,
+ *   поэтому первая строка - первый день [CardTerms.minDay] после конца льготы. Долг за это время не меняется;
+ * - проценты внутри льготы не начисляются и после неё не досчитываются задним числом: долг на [from]
+ *   считается уже без них.
+ *
+ * @param card условия карты: день платежа, ставка, минимальный платёж, строки банка, смены условий.
+ * @param debt долг на дату [from]; ноль или отрицательный долг даёт пустой график, если нет будущих снятий.
+ * @param from дата, на которую [debt] верен: с неё начинается льгота и счёт дней.
+ * @param until конец расчёта включительно: позже этой даты строк нет.
+ * @param extras разовые погашения основного долга парами «дата - сумма»; суммы до [from] не учитываются.
+ * @param graceFrom с какого дня считается льгота; по умолчанию [from]. Отдельный день нужен, когда
+ *   долг пересчитан сверкой: счёт дней начинается с наблюдения, а льгота так и идёт от начала расчёта.
+ * @param cash снятия наличных: в [debt] их ещё нет, график сам растит долг на сумму и комиссию,
+ *   и весь этот рост приносит проценты по ставке снятия.
+ * @param cashOpen долг снятия, уже сидящий в [debt] до первого снятия отрезка: перенос через сверку.
+ * @param purchases записанные покупки с карты: в [debt] их ещё нет, график растит долг на каждую в её день
+ *   по обычной ставке (решение владельца 28.11, `B-05`). Признак [CardPurchase.cash] здесь не читается:
+ *   снятие приходит отдельным списком [cash], у него своя ставка и комиссия.
+ * @param purchaseOpen основной долг записанных покупок, уже сидящий в [debt] до первого дня отрезка:
+ *   перенос через сверку, как [cashOpen]. По нему видно, какую часть платежа в план не ставить.
+ */
+fun cardSchedule(
+    card: CardTerms,
+    debt: Kop,
+    from: Date,
+    until: Date,
+    extras: List<Pair<Date, Kop>> = emptyList(),
+    graceFrom: Date = from,
+    cash: List<CashDraw> = emptyList(),
+    cashOpen: Kop = Kop(0),
+    purchases: List<CardPurchase> = emptyList(),
+    purchaseOpen: Kop = Kop(0),
+    /**
+     * Дни полного погашения: в такой день платится весь долг, какой к нему накопился, и долг становится
+     * нулём. Сумма не задаётся заранее: она и есть долг этого дня вместе с процентами, поэтому новая
+     * трата до дня платежа меняет её сама (`B-260`).
+     */
+    closings: List<Date> = emptyList(),
+): List<CardRow> {
+    if (until < from) return emptyList()
+
+    val prepays = extras
+        .filter { it.second.v > 0L && it.first >= from && it.first <= until }
+        .groupBy({ it.first }, { it.second.v })
+        .map { (d, vs) -> d to vs.sum() }
+        .sortedBy { it.first }
+    // Полные погашения это такие же события дня, как разовые суммы, только размер известен в самом дне.
+    val closes = closings.filter { it >= from && it <= until }.distinct().sorted()
+
+    // Снятия: долг растёт на сумму и комиссию, и весь этот рост идёт под ставку снятия.
+    // Ставка ноль значит прежнее поведение: долг снятия живёт в общем долге по обычной ставке.
+    val draws = cash
+        .filter { it.date >= from && it.date <= until }
+        .sortedBy { it.date }
+        .map {
+            CashMove(
+                date = it.date,
+                rise = it.rise.v,
+                bearing = if (card.cashRateOn(it.date).v > 0) it.rise.v else 0L,
+                start = cashAccrualFrom(card, graceFrom, it.date),
+            )
+        }
+    // Покупки: долг растёт в свой день по обычной ставке карты. Порядок погашения ниже: сначала долг
+    // из выписки банка, потом записанные покупки, последним снятие (как в `cardRun`, `Card.kt`).
+    val buys = purchases
+        .filter { !it.cash && it.date >= from && it.date <= until }
+        .sortedBy { it.date }
+    val graceAt = draws.firstOrNull { it.start > it.date }?.start
+
+    if (debt.v <= 0L && draws.isEmpty() && prepays.isEmpty() && buys.isEmpty()) return emptyList()
+
+    // Льгота: начало начисления не раньше её конца. Дней льготы в процентах нет вовсе.
+    val accrual = maxOf(from, graceCut(card, graceFrom) ?: graceFrom)
+    if (accrual > until) return emptyList()
+
+    val lines = minLines(card)
+    val rows = ArrayList<CardRow>()
+    var owed = debt.v
+    // Долг снятия в долге и его часть, на которую уже идут проценты: в льготу снятия вторая меньше.
+    var open = if (card.cashRateOn(from).v > 0) minOf(cashOpen.v, owed) else 0L
+    var accruing = open
+    var since = accrual
+    var cashSince = from
+    var interest = 0L
+    var cashUnpaid = 0L
+    var cashNum = 0L
+    var draw = 0
+    var prepay = 0
+    var buy = 0
+    // Основной долг записанных покупок внутри [owed]: погашается после долга из выписки и до снятия.
+    var bought = minOf(purchaseOpen.v, (owed - open).coerceAtLeast(0L))
+    var graceDone = graceAt == null
+    // Переплата этого дня: погашение больше долга не сгорает, а становится своими деньгами на карте.
+    var over = 0L
+    var closeIdx = 0
+    // Тело, закрытое полным погашением: оно входит в платёж строки, но не в проценты.
+    var closedBody = 0L
+    var next = paymentDay(card.minDay, after = accrual)
+
+    /**
+     * Погасить [x] основного долга: сначала долг из выписки, потом записанные покупки, потом тело снятия,
+     * в нём сначала то, что в льготе.
+     *
+     * Возвращает остаток, который ушёл сверх долга (столько станет своими деньгами на карте), и сколько
+     * из [x] ушло в записанные покупки: по второму числу план понимает, какую часть платежа не тратить второй раз.
+     */
+    fun reduce(x: Long): Pair<Long, Long> {
+        val take = minOf(x, owed)
+        var left = take
+        val toOther = minOf(left, (owed - open - bought).coerceAtLeast(0L))
+        left -= toOther
+        val toBought = minOf(left, bought)
+        bought -= toBought
+        left -= toBought
+        val toCash = left
+        owed -= take
+        if (toCash > 0L) {
+            val free = open - accruing
+            val fromFree = minOf(toCash, free)
+            open -= toCash
+            accruing -= (toCash - fromFree)
+        }
+        return (x - take) to toBought
+    }
+
+    /** Начислить проценты до дня [t]: обычные с дня [since], по снятию с дня [cashSince]. */
+    fun accrueTo(t: Date) {
+        if (t > since) {
+            interest += interestOf(Kop((owed - open).coerceAtLeast(0L)), card.rateOn(next), days(since, t))
+            since = t
+        }
+        if (t > cashSince) {
+            if (accruing > 0L) cashNum += accruing * card.cashRateOn(next).v * days(cashSince, t)
+            cashSince = t
+        }
+    }
+
+    /** Ближайшее событие до дня [limit] или в сам этот день, когда [inclusive]: снятие, покупка, конец льготы, погашение. */
+    fun eventAt(limit: Date, inclusive: Boolean): Date? {
+        fun fit(d: Date?): Date? = if (d != null && (if (inclusive) d <= limit else d < limit)) d else null
+        return listOfNotNull(
+            fit(draws.getOrNull(draw)?.date),
+            fit(buys.getOrNull(buy)?.date),
+            fit(prepays.getOrNull(prepay)?.first),
+            fit(closes.getOrNull(closeIdx)),
+            fit(if (graceDone) null else graceAt),
+        ).minOrNull()
+    }
+
+    /**
+     * Событие дня: снятия и покупки растят долг, конец льготы открывает счёт дней, погашения уменьшают долг.
+     *
+     * Покупка растит долг целиком. Свои деньги карты график не ведёт: переплата из погашений
+     * уходит в строку закрытия долга, а трата после неё видна только в долге на день (`Engine.cardDebtOn`),
+     * поэтому нетто сходится (B-67).
+     */
+    fun processAt(at: Date) {
+        accrueTo(at)
+        while (draw < draws.size && draws[draw].date == at) {
+            val m = draws[draw]
+            owed += m.rise
+            open += m.bearing
+            if (m.start <= at) accruing += m.bearing
+            draw++
+        }
+        while (buy < buys.size && buys[buy].date == at) {
+            val grow = buys[buy].amount.v
+            owed += grow
+            bought += grow
+            buy++
+        }
+        if (!graceDone && graceAt == at) {
+            accruing = open
+            graceDone = true
+        }
+        while (prepay < prepays.size && prepays[prepay].first == at) {
+            over += reduce(prepays[prepay].second).first
+            prepay++
+        }
+        // Полное погашение: сначала считаются проценты этого дня (они уже начислены выше), потом
+        // платится весь долг. Покупка или снятие в тот же день в долг уже вошли: человек платит после них.
+        if (closeIdx < closes.size && closes[closeIdx] == at) {
+            val cashPart = cashInterestOf(cashNum).v
+            cashNum = 0L
+            if (cashPart > 0L) {
+                interest += cashPart
+                cashUnpaid += cashPart
+            }
+            closedBody += owed
+            owed = 0L
+            open = 0L
+            bought = 0L
+            accruing = 0L
+            closeIdx++
+        }
+    }
+
+    /** Долг закрыт: строка в день [at] платит только начисленные к этому дню проценты и помнит излишек. */
+    fun close(at: Date): CardRow {
+        val row = CardRow(
+            at, Kop(interest + closedBody), Kop(interest), Kop(closedBody), Kop(0),
+            cashInterest = Kop(cashUnpaid), overpaid = Kop(over),
+        )
+        interest = 0
+        cashUnpaid = 0
+        over = 0
+        closedBody = 0
+        return row
+    }
+
+    /**
+     * Погашения, случившиеся после закрытия долга: гасить нечего, поэтому вся их сумма становится
+     * своими деньгами на карте. Строка на каждую дату, чтобы свои деньги на карте были видны по дням.
+     */
+    fun leftovers(): List<CardRow> = prepays.drop(prepay).map { (d, x) ->
+        CardRow(d, Kop(0), Kop(0), Kop(0), Kop(0), overpaid = Kop(x))
+    }
+
+    // События до первого планового платежа: в льготу платежей нет, но долг растёт от снятия
+    // и гасится в свою дату. Без этого экран показывал бы старый долг до конца льготы, хотя человек уже заплатил.
+    while (true) {
+        val at = eventAt(next, inclusive = false) ?: break
+        processAt(at)
+        if (owed == 0L) {
+            rows += close(at)
+            rows += leftovers()
+            return rows
+        }
+    }
+
+    while (owed > 0L || draw < draws.size || prepay < prepays.size || buy < buys.size || !graceDone) {
+        if (next > until || rows.size >= MAX_ROWS) break
+        // Снятия, покупки и разовые погашения не позже дня платежа: процент за отрезок считается до их дня.
+        while (true) {
+            val at = eventAt(next, inclusive = true) ?: break
+            processAt(at)
+            if (owed == 0L) {
+                // Долг закрыт разовым погашением: платёж в эту дату - только начисленные проценты.
+                rows += close(at)
+                rows += leftovers()
+                return rows
+            }
+        }
+
+        accrueTo(next)
+        val cashPart = cashInterestOf(cashNum).v
+        cashNum = 0L
+        interest += cashPart
+        cashUnpaid += cashPart
+        // Долга пока нет: платить нечего, строку не пишем, ждём снятия или платежа.
+        if (owed == 0L) {
+            next = paymentDay(card.minDay, after = next)
+            continue
+        }
+
+        val total = owed + interest
+        val line = lines[next]
+        val due = if (line != null) {
+            minOf(total, line)
+        } else {
+            minOf(total, maxOf(Kop(owed).of(card.minPctOn(next)).v, card.minFixedOn(next).v) + interest)
+        }
+        // Погашение тела не бывает отрицательным: платёж меньше процентов сначала гасит проценты,
+        // а непокрытый остаток процентов остаётся отдельным компонентом и переходит на следующую строку.
+        val interestPaid = minOf(due, interest)
+        val principal = due - interestPaid
+        // Сначала покрываются проценты за покупки, потом за снятие: снятие гасится последним.
+        val otherUnpaid = interest - cashUnpaid
+        val cashPaid = minOf(cashUnpaid, (interestPaid - otherUnpaid).coerceAtLeast(0L))
+        val paidBought = reduce(principal).second
+        rows += CardRow(
+            date = next,
+            payment = Kop(due),
+            interest = Kop(interestPaid),
+            principal = Kop(principal),
+            debtAfter = Kop(owed),
+            uncovered = Kop(interest - interestPaid),
+            cashInterest = Kop(cashPaid),
+            cashBody = Kop(accruing),
+            purchasePaid = Kop(paidBought),
+        )
+        cashUnpaid -= cashPaid
+        interest -= interestPaid
+        next = paymentDay(card.minDay, after = next)
+    }
+    // Долг закрыт, а погашения после этого дня ещё есть: они тоже становятся своими деньгами на карте.
+    if (owed == 0L) rows += leftovers()
+    return rows
+}
+
+/** Снятие внутри графика: день записи, рост долга, доля под ставку снятия и день начала её счёта. */
+private class CashMove(val date: Date, val rise: Long, val bearing: Long, val start: Date)
+
+
+/** Предел графика: 2400 платежей это 200 лет. Дальше расчёт не нужен, а вечный цикл недопустим. */
+private const val MAX_ROWS = 2400
+
+/** Знаменатель годовой ставки: 100 процентов в базисных пунктах умножить на 365 дней (FIN-MONEY, карта без 366). */
+private const val YEAR = 10_000L * 365L
+
+/**
+ * Первый день, когда льгота уже не действует: льгота занимает `[from, конец)`.
+ * Режимы: месяцы от [from]; от дня выписки первого месяца плюс дни; от [from] плюс дни.
+ */
+private fun graceCut(card: CardTerms, from: Date): Date? {
+    if (card.grace <= 0) return null
+    return when (card.mode) {
+        GraceMode.MONTHS -> from.plusMonths(card.grace)
+        GraceMode.STATEMENT -> {
+            val statement = if (card.statementDay >= from.d) from.ym.day(card.statementDay) else from.ym.next().day(card.statementDay)
+            statement.plusDays(card.grace.toLong())
+        }
+        GraceMode.PURCHASE -> from.plusDays(card.grace.toLong())
+    }
+}
+
+/**
+ * С какого дня снятие [date] приносит проценты по ставке снятия: с самого дня снятия, а с признаком льготы
+ * снятия с конца льготного периода карты. Льгота отсчитывается от [graceFrom], как у всего графика.
+ */
+internal fun cashAccrualFrom(card: CardTerms, graceFrom: Date, date: Date): Date =
+    if (!card.cashGrace) date else maxOf(date, graceCut(card, graceFrom) ?: date)
+
+/** Ближайший день платежа строго после [after]: платёж в самый день остатка смысла не имеет, дней процентов в нём нет. */
+private fun paymentDay(minDay: Int, after: Date): Date {
+    val same = after.ym.day(minDay)
+    return if (same > after) same else after.ym.next().day(minDay)
+}
+
+/** Дни между датами; отрицательных не бывает: разовое погашение раньше начала начисления считается на начале. */
+private fun days(from: Date, to: Date): Int = maxOf(0, (to.epochDay - from.epochDay).toInt())
+
+/** Проценты за [days] дней на остаток [bal]: остаток × ставка / 10000 × дни / 365, округление до копейки одно. */
+private fun interestOf(bal: Kop, rateBp: Bp, days: Int): Long =
+    if (bal.v <= 0L || rateBp.v <= 0 || days <= 0) 0L else divRound(bal.v * rateBp.v * days.toLong(), YEAR)
+
+/**
+ * Проценты по снятию из копилки «тело × ставка × дни»: делитель 365 и одно округление до копейки.
+ * Одна формула на строку графика и на долг между строками.
+ */
+internal fun cashInterestOf(numerator: Long): Kop = Kop(divRound(numerator, YEAR))
+
+/**
+ * Строки банка с `min = true` по дню платежа: сумма строки применяется к последнему дню
+ * [CardTerms.minDay] не позже её срока. Несколько строк на один день складываются.
+ */
+private fun minLines(card: CardTerms): Map<Date, Long> = card.lines
+    .filter { it.min && it.amount.v > 0L }
+    .groupBy { onOrBefore(it.until, card.minDay) }
+    .mapValues { (_, ls) -> ls.sumOf { it.amount.v } }
+
+/** Последний день [minDay] не позже [d]: тот платёж, которым закрывается срок строки банка. */
+private fun onOrBefore(d: Date, minDay: Int): Date = if (d.d >= minDay) d.ym.day(minDay) else d.ym.prev().day(minDay)

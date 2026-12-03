@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Виджет: две суммы, подписи и кнопка «плюс» для записи траты (решение владельца 28.11, B-48).
+     Суммы скрываются, если человек их скрыл: здесь только то, что можно показать. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/consigliere_icon_background"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Консильери"
+            android:textColor="#E8EDF7"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_part_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="На жизнь"
+            android:textColor="#9AA7BF"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/widget_part"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <!-- Нижние две строки не заходят под плюс: он стоит в правом нижнем углу 48 dp. -->
+        <TextView
+            android:id="@+id/widget_can_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:paddingEnd="44dp"
+            android:text="Можно расплатиться"
+            android:textColor="#9AA7BF"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/widget_can"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingEnd="44dp"
+            android:text=""
+            android:textColor="#E8EDF7"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <!-- Плюс: касание 48 dp, знак «плюс», слова для экранного диктора. -->
+    <TextView
+        android:id="@+id/widget_add"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|end"
+        android:background="@drawable/widget_add_round"
+        android:contentDescription="Записать трату"
+        android:gravity="center"
+        android:text="+"
+        android:textColor="#FFFFFF"
+        android:textSize="26sp"
+        android:textStyle="bold" />
+</FrameLayout>

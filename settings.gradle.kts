@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "consigliere"
-include(":core", ":app")
+rootProject.name = "consigliere3"
+include(":core", ":data", ":app")

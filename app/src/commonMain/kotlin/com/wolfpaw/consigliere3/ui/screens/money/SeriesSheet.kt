@@ -1,0 +1,247 @@
+package com.wolfpaw.consigliere3.ui.screens.money
+
+import com.wolfpaw.consigliere3.ui.kit.KitType
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere3.core.Date
+import com.wolfpaw.consigliere3.core.model.OpKind
+import com.wolfpaw.consigliere3.core.model.SeriesId
+import com.wolfpaw.consigliere3.core.series.SeriesDeletePreview
+import com.wolfpaw.consigliere3.core.series.activeVersion
+import com.wolfpaw.consigliere3.core.series.changeSeriesFrom
+import com.wolfpaw.consigliere3.core.series.deleteSeries
+import com.wolfpaw.consigliere3.core.series.replaceOccurrence
+import com.wolfpaw.consigliere3.core.series.seriesDeletePreview
+import com.wolfpaw.consigliere3.core.series.seriesEntries
+import com.wolfpaw.consigliere3.core.series.skipOccurrence
+import com.wolfpaw.consigliere3.core.series.versionsOf
+import com.wolfpaw.consigliere3.ui.AppState
+import com.wolfpaw.consigliere3.ui.kit.Kit
+import com.wolfpaw.consigliere3.ui.kit.KitButton
+import com.wolfpaw.consigliere3.ui.kit.KitCard
+import com.wolfpaw.consigliere3.ui.kit.KitLabel
+import com.wolfpaw.consigliere3.ui.kit.KitRow
+import com.wolfpaw.consigliere3.ui.kit.KitTitle
+import com.wolfpaw.consigliere3.ui.kit.rubText
+
+/**
+ * Серия повтора: условия, ближайшие вхождения и правка одного дня.
+ *
+ * Три действия, и все три не переписывают прошлое: «только эта» оставляет исключение на исходной дате,
+ * «эта и дальше» закрывает прежнюю версию и открывает новую, «пропустить» убирает одно вхождение.
+ * Удаление спрашивает подтверждение и показывает, что именно исчезнет: даты, число вхождений,
+ * изменение доходов или записанных трат и сохранённые записи.
+ */
+@Composable
+fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
+    val profile = state.profile ?: return
+    val horizon = state.engine?.months?.last()?.last ?: state.asOf
+    val entries = profile.seriesEntries(seriesId, state.asOf, horizon)
+    val versions = versionsOf(profile.seriesVersions, seriesId)
+    var selected by remember(seriesId) { mutableStateOf(entries.firstOrNull()?.originalDate) }
+    val current = entries.firstOrNull { it.originalDate == selected } ?: entries.firstOrNull()
+    var amountText by remember(seriesId, current?.originalDate) {
+        mutableStateOf(current?.let { rubText(it.amount) } ?: "")
+    }
+    var dateInput by remember(seriesId, current?.originalDate) {
+        mutableStateOf(current?.let { dateText(it.date) } ?: "")
+    }
+    var hint by remember(seriesId) { mutableStateOf<String?>(null) }
+    var askDelete by remember(seriesId) { mutableStateOf(false) }
+
+    val first = versions.firstOrNull()
+    if (first == null) {
+        ExplainSheet("Серия", onClose) { KitLabel("Серии больше нет.") }
+        return
+    }
+    // В шапке действующие условия выбранного дня, а не самые первые: человек видит то, что считается.
+    val head = activeVersion(profile.seriesVersions, seriesId, current?.originalDate ?: state.asOf) ?: first
+
+    /** Проверка полей правки: сумма и дата нужны обе, иначе сохранять нечего. */
+    fun values(): Pair<com.wolfpaw.consigliere3.core.Kop, Date>? {
+        val sum = parseRubText(amountText)
+        if (sum == null) {
+            hint = "Введите сумму вхождения"
+            return null
+        }
+        val date = parseDateText(dateInput)
+        if (date == null) {
+            hint = "Дата не распознана: напишите её как 07.03.2027"
+            return null
+        }
+        hint = null
+        return sum to date
+    }
+
+    ExplainSheet("Серия", onClose) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            KitCard {
+                KitTitle(head.note.ifBlank { "Повтор" })
+                KitRow("Вид", value = seriesKindText(head.kind))
+                KitRow("Сумма", value = rubText(head.amount) + "\u00A0₽")
+                KitRow("День", value = head.day.toString() + " числа")
+                KitRow("Периодичность", value = repeatText(head))
+                if (versions.size > 1) {
+                    KitLabel("Версий условий: ${versions.size}. Прошлые месяцы не пересчитываются.")
+                }
+                KitLabel(
+                    if (head.kind == OpKind.INCOME) {
+                        "Доход серии двигает деньги. Пропуск или замена меняют только свой день."
+                    } else {
+                        "Вхождения траты и перевода это дневник: деньги они не двигают."
+                    },
+                )
+            }
+
+            KitCard {
+                KitTitle("Ближайшие вхождения")
+                if (entries.isEmpty()) {
+                    KitLabel("Дат больше нет: серия закончилась или все вхождения убраны.")
+                } else {
+                    entries.take(6).forEach { entry ->
+                        val label = dateText(entry.date) +
+                            if (entry.originalDate != entry.date) " (перенос с " + dateText(entry.originalDate) + ")" else ""
+                        KitRow(
+                            label,
+                            value = rubText(entry.amount) + "\u00A0₽",
+                            valueColor = if (entry.originalDate == current?.originalDate) Kit.Accent else Kit.Text,
+                            onClick = { selected = entry.originalDate },
+                        )
+                    }
+                }
+            }
+
+            if (current != null) {
+                KitCard {
+                    KitTitle("Правка вхождения")
+                    KitLabel("Сумма за этот день")
+                    SeriesField(amountText, { text ->
+                        amountText = text.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' || ch == ' ' }
+                        hint = null
+                    }, "series-amount", "Сумма вхождения")
+                    KitLabel("Дата этого дня")
+                    SeriesField(dateInput, { text ->
+                        dateInput = text.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' || ch == ' ' }
+                        hint = null
+                    }, "series-date", "Дата вхождения")
+                    hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
+                    // Вопрос над кнопками называет выбор целиком, на кнопках две слова (`B-85`).
+                    KitLabel("Что поменять: только этот день или все следующие?")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KitButton("Только эта", Modifier.testTag("series-only")) {
+                            val (sum, date) = values() ?: return@KitButton
+                            val key = current.originalDate
+                            state.edit { p -> p.replaceOccurrence(seriesId, key, date = date, amount = sum) }
+                        }
+                        KitButton("И дальше", Modifier.testTag("series-onward")) {
+                            val (sum, date) = values() ?: return@KitButton
+                            val key = current.originalDate
+                            // Месяц сетки остаётся исходным: день берётся из даты, фаза не сдвигается.
+                            state.edit { p -> p.changeSeriesFrom(seriesId, key, amount = sum, day = date.d) }
+                        }
+                    }
+                    KitButton("Пропустить", Modifier.testTag("series-skip")) {
+                        val key = current.originalDate
+                        state.edit { p -> p.skipOccurrence(seriesId, key) }
+                    }
+                    KitLabel(
+                        "«Только эта» меняет один день, соседние остаются. «И дальше» меняет сумму и день " +
+                            "с этого дня: месяц сетки остаётся исходным, прошлые месяцы не пересчитываются.",
+                    )
+                }
+            }
+
+            KitCard {
+                KitTitle("Удаление серии")
+                KitLabel("Сначала покажем, что исчезнет: даты, месяцы и записанные суммы.")
+                KitButton("Удалить серию", Modifier.testTag("series-delete")) { askDelete = true }
+            }
+        }
+    }
+
+    if (askDelete) {
+        val preview = profile.seriesDeletePreview(seriesId, state.asOf, horizon)
+        ExplainSheet("Удалить серию", onClose = { askDelete = false }) {
+            if (preview == null) {
+                KitLabel("Серии больше нет.")
+            } else {
+                SeriesDeleteView(preview)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KitButton("Оставить", Modifier.testTag("series-delete-cancel")) { askDelete = false }
+                    KitButton("Удалить", Modifier.testTag("series-delete-confirm")) {
+                        state.edit { p -> p.deleteSeries(seriesId) }
+                        askDelete = false
+                        onClose()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Что исчезнет вместе с серией: числа, а не обещания. */
+@Composable
+private fun SeriesDeleteView(preview: SeriesDeletePreview) {
+    KitRow("Серия", value = preview.title)
+    KitRow(
+        "Три ближайшие даты",
+        value = if (preview.nextDates.isEmpty()) "больше нет" else preview.nextDates.joinToString(", ") { dateText(it) },
+    )
+    KitRow("Вхождений до конца горизонта", value = preview.occurrencesToHorizon.toString())
+    val change = preview.monthChange.v
+    KitRow(
+        if (preview.kind == OpKind.INCOME) "Доход месяца" else "Записанные траты месяца",
+        value = when {
+            change < 0L -> "станет меньше на " + rubText(com.wolfpaw.consigliere3.core.Kop(-change)) + "\u00A0₽"
+            change > 0L -> "станет больше на " + rubText(com.wolfpaw.consigliere3.core.Kop(change)) + "\u00A0₽"
+            else -> "не изменится"
+        },
+    )
+    KitRow("Записей по вхождениям", value = preview.recorded.toString())
+    KitLabel("Записи по вхождениям остаются: они принадлежат дневнику, а не серии.")
+}
+
+/** Поле серии: сумма или дата. Набрано текстом, разбор отдельно, чтобы кривой ввод не стал числом. */
+@Composable
+private fun SeriesField(value: String, onValueChange: (String) -> Unit, tag: String, description: String) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .background(Kit.Bg, androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusSmall))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = Kit.Text, fontSize = 18.sp),
+            cursorBrush = SolidColor(Kit.Accent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(tag)
+                .semantics { contentDescription = description },
+        )
+    }
+}

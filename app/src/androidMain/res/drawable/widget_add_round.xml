@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Круг под плюсом виджета: цвет кнопок приложения, чтобы знак читался на кобальте. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#2A4FC2" />
+</shape>
