@@ -58,7 +58,7 @@ jobs:
         with:
           tag_name: consigliere
           target_commitish: ${{ github.sha }}
-          name: Консильери: последняя сборка
+          name: "Консильери: последняя сборка"
           body: |
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
             Установите Consigliere.apk. Приложение com.wolfpaw.consigliere3 ставится рядом
