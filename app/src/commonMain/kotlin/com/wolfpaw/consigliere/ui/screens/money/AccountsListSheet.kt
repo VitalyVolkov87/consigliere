@@ -1,0 +1,208 @@
+package com.wolfpaw.consigliere.ui.screens.money
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.engine.MoneyView
+import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.KitIcon
+import com.wolfpaw.consigliere.ui.kit.KitIconView
+import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.accessibleClick
+import com.wolfpaw.consigliere.ui.kit.rubText
+
+/**
+ * Лист «На счетах» (2.06), который открывают три суммы главного.
+ *
+ * Решение владельца 29.11 (`B-139`): здесь все счета карточками, у каждой карточки сумма, дата сверки
+ * и поле остатка, а остатки по всем счетам пишутся одним нажатием «Сохранить остатки».
+ *
+ * Второго расчёта нет: суммы это оценки движка, их сумма равна свободным деньгам. Ввод остатков,
+ * проверка даты и запись наблюдений это общие функции `balanceRows`, `observationsOf` и
+ * `balanceSaveHint` из `BalanceEntry.kt`. Вход один (решение владельца 02.12, `B-254`): история
+ * остатков открывается отсюда же. Экран ничего не требует: пустое поле значит «счёт не проверен»,
+ * кнопка сохранения работает всегда.
+ */
+/** Подпись сводки сверки: одна на экран и на озвучивание. */
+internal const val RECONCILE_SUMMARY_TITLE: String = "Можно расплатиться"
+
+/** Строка раскрытой сводки: подпись, сумма и метка для проверки. */
+internal data class ReconcileSummaryLine(val label: String, val value: Kop, val tag: String)
+
+/**
+ * Подробности сводки A (решение владельца 03.12, `B-285`): свои деньги, кредитный лимит, итог.
+ *
+ * Сложение здесь не живёт: [total] приходит из движка (`MoneyView.canPayNow`), а строки только
+ * называют готовые числа. Поэтому сводка не может разойтись с тремя суммами главного экрана.
+ */
+internal fun reconcileSummaryLines(own: Kop, credit: Kop, total: Kop): List<ReconcileSummaryLine> = listOf(
+    ReconcileSummaryLine("Свои деньги", own, "accounts-own"),
+    ReconcileSummaryLine(CREDIT_LIMIT_LABEL, credit, "accounts-limit"),
+    ReconcileSummaryLine("Всего", total, "accounts-total"),
+)
+
+@Composable
+fun AccountsListSheet(state: AppState, now: MoneyView, onClose: () -> Unit) {
+    val profile = state.profile ?: return
+    val on = state.asOf
+    var dateValue by remember { mutableStateOf(dateText(on)) }
+    // «По расчёту» это число движка на дату сверки, а не остаток из профиля: иначе человек
+    // подставляет начальную сумму и получает расхождение на всю норму месяца.
+    val estimates = remember(state.engine, on) {
+        state.engine?.accountEstimatesOn(on)?.associateBy { it.account }.orEmpty()
+    }
+    val rows = remember(profile.accounts, profile.observations, on, estimates) {
+        balanceRows(profile, on, estimates)
+    }
+    // Черновик живёт в листе: правки не попадают в профиль, пока человек не нажал «Сохранить остатки».
+    val draft = remember(profile.accounts) { draftOf(rows) }
+    val touched = remember(profile.accounts) { mutableStateMapOf<String, Boolean>() }
+    var hint by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf<Reconciled?>(null) }
+    // История остатков это тот же вход, а не второй экран с главного (`B-254`).
+    var historyOpen by remember { mutableStateOf(false) }
+
+    val save: () -> Unit = {
+        val day = parseDateText(dateValue)
+        hint = balanceSaveHint(day, state.asOf, profile.startDate)
+        if (hint == null && day != null) {
+            // Все остатки пишутся одним изменением профиля, как в сверке: половины ввода не бывает.
+            val fresh = observationsOf(rows, touched, draft, day) { state.newObservationId() }
+            if (fresh.isEmpty()) {
+                hint = NOTHING_TO_SAVE
+            } else {
+                state.applyObservations(fresh)
+                saved = Reconciled(day, fresh.map { it.account })
+            }
+        }
+    }
+
+    if (historyOpen) {
+        ExplainSheet(title = "История остатков", onClose = { historyOpen = false }) {
+            HistoryBody(state, profile) { historyOpen = false }
+        }
+        return
+    }
+
+    val done = saved
+    if (done != null) {
+        ExplainSheet(title = "Остатки сверены", onClose = onClose) {
+            ResultBody(state, done, onClose)
+        }
+        return
+    }
+
+    ExplainSheet("На счетах", onClose) {
+        // Сводка A (решение владельца 03.12, `B-285`): одна строка с итогом, подробности по нажатию.
+        // Пока подробности закрыты, первым числом стоит то, чем можно расплатиться сегодня.
+        var summaryOpen by remember { mutableStateOf(false) }
+        KitCard {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = Kit.Touch)
+                    .accessibleClick(
+                        { summaryOpen = !summaryOpen },
+                        RECONCILE_SUMMARY_TITLE + " " + rubText(now.canPayNow) + "\u00A0₽. " +
+                            if (summaryOpen) "Свернуть подробности" else "Показать подробности",
+                    )
+                    .testTag("accounts-summary"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    RECONCILE_SUMMARY_TITLE,
+                    Modifier.weight(1f),
+                    color = Kit.Muted,
+                    fontSize = KitType.Emphasis.sp,
+                )
+                Text(
+                    rubText(now.canPayNow) + "\u00A0₽",
+                    color = Kit.Text,
+                    fontSize = KitType.Emphasis.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                KitIconView(if (summaryOpen) KitIcon.UP else KitIcon.DOWN, Kit.Muted, 18.dp)
+            }
+            if (summaryOpen) {
+                reconcileSummaryLines(now.ownMoney, now.freeCredit, now.canPayNow).forEach { line ->
+                    MoneyRow(line.label, rubText(line.value) + "\u00A0₽", tag = line.tag)
+                }
+            }
+        }
+        KitCard {
+            KitTitle("Накопления")
+            MoneyRow("Всего накоплений", rubText(now.savings) + "\u00A0₽", tag = "accounts-savings")
+            KitLabel("Сумма по счетам с галочкой «Накопления». Жизнь их не трогает, снять можно только переводом.")
+        }
+
+        if (rows.isEmpty()) {
+            KitCard { KitLabel("Ни одного счёта: деньги считаются общей суммой. Счёт заводится в «Данных».") }
+        } else {
+            LastSeenLine(profile, on)
+            if (profile.observations.isNotEmpty()) {
+                KitRow(
+                    "История остатков",
+                    Modifier.testTag("accounts-history"),
+                    value = profile.observations.size.toString(),
+                    onClick = { historyOpen = true },
+                )
+            }
+            BalanceCards(
+                rows, draft, touched,
+                onEdit = { key, value -> draft[key] = value },
+                onTouch = { id -> touched[id.v] = true },
+            )
+            BalanceDateField(dateValue) { text -> dateValue = text; hint = null }
+            // Одна строка вместо двух абзацев (решение владельца 02.12, пункт 8): порядок тот же,
+            // объяснение короткое, счета и поля стоят выше.
+            Text(
+                "Сверяется только счёт, где вы поставили сумму: пустое поле значит «не проверен».",
+                color = Kit.Muted,
+                fontSize = KitType.Small.sp,
+            )
+            hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
+            // Одна основная кнопка на всю ширину: ширину задаёт только fullWidth, модификатор
+            // с fillMaxWidth кит намеренно не слушает.
+            KitButton(
+                "Сохранить остатки",
+                Modifier.testTag("accounts-save"),
+                fullWidth = true,
+                onClick = save,
+            )
+            KitLabel("Суммы на счетах это прогноз: приложение не знает, с какого счёта вы платите. Сверка уточняет.")
+        }
+    }
+}
+
+/** Строка «подпись - сумма» в стиле листов: без второго расчёта, только переданные числа. */
+@Composable
+private fun MoneyRow(title: String, value: String, tag: String) {
+    Column(Modifier.fillMaxWidth().testTag(tag), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, color = Kit.Muted, fontSize = KitType.Label.sp)
+        Text(value, color = Kit.Text, fontSize = 16.sp)
+    }
+}

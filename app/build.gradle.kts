@@ -14,7 +14,7 @@ kotlin {
     // Компьютер нужен только для снимков экранов; в выпуск не входит.
     jvm("desktop")
     listOf(iosArm64(), iosSimulatorArm64()).forEach { t ->
-        t.binaries.framework { baseName = "Consigliere3"; isStatic = true }
+        t.binaries.framework { baseName = "Consigliere"; isStatic = true }
     }
 
     sourceSets {
@@ -46,10 +46,10 @@ tasks.withType<Test>().configureEach {
 }
 
 android {
-    namespace = "com.wolfpaw.consigliere3"
+    namespace = "com.wolfpaw.consigliere"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.wolfpaw.consigliere3"
+        applicationId = "com.wolfpaw.consigliere"
         minSdk = 26
         targetSdk = 35
         // Ставится рядом с прежней версией: можно сравнить обе на одних данных.

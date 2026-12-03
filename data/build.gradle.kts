@@ -32,7 +32,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.wolfpaw.consigliere3.data"
+    namespace = "com.wolfpaw.consigliere.data"
     compileSdk = 35
     defaultConfig { minSdk = 26 }
     compileOptions {

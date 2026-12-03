@@ -1,0 +1,741 @@
+package com.wolfpaw.consigliere.data
+
+import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.model.Op
+import com.wolfpaw.consigliere.core.model.Profile
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.text.SimpleDateFormat
+import java.util.Date as JDate
+import java.util.Locale
+
+/**
+ * Профиль в файле на диске. Правила записи:
+ *
+ * 1. Записи человека лежат отдельным журналом `ops.jsonl`, по одной в строке, а профиль хранит всё
+ *    остальное: счета, условия, план. Трата дописывает строку в конец журнала, а не переписывает
+ *    профиль на пять мегабайт (B-20). Правка и удаление записи журнал переписывают целиком: это редкое
+ *    действие, и порядок записей в нём важнее скорости.
+ * 2. Сначала журнал, потом профиль. Запись это факт, профиль это условия: если профиль не записался,
+ *    журнал возвращается к прежнему содержимому, чтобы запись не осталась без остальных своих полей.
+ * 3. Пишем во временный файл рядом с основным, сбрасываем его на диск и проверяем чтением.
+ *    Оборванная запись не должна оставить человека без данных, поэтому основной файл до проверки не трогается.
+ * 4. Прежний основной уходит в `.bak`, но только если он сам читается: битый файл не затирает годную копию.
+ * 5. Замена основного делается `ATOMIC_MOVE`: человек видит либо старый файл, либо новый, но не половину.
+ * 6. Раз в день делается автокопия: 14 последних дневных и 12 последних месячных. Копия самодостаточна:
+ *    записи лежат в ней внутри профиля, поэтому копию можно посмотреть и вернуть, не трогая журнал.
+ * 7. Битый основной файл не превращается в пустой профиль: читаем `.bak`, затем копии, и только потом
+ *    сообщаем об ошибке. Пропавший или битый журнал это тоже отказ с причиной, а не пустая история.
+ * 8. Файл из более новой версии не читается и не перезаписывается: иначе старый APK потеряет незнакомые поля.
+ * 9. Ошибка записи возвращается строкой, а не бросается: интерфейс обязан её показать.
+ * 10. Оборванная последняя строка журнала (телефон выключился в момент дописывания) это не запись,
+ *    а её половинка: она отбрасывается, всё до неё читается, а хвост убирается с диска сразу после
+ *    чтения. Иначе одна недописанная строка стоила бы человеку всех записей. Неразобранная строка,
+ *    законченная переводом строки, остаётся отказом с номером строки: это порча, а не сбой записи.
+ */
+class FileProfileStore(
+    private val dir: File,
+    private val appVersion: String = "0.1.0",
+) : ProfileStore {
+
+    private val main: File get() = File(dir, MAIN_NAME)
+    private val bak: File get() = File(dir, BAK_NAME)
+    private val tmp: File get() = File(dir, TMP_NAME)
+    private val bakTmp: File get() = File(dir, BAK_TMP_NAME)
+    private val journal: File get() = File(dir, OPS_NAME)
+    private val backupsDir: File get() = File(dir, BACKUPS_DIR)
+
+    /**
+     * Записи, которые сейчас лежат в журнале, в том порядке, в каком он их хранит.
+     * null значит журнала ещё нет: первое сохранение пишет его целиком.
+     */
+    private var journalOps: List<Op>? = null
+
+    /**
+     * Журнал надо переписать целиком, потому что его хвост оборвался, а убрать хвост при чтении
+     * не удалось. Иначе дописывание строки после половинки спрячет порчу в середину файла.
+     */
+    private var journalNeedsRewrite: Boolean = false
+
+    /**
+     * Знает ли хранилище, что `.bak` уже самодостаточен. null значит «ещё не смотрели».
+     * Читать шестимегабайтную копию на каждой трате нельзя: это вернуло бы стоимость перезаписи журнала.
+     */
+    private var bakSelfContained: Boolean? = null
+
+    /**
+     * Копию надо обновить в этой сессии: профиль прочитан, а `.bak` мог отстать на прошлые записи.
+     * Обновление одно на сессию: иначе каждая трата стоила бы полного журнала.
+     */
+    private var bakNeedsRefresh: Boolean = false
+
+    override fun load(): LoadResult {
+        if (!dir.exists()) return LoadResult.Empty
+        if (!dir.isDirectory) return LoadResult.Failed("папка данных не папка: ${dir.path}")
+
+        // Что уже пробовали и почему не вышло: причина нужна человеку, а не только разработчику.
+        val tried = mutableListOf<String>()
+        // Сколько из них оказались пустыми файлами: если все, то причина одна и словами (`B-89`).
+        var empties = 0
+        if (main.isFile) {
+            when (val r = read(main, remember = true)) {
+                is LoadResult.Ok -> {
+                    // Копия прошлой сессии могла отстать: первая запись этой сессии её обновит.
+                    bakNeedsRefresh = true
+                    bakSelfContained = null
+                    return r
+                }
+                is LoadResult.Failed -> {
+                    // Файл из будущего не подменяем старым: иначе новая версия потеряет незнакомые поля.
+                    if (r.newerVersion != null) return r
+                    tried += r.reason
+                    if (r.empty) empties++
+                }
+                LoadResult.Empty -> Unit
+            }
+        }
+        if (bak.isFile) {
+            when (val r = read(bak, remember = true)) {
+                is LoadResult.Ok -> return r.copy(source = ProfileSource.BACKUP, backupName = BAK_NAME)
+                is LoadResult.Failed -> {
+                    if (r.newerVersion != null) return r
+                    tried += r.reason
+                    if (r.empty) empties++
+                }
+                LoadResult.Empty -> Unit
+            }
+        }
+        // Свежая копия это та, что записана позже, а не та, чьё имя больше по алфавиту:
+        // месячная копия «2026-12.json» по имени больше дневной «2026-12-01.json», но старше по времени.
+        for (name in backupNames().sortedByDescending { File(backupsDir, it).lastModified() }) {
+            when (val r = read(File(backupsDir, name), remember = false)) {
+                is LoadResult.Ok -> {
+                    // Копия самодостаточна и записи в ней внутри профиля: журнала для неё нет.
+                    journalOps = null
+                    journalNeedsRewrite = false
+                    return r.copy(source = ProfileSource.BACKUP, backupName = name)
+                }
+                is LoadResult.Failed -> {
+                    tried += r.reason
+                    if (r.empty) empties++
+                }
+                LoadResult.Empty -> Unit
+            }
+        }
+        // Ни одного файла не было: это первый запуск, а не ошибка чтения.
+        if (tried.isEmpty()) return LoadResult.Empty
+        // Все файлы пусты: одна причина словами вместо трёх склеенных руганей разбора (`B-89`).
+        // Это не первый запуск: пустой файл может быть следом потерянной записи, и молча
+        // начинать новый профиль нельзя.
+        if (empties == tried.size) {
+            val words = if (tried.size == 1) {
+                tried.single()
+            } else {
+                "Файл профиля пуст: данных нет ни в одном из ${tried.size} файлов"
+            }
+            return LoadResult.Failed(words, empty = true)
+        }
+        return LoadResult.Failed("профиль не читается. ${tried.joinToString("; ")}")
+    }
+
+    override fun save(profile: Profile, savedAt: String): String? =
+        when (val outcome = saveOutcome(profile, savedAt)) {
+            is SaveOutcome.Saved -> null
+            is SaveOutcome.SavedWithWarning -> outcome.message
+            is SaveOutcome.Failed -> outcome.message
+        }
+
+    /**
+     * Запись с тремя исходами: отказ до подмены файла или предупреждение после неё (дневная копия).
+     * Старый `save` остаётся строкой для импорта и тестов: он возвращает текст и отказа, и замечания.
+     */
+    override fun saveOutcome(profile: Profile, savedAt: String): SaveOutcome {
+        val stamp = savedAt.ifBlank { now() }
+        newerVersionOnDisk()?.let { return SaveOutcome.Failed(it) }
+        if (!dir.isDirectory && !dir.mkdirs()) return SaveOutcome.Failed("не удалось создать папку данных: ${dir.path}")
+
+        // Сначала журнал: запись это факт, который человек уже ввёл. Если профиль не запишется,
+        // журнал вернётся к прежнему содержимому, и половинчатого сохранения не будет.
+        // Хранилище не читало журнал (перезапуск без загрузки, импорт): старые записи нужны и для
+        // решения «дописать или переписать», и для самодостаточной копии .bak.
+        val before = journalOps ?: journalOpsOnDisk()
+        writeJournal(profile.ops, before)?.let { return SaveOutcome.Failed(it) }
+
+        val text = try {
+            ProfileCodec.encode(
+                ProfileFile(
+                    profile = profile.copy(ops = emptyList()),
+                    appVersion = appVersion,
+                    savedAt = stamp,
+                    opsJournal = OPS_NAME,
+                ),
+            )
+        } catch (e: Exception) {
+            rollbackJournal(before)
+            return SaveOutcome.Failed("профиль не удалось превратить в текст: ${e.message ?: "ошибка кодирования"}")
+        }
+        val bytes = text.toByteArray(StandardCharsets.UTF_8)
+        writeSynced(tmp, bytes)?.let {
+            rollbackJournal(before)
+            return SaveOutcome.Failed(it)
+        }
+        // Проверка того, что действительно легло на диск, а не только в буфер.
+        val onDisk = try {
+            tmp.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            tmp.delete()
+            rollbackJournal(before)
+            return SaveOutcome.Failed("временный файл не читается: ${e.message ?: "ошибка чтения"}")
+        }
+        verification(onDisk)?.let {
+            tmp.delete()
+            rollbackJournal(before)
+            return SaveOutcome.Failed("временный файл не читается: $it")
+        }
+        savePreviousAsBak(before, profile)?.let {
+            tmp.delete()
+            rollbackJournal(before)
+            return SaveOutcome.Failed(it)
+        }
+        moveAtomically(tmp, main)?.let {
+            rollbackJournal(before)
+            return SaveOutcome.Failed(it)
+        }
+        // Профиль заменён: только теперь журнал считается записанным.
+        journalOps = profile.ops
+        // Копия дня: ошибка копии не отменяет сохранение, но и не молчит. Это замечание, а не отказ.
+        val warning = writeDailyCopy({ fullText(profile, stamp) }, stamp)
+        return if (warning == null) SaveOutcome.Saved else SaveOutcome.SavedWithWarning(warning)
+    }
+
+    /**
+     * Запись в копию, из которой профиль прочитан (`B-158`, `B-199`).
+     *
+     * Основной файл не трогается: пока человек не решил сделать копию основным файлом, подменять
+     * его нельзя. Копия пишется самодостаточной: записи лежат внутри профиля, журнал ей не нужен.
+     */
+    override fun saveToBackup(name: String, profile: Profile, savedAt: String): String? {
+        if (name.contains('/') || name.contains('\\') || name.contains("..")) {
+            return "недопустимое имя копии: $name"
+        }
+        val file = if (name == BAK_NAME) bak else File(backupsDir, name)
+        if (name != BAK_NAME && name !in backupNames()) return "копия $name не найдена"
+        val stamp = savedAt.ifBlank { now() }
+        val text = try {
+            ProfileCodec.encode(
+                ProfileFile(profile = profile, appVersion = appVersion, savedAt = stamp),
+            )
+        } catch (e: Exception) {
+            return "профиль не удалось превратить в текст: ${e.message ?: "ошибка кодирования"}"
+        }
+        writeSynced(file, text.toByteArray(StandardCharsets.UTF_8))?.let { return it }
+        val back = try {
+            file.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            return "копия не читается после записи: ${e.message ?: "ошибка чтения"}"
+        }
+        return verification(back)?.let { "копия не читается после записи: $it" }
+    }
+
+    /** Человек нажал «Сделать основным»: копия становится основным файлом. */
+    override fun promoteBackup(name: String, profile: Profile, savedAt: String): String? =
+        save(profile, savedAt)
+
+    override fun promoteBackupOutcome(name: String, profile: Profile, savedAt: String): SaveOutcome =
+        saveOutcome(profile, savedAt)
+
+    override fun backups(): List<BackupInfo> = backupNames()
+        .sortedDescending()
+        .map { BackupInfo(it, it.removeSuffix(".json")) }
+
+    /** Просмотр копии без записи: только чтение и миграции, профиль на диске не меняется. */
+    override fun peek(name: String): LoadResult {
+        if (name.contains('/') || name.contains('\\') || name.contains("..")) {
+            return LoadResult.Failed("недопустимое имя копии: $name")
+        }
+        if (name !in backupNames()) return LoadResult.Failed("копия $name не найдена")
+        return read(File(backupsDir, name), remember = false)
+    }
+
+    /** Папка других профилей: полные файлы профиля, по одному на профиль. */
+    private val profilesDir: File get() = File(dir, PROFILES_DIR)
+
+    override fun profiles(): List<BackupInfo> {
+        val folder = profilesDir
+        if (!folder.isDirectory) return emptyList()
+        return folder.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.map { f -> BackupInfo(f.name, f.nameWithoutExtension) }
+            ?.sortedBy { it.savedAt }
+            ?: emptyList()
+    }
+
+    override fun saveAs(name: String, profile: Profile, savedAt: String): String? {
+        // Имя приходит из интерфейса: выход за папку профилей запрещён.
+        val safe = safeName(name) ?: return "недопустимое имя профиля: $name"
+        val folder = profilesDir
+        if (!folder.isDirectory && !folder.mkdirs()) return "нет папки профилей: ${folder.path}"
+        val file = File(folder, "$safe.json")
+        // Записи лежат в самом файле профиля: у отдельного профиля свой журнал не ведётся.
+        val text = ProfileCodec.encode(
+            ProfileFile(profile = profile, appVersion = appVersion, savedAt = savedAt.ifBlank { now() }),
+        )
+        return try {
+            file.writeText(text)
+            null
+        } catch (e: Exception) {
+            "профиль $safe не записан: ${e.message}"
+        }
+    }
+
+    override fun peekProfile(name: String): LoadResult {
+        val safe = safeName(name) ?: return LoadResult.Failed("недопустимое имя профиля: $name")
+        val file = File(profilesDir, "$safe.json")
+        if (!file.isFile) return LoadResult.Failed("профиль $safe не найден")
+        return read(file, remember = false)
+    }
+
+    /** Имя профиля без пути: буквы, цифры, пробел, дефис и подчёркивание. */
+    private fun safeName(name: String): String? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.any { !(it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_') }) return null
+        return trimmed
+    }
+
+    override fun restore(name: String): LoadResult {
+        // Имя приходит из интерфейса: выход за папку копий запрещён, иначе восстанавливать можно что угодно.
+        if (name.contains('/') || name.contains('\\') || name.contains("..")) {
+            return LoadResult.Failed("недопустимое имя копии: $name")
+        }
+        if (name !in backupNames()) return LoadResult.Failed("копия $name не найдена")
+        return when (val r = read(File(backupsDir, name), remember = false)) {
+            is LoadResult.Ok -> {
+                val problem = save(r.profile, now())
+                if (problem != null) {
+                    LoadResult.Failed("копия $name прочитана, но не записана: $problem")
+                } else {
+                    LoadResult.Ok(r.profile, ProfileSource.BACKUP)
+                }
+            }
+            else -> r
+        }
+    }
+
+    /**
+     * Чтение одного файла: миграции применяются здесь, поэтому дальше профиль всегда текущей схемы.
+     * [remember] значит «это живая пара с журналом»: только тогда хранилище запоминает, что в журнале,
+     * чтобы следующая запись знала, дописывать строку или переписать файл.
+     */
+    private fun read(file: File, remember: Boolean): LoadResult {
+        val text = try {
+            file.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            return LoadResult.Failed("файл ${file.name} не читается: ${e.message ?: "ошибка чтения"}")
+        }
+        // Пустой файл это не порча разметки, а её отсутствие: человеку это называется словами,
+        // а не руганью разбора JSON (`B-89`).
+        if (text.isBlank()) {
+            return LoadResult.Failed("Файл профиля пуст: в файле ${file.name} нет данных", empty = true)
+        }
+        return try {
+            val upgraded = ProfileCodec.decode(text)
+            val journal = withJournal(file, upgraded)
+            if (remember) {
+                journalOps = if (upgraded.opsJournal.isBlank()) null else journal.profile.ops
+                journalNeedsRewrite = journal.needsRewrite
+            }
+            LoadResult.Ok(journal.profile, ProfileSource.MAIN, journal.notice)
+        } catch (e: SchemaMismatchException) {
+            LoadResult.Failed(e.message ?: "файл другой схемы", e.found)
+        } catch (e: JournalMissingException) {
+            LoadResult.Failed(e.message ?: "журнал записей не найден")
+        } catch (e: JournalLineException) {
+            LoadResult.Failed(e.message ?: "журнал записей не читается")
+        } catch (e: Exception) {
+            LoadResult.Failed("файл ${file.name} не разбирается: ${e.message ?: "ошибка разбора"}")
+        }
+    }
+
+    /**
+     * Профиль вместе с журналом и тем, что с журналом случилось при чтении.
+     */
+    private class JournalLoad(
+        val profile: Profile,
+        /** Слова для человека про оборванную запись; null значит говорить нечего. */
+        val notice: String? = null,
+        /** Хвост оборвался, а убрать его с диска сразу не удалось: первое сохранение перепишет журнал. */
+        val needsRewrite: Boolean = false,
+    )
+
+    /**
+     * Профиль вместе с его журналом. Файл без имени журнала записи уже содержит: так выглядят файлы
+     * прежних схем, дневные копии и выгрузка для переноса.
+     *
+     * Оборванный хвост журнала убирается здесь же: половинка записи не должна остаться на диске,
+     * иначе любой читатель этого журнала откажется открыть профиль целиком.
+     */
+    private fun withJournal(file: File, upgraded: ProfileFile): JournalLoad {
+        val name = upgraded.opsJournal
+        if (name.isBlank()) return JournalLoad(upgraded.profile)
+        val journalFile = File(file.parentFile ?: dir, name)
+        if (!journalFile.isFile) throw JournalMissingException(name)
+        val text = try {
+            journalFile.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            throw JournalMissingException(name)
+        }
+        val reading = OpsJournal.read(text, name)
+        val profile = upgraded.profile.copy(ops = reading.ops)
+        if (!reading.brokenTail) return JournalLoad(profile)
+        // Оборванную сбоем половинку записи убираем с диска сразу: иначе любой читатель журнала,
+        // в том числе прежний APK, откажется открыть профиль целиком из-за одной недописанной строки.
+        // Убрать не удалось, значит хвост снимет первое же сохранение: `needsRewrite` не даст
+        // дописать строку после половинки.
+        val failed = rewriteJournal(reading.ops, journalFile)
+        return JournalLoad(
+            profile = profile,
+            notice = journalTailNotice(reading.ops.size),
+            needsRewrite = failed != null,
+        )
+    }
+
+    /** Записи журнала с диска: нужны, если хранилище ещё не читало профиль в этом запуске. */
+    private fun journalOpsOnDisk(): List<Op>? {
+        if (!journal.isFile) return null
+        return try {
+            OpsJournal.read(journal.readText(StandardCharsets.UTF_8), OPS_NAME).ops
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Запись журнала: не тронуть, дописать хвост или переписать целиком. null значит записано. */
+    private fun writeJournal(ops: List<Op>, before: List<Op>?): String? {
+        // Хвост журнала оборвался при сбое, а убрать его при чтении не удалось: первое же сохранение
+        // переписывает журнал целиком. Дописать строку после половинки значило бы спрятать порчу
+        // в середину файла, а там она стоит человеку всех записей.
+        if (journalNeedsRewrite) {
+            rewriteJournal(ops)?.let { return it }
+            journalNeedsRewrite = false
+            return null
+        }
+        if (before != null && ops == before) return null
+        // Журнал пропал или его ещё нет: дописывать некуда, пишем весь журнал целиком.
+        if (before != null && journal.isFile && ops.size > before.size && ops.subList(0, before.size) == before) {
+            return appendJournal(ops.subList(before.size, ops.size))
+        }
+        return rewriteJournal(ops)
+    }
+
+    /** Дописывает строки в конец журнала. Прежнее содержимое не трогается: в этом и смысл журнала. */
+    private fun appendJournal(tail: List<Op>): String? {
+        if (tail.isEmpty()) return null
+        if (!dir.isDirectory && !dir.mkdirs()) return "не удалось создать папку данных: ${dir.path}"
+        val prefix = if (journal.length() > 0 && lastByteIsNotNewline()) "\n" else ""
+        val text = buildString {
+            append(prefix)
+            for (op in tail) append(OpsJournal.line(op)).append('\n')
+        }
+        val was = journal.length()
+        return try {
+            FileOutputStream(journal, true).use { out ->
+                out.write(text.toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            // Проверка того, что легло на диск: читаем назад только тот кусок, который дописали.
+            val landed = RandomAccessFile(journal, "r").use { file ->
+                file.seek(was)
+                ByteArray((journal.length() - was).toInt()).also { file.readFully(it) }.toString(StandardCharsets.UTF_8)
+            }
+            if (landed != text) "журнал записей дописан, но не читается обратно" else null
+        } catch (e: IOException) {
+            "не удалось дописать журнал записей: ${e.message ?: "ошибка ввода вывода"}"
+        }
+    }
+
+    /** Последний байт журнала не перевод строки. Нужен до дописывания, чтобы не склеить две записи. */
+    private fun lastByteIsNotNewline(): Boolean = try {
+        RandomAccessFile(journal, "r").use { file ->
+            file.seek(file.length() - 1)
+            file.read() != '\n'.code
+        }
+    } catch (e: IOException) {
+        false
+    }
+
+    /** Переписывает журнал целиком через временный файл: половина журнала хуже старого журнала. */
+    private fun rewriteJournal(ops: List<Op>, target: File = journal): String? {
+        if (!dir.isDirectory && !dir.mkdirs()) return "не удалось создать папку данных: ${dir.path}"
+        val text = buildString { for (op in ops) append(OpsJournal.line(op)).append('\n') }
+        val temp = File(target.parentFile ?: dir, target.name + ".tmp")
+        writeSynced(temp, text.toByteArray(StandardCharsets.UTF_8))?.let {
+            return "не удалось записать журнал записей: $it"
+        }
+        // Проверка того, что легло на диск: журнал, который не читается обратно, хуже прежнего.
+        val landed = try {
+            temp.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            temp.delete()
+            return "журнал записей не читается обратно: ${e.message ?: "ошибка чтения"}"
+        }
+        if (landed != text) {
+            temp.delete()
+            return "журнал записей записан не целиком"
+        }
+        moveAtomically(temp, target)?.let { return "не удалось заменить журнал записей: $it" }
+        return null
+    }
+
+    /** Возврат журнала к прежнему содержимому, когда профиль записать не удалось. */
+    private fun rollbackJournal(before: List<Op>?) {
+        if (before == null) {
+            // Журнала до этой записи не было: оставлять его с одной записью нельзя, профиль её не знает.
+            journal.delete()
+            return
+        }
+        rewriteJournal(before)
+    }
+
+    /** Полный текст профиля с записями: так пишется дневная копия, чтобы её можно было вернуть одну. */
+    private fun fullText(profile: Profile, stamp: String): String = ProfileCodec.encode(
+        ProfileFile(profile = profile, appVersion = appVersion, savedAt = stamp),
+    )
+
+    /** Читается ли текст обратно. null означает, что всё в порядке. */
+    private fun verification(text: String): String? {
+        return try {
+            ProfileCodec.decode(text)
+            null
+        } catch (e: SchemaMismatchException) {
+            e.message
+        } catch (e: Exception) {
+            e.message ?: "текст профиля не разбирается"
+        }
+    }
+
+    private fun newerText(found: Int): String =
+        "данные из более новой версии: схема $found, приложение знает ${ProfileCodec.SCHEMA}"
+
+    /**
+     * Версия файла на диске выше известной. Писать в такой файл нельзя, иначе старый APK потеряет
+     * незнакомые поля. Если файл не читается, его версию узнать неоткуда: тогда решает проверка ниже.
+     */
+    private fun newerVersionOnDisk(): String? {
+        for (file in listOf(main, bak)) {
+            if (!file.isFile) continue
+            // Версия стоит первым полем: читать шестимегабайтную копию целиком ради одного числа нельзя.
+            val head = headOf(file) ?: continue
+            // Голова не разобралась (чужая разметка): тогда читаем целиком, чтобы не пропустить новую схему.
+            val version = schemaVersionOf(head) ?: schemaVersionOf(file.readText(StandardCharsets.UTF_8)) ?: continue
+            if (version > ProfileCodec.SCHEMA) return newerText(version)
+        }
+        return null
+    }
+
+    /** Начало файла без полного чтения: для версии схемы и признака ссылки на журнал. */
+    private fun headOf(file: File, bytes: Int = 2_048): String? = try {
+        val buffer = ByteArray(bytes)
+        val read = file.inputStream().use { it.read(buffer) }
+        String(buffer, 0, if (read < 0) 0 else read, StandardCharsets.UTF_8)
+    } catch (e: IOException) {
+        null
+    }
+
+    /**
+     * Прежний основной уходит в `.bak` самодостаточным: профиль и его записи в одном файле (`B-266`).
+     *
+     * Ссылку на общий журнал сюда класть нельзя: журнал к этому времени уже содержит новые записи,
+     * и старая копия смешала бы старые настройки с новыми тратами. Записи берутся из памяти до записи
+     * журнала ([beforeOps]).
+     *
+     * Копия пишется не на каждой трате: если настройки не менялись и копия уже есть, писать её заново
+     * значило бы переписывать весь журнал на каждую запись. Свежесть на день держит дневная копия.
+     * Ошибка копии отменяет сохранение: без годной прежней копии подмена основного файла рискованна.
+     */
+    private fun savePreviousAsBak(beforeOps: List<Op>?, next: Profile): String? {
+        if (!main.isFile) return null
+        val text = try {
+            main.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            return "не удалось прочитать прежний профиль: ${e.message ?: "ошибка чтения"}"
+        }
+        val oldFile = try {
+            ProfileCodec.decode(text)
+        } catch (e: Exception) {
+            // Битый прежний основной не переносим в копию: одна ошибка не должна уничтожать обе копии.
+            return null
+        }
+        // Настройки те же: копия уже хранит их со своими записями, переписывать её на каждую трату незачем.
+        // Старая копия со ссылкой на журнал самодостаточной не считается: её надо заменить при первой возможности.
+        if (!bakNeedsRefresh && oldFile.profile.copy(ops = emptyList()) == next.copy(ops = emptyList()) && bakIsSelfContained()) return null
+        // Старых записей нет в памяти (хранилище не читало журнал): честную копию собрать нечем.
+        val old = beforeOps ?: return null
+        val selfContained = ProfileFile(
+            profile = oldFile.profile.copy(ops = old),
+            appVersion = oldFile.appVersion.ifBlank { appVersion },
+            savedAt = oldFile.savedAt,
+        )
+        val bakText = try {
+            ProfileCodec.encode(selfContained)
+        } catch (e: Exception) {
+            return "прежний профиль не удалось превратить в текст: ${e.message ?: "ошибка кодирования"}"
+        }
+        writeSynced(bakTmp, bakText.toByteArray(StandardCharsets.UTF_8))?.let {
+            return "не удалось обновить копию .bak: $it"
+        }
+        val back = try {
+            bakTmp.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            bakTmp.delete()
+            return "копия .bak не читается: ${e.message ?: "ошибка чтения"}"
+        }
+        val check = try {
+            ProfileCodec.decode(back)
+        } catch (e: Exception) {
+            bakTmp.delete()
+            return "копия .bak не читается: ${e.message ?: "ошибка разбора"}"
+        }
+        if (check.profile != selfContained.profile) {
+            bakTmp.delete()
+            return "копия .bak не совпала с прежним профилем"
+        }
+        val moved = moveAtomically(bakTmp, bak)
+        if (moved == null) {
+            bakSelfContained = true
+            bakNeedsRefresh = false
+        }
+        return moved
+    }
+
+    /**
+     * Самодостаточна ли копия: в её голове `opsJournal` пуст. Читается только начало файла,
+     * а не все записи: иначе проверка стоила бы столько же, сколько перезапись журнала.
+     * Поле стоит в начале разметки (схема, версия, время), восьми килобайт хватает с запасом.
+     */
+    private fun bakIsSelfContained(): Boolean {
+        bakSelfContained?.let { return it }
+        if (!bak.isFile) {
+            bakSelfContained = false
+            return false
+        }
+        val head = headOf(bak, 8_192) ?: run {
+            bakSelfContained = false
+            return false
+        }
+        val key = head.indexOf("\"opsJournal\"")
+        // Поля нет в голове: запись внутри профиля, ссылки на журнал нет.
+        if (key < 0) {
+            bakSelfContained = true
+            return true
+        }
+        val colon = head.indexOf(':', key)
+        val open = if (colon < 0) -1 else head.indexOf('"', colon + 1)
+        val close = if (open < 0) -1 else head.indexOf('"', open + 1)
+        val value = close == open + 1
+        bakSelfContained = value
+        return value
+    }
+
+    /**
+     * Пишет файл целиком и сбрасывает данные на диск до переименования: иначе после сбоя питания
+     * на месте файла может оказаться ноль байт.
+     */
+    private fun writeSynced(file: File, bytes: ByteArray): String? = try {
+        FileOutputStream(file).use { out ->
+            out.write(bytes)
+            out.flush()
+            out.fd.sync()
+        }
+        null
+    } catch (e: IOException) {
+        file.delete()
+        "не удалось записать ${file.name}: ${e.message ?: "ошибка ввода вывода"}"
+    }
+
+    private fun moveAtomically(from: File, to: File): String? = try {
+        try {
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: AtomicMoveNotSupportedException) {
+            // Файловая система без атомарной замены: переименование в той же папке всё равно одно действие.
+            Files.move(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        null
+    } catch (e: IOException) {
+        from.delete()
+        "не удалось заменить ${to.name}: ${e.message ?: "ошибка переименования"}"
+    }
+
+    /**
+     * Копия дня и месяца: раз в день, при первом сохранении. Копия самодостаточна, поэтому полный текст
+     * профиля с записями собирается только тогда, когда копии ещё нет. Лишние старые копии удаляются.
+     */
+    private fun writeDailyCopy(full: () -> String, stamp: String): String? {
+        val day = dayOf(stamp)
+            ?: return "профиль сохранён, но копия дня не сделана: время «$stamp» не в формате гггг-мм-дд"
+        if (!backupsDir.isDirectory && !backupsDir.mkdirs()) {
+            return "профиль сохранён, но копия дня не сделана: нет папки $BACKUPS_DIR"
+        }
+        val daily = File(backupsDir, BackupPolicy.dailyName(day))
+        val monthly = File(backupsDir, BackupPolicy.monthlyName(day))
+        if (!daily.isFile) {
+            val bytes = full().toByteArray(StandardCharsets.UTF_8)
+            writeSynced(daily, bytes)?.let { return "профиль сохранён, но копия дня не сделана: $it" }
+            // Месячная копия повторяет последнюю дневную своего месяца.
+            writeSynced(monthly, bytes)?.let { return "профиль сохранён, но копия месяца не сделана: $it" }
+        } else if (!monthly.isFile) {
+            // Копию дня уже делали, а месячную потеряли: восстанавливаем из текущего профиля.
+            writeSynced(monthly, full().toByteArray(StandardCharsets.UTF_8))
+                ?.let { return "профиль сохранён, но копия месяца не сделана: $it" }
+        }
+        for (name in BackupPolicy.extra(backupsDir.list()?.toList().orEmpty())) {
+            val old = File(backupsDir, name)
+            if (!old.delete() && old.exists()) {
+                return "профиль сохранён, но старую копию $name удалить не удалось"
+            }
+        }
+        return null
+    }
+
+    /** Имена копий: дневные и месячные. Чужие файлы в папке копий не наши и в список не попадают. */
+    private fun backupNames(): List<String> = backupsDir.list()
+        ?.filter { BackupPolicy.isDaily(it) || BackupPolicy.isMonthly(it) }
+        .orEmpty()
+
+    /** День сохранения из строки времени: «гггг-мм-ддTчч:мм:сс» или просто «гггг-мм-дд». */
+    private fun dayOf(stamp: String): String? {
+        if (stamp.length < 10) return null
+        val day = stamp.substring(0, 10)
+        return try {
+            Date.parse(day)
+            day
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /** Часы читаются только здесь: в общем коде времени нет, «сегодня» приходит снаружи. */
+    private fun now(): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).format(JDate())
+
+    companion object {
+        const val MAIN_NAME = "profile.json"
+
+        /** Папка других профилей рядом с основным (`B-231`). */
+        const val PROFILES_DIR = "profiles"
+        const val BAK_NAME = "profile.json.bak"
+        const val TMP_NAME = "profile.json.tmp"
+
+        /** Временный файл копии `.bak`: не может совпадать с основным, он уже несёт новый профиль. */
+        const val BAK_TMP_NAME = "profile.json.bak.tmp"
+
+        /** Журнал записей: одна запись в строке. Имя входит в формат файла профиля. */
+        const val OPS_NAME = "ops.jsonl"
+        const val BACKUPS_DIR = "backups"
+    }
+}

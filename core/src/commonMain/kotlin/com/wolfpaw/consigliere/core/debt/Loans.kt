@@ -1,0 +1,825 @@
+package com.wolfpaw.consigliere.core.debt
+
+import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.divRound
+import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.Bp
+import com.wolfpaw.consigliere.core.model.Loan
+import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.LoanTerms
+import com.wolfpaw.consigliere.core.model.PaymentKind
+import com.wolfpaw.consigliere.core.model.PrepayEffect
+
+// ---------------------------------------------------------------------------------------------
+// Время
+// ---------------------------------------------------------------------------------------------
+
+/** [count] месяцев подряд, начиная с [from]. */
+fun monthsFrom(from: YearMonth, count: Int): List<YearMonth> {
+    require(count >= 0) { "месяцев не может быть меньше нуля: $count" }
+    val out = ArrayList<YearMonth>(count)
+    var m = from
+    repeat(count) { out += m; m = m.next() }
+    return out
+}
+
+/** Месяцы с [from] по [last] включительно; [last] раньше [from] - пусто. */
+fun monthsThrough(from: YearMonth, last: YearMonth): List<YearMonth> =
+    if (last < from) emptyList() else monthsFrom(from, monthsBetween(from, last) + 1)
+
+/** Сколько месяцев от [a] до [b]: 2026-11 → 2027-02 это 3. */
+fun monthsBetween(a: YearMonth, b: YearMonth): Int = (b.y - a.y) * 12 + (b.m - a.m)
+
+/** Месяц через [n] месяцев: 2026-11 плюс 3 это 2027-02. */
+fun YearMonth.plusMonths(n: Int): YearMonth = YearMonth((y * 12 + (m - 1) + n) / 12, (y * 12 + (m - 1) + n) % 12 + 1)
+
+/** Дата через [n] месяцев: день тот же, в коротком месяце - его последний день. */
+fun Date.plusMonths(n: Int): Date {
+    val ym = this.ym.plusMonths(n)
+    return Date(ym.y, ym.m, minOf(d, ym.days))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Условия кредита
+// ---------------------------------------------------------------------------------------------
+
+/** Запись условий, действующая в день [d]: последняя с датой не позже. null - только основная ставка кредита. */
+fun Loan.termAt(d: Date): LoanTerms? = terms.filter { it.from <= d }.maxByOrNull { it.from }
+
+/**
+ * Годовая ставка на день [d] по истории условий. Не зависит от порядка записей в списке,
+ * поэтому «ставка с даты», добавленная задним числом, всё равно берётся последней.
+ */
+fun Loan.rateAt(d: Date): Bp = termAt(d)?.rateBp ?: rateBp
+
+/** Обязательный платёж, действующий в день [d]. */
+fun Loan.paymentAt(d: Date): Kop = termAt(d)?.payment ?: payment
+
+/**
+ * Новые условия с даты [from]. Что не задано, берётся из условий на эту дату. Запись с той же датой заменяется,
+ * более поздние записи не трогаются: каждая хранит свои значения (прошлое не переписывается).
+ */
+fun Loan.changedFrom(from: Date, rateBp: Bp? = null, payment: Kop? = null): Loan {
+    val next = LoanTerms(from, rateBp ?: rateAt(from), payment ?: paymentAt(from))
+    return copy(terms = (terms.filter { it.from != from } + next).sortedBy { it.from })
+}
+
+/** Убрать запись условий с даты [from]: будущую ставку, которую банк не ввёл. */
+fun Loan.withoutChangeFrom(from: Date): Loan = copy(terms = terms.filter { it.from != from })
+
+/**
+ * Отсрочка платежа на месяц [ym]: платежа в нём нет, проценты уходят в долг (решение владельца 28.11, `B-36`).
+ * Один месяц это одна запись: второй раз тот же месяц ничего не меняет, а не удваивает отсрочку.
+ */
+fun Loan.skipping(ym: YearMonth): Loan =
+    if (skips(ym)) this else copy(skipMonths = (skipMonths + ym).sorted())
+
+/** Снять отсрочку с месяца [ym]: платёж этого месяца возвращается в график. */
+fun Loan.notSkipping(ym: YearMonth): Loan = copy(skipMonths = skipMonths.filter { it != ym })
+
+/** Сколько месяцев отсрочки у кредита осталось с месяца [from] включительно: прошлые не считаются. */
+fun Loan.skipsFrom(from: YearMonth): List<YearMonth> = skipMonths.filter { it >= from }.sorted()
+
+/** Записать льготный период: с месяца [from] на [months] месяцев (решение владельца 28.11, `B-38`). */
+fun Loan.withGrace(from: YearMonth, months: Int): Loan = copy(graceFrom = from, graceMonths = months)
+
+/** Снять льготный период целиком. Месяцы, которые уже прожиты, экран трогать не даёт. */
+fun Loan.withoutGrace(): Loan = copy(graceFrom = null, graceMonths = 0)
+
+/** Последний месяц льготного периода или null, если периода нет. */
+fun Loan.graceLast(): YearMonth? {
+    val from = graceFrom ?: return null
+    return if (graceMonths < 1) null else from.plusMonths(graceMonths - 1)
+}
+
+/**
+ * Что случилось с платежом месяца: ничего, отсрочка одного месяца (`B-36`) или льготный период (`B-38`).
+ *
+ * Льгота главнее отсрочки: экран не даёт записать одно на другое, а если такой файл всё же пришёл,
+ * месяц всё равно не платится дважды, и пометка у него одна.
+ */
+enum class PauseKind { SKIP, GRACE }
+
+/** Чем месяц без платежа объясняется; null значит обычный месяц с платежом. */
+fun Loan.pauseOf(ym: YearMonth): PauseKind? = when {
+    inGrace(ym) -> PauseKind.GRACE
+    skips(ym) -> PauseKind.SKIP
+    else -> null
+}
+
+/**
+ * Тело дифференцированного платежа: остаток, поделённый на срок, в большую сторону.
+ *
+ * Вверх, а не вниз: при округлении вниз последний месяц остался бы нетронутым и появился бы лишний
+ * платёж в копейку. При округлении вверх кредит закрывается ровно за [termMonths] платежей,
+ * а последний бывает меньше остальных, потому что его ограничивает остаток.
+ */
+fun differentiatedBody(balance: Kop, termMonths: Int): Kop {
+    require(termMonths >= 1) { "срок меньше месяца: $termMonths" }
+    if (balance.v <= 0L) return Kop(0)
+    return Kop((balance.v + termMonths - 1) / termMonths)
+}
+
+/** Тело, при котором кредит закроется в месяц [by]: остаток делится на месяцы с [from] по [by]. */
+fun bodyToCloseBy(balance: Kop, from: YearMonth, by: YearMonth): Kop {
+    if (balance.v <= 0L || by < from) return Kop(0)
+    return differentiatedBody(balance, monthsBetween(from, by) + 1)
+}
+
+/**
+ * Платёж дифференцированного кредита в ближайший месяц: тело из остатка и срока плюс проценты на остаток.
+ * Считается тем же правилом, что и график, поэтому карточка и план не расходятся.
+ */
+fun differentiatedPayment(loan: Loan, d: Date): Kop = differentiatedBody(loan.balance, loan.termMonths) +
+    Kop(divRound(loan.balance.v * loan.rateOn(d).v, 120_000L))
+
+/**
+ * Платёж, который человек платит по кредиту в этот месяц: у аннуитета платёж по договору,
+ * у дифференцированного ближайший месяц, он же самый большой из оставшихся.
+ * Одно место для числа, иначе список кредитов, карточка и выгрузка показали бы разные суммы.
+ */
+fun Loan.monthlyPaymentAt(d: Date): Kop = when (kind) {
+    PaymentKind.ANNUITY -> paymentOn(d)
+    PaymentKind.DIFFERENTIATED -> differentiatedPayment(this, d)
+}
+
+/**
+ * Первый месяц с платежом у кредита, открытого [Loan.startsOn]: платёж строго после даты открытия.
+ * null - кредит был с начала плана.
+ */
+fun Loan.firstPayMonth(): YearMonth? = startsOn?.let { if (it.ym.day(day) > it) it.ym else it.ym.next() }
+
+/** Кредит действует в день [d]: уже открыт и ещё не закрыт рефинансированием. */
+fun Loan.openOn(d: Date): Boolean =
+    (startsOn == null || d >= startsOn) && (closedOn == null || d < closedOn)
+
+/** Месяц первого платежа по условиям с даты [from]: платёж в саму дату уже действует по новым условиям. */
+fun Loan.payMonthFrom(from: Date): YearMonth = if (from.ym.day(day) >= from) from.ym else from.ym.next()
+
+// ---------------------------------------------------------------------------------------------
+// График
+// ---------------------------------------------------------------------------------------------
+
+/** Строка месяца по одному кредиту. */
+data class LoanRow(
+    val loan: LoanId,
+    /** Остаток на конец месяца: после процентов, платежа и досрочки. */
+    val balance: Kop,
+    /** Обязательный платёж по графику. */
+    val pay: Kop,
+    /** Досрочка: разовая и по порядку стратегии. */
+    val prepay: Kop,
+    /** Проценты месяца: начислены на остаток на начало месяца. */
+    val interest: Kop,
+    /** Разовые досрочки месяца по своим датам: из них строятся строки обязательств. */
+    val once: List<OncePayment> = emptyList(),
+    /**
+     * Месяц без платежа: отсрочка (`B-36`) или льготный период (`B-38`). В обоих случаях платежа
+     * нет, а проценты ушли в долг. Нужен экрану: строка с нулём платежа без пометки выглядела бы
+     * поломкой графика.
+     */
+    val pause: PauseKind? = null,
+)
+
+/** Месяц погашения: по каждому кредиту и итогами. Строки ищутся по [LoanId], а не по номеру в списке. */
+data class LoanMonth(val ym: YearMonth, val rows: List<LoanRow>, val policy: Kop = Kop(0)) {
+    val payments: Kop get() = Kop(rows.sumOf { it.pay.v })
+    val prepay: Kop get() = Kop(rows.sumOf { it.prepay.v })
+    val interest: Kop get() = Kop(rows.sumOf { it.interest.v })
+
+    fun row(id: LoanId): LoanRow? = rows.firstOrNull { it.loan == id }
+    fun balanceOf(id: LoanId): Kop = row(id)?.balance ?: Kop(0)
+    fun payOf(id: LoanId): Kop = row(id)?.pay ?: Kop(0)
+    fun prepayOf(id: LoanId): Kop = row(id)?.prepay ?: Kop(0)
+    fun interestOf(id: LoanId): Kop = row(id)?.interest ?: Kop(0)
+}
+
+/**
+ * Разовая досрочка, доведённая до своей даты: сколько денег ушло именно в этот день.
+ * Сумма может быть меньше записанной: больше остатка не платят.
+ */
+data class OncePayment(val date: Date, val amount: Kop) {
+    init { require(amount.v > 0) { "движение досрочки должно быть положительным: $amount" } }
+}
+
+/**
+ * Сколько разовая досрочка хочет внести: «погасить полностью» значит весь остаток с процентами,
+ * иначе записанную сумму. [cap] это то, что вообще есть к погашению на эту дату.
+ */
+private fun want(o: OncePrepay, cap: Long): Long = if (o.full) cap else o.amount.v
+
+/**
+ * Погашение кредитов по месяцам (FIN-PAYOFF).
+ *
+ * Каждый месяц: проценты от остатка на начало, обязательный платёж (не больше остатка с процентами),
+ * затем досрочка - разовая по датам и ежемесячная сумма вместе с платежами уже закрытых кредитов
+ * (снежный ком), по порядку стратегии. В месяцы без досрочки ([PrepayPlan.noPrepay]) ни сумма, ни
+ * платежи закрытых кредитов никуда не идут и остаются на жизнь; разовые досрочки идут всегда.
+ *
+ * Проценты обычного месяца - 1/12 годовых от остатка на начало периода (день после прошлого платежа).
+ * По дням считаются два случая: первый платёж кредита, открытого не в день платежа, и смена ставки
+ * внутри периода. Это те же правила, что в первой версии, с теми же проверочными числами.
+ */
+fun loanSchedule(
+    loans: List<Loan>,
+    months: List<YearMonth>,
+    prepay: PrepayPlan = PrepayPlan(),
+    debts: List<QueueDebt> = emptyList(),
+): List<LoanMonth> {
+    require(loans.map { it.id }.toSet().size == loans.size) { "кредиты с одинаковым идентификатором" }
+    val first = months.firstOrNull()
+    val ids = loans.map { it.id }
+    val order = prepayOrder(loans, prepay, debts, first)
+    // Кредит, который откроется позже начала расчёта, до своего месяца долга не имеет.
+    val bal = LongArray(loans.size) { i ->
+        val l = loans[i]
+        if (l.startsOn != null && first != null && l.startsOn.ym > first) 0L else l.balance.v
+    }
+    // Режим «уменьшить платёж» ставит сюда пересчитанный платёж: дальше он идёт до конца срока.
+    val payOverride = arrayOfNulls<Long>(loans.size)
+    val payOverrideFrom = arrayOfNulls<YearMonth>(loans.size)
+    // Тело дифференцированного платежа: считается один раз из остатка и срока, а потом
+    // уменьшает остаток равными долями. Ноль значит аннуитет: у него платёж один на весь срок.
+    val body = LongArray(loans.size) { i ->
+        val l = loans[i]
+        if (l.kind == PaymentKind.DIFFERENTIATED) differentiatedBody(l.balance, l.termMonths).v else 0L
+    }
+    // Последний уплаченный платёж: у дифференцированного только по нему видно, сколько освободилось.
+    val lastPay = LongArray(loans.size)
+    // Прежняя дата окончания для этого режима: считается один раз на кредит, без всякой досрочки.
+    val naturalEnd = HashMap<Int, YearMonth?>()
+    val naturalDone = HashSet<Int>()
+    fun naturalEndOf(i: Int): YearMonth? {
+        if (i !in naturalDone) {
+            naturalDone += i
+            naturalEnd[i] = loanEndMonth(loanSchedule(listOf(loans[i]), months), loans[i])
+        }
+        return naturalEnd[i]
+    }
+    // Накопление недобранного до минимума досрочки (решение владельца 29.11, `B-104`, «как в первой версии»):
+    // часть меньше минимума банк не принимает, но и не теряет: она переходит на следующий месяц и вносится,
+    // когда вместе с новой месячной суммой дошла до минимума. Это необранная часть плана, а не новые деньги.
+    var carry = 0L
+    return months.map { ym ->
+        var pays = 0L
+        var freed = 0L
+        var interest = 0L
+        val closing = ArrayList<Int>()
+        val each = LongArray(loans.size)
+        val eachPre = LongArray(loans.size)
+        val eachInt = LongArray(loans.size)
+        val eachSkipped = arrayOfNulls<PauseKind>(loans.size)
+        val oncePaid = List(loans.size) { ArrayList<OncePayment>() }
+        loans.forEachIndexed { i, l ->
+            val payDate = ym.day(l.day)
+            val opens = l.startsOn?.ym
+            if (opens != null) {
+                if (ym < opens) return@forEachIndexed
+                if (ym == opens && first != null && opens > first) bal[i] = l.balance.v
+            }
+            // Разовые досрочки этого кредита в этом месяце: у каждой своя дата из записи.
+            val mine = prepay.once.filter { it.loan == l.id && it.date.ym == ym }.sortedBy { it.date }
+            // Досрочки после платежа: каждая гасит то, что осталось на её день.
+            fun payOnce() {
+                mine.forEach { o ->
+                    if (bal[i] == 0L) return@forEach
+                    val x = minOf(want(o, bal[i]), bal[i])
+                    if (x > 0L) {
+                        bal[i] -= x
+                        eachPre[i] += x
+                        oncePaid[i] += OncePayment(o.date, Kop(x))
+                    }
+                }
+            }
+            // Открыт, но первый платёж позже: долг есть, процентов и платежа нет.
+            val firstPay = l.firstPayMonth()
+            if (firstPay != null && ym < firstPay) { payOnce(); return@forEachIndexed }
+            val closed = l.closedOn
+            if (closed != null && ym > closed.ym) { bal[i] = 0L; return@forEachIndexed }
+            if (closed != null && ym == closed.ym) closing += i
+            // Закрыт рефинансированием раньше дня платежа: платежа и процентов нет, но досрочка в свою дату идёт.
+            if (closed != null && ym == closed.ym && payDate > closed) { payOnce(); return@forEachIndexed }
+            if (bal[i] == 0L) {
+                // Освободившийся платёж идёт на досрочку (снежный ком). У аннуитета это платёж по договору,
+                // у дифференцированного последний уплаченный: одного платежа на весь срок у него нет.
+                if (closed == null) {
+                    freed += if (l.kind == PaymentKind.DIFFERENTIATED) lastPay[i] else l.paymentAt(payDate).v
+                }
+                return@forEachIndexed
+            }
+            val int = periodInterest(l, ym, Kop(bal[i]))
+            interest += int.v
+            eachInt[i] = int.v
+            // Отсрочка (решение владельца 28.11, B-36) и льготный период (B-38): обязательного платежа
+            // в этом месяце нет, тело не гасится, а проценты не теряются - они прибавляются к остатку
+            // и уходят в долг. Досрочки в свои даты идут как обычно: это отдельное решение человека,
+            // а не платёж по графику. График один: льгота не заводит второй расчёт.
+            val pause = l.pauseOf(ym)
+            if (pause != null) {
+                bal[i] += int.v
+                payOnce()
+                eachSkipped[i] = pause
+                return@forEachIndexed
+            }
+            val need = bal[i] + int.v
+            val early = mine.filter { it.date <= payDate }
+            // Погашение в свою дату закрывает весь долг: тогда обязательного платежа в этом месяце
+            // нет вовсе. Сначала проценты, потом погашение: [need] их уже включает.
+            val closes = early.isNotEmpty() && early.sumOf { want(it, need) } >= need
+            if (closes) {
+                var left = need
+                early.forEach { o ->
+                    val x = minOf(want(o, need), left)
+                    if (x > 0L) {
+                        oncePaid[i] += OncePayment(o.date, Kop(x))
+                        left -= x
+                    }
+                }
+                bal[i] = 0L
+                eachPre[i] += need
+            } else {
+                // Режим «уменьшить платёж»: платёж пересчитывается так, чтобы кредит закрылся в прежний месяц.
+                // Остаток берётся после досрочек этого месяца: срок остаётся, а платёж становится меньше.
+                val recalc = mine.any { it.effect == PrepayEffect.PAYMENT }
+                val payNow = when {
+                    // Дифференцированный: тело равными долями и проценты на остаток. Досрочка «уменьшать
+                    // платёж» пересчитывает тело так, чтобы кредит закрылся в прежний месяц, и срок остаётся.
+                    l.kind == PaymentKind.DIFFERENTIATED -> {
+                        if (recalc) {
+                            val afterPrepay = maxOf(0L, bal[i] - mine.sumOf { minOf(want(it, bal[i]), bal[i]) })
+                            val by = naturalEndOf(i)
+                            body[i] = if (by == null || by < ym || afterPrepay == 0L) {
+                                body[i]
+                            } else {
+                                bodyToCloseBy(Kop(afterPrepay), ym, by).v
+                            }
+                        }
+                        body[i] + int.v
+                    }
+                    recalc -> {
+                        val afterPrepay = maxOf(0L, bal[i] - mine.sumOf { minOf(want(it, bal[i]), bal[i]) })
+                        val by = naturalEndOf(i)
+                        val fresh = if (by == null || by < ym || afterPrepay == 0L) {
+                            l.paymentAt(payDate).v
+                        } else {
+                            paymentToCloseBy(l, Kop(afterPrepay), ym, by, int).v
+                        }
+                        payOverride[i] = fresh
+                        payOverrideFrom[i] = ym
+                        fresh
+                    }
+                    else -> {
+                        // Новая запись условий после пересчёта главнее: банк назначил свой платёж,
+                        // и план идёт по нему, а не по нашему пересчёту.
+                        val since = payOverrideFrom[i]
+                        val termsWin = since != null && l.terms.any { it.from > since.day(l.day) && it.from <= payDate }
+                        if (payOverride[i] != null && termsWin) {
+                            payOverride[i] = null
+                            payOverrideFrom[i] = null
+                        }
+                        payOverride[i] ?: l.paymentAt(payDate).v
+                    }
+                }
+                val pay = minOf(payNow, need)
+                bal[i] = need - pay
+                pays += pay
+                each[i] = pay
+                lastPay[i] = pay
+                // Досрочки встают в свои даты и гасят то, что осталось после платежа.
+                payOnce()
+            }
+        }
+        // Кредит, закрытый рефинансированием в этот месяц и не раньше дня регулярной досрочки, ещё принимает
+        // ежемесячную досрочку: она идёт в свой день из настроек.
+        val takesExtra = closing.filter { i -> loans[i].closedOn?.let { it >= prepay.dayIn(ym) } == true }
+        closing.filter { it !in takesExtra }.forEach { bal[it] = 0L }
+        var budget = if (prepay.noPrepay(ym)) 0L else {
+            val want = prepay.monthly.v + freed + carry
+            minOf(want, prepay.cap[ym]?.v ?: Long.MAX_VALUE)
+        }
+        // Остаток месяца (FIN-REMAINDER) идёт своим бюджетом поверх ежемесячной досрочки: пропуск месяца
+        // в расписании и политика нехватки на него не действуют, потому что это уже свободные деньги.
+        val wanted = prepay.remainder[ym]?.v ?: 0L
+        // Раскладка бюджета по порядку долгов: и ежемесячная досрочка, и остаток идут одним правилом.
+        // [minimum] это наименьшая частичная досрочка, которую принимает банк: меньшая сумма не платится
+        // и остаётся в бюджете месяца. Остаток долга меньше минимума проходит всегда: это полное закрытие.
+        // [regular] помечает бюджет регулярной досрочки: только он участвует в пересчёте платежа.
+        val regularPaid = LongArray(loans.size)
+        // Что ушло досрочкой в этом месяце: нужно для процентов по дням до дня досрочки (`B-105`).
+        val prepaidHere = LongArray(loans.size)
+        fun distribute(start: Long, minimum: Kop, regular: Boolean): Long {
+            var left = start
+            for (ref in order) {
+                if (left <= 0L) break
+                when (ref) {
+                    is DebtRef.OfLoan -> {
+                        val i = ids.indexOf(ref.id)
+                        if (i < 0) continue
+                        // Кредит, открытый рефинансированием, принимает досрочку только с месяца первого платежа.
+                        if (loans[i].firstPayMonth()?.let { ym < it } == true) continue
+                        val x = minOf(left, bal[i])
+                        if (x <= 0L) continue
+                        if (x < minimum.v && x < bal[i]) continue
+                        bal[i] -= x
+                        left -= x
+                        eachPre[i] += x
+                        prepaidHere[i] += x
+                        if (regular) regularPaid[i] += x
+                    }
+                    is DebtRef.OfCard -> {
+                        val d = debts.firstOrNull { it.ref == ref } ?: continue
+                        val room = d.room(ym).v
+                        if (room <= 0L) continue
+                        val x = minOf(left, room)
+                        left -= d.repay(ym, Kop(x)).v
+                    }
+                }
+            }
+            return left
+        }
+        val leftRegular = distribute(budget, prepay.minimum, true)
+        // Остаток бюджета не теряется: он копится до следующего месяца. В пропущенном месяце накопление
+        // не тратится и не сбрасывается, а без единого долга копить некуда.
+        carry = when {
+            prepay.noPrepay(ym) -> carry
+            leftRegular > 0L && (loans.indices.any { bal[it] > 0L } || debts.isNotEmpty()) -> leftRegular
+            else -> 0L
+        }
+        // Пересчёт платежа (решение владельца 28.11, `B-44`): регулярная досрочка уменьшает платёж, а не срок.
+        // Она встаёт после платежа месяца, поэтому новый платёж действует со следующего месяца, а срок
+        // остаётся прежним: кредит закрывается в тот же месяц, что без досрочки.
+        if (prepay.effect == PrepayEffect.PAYMENT) {
+            loans.indices.forEach { i ->
+                if (regularPaid[i] <= 0L || bal[i] <= 0L) return@forEach
+                val by = naturalEndOf(i)
+                if (by == null || by <= ym) return@forEach
+                when (loans[i].kind) {
+                    PaymentKind.DIFFERENTIATED -> body[i] = bodyToCloseBy(Kop(bal[i]), ym.next(), by).v
+                    PaymentKind.ANNUITY -> {
+                        payOverride[i] = paymentToCloseBy(loans[i], Kop(bal[i]), ym.next(), by).v
+                        payOverrideFrom[i] = ym
+                    }
+                }
+            }
+        }
+        val policyApplied = wanted - distribute(wanted, Kop(0), false)
+        // Проценты по дням до дня досрочки (решение владельца 29.11, `B-105`): банк берёт проценты за дни,
+        // когда деньги были должны. Тело, погашенное раньше дня платежа, после своего дня процентов не несёт,
+        // погашенное позже - несёт их ещё несколько дней. Поправка та же, что в первой версии:
+        // сумма × ставка × дни / 365, знак даёт разница дня досрочки и дня платежа.
+        loans.indices.forEach { i ->
+            val payDate = ym.day(loans[i].day)
+            fun corrOf(amount: Long, day: Date): Long {
+                val days = day.epochDay - payDate.epochDay
+                return if (amount <= 0L || days == 0L) 0L
+                else divRound(amount * loans[i].rateAt(day).v * days, 3_650_000L)
+            }
+            var corr = corrOf(prepaidHere[i], prepay.dayIn(ym))
+            oncePaid[i].forEach { corr += corrOf(it.amount.v, it.date) }
+            if (corr != 0L) {
+                eachInt[i] += corr
+                bal[i] = maxOf(0L, bal[i] + corr)
+            }
+        }
+        takesExtra.forEach { bal[it] = 0L }
+        LoanMonth(
+            ym,
+            loans.indices.map { i ->
+                LoanRow(
+                    ids[i],
+                    Kop(bal[i]),
+                    Kop(each[i]),
+                    Kop(eachPre[i]),
+                    Kop(eachInt[i]),
+                    oncePaid[i],
+                    eachSkipped[i],
+                )
+            },
+            Kop(policyApplied),
+        )
+    }
+}
+
+/**
+ * Проценты месяца [ym] по кредиту [l] с остатком [bal] на начало периода (до платежа [Loan.day]).
+ *
+ * Обычно месячные: остаток × ставка периода / 12, ставка - на первый день периода (день после прошлого платежа).
+ * По дням - в двух случаях: первый платёж кредита, открытого [Loan.startsOn] не в день платежа (дни от открытия
+ * до платежа), и смена ставки внутри периода. Смена ставки в первый день периода или раньше действует на весь
+ * период. Так же считает первая версия, числа совпадают до копейки.
+ */
+private fun periodInterest(l: Loan, ym: YearMonth, bal: Kop): Kop {
+    val prev = ym.prev().day(l.day)
+    val pay = ym.day(l.day)
+    val open = l.startsOn
+    if (open != null && open > prev && ym == l.firstPayMonth()) {
+        var sum = 0L
+        var d: Date = open
+        while (d < pay) { sum += l.rateAt(d).v; d = d.plusDays(1) }
+        return Kop(divRound(bal.v * sum, 3_650_000L))
+    }
+    if (l.terms.any { it.from > prev && it.from < pay }) {
+        var sum = 0L
+        var days = 0L
+        var d = prev
+        while (d < pay) { sum += l.rateAt(d).v; days++; d = d.plusDays(1) }
+        return Kop(divRound(bal.v * sum, 120_000L * days))
+    }
+    return Kop(divRound(bal.v * l.rateAt(prev).v, 120_000L))
+}
+
+/**
+ * Остаток на начало месяца [month] по графику: остаток предыдущего месяца. Для первого месяца графика
+ * начало задаёт [first] - остаток из карточки кредита. Месяц вне графика даёт [first], если он раньше первого.
+ */
+fun List<LoanMonth>.balanceBefore(month: YearMonth, id: LoanId, first: Kop): Kop {
+    val prev = firstOrNull { it.ym >= month }?.ym?.prev() ?: lastOrNull()?.ym ?: return first
+    return firstOrNull { it.ym == prev }?.balanceOf(id) ?: first
+}
+
+/** Накопленные проценты по кредиту на конец месяца [month]: сумма процентов всех месяцев графика до него включительно. */
+fun List<LoanMonth>.interestThrough(month: YearMonth, id: LoanId): Kop =
+    Kop(filter { it.ym <= month }.sumOf { it.interestOf(id).v })
+
+/** Месяц закрытия кредита в графике: первый месяц с нулевым остатком после открытия. null - не закрылся в графике. */
+fun loanEndMonth(months: List<LoanMonth>, loan: Loan): YearMonth? {
+    val open = loan.startsOn?.ym
+    return months.firstOrNull { (open == null || it.ym >= open) && it.balanceOf(loan.id).v == 0L }?.ym
+}
+
+/** Месяц, когда закрыты все кредиты списка (null - до конца графика есть долг). */
+fun allLoansClosed(months: List<LoanMonth>): YearMonth? =
+    months.firstOrNull { it.rows.all { r -> r.balance.v == 0L } }?.ym
+
+// ---------------------------------------------------------------------------------------------
+// Долг на дату
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Долг на день: остаток после последнего платежа и проценты за прошедшие дни по ставке каждого дня.
+ * [since] - день последнего платежа (проценты идут со следующего).
+ */
+data class LoanDebt(val principal: Kop, val accrued: Kop, val days: Int, val since: Date) {
+    val total: Kop get() = principal + accrued
+}
+
+/**
+ * Долг кредита на день [d] по графику [months]. Проценты идут со дня последнего платежа по ставке каждого дня
+ * (остаток × сумма ставок по дням / 365), поэтому смена ставки в середине периода учтена точно.
+ *
+ * Разовая досрочка датируется своим днём, а не днём регулярной. График ставит досрочки месяца после
+ * платежа, поэтому до дня платежа они в остатке не видны. Если платёж этого месяца ещё впереди,
+ * досрочки месяца с датой не позже [d] уменьшают остаток со своего дня: разовые из [prepay] и регулярная
+ * (её день из настроек, доля - из графика за вычетом разовых этого месяца).
+ */
+fun loanDebtAt(loan: Loan, months: List<LoanMonth>, d: Date, prepay: PrepayPlan = PrepayPlan()): LoanDebt {
+    val last = months.lastOrNull { it.ym.day(loan.day) <= d && (loan.startsOn?.let { s -> it.ym.day(loan.day) >= s } ?: true) }
+    val start = last?.balanceOf(loan.id) ?: loan.balance
+    // Кредит, открытый рефинансированием, начисляет проценты со дня открытия, а не с воображаемого платежа до него.
+    val since = (last?.ym?.day(loan.day) ?: d.ym.prev().day(loan.day)).let { s0 ->
+        loan.startsOn?.let { maxOf(s0, it) } ?: s0
+    }
+    val days = maxOf(0, (d.epochDay - since.epochDay).toInt())
+    val inMonth = prepay.once.filter { it.loan == loan.id && it.date.ym == d.ym }
+    val early = ArrayList<Pair<Date, Kop>>()
+    if (last == null || last.ym < d.ym) {
+        inMonth.filter { it.date <= d }.forEach { early += it.date to it.amount }
+        val monthly = (months.firstOrNull { it.ym == d.ym }?.prepayOf(loan.id)?.v ?: 0L) - inMonth.sumOf { it.amount.v }
+        val on = prepay.dayIn(d.ym)
+        if (monthly > 0L && on <= d) early += on to Kop(monthly)
+    }
+    var num = 0L
+    for (k in 0 until days) {
+        val day = since.plusDays(k.toLong())
+        val paid = early.filter { it.first <= day }.sumOf { it.second.v }
+        num += (start.v - minOf(start.v, paid)) * loan.rateAt(day).v
+    }
+    val paid = early.sumOf { it.second.v }
+    return LoanDebt(Kop(start.v - minOf(start.v, paid)), Kop(divRound(num, 3_650_000L)), days, since)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Кредит в одиночку: срок, проценты, платёж по сроку
+// ---------------------------------------------------------------------------------------------
+
+/** Итог расчёта одного кредита: месяц закрытия (null - не закрывается за [limit] месяцев), проценты, платёж. */
+data class LoanRun(
+    val end: YearMonth?,
+    val interest: Kop,
+    val payment: Kop,
+    /** Первый платёж графика: у дифференцированного он больше всех остальных. */
+    val first: Kop = payment,
+    /** Последний платёж графика: у дифференцированного он меньше всех остальных. */
+    val last: Kop = payment,
+)
+
+/**
+ * Кредит один, без досрочки: месяц закрытия и все проценты с месяца [from].
+ * [limit] - предел расчёта: 600 месяцев это 50 лет, ипотека на 20 лет в него входит целиком.
+ */
+fun runAlone(loan: Loan, from: YearMonth, payment: Kop = loan.payment, limit: Int = 600): LoanRun {
+    val months = monthsFrom(from, limit)
+    val lm = loanSchedule(listOf(loan), months)
+    val firstOpen = loan.startsOn?.ym ?: from
+    val end = lm.firstOrNull { it.ym >= firstOpen && it.balanceOf(loan.id).v == 0L }?.ym
+    val paid = lm.mapNotNull { it.row(loan.id)?.pay?.takeIf { p -> p.v > 0L } }
+    return LoanRun(
+        end = end,
+        interest = Kop(lm.sumOf { it.interest.v }),
+        payment = payment,
+        first = paid.firstOrNull() ?: payment,
+        last = paid.lastOrNull() ?: payment,
+    )
+}
+
+/**
+ * Наименьший платёж (до копейки), при котором кредит [make] закрывается не позже месяца [by].
+ * Ищется делением пополам по самому графику, поэтому округление процентов то же, что в плане.
+ */
+fun minPaymentToClose(make: (Kop) -> Loan, from: YearMonth, by: YearMonth): Kop {
+    val months = monthsFrom(from, monthsBetween(from, by) + 1)
+    val id = make(Kop(0)).id
+    fun closes(p: Kop) = loanSchedule(listOf(make(p)), months).last().balanceOf(id).v == 0L
+    var lo = 0L
+    var hi = make(Kop(0)).balance.v * 2 + 100
+    while (lo < hi) {
+        val mid = (lo + hi) / 2
+        if (closes(Kop(mid))) hi = mid else lo = mid + 1
+    }
+    return Kop(lo)
+}
+
+/**
+ * Наименьший равный платёж (до копейки), при котором кредит [loan] закроется не позже месяца [by].
+ * Это режим «уменьшить платёж» ([com.wolfpaw.consigliere.core.model.PrepayEffect.PAYMENT]):
+ * срок остаётся прежним, а платёж становится меньше.
+ *
+ * [balance] это остаток тела после досрочки в месяце [from]. [firstInterest] это проценты этого месяца:
+ * они начислены на остаток до досрочки и уже известны, поэтому первый месяц считается отдельно,
+ * а дальше работает обычный график. Последний платёж ограничен остатком с процентами,
+ * это делает сам график (`minOf(платёж, остаток с процентами)`).
+ *
+ * Считается делением пополам по тому же графику, поэтому проценты и округление в копейку те же, что в плане.
+ * Условия кредита сохраняются: история ставок и смены платежа с даты работают как в плане, а сам платёж
+ * подставляется во все записи условий: иначе график взял бы старый платёж.
+ * Ноль или минус остатка дают ноль: гасить нечего.
+ */
+fun paymentToCloseBy(
+    loan: Loan,
+    balance: Kop,
+    from: YearMonth,
+    by: YearMonth,
+    firstInterest: Kop = Kop(0),
+): Kop {
+    if (balance.v + firstInterest.v <= 0L || by < from) return Kop(0)
+    val tail = monthsThrough(from.next(), by)
+    fun closes(p: Long): Boolean {
+        // Первый месяц: долг с процентами минус платёж. Ноль или минус значит, что долг закрыт сразу.
+        val rest = balance.v + firstInterest.v - p
+        if (rest <= 0L) return true
+        if (tail.isEmpty()) return false
+        val probe = loan.copy(
+            balance = Kop(rest),
+            payment = Kop(p),
+            terms = loan.terms.map { it.copy(payment = Kop(p)) },
+            startsOn = null,
+            closedOn = null,
+        )
+        return loanSchedule(listOf(probe), tail).last().balanceOf(loan.id).v == 0L
+    }
+    // Верхняя граница с запасом: платёж вдвое больше остатка закрывает долг первым же платежом.
+    var lo = 0L
+    var hi = (balance.v + firstInterest.v) * 2 + 100
+    while (lo < hi) {
+        val mid = (lo + hi) / 2
+        if (closes(mid)) hi = mid else lo = mid + 1
+    }
+    return Kop(lo)
+}
+
+/** Платёж кредита, открытого [Loan.startsOn], при котором он закроется за [months] платежей. */
+fun paymentForTerm(loan: Loan, months: Int): Kop {
+    require(months >= 1) { "срок меньше месяца: $months" }
+    val first = requireNotNull(loan.firstPayMonth()) { "у кредита нет даты открытия" }
+    return minPaymentToClose({ p -> loan.copy(payment = p) }, loan.startsOn?.ym ?: first, first.plusMonths(months - 1))
+}
+
+/** Платёж аннуитета: долг [balance] под [rateBp] за [months] платежей, платёж 25-го. */
+fun annuityPayment(balance: Kop, rateBp: Bp, months: Int): Kop = paymentForTerm(
+    Loan(LoanId("annuity"), "аннуитет", balance, rateBp, Kop(0), 25, startsOn = Date(2000, 1, 25)),
+    months,
+)
+
+/** Кредит в виде «выдан [issuedOn] на сумму [amount]»: долг равен сумме, отсчёт процентов от даты выдачи. */
+fun Loan.asIssued(amount: Kop, issuedOn: Date): Loan = copy(balance = amount, startsOn = issuedOn, closedOn = null)
+
+/**
+ * Платежи от выдачи до начала плана: месяцы строго до [planStart], тем же расчётом, что и сам план,
+ * с историей условий кредита. Пусто, если кредит выдан не раньше начала плана или даты выдачи нет.
+ */
+fun loanHistory(issued: Loan, planStart: YearMonth): List<LoanMonth> {
+    val open = issued.startsOn ?: return emptyList()
+    if (open.ym >= planStart) return emptyList()
+    return loanSchedule(listOf(issued), monthsThrough(open.ym, planStart.prev()))
+}
+
+/** Остаток на начало плана по графику от выдачи: после последнего платежа до [planStart]; платежей не было - вся сумма. */
+fun balanceAtPlanStart(issued: Loan, planStart: YearMonth): Kop =
+    loanHistory(issued, planStart).lastOrNull()?.balanceOf(issued.id) ?: issued.balance
+
+/**
+ * Данные кредита, согласованные с планом: остаток на начало плана [planStart] считается по графику от даты выдачи,
+ * а не вводится руками. Выдан в первом месяце плана или позже - открывается датой выдачи с долгом [Loan.balance],
+ * платежи начинаются со следующего дня платежа. У кредита без даты выдачи ничего не меняется.
+ */
+fun Loan.settled(issuedOn: Date, planStart: YearMonth): Loan {
+    val asIssued = asIssued(balance, issuedOn)
+    return if (issuedOn.ym >= planStart) asIssued
+    else asIssued.copy(balance = balanceAtPlanStart(asIssued, planStart), startsOn = null)
+}
+
+/**
+ * Новый действующий кредит «с даты выдачи»: [amount] выдана [issuedOn] под [rateBp], платёж [day]-го.
+ * Остаток на начало плана [planStart] считается по графику от выдачи.
+ */
+fun issuedLoan(
+    id: LoanId,
+    name: String,
+    amount: Kop,
+    issuedOn: Date,
+    rateBp: Bp,
+    day: Int,
+    payment: Kop,
+    planStart: YearMonth,
+    account: AccountId? = null,
+): Loan = Loan(id, name, amount, rateBp, payment, day, account = account).settled(issuedOn, planStart)
+
+// ---------------------------------------------------------------------------------------------
+// Платёж по сроку и остаток платежей
+// ---------------------------------------------------------------------------------------------
+
+/** Остаток кредита [id] на начало месяца [m] по графику с [planStart]: после платежа прошлого месяца, с досрочкой. */
+fun principalBefore(
+    loans: List<Loan>,
+    planStart: YearMonth,
+    id: LoanId,
+    m: YearMonth,
+    prepay: PrepayPlan = PrepayPlan(),
+): Kop {
+    val l = loans.firstOrNull { it.id == id } ?: return Kop(0)
+    if (m <= planStart) return l.balance
+    return loanSchedule(loans, monthsThrough(planStart, m.prev()), prepay).last().balanceOf(id)
+}
+
+/**
+ * Платёж кредита [id], если с даты [from] ставка [rateBp] и кредит закрывается за [months] платежей,
+ * считая с первого платежа на эту дату или позже. Долг берётся из графика на начало этого месяца.
+ */
+fun paymentForTermFrom(
+    loans: List<Loan>,
+    planStart: YearMonth,
+    id: LoanId,
+    from: Date,
+    rateBp: Bp,
+    months: Int,
+    prepay: PrepayPlan = PrepayPlan(),
+): Kop {
+    val l = loans.firstOrNull { it.id == id } ?: throw IllegalArgumentException("нет кредита $id")
+    val first = l.payMonthFrom(from)
+    val start = l.copy(balance = principalBefore(loans, planStart, id, first, prepay), startsOn = null, closedOn = null)
+    return minPaymentToClose({ p -> start.changedFrom(from, rateBp, p) }, first, first.plusMonths(months - 1))
+}
+
+/** Сколько платежей осталось с даты [from] до закрытия кредита [id] по нынешним условиям, без досрочки; null - не закроется. */
+fun paymentsLeftFrom(
+    loans: List<Loan>,
+    planStart: YearMonth,
+    id: LoanId,
+    from: Date,
+    prepay: PrepayPlan = PrepayPlan(),
+): Int? {
+    val l = loans.firstOrNull { it.id == id } ?: return null
+    val first = l.payMonthFrom(from)
+    val start = l.copy(balance = principalBefore(loans, planStart, id, first, prepay), startsOn = null, closedOn = null)
+    val run = runAlone(start, first)
+    return run.end?.let { monthsBetween(first, it) + 1 }
+}
+
+/** Что даёт смена условий: закрытие и проценты кредита по одному, без досрочки, до и после. */
+data class TermsPreview(val before: LoanRun, val after: LoanRun) {
+    /** Экономия процентов: может быть отрицательной, если условия стали хуже. */
+    val saved: Kop get() = before.interest - after.interest
+}
+
+/** Предпросмотр смены условий: тот же кредит в одиночку, со старыми и с новыми условиями, весь срок с начала плана. */
+fun termsPreview(loan: Loan, planStart: YearMonth, changed: Loan): TermsPreview =
+    TermsPreview(runAlone(loan, planStart), runAlone(changed, planStart))
+
+/**
+ * Исправление данных кредита, введённых с ошибкой: остаток и день платежа меняются всегда,
+ * ставка и платёж только пока нет истории условий. С историей прошлое не трогаем: условия меняет «Изменить с даты».
+ */
+fun Loan.corrected(balance: Kop, rateBp: Bp, payment: Kop, day: Int): Loan =
+    if (terms.isEmpty()) copy(balance = balance, rateBp = rateBp, payment = payment, day = day) else copy(balance = balance, day = day)

@@ -1,0 +1,157 @@
+package com.wolfpaw.consigliere.data.draft
+
+import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.IncomeEstimate
+import com.wolfpaw.consigliere.core.model.IncomeKind
+import com.wolfpaw.consigliere.core.model.ThemeKind
+import com.wolfpaw.consigliere.core.model.WithholdKind
+import com.wolfpaw.consigliere.core.model.WorkMode
+import kotlinx.serialization.Serializable
+
+/**
+ * Черновик мастера: то, что человек ввёл, но ещё не открыл. Живёт в модуле данных, потому что это
+ * отдельный файл со своей версией схемы, а не часть финансового профиля (требование 61).
+ *
+ * Значения хранятся текстом, как их набрали: возврат на шаг назад показывает ровно то же, а разбор
+ * в копейки происходит в одном месте, в мастере, и только когда число нужно расчёту.
+ *
+ * У каждого поля есть значение по умолчанию. Поэтому черновик, записанный прошлой версией мастера,
+ * читается без правок: недостающие поля получают «не задано», а не ошибку.
+ */
+@Serializable
+data class WizardDraft(
+    /** Точка отсчёта текстом; пусто значит «сегодня»: приложение ничего не придумывает, но и не спрашивает. */
+    val startDate: String = "",
+    /** Деньги на начало общей суммой. */
+    val money: String = "",
+    val accounts: List<DraftAccount> = emptyList(),
+    val jobs: List<DraftJob> = emptyList(),
+    val incomes: List<DraftIncome> = emptyList(),
+    val withholdings: List<DraftWithholding> = emptyList(),
+    val bills: List<DraftBill> = emptyList(),
+    val loans: List<DraftLoan> = emptyList(),
+    /**
+     * Тема оформления из вопроса мастера (решение владельца 29.11, `B-142`). По умолчанию тёмная:
+     * тот же выбор, что у профиля без поля темы, поэтому пропущенный вопрос не меняет вид приложения.
+     * Схема черновика 3.
+     */
+    val theme: ThemeKind = ThemeKind.DARK,
+)
+
+/**
+ * Счёт в черновике. Вид задаёт, какие поля нужны: у кредитной карты есть лимит, долг и полные условия льготы,
+ * у остальных только остаток. Накопления это галочка: она может стоять у любого вида.
+ */
+@Serializable
+data class DraftAccount(
+    val name: String = "",
+    val kind: Account.Kind = Account.Kind.ACCOUNT,
+    val savings: Boolean = false,
+    val balance: String = "",
+    val limit: String = "",
+    val debt: String = "",
+    /**
+     * Ставка процентов на остаток, годовых (решение владельца 01.12, `B-92`). Спрашивается
+     * у дебетовых и накопительных счетов; у кредитной карты вместо неё [rate]. Схема черновика 5.
+     */
+    val interest: String = "",
+    /** Ставка после льготы, процентов годовых. */
+    val rate: String = "",
+    /** Льгота в месяцах; ноль значит «льготы нет». */
+    val grace: String = "",
+    /** Минимальный платёж: доля от долга в процентах. */
+    val minPct: String = "",
+    /** Минимальный платёж: твёрдая сумма в рублях. */
+    val minFixed: String = "",
+    /** День выписки по карте. */
+    val statementDay: String = "",
+    /** День минимального платежа по карте. */
+    val minDay: String = "",
+)
+
+/** Работа в черновике: оклад, дни аванса и зарплаты, коэффициенты в процентах, режим и премия. */
+@Serializable
+data class DraftJob(
+    val name: String = "",
+    val salary: String = "",
+    val advanceDay: String = "",
+    val salaryDay: String = "",
+    val district: String = "",
+    val north: String = "",
+    /** Режим работы: от него зависит норма дней месяца. */
+    val mode: WorkMode = WorkMode.FIVE,
+    /** Цикл смен или вахты: сколько дней работы и сколько дней отдыха подряд. */
+    val cycleOn: String = "",
+    val cycleOff: String = "",
+    /** Премия в процентах от оклада. */
+    val bonus: String = "",
+    /** Премия гарантирована договором; снятая отметка значит «в осторожный план не идёт». */
+    val bonusGuaranteed: Boolean = true,
+)
+
+/**
+ * Подработка или другой доход: то, что приходит в свой день месяца и не является работой.
+ * Сумма вводится до налога, ставка налога пишется в процентах, потому что человек видит её в приложении банка.
+ *
+ * Сумма бывает разной: тогда у неё две границы и выбранная оценка, как в листе «Данных» (`B-99`).
+ * Верхняя граница читается только при [range]: текст в поле сохраняется и при выключенном диапазоне,
+ * поэтому переключение туда-обратно не теряет ввод.
+ */
+@Serializable
+data class DraftIncome(
+    val name: String = "",
+    val kind: IncomeKind = IncomeKind.SELF_EMPLOYED,
+    /** Нижняя граница до налога, а без диапазона единственная сумма. */
+    val amount: String = "",
+    /** Сумма бывает разной: в план идёт выбранная оценка диапазона. */
+    val range: Boolean = false,
+    /** Верхняя граница до налога; без неё диапазон считается одной суммой. */
+    val amountTo: String = "",
+    /** Что берётся в план из диапазона: по умолчанию минимум, осторожный план (спецификация 2.14). */
+    val estimate: IncomeEstimate = IncomeEstimate.MIN,
+    /** Своя сумма до налога для оценки «Своя»; пусто значит нижняя граница. */
+    val ownAmount: String = "",
+    val day: String = "27",
+    /** Ставка налога в процентах: НПД 4 процента по умолчанию. */
+    val tax: String = "4",
+    /** Номер счёта в черновике; -1 значит «не выбран». */
+    val accountAt: Int = -1,
+)
+
+/**
+ * Удержание в черновике: алименты, исполнительный лист, взнос, заём, добровольное.
+ * Доля и твёрдая сумма могут быть вместе, но хотя бы одна из них должна быть задана.
+ */
+@Serializable
+data class DraftWithholding(
+    val name: String = "",
+    val kind: WithholdKind = WithholdKind.ALIMONY,
+    /** Доля выплаты в процентах. */
+    val share: String = "",
+    /** Твёрдая сумма раз в месяц. */
+    val amount: String = "",
+    /** С какого дня действует; пусто значит с точки отсчёта. */
+    val from: String = "",
+    /** По какой день включительно; пусто значит бессрочно. */
+    val until: String = "",
+    /** Получатель: «на двоих детей», «профсоюз», имя взыскателя. */
+    val payee: String = "",
+)
+
+/** Обязательный платёж в черновике. */
+@Serializable
+data class DraftBill(
+    val name: String = "",
+    val amount: String = "",
+    val day: String = "",
+)
+
+/** Кредит в черновике: остаток, ставка, платёж, день. */
+@Serializable
+data class DraftLoan(
+    val name: String = "",
+    val balance: String = "",
+    val rate: String = "",
+    val payment: String = "",
+    val day: String = "",
+)

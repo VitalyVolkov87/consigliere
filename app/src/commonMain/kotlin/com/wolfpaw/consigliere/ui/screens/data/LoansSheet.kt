@@ -1,0 +1,1047 @@
+package com.wolfpaw.consigliere.ui.screens.data
+
+import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.accessibleClick
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.debt.differentiatedBody
+import com.wolfpaw.consigliere.core.debt.graceLast
+import com.wolfpaw.consigliere.core.debt.differentiatedPayment
+import com.wolfpaw.consigliere.core.debt.monthlyPaymentAt
+import com.wolfpaw.consigliere.core.debt.notSkipping
+import com.wolfpaw.consigliere.core.debt.runAlone
+import com.wolfpaw.consigliere.core.debt.skipsFrom
+import com.wolfpaw.consigliere.core.debt.skipping
+import com.wolfpaw.consigliere.core.debt.withGrace
+import com.wolfpaw.consigliere.core.debt.withoutGrace
+import com.wolfpaw.consigliere.core.divRound
+import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.Bp
+import com.wolfpaw.consigliere.core.model.Loan
+import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.LoanTerms
+import com.wolfpaw.consigliere.core.model.OneOffKind
+import com.wolfpaw.consigliere.core.model.PaymentKind
+import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.KitChip
+import com.wolfpaw.consigliere.ui.kit.KitChipFlow
+import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.ui.kit.rubText
+import com.wolfpaw.consigliere.ui.kit.KitConfirm
+import com.wolfpaw.consigliere.ui.screens.money.EditButton
+import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
+import com.wolfpaw.consigliere.ui.screens.money.dateText
+import com.wolfpaw.consigliere.ui.screens.money.monthTitle
+import com.wolfpaw.consigliere.ui.screens.money.parseDateText
+import com.wolfpaw.consigliere.ui.screens.money.parseRubText
+
+/**
+ * Кредиты (4.19, 3.19, 3.20, п. 8): список, добавление, правка, история условий и удаление.
+ *
+ * Экран не считает деньги сам. Месяц закрытия и переплату считает ядро тем же графиком, что и план
+ * ([runAlone]), поэтому подсказка в карточке и месяцы плана не могут разойтись.
+ *
+ * История условий только дописывается: запись «с даты» действует со своей даты, а прошлые месяцы
+ * остаются как были. Поэтому у кредита с историей базовая ставка и платёж не правятся из карточки:
+ * иначе пересчиталось бы прошлое. Ставку и платёж меняет запись с даты.
+ *
+ * Удаление запрещено, если к кредиту привязана разовая досрочка: ссылка `OneOff.loan` повисла бы
+ * в никуда, а деньги в плане поменялись бы молча. Правило то же, что у счёта: сначала привязки.
+ */
+@Composable
+fun LoansSheet(state: AppState, onClose: () -> Unit) {
+    val profile = state.profile ?: return
+    var editing by remember { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf(false) }
+
+    if (adding || editing != null) {
+        val current = profile.loans.firstOrNull { it.id.v == editing }
+        LoanForm(
+            state = state,
+            loan = current,
+            prepayLinks = if (current == null) {
+                0
+            } else {
+                profile.oneOffs.count { it.kind == OneOffKind.PREPAY && it.loan == current.id }
+            },
+            onClose = {
+                adding = false
+                editing = null
+            },
+        )
+        return
+    }
+
+    ExplainSheet("Кредиты", onClose) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            if (profile.loans.isEmpty()) {
+                KitLabel("Кредитов нет. Платежи по ним не отнимают деньги на жизнь.")
+            } else {
+                val open = profile.loans.filter { l ->
+                    val closed: Date? = l.closedOn
+                    closed == null || closed > state.asOf
+                }
+                val monthly = Kop(open.sumOf { it.monthlyPaymentAt(state.asOf).v })
+                KitCard {
+                    KitTitle("Мои кредиты")
+                    KitRow(
+                        "итого",
+                        Modifier.testTag("loans-total"),
+                        value = loanCount(profile.loans.size) + " · " + rubText(monthly) + "\u00A0₽ в месяц",
+                    )
+                }
+                profile.loans.forEach { loan ->
+                    LoanCard(loan, state.asOf, profile.accounts) { editing = loan.id.v }
+                }
+            }
+            KitButton("Добавить кредит", Modifier.fillMaxWidth().testTag("loans-add"), fullWidth = true) { adding = true }
+            KitLabel(
+                "Проценты считаются от остатка на начало месяца. Досрочки задаются разовыми операциями: " +
+                    "с ними кредит закроется раньше.",
+            )
+        }
+    }
+}
+
+/**
+ * Карточка кредита в списке: остаток, ставка, платёж, день, счёт списания и срок.
+ * Нажатие открывает карточку на правку.
+ */
+@Composable
+private fun LoanCard(loan: Loan, asOf: Date, accounts: List<Account>, onOpen: () -> Unit) {
+    val rate = loan.rateOn(asOf)
+    val payment = loan.paymentOn(asOf)
+    val account = accounts.firstOrNull { it.id == loan.account }?.let { "списание: " + it.name } ?: "без счёта списания"
+    KitCard(
+        modifier = Modifier.testTag("loan-card-" + loan.id.v),
+        onClick = onOpen,
+        talk = "Кредит " + loan.name + ", открыть карточку",
+    ) {
+        KitRow(loan.name, Modifier.testTag("loan-rest-" + loan.id.v), value = rubText(loan.balance) + "\u00A0₽")
+        val hint = payoffHint(
+            loan.balance, rate, payment, loan.day, asOf.ym, loan.skipsFrom(asOf.ym),
+            loan.kind, loan.termMonths, loan.graceFrom, loan.graceMonths,
+        )
+        KitLabel(paymentLine(loan, rate, asOf))
+        if (loan.kind == PaymentKind.DIFFERENTIATED) {
+            KitLabel(
+                diffPaymentsLine(hint.first, hint.last),
+                Modifier.testTag("loan-first-last-" + loan.id.v),
+            )
+        }
+        KitLabel(account)
+        if (loan.mortgage) {
+            KitLabel("ипотека: проценты дают вычет", Modifier.testTag("loan-mortgage-" + loan.id.v))
+        }
+        val skips = skipLine(loan.skipMonths)
+        if (skips.isNotEmpty()) KitLabel(skips, Modifier.testTag("loan-skips-" + loan.id.v))
+        val grace = graceLine(loan.graceFrom, loan.graceMonths)
+        if (grace.isNotEmpty()) KitLabel(grace, Modifier.testTag("loan-grace-" + loan.id.v))
+        KitLabel(closeLine(loan, asOf, hint), color = Kit.Faint)
+    }
+}
+
+/**
+ * Строка платежа в карточке кредита. У аннуитета платёж один на весь срок, поэтому пишется
+ * просто платёж. У дифференцированного платёж каждый месяц свой: называем вид и день, а сами
+ * платежи идут следующей строкой, чтобы «платёж» не выдавал первое число за постоянное.
+ */
+internal fun paymentLine(loan: Loan, rate: Bp, asOf: Date): String = when (loan.kind) {
+    PaymentKind.ANNUITY ->
+        bpText(rate) + "% годовых · платёж " + rubText(loan.paymentOn(asOf)) + "\u00A0₽ · " + loan.day + " числа"
+
+    PaymentKind.DIFFERENTIATED -> bpText(rate) + "% годовых · дифференцированный · " + loan.day + " числа"
+}
+
+/** Платежи дифференцированного кредита словами: первый месяц и последний. */
+internal fun diffPaymentsLine(first: Kop, last: Kop): String =
+    "платёж " + rubText(first) + "\u00A0₽ в первый месяц, " + rubText(last) + "\u00A0₽ в последний"
+
+/** Срок кредита словами: явная дата закрытия, расчётный месяц или отказ словами. */
+private fun closeLine(loan: Loan, asOf: Date, hint: PayoffHint): String {
+    val closed: Date? = loan.closedOn
+    if (closed != null) return (if (closed > asOf) "закроется " else "закрыт ") + dateText(closed)
+    val end = hint.end
+    if (end != null) return "закроется примерно в " + end
+    return hint.problem ?: "дата закрытия неизвестна"
+}
+
+/**
+ * Карточка кредита: числа, счёт списания, даты, расчётная подсказка, история условий и удаление.
+ *
+ * Пустые необязательные поля (дата выдачи, исходная сумма, дата окончания) значат «не знаю»:
+ * их можно не заполнять, и это не ошибка. Обязательные проверяются текстом, а не блокировкой кнопки,
+ * чтобы человек видел, что именно не так.
+ */
+@Composable
+private fun LoanForm(
+    state: AppState,
+    loan: Loan?,
+    prepayLinks: Int,
+    onClose: () -> Unit,
+) {
+    val profile = state.profile ?: return
+    val isNew = loan == null
+    val key = loan?.id
+    var name by remember(key) { mutableStateOf(loan?.name ?: "") }
+    var balanceText by remember(key) { mutableStateOf(loan?.balance?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
+    var rateText by remember(key) { mutableStateOf(loan?.let { bpText(it.rateBp) } ?: "") }
+    var kind by remember(key) { mutableStateOf(loan?.kind ?: PaymentKind.ANNUITY) }
+    // Ипотека даёт вычет по процентам (решение владельца 28.11, `B-41`). Отметка живёт на кредите:
+    // название человек вправе выбрать любое, а догадываться по слову «ипотека» нельзя.
+    var mortgage by remember(key) { mutableStateOf(loan?.mortgage ?: false) }
+    var paymentText by remember(key) { mutableStateOf(loan?.payment?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
+    var termText by remember(key) { mutableStateOf(loan?.termMonths?.takeIf { it > 0 }?.toString() ?: "") }
+    var dayText by remember(key) { mutableStateOf((loan?.day ?: 25).toString()) }
+    var accountId by remember(key) { mutableStateOf<AccountId?>(loan?.account) }
+    var issuedText by remember(key) { mutableStateOf(loan?.issuedOn?.let { dateText(it) } ?: "") }
+    var amountText by remember(key) { mutableStateOf(loan?.amount?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
+    var closedText by remember(key) { mutableStateOf(loan?.closedOn?.let { dateText(it) } ?: "") }
+    var accountProblem by remember(key) { mutableStateOf<String?>(null) }
+    var error by remember(key) { mutableStateOf<String?>(null) }
+    var askDelete by remember(key) { mutableStateOf(false) }
+    var termsDate by remember(key) { mutableStateOf("") }
+    var termsRate by remember(key) { mutableStateOf("") }
+    var termsPayment by remember(key) { mutableStateOf("") }
+    var termsMessage by remember(key) { mutableStateOf<String?>(null) }
+    var termsOk by remember(key) { mutableStateOf(false) }
+    var skipText by remember(key) { mutableStateOf("") }
+    var skipMessage by remember(key) { mutableStateOf<String?>(null) }
+    var skipOk by remember(key) { mutableStateOf(false) }
+    var graceFromText by remember(key) { mutableStateOf(loan?.graceFrom?.let { skipMonthField(it) } ?: "") }
+    var graceLenText by remember(key) { mutableStateOf(loan?.graceMonths?.takeIf { it > 0 }?.toString() ?: "") }
+    var graceMessage by remember(key) { mutableStateOf<String?>(null) }
+    var graceOk by remember(key) { mutableStateOf(false) }
+
+    // Подсказку считает ядро: месяц закрытия и переплата те же, что будут в плане.
+    // Отсрочка в подсказке срока: прожитые месяцы уже в остатке, поэтому берём с текущего.
+    val savedSkips = loan?.skipsFrom(state.asOf.ym).orEmpty()
+    val savedGraceFrom = loan?.graceFrom
+    val savedGraceMonths = loan?.graceMonths ?: 0
+    val typedTerm = termText.trim().toIntOrNull()?.coerceIn(0, 600) ?: 0
+    val hint = remember(
+        balanceText, rateText, paymentText, termText, dayText, kind, state.asOf,
+        savedSkips, savedGraceFrom, savedGraceMonths,
+    ) {
+        val rest = parseRubText(balanceText)
+        val bp = if (rateText.isBlank()) Bp(0) else parseBp(rateText)?.let { Bp(it.coerceIn(0, 10_000)) }
+        val pay = parseRubText(paymentText) ?: Kop(0)
+        val day = dayText.trim().toIntOrNull()?.coerceIn(1, 31) ?: 25
+        if (rest != null && bp != null) {
+            payoffHint(
+                rest, bp, pay, day, state.asOf.ym, savedSkips, kind, typedTerm,
+                savedGraceFrom, savedGraceMonths,
+            )
+        } else {
+            null
+        }
+    }
+    val restNow = parseRubText(balanceText)
+    val amountNow = parseRubText(amountText)
+    val old = loan
+
+    /** Сохранение карточки. Ставка и платёж у кредита с историей не меняются: их меняет запись с даты. */
+    fun save() {
+        // Счёт обязателен (решение владельца 30.11, `B-156`): старый кредит просит счёт при первой правке.
+        accountMissing(hasAccounts = profile.accounts.isNotEmpty(), picked = accountId != null)?.let {
+            error = it
+            return
+        }
+        val title = name.trim()
+        if (title.isEmpty()) {
+            error = "Введите название кредита."
+            return
+        }
+        if (balanceText.contains('-')) {
+            error = "Остаток не может быть отрицательным."
+            return
+        }
+        val rest = parseRubText(balanceText)
+        if (rest == null) {
+            error = "Введите остаток: он должен быть больше нуля."
+            return
+        }
+        if (rateText.contains('-')) {
+            error = "Ставка не может быть отрицательной."
+            return
+        }
+        val bp = if (rateText.isBlank()) 0 else parseBp(rateText)
+        if (bp == null) {
+            error = "Ставку пишите числом: например 14,9."
+            return
+        }
+        if (bp !in 0..10_000) {
+            error = "Ставка от 0 до 100 процентов годовых."
+            return
+        }
+        // У дифференцированного платежа платёж не вводится: его считает ядро из остатка, ставки и срока.
+        val term = if (kind == PaymentKind.DIFFERENTIATED) {
+            val typed = termText.trim().toIntOrNull()
+            if (typed == null || typed !in 1..600) {
+                error = "Срок от 1 до 600 месяцев: сколько платежей осталось."
+                return
+            }
+            typed
+        } else {
+            0
+        }
+        val payTyped = if (kind == PaymentKind.DIFFERENTIATED) Kop(0) else parseRubText(paymentText)
+        if (kind == PaymentKind.ANNUITY && payTyped == null) {
+            error = "Платёж должен быть больше нуля."
+            return
+        }
+        val day = dayText.trim().toIntOrNull()
+        if (day == null || day !in 1..31) {
+            error = "День платежа от 1 до 31."
+            return
+        }
+        val issued = if (issuedText.isBlank()) null else parseDateText(issuedText)
+        if (issuedText.isNotBlank() && issued == null) {
+            error = "Дата выдачи не распознана. Пишите так: 21.11.2026."
+            return
+        }
+        val closed = if (closedText.isBlank()) null else parseDateText(closedText)
+        if (closedText.isNotBlank() && closed == null) {
+            error = "Дата окончания не распознана. Пишите так: 21.11.2026."
+            return
+        }
+        if (issued != null && closed != null && closed <= issued) {
+            error = "Дата окончания раньше даты выдачи. Проверьте даты."
+            return
+        }
+        if (amountText.contains('-')) {
+            error = "Исходная сумма не может быть отрицательной."
+            return
+        }
+        val amount = if (amountText.isBlank()) Kop(0) else parseRubText(amountText)
+        if (amount == null) {
+            error = "Исходную сумму не удалось прочитать. Пишите числом."
+            return
+        }
+        val chosen = accountId
+        if (chosen != null && profile.accounts.firstOrNull { it.id == chosen }?.savings == true) {
+            error = "С защищённого счёта платить нельзя. Выберите другой счёт."
+            return
+        }
+        // У дифференцированного платежа поле платежа в модели это первый платёж: его считает ядро,
+        // чтобы старые места, читающие одно число, показывали не ноль. График это число не использует.
+        val built = Loan(
+            id = old?.id ?: nextLoanId(profile.loans),
+            name = title,
+            balance = rest,
+            rateBp = Bp(bp),
+            payment = payTyped ?: Kop(0),
+            day = day,
+            terms = old?.terms.orEmpty(),
+            account = chosen,
+            issuedOn = issued,
+            amount = amount,
+            balanceOn = old?.balanceOn,
+            startsOn = old?.startsOn,
+            closedOn = closed,
+            kind = kind,
+            termMonths = term,
+            // Отсрочка и льгота правятся своими кнопками и живут в тех же полях: карточка их не теряет.
+            skipMonths = old?.skipMonths.orEmpty(),
+            graceFrom = old?.graceFrom,
+            graceMonths = old?.graceMonths ?: 0,
+            mortgage = mortgage,
+        )
+        val pay: Kop = if (kind == PaymentKind.DIFFERENTIATED) differentiatedPayment(built, state.asOf) else built.payment
+        val changedMoney = if (kind == PaymentKind.DIFFERENTIATED) {
+            old != null && (old.rateBp.v != bp || old.kind != kind || old.termMonths != term)
+        } else {
+            old != null && (old.rateBp.v != bp || old.payment.v != pay.v || old.kind != kind)
+        }
+        if (old != null && old.terms.isNotEmpty() && changedMoney) {
+            error = if (kind == PaymentKind.DIFFERENTIATED) {
+                "У кредита есть история условий: ставку меняет запись с даты, а не правка карточки. " +
+                    "Иначе прошлые месяцы пересчитаются."
+            } else {
+                "У кредита есть история условий: ставку и платёж меняет запись с даты, " +
+                    "а не правка карточки. Иначе прошлые месяцы пересчитаются."
+            }
+            return
+        }
+        val saved = if (kind == PaymentKind.DIFFERENTIATED) built.copy(payment = pay) else built
+        state.edit { p ->
+            if (old == null) {
+                p.copy(loans = p.loans + saved)
+            } else {
+                p.copy(loans = p.loans.map { if (it.id == saved.id) saved else it })
+            }
+        }
+        onClose()
+    }
+
+    /** Новая запись условий. История только дописывается: дата строго больше предыдущей. */
+    fun addTerms() {
+        val current = old
+        if (current == null) return
+        val from = parseDateText(termsDate)
+        if (from == null) {
+            termsOk = false
+            termsMessage = "Дата не распознана. Пишите так: 25.01.2027."
+            return
+        }
+        val last = current.terms.maxOfOrNull { it.from }
+        if (last != null && from <= last) {
+            termsOk = false
+            termsMessage = "История только дописывается: дата должна быть позже " + dateText(last) + "."
+            return
+        }
+        if (termsRate.contains('-')) {
+            termsOk = false
+            termsMessage = "Ставка не может быть отрицательной."
+            return
+        }
+        val bp = parseBp(termsRate)
+        if (bp == null) {
+            termsOk = false
+            termsMessage = "Ставку пишите числом: например 17,5."
+            return
+        }
+        if (bp !in 0..10_000) {
+            termsOk = false
+            termsMessage = "Ставка от 0 до 100 процентов годовых."
+            return
+        }
+        // У дифференцированного кредита платежа в записи нет: тело делится из срока, запись меняет ставку.
+        val pay = if (current.kind == PaymentKind.DIFFERENTIATED) {
+            current.paymentOn(from)
+        } else {
+            val typed = parseRubText(termsPayment)
+            if (typed == null) {
+                termsOk = false
+                termsMessage = "Платёж должен быть больше нуля."
+                return
+            }
+            typed
+        }
+        val record = LoanTerms(from, Bp(bp), pay)
+        state.edit { p ->
+            p.copy(
+                loans = p.loans.map { l ->
+                    if (l.id == current.id) {
+                        l.copy(terms = (l.terms + record).sortedBy { t -> t.from })
+                    } else {
+                        l
+                    }
+                },
+            )
+        }
+        termsDate = ""
+        termsRate = ""
+        termsPayment = ""
+        termsOk = true
+        termsMessage = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+    }
+
+    /** Записать месяц отсрочки. Месяц в прошлом и повтор отклоняются словами, а не молча. */
+    fun addSkip() {
+        val current = old ?: return
+        val month = parseSkipMonth(skipText)
+        if (month == null) {
+            skipOk = false
+            skipMessage = "Месяц не распознан. Пишите так: 03.2027."
+            return
+        }
+        val problem = skipMonthProblem(
+            month, state.asOf, current.skipMonths, current.closedOn, current.inGrace(month),
+        )
+        if (problem != null) {
+            skipOk = false
+            skipMessage = problem
+            return
+        }
+        state.edit { p ->
+            p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.skipping(month) else l })
+        }
+        skipText = ""
+        skipOk = true
+        skipMessage = "Отсрочка на " + skipMonthTitle(month) + " записана: платёж этого месяца не спишется."
+    }
+
+    /**
+     * Записать льготный период: начало и срок. Границы проверяются словами: начало не в прожитом
+     * месяце, срок от 1 до 36 месяцев, месяц не занят отсрочкой.
+     */
+    fun setGrace() {
+        val current = old ?: return
+        val from = parseSkipMonth(graceFromText)
+        if (from == null) {
+            graceOk = false
+            graceMessage = "Месяц не распознан. Пишите так: 03.2027."
+            return
+        }
+        val months = parseGraceMonths(graceLenText)
+        if (months == null) {
+            graceOk = false
+            graceMessage = "Срок пишется числом месяцев, например 6."
+            return
+        }
+        val problem = graceProblem(
+            from, months, state.asOf, current.skipMonths,
+            current.graceFrom, current.graceMonths, current.closedOn,
+        )
+        if (problem != null) {
+            graceOk = false
+            graceMessage = problem
+            return
+        }
+        state.edit { p ->
+            p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withGrace(from, months) else l })
+        }
+        graceOk = true
+        graceMessage = graceSetMessage(from, months)
+    }
+
+    /** Снять период целиком. Так можно, только пока он не начался: прожитое не переписывается. */
+    fun removeGrace() {
+        val current = old ?: return
+        state.edit { p ->
+            p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withoutGrace() else l })
+        }
+        graceOk = true
+        graceMessage = graceRemoveMessage()
+    }
+
+    /** Закончить период текущим месяцем: прожитые месяцы остаются как были, вперёд платежа нет. */
+    fun endGrace() {
+        val current = old ?: return
+        val from = current.graceFrom ?: return
+        val months = graceMonthsThroughToday(from, state.asOf)
+        if (months < 1) {
+            removeGrace()
+            return
+        }
+        state.edit { p ->
+            p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withGrace(from, months) else l })
+        }
+        graceOk = true
+        graceMessage = graceEndMessage(graceLastOf(from, months))
+    }
+
+    /** Снять отсрочку. Прожитый месяц не правится: иначе пересчиталось бы прошлое. */
+    fun removeSkip(month: YearMonth) {
+        val current = old ?: return
+        if (month < state.asOf.ym) {
+            skipOk = false
+            skipMessage = "Прожитый месяц не правится: прошлое не пересчитывается."
+            return
+        }
+        state.edit { p ->
+            p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.notSkipping(month) else l })
+        }
+        skipOk = true
+        skipMessage = "Отсрочка на " + skipMonthTitle(month) + " снята: платёж вернулся в график."
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        ExplainSheet(if (isNew) "Новый кредит" else "Кредит", onClose) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+                LoanField("Название", name, "loan-name") { name = it }
+                LoanField("Остаток долга", balanceText, "loan-balance") { balanceText = it }
+                LoanField("Ставка, % годовых", rateText, "loan-rate") { rateText = it }
+
+                // Вид платежа решает владелец (решение 28.11, `B-37`): аннуитет или дифференцированный.
+                Text("Вид платежа", color = Kit.Muted, fontSize = KitType.Label.sp)
+                ChoiceChips(
+                    options = PaymentKind.values().toList(),
+                    selected = kind,
+                    label = { paymentKindLabel(it) },
+                    tag = { "loan-kind-" + it.name.lowercase() },
+                    onPick = { kind = it; error = null },
+                )
+                KitLabel(paymentKindHint(kind))
+
+                // Ипотека: отметка нужна вычету по процентам, без неё он не считается.
+                Text("Ипотека", color = Kit.Muted, fontSize = KitType.Label.sp)
+                ChoiceChips(
+                    options = listOf(false, true),
+                    selected = mortgage,
+                    label = { if (it) "Да, ипотека" else "Нет" },
+                    tag = { "loan-mortgage-" + it },
+                    onPick = { mortgage = it; error = null },
+                )
+                KitLabel(
+                    if (mortgage) {
+                        "Проценты по этому кредиту дают вычет. Включается в «Настройках», раздел «Вычет по ипотеке»."
+                    } else {
+                        "Отметьте, если проценты по кредиту дают налоговый вычет."
+                    },
+                )
+
+                if (kind == PaymentKind.DIFFERENTIATED) {
+                    LoanField("Срок, сколько платежей осталось", termText, "loan-term") { termText = it }
+                } else {
+                    LoanField("Платёж в месяц", paymentText, "loan-payment") { paymentText = it }
+                }
+                LoanField("День платежа, число месяца", dayText, "loan-day") { dayText = it }
+
+                val shown = hint
+                if (shown != null) {
+                    val end = shown.end
+                    if (end != null) {
+                        if (kind == PaymentKind.DIFFERENTIATED) {
+                            KitRow(
+                                "платёж в первый месяц",
+                                Modifier.testTag("loan-hint-first"),
+                                value = rubText(shown.first) + "\u00A0₽",
+                            )
+                            KitRow(
+                                "платёж в последний месяц",
+                                Modifier.testTag("loan-hint-last"),
+                                value = rubText(shown.last) + "\u00A0₽",
+                            )
+                        }
+                        KitRow("закроется примерно в", Modifier.testTag("loan-hint-end"), value = end)
+                        KitRow("переплата", Modifier.testTag("loan-hint-interest"), value = rubText(shown.over) + "\u00A0₽")
+                    }
+                    val problem = shown.problem
+                    if (problem != null) {
+                        Text(
+                            problem,
+                            Modifier.fillMaxWidth().testTag("loan-hint-problem"),
+                            color = Kit.Warn,
+                            fontSize = KitType.Label.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                } else {
+                    KitLabel("Введите остаток и ставку: покажу месяц закрытия и переплату.")
+                }
+
+                Text("Счёт списания", color = Kit.Muted, fontSize = KitType.Label.sp)
+                if (profile.accounts.isEmpty()) KitLabel(ACCOUNT_FIRST)
+                KitChipFlow {
+                    profile.accounts.forEach { acc ->
+                        val savings = acc.savings
+                        LoanChip(
+                            text = if (savings) acc.name + " (накопления)" else acc.name,
+                            selected = accountId == acc.id,
+                            tag = "loan-account-" + acc.id.v,
+                            onClick = {
+                                if (savings) {
+                                    accountProblem =
+                                        "С защищённого счёта платить нельзя. Выберите другой счёт."
+                                } else {
+                                    accountId = acc.id
+                                    accountProblem = null
+                                }
+                            },
+                        )
+                    }
+                }
+                accountProblem?.let {
+                    Text(
+                        it,
+                        Modifier.fillMaxWidth().testTag("loan-account-error"),
+                        color = Kit.Danger,
+                        fontSize = KitType.Label.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+                if (profile.accounts.isEmpty()) {
+                    KitLabel("Кредит можно записать без счёта списания: тогда платёж идёт из общей суммы.")
+                }
+
+                KitTitle("Даты и сверка")
+                LoanField("Дата выдачи, можно пусто", issuedText, "loan-issued") { issuedText = it }
+                LoanField("Исходная сумма кредита, можно пусто", amountText, "loan-amount") { amountText = it }
+                LoanField("Дата окончания, можно пусто", closedText, "loan-closed") { closedText = it }
+                KitLabel("Дата окончания значит, что с этого дня платежей по кредиту нет.")
+
+                if (restNow != null && amountNow != null) {
+                    if (restNow > amountNow) {
+                        Text(
+                            "Остаток больше исходной суммы. Проверьте числа: возможно, сумма введена с ошибкой.",
+                            Modifier.fillMaxWidth().testTag("loan-check-hint"),
+                            color = Kit.Warn,
+                            fontSize = KitType.Label.sp,
+                            lineHeight = 18.sp,
+                        )
+                    } else {
+                        KitLabel(
+                            "Выплачено " + rubText(amountNow - restNow) + "\u00A0₽ из " + rubText(amountNow) + "\u00A0₽.",
+                        )
+                    }
+                }
+
+                error?.let {
+                    Text(
+                        it,
+                        Modifier.fillMaxWidth().testTag("loan-error"),
+                        color = Kit.Danger,
+                        fontSize = KitType.Label.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+
+                KitButton(
+                    if (isNew) "Добавить" else "Сохранить",
+                    Modifier.fillMaxWidth().testTag("loan-save"), fullWidth = true,
+                ) { save() }
+
+                if (old != null) {
+                    KitTitle("История условий")
+                    KitRow(
+                        "с начала учёта",
+                        value = termLine(old.rateBp, old.payment, old.kind),
+                    )
+                    old.terms.sortedBy { it.from }.forEach { term ->
+                        KitRow(
+                            "с " + dateText(term.from),
+                            Modifier.testTag("loan-term-" + dateText(term.from)),
+                            value = termLine(term.rateBp, term.payment, old.kind),
+                        )
+                    }
+                    KitLabel(
+                        "История только дописывается: запись действует со своей даты, прошлые месяцы " +
+                            "не пересчитываются.",
+                    )
+                    LoanField("С какой даты", termsDate, "loan-terms-date") { termsDate = it }
+                    if (old.kind == PaymentKind.DIFFERENTIATED) {
+                        LoanField("Ставка, %", termsRate, "loan-terms-rate") { termsRate = it }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LoanField("Ставка, %", termsRate, "loan-terms-rate", Modifier.weight(1f)) { termsRate = it }
+                            LoanField("Платёж", termsPayment, "loan-terms-payment", Modifier.weight(1f)) {
+                                termsPayment = it
+                            }
+                        }
+                    }
+                    termsMessage?.let {
+                        Text(
+                            it,
+                            Modifier.fillMaxWidth().testTag("loan-terms-message"),
+                            color = if (termsOk) Kit.Green else Kit.Warn,
+                            fontSize = KitType.Label.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                    KitButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add"), fullWidth = true) { addTerms() }
+
+                    KitTitle("Отсрочка платежа")
+                    KitLabel(skipMonthRule(old.monthlyPaymentAt(state.asOf)))
+                    old.skipMonths.sorted().forEach { month ->
+                        val past = month < state.asOf.ym
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            KitRow(
+                                skipMonthTitle(month),
+                                Modifier.weight(1f).testTag("loan-skip-" + month.y + "-" + month.m),
+                                value = if (past) "прожитый месяц" else null,
+                            )
+                            if (!past) {
+                                KitButton(
+                                    "Убрать",
+                                    Modifier.testTag("loan-skip-remove-" + month.y + "-" + month.m),
+                                    secondary = true,
+                                    small = true,
+                                ) { removeSkip(month) }
+                            }
+                        }
+                    }
+                    LoanField("Месяц отсрочки, например 03.2027", skipText, "loan-skip-month") { skipText = it }
+                    KitButton("Добавить месяц", Modifier.fillMaxWidth().testTag("loan-skip-add"), fullWidth = true) { addSkip() }
+                    skipMessage?.let {
+                        Text(
+                            it,
+                            Modifier.fillMaxWidth().testTag("loan-skip-message"),
+                            color = if (skipOk) Kit.Green else Kit.Warn,
+                            fontSize = KitType.Label.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+
+                    // Льготный период, он же кредитные каникулы (решение владельца 28.11, `B-38`).
+                    // Начало и срок задаёт человек: по закону кредитные каникулы бывают до 36 месяцев,
+                    // поэтому срок ограничен, а не бесконечен.
+                    KitTitle("Льготный период")
+                    KitLabel(graceRule())
+                    val graceFrom = old.graceFrom
+                    val graceLen = old.graceMonths
+                    if (graceFrom != null && graceLen >= 1) {
+                        val graceOver = graceLastOf(graceFrom, graceLen) < state.asOf.ym
+                        KitLabel(
+                            graceLine(graceFrom, graceLen) + if (graceOver) " · прошёл" else "",
+                            Modifier.testTag("loan-grace-saved"),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (!graceOver && graceFrom <= state.asOf.ym) {
+                                KitButton(
+                                    "Закончить",
+                                    Modifier.weight(1f).testTag("loan-grace-end"),
+                                    secondary = true,
+                                    small = true,
+                                ) { endGrace() }
+                            }
+                            if (graceFrom > state.asOf.ym) {
+                                KitButton(
+                                    "Убрать",
+                                    Modifier.weight(1f).testTag("loan-grace-remove"),
+                                    secondary = true,
+                                    small = true,
+                                ) { removeGrace() }
+                            }
+                        }
+                    }
+                    LoanField("С какого месяца, например 03.2027", graceFromText, "loan-grace-from") {
+                        graceFromText = it
+                    }
+                    LoanField("Сколько месяцев", graceLenText, "loan-grace-months") { graceLenText = it }
+                    KitButton("Записать период", Modifier.fillMaxWidth().testTag("loan-grace-add"), fullWidth = true) { setGrace() }
+                    graceMessage?.let {
+                        Text(
+                            it,
+                            Modifier.fillMaxWidth().testTag("loan-grace-message"),
+                            color = if (graceOk) Kit.Green else Kit.Warn,
+                            fontSize = KitType.Label.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+
+                    if (prepayLinks > 0) {
+                        KitLabel(
+                            "Кредит нельзя удалить: по нему запланировано разовых досрочек: " + prepayLinks +
+                                ". Сначала удалите их в разделе разовых операций.",
+                            color = Kit.Warn,
+                        )
+                    }
+                    EditButton("Удалить кредит", "loan-delete", Modifier.fillMaxWidth(), danger = true) {
+                        if (prepayLinks > 0) {
+                            error = "Кредит нельзя удалить: по нему запланировано разовых досрочек: " +
+                                prepayLinks + ". Сначала удалите их в разделе разовых операций."
+                        } else {
+                            askDelete = true
+                        }
+                    }
+                }
+            }
+        }
+
+        if (askDelete) {
+            KitConfirm(
+                tag = "loan-delete-dialog",
+                title = "Удалить кредит «" + (name.trim().ifBlank { old?.name ?: "Кредит" }) + "»?",
+                sub = "Платежи по нему уйдут из плана: деньги на жизнь станут больше на " +
+                    rubText(old?.let { it.monthlyPaymentAt(state.asOf) } ?: Kop(0)) + "\u00A0₽ в месяц.",
+                confirmTag = "loan-delete-confirm",
+                cancelTag = "loan-delete-cancel",
+                onCancel = { askDelete = false },
+                onConfirm = {
+                    val id = old?.id
+                    if (id != null) {
+                        state.edit { p -> p.copy(loans = p.loans.filterNot { it.id == id }) }
+                    }
+                    askDelete = false
+                    onClose()
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Подсказка расчёта: месяц закрытия, переплата и платежи по числам карточки. Считает ядро тем же
+ * графиком, что и план, поэтому карточка и план не могут разойтись.
+ *
+ * У аннуитета платёж не больше процентов за месяц значит, что остаток не уменьшается: говорим словами.
+ * У дифференцированного платёж не задаётся, поэтому такой проверки нет, а срок задаёт человек.
+ */
+private class PayoffHint(
+    val end: String?,
+    val over: Kop,
+    val problem: String?,
+    /** Первый платёж графика: у дифференцированного он больше всех остальных. */
+    val first: Kop = Kop(0),
+    /** Последний платёж графика: у дифференцированного он меньше всех остальных. */
+    val last: Kop = Kop(0),
+)
+
+private fun payoffHint(
+    balance: Kop,
+    rateBp: Bp,
+    payment: Kop,
+    day: Int,
+    from: YearMonth,
+    skipMonths: List<YearMonth> = emptyList(),
+    kind: PaymentKind = PaymentKind.ANNUITY,
+    termMonths: Int = 0,
+    graceFrom: YearMonth? = null,
+    graceMonths: Int = 0,
+): PayoffHint {
+    if (kind == PaymentKind.DIFFERENTIATED && termMonths < 1) {
+        return PayoffHint(null, Kop(0), "Введите срок: без него дифференцированный платёж не считается.")
+    }
+    val monthInterest = Kop(divRound(balance.v * rateBp.v, 120_000L))
+    if (kind == PaymentKind.ANNUITY && balance.v > 0L && payment.v <= monthInterest.v) {
+        return PayoffHint(
+            end = null,
+            over = Kop(0),
+            problem = "Проценты за первый месяц " + rubText(monthInterest) +
+                "\u00A0₽. С таким платежом остаток не уменьшается, кредит не закроется.",
+        )
+    }
+    val probe = Loan(
+        LoanId("probe"), "проверка", balance, rateBp, payment, day.coerceIn(1, 31),
+        skipMonths = skipMonths.sorted(),
+        kind = kind,
+        termMonths = termMonths,
+        graceFrom = graceFrom,
+        graceMonths = graceMonths,
+    )
+    val run = runAlone(probe, from)
+    val end = run.end
+        ?: return PayoffHint(
+            null, run.interest, "За 50 лет кредит не закроется. Проверьте платёж.", run.first, run.last,
+        )
+    return PayoffHint(monthTitle(end.m) + " " + end.y, run.interest, null, run.first, run.last)
+}
+
+/** «14,9» в базисные пункты: 1490. Мусор и минус дают null. */
+private fun parseBp(text: String): Int? {
+    val cleaned = text.trim().replace(',', '.').filter { it.isDigit() || it == '.' || it == '-' }
+    if (cleaned.isEmpty()) return null
+    val parts = cleaned.split('.')
+    if (parts.size > 2) return null
+    val whole = parts[0].toIntOrNull() ?: return null
+    if (whole < 0) return null
+    if (whole > 10_000) return 10_001
+    val frac = if (parts.size == 2 && parts[1].isNotEmpty()) {
+        parts[1].take(2).padEnd(2, '0').toIntOrNull() ?: return null
+    } else {
+        0
+    }
+    return whole * 100 + frac
+}
+
+/** Ставка без хвостовых нулей: 20 и 14,9. */
+private fun bpText(bp: Bp): String {
+    val whole = bp.v / 100
+    val frac = bp.v % 100
+    return when {
+        frac == 0 -> whole.toString()
+        frac % 10 == 0 -> whole.toString() + "," + (frac / 10)
+        else -> whole.toString() + "," + frac.toString().padStart(2, '0')
+    }
+}
+
+/** Свободный идентификатор кредита: не повторяет уже занятые. */
+private fun nextLoanId(loans: List<Loan>): LoanId {
+    val used = loans.map { it.id.v }.toSet()
+    var n = loans.size + 1
+    while (used.contains("loan-$n")) n++
+    return LoanId("loan-$n")
+}
+
+/** Русское число с существительным: 1 кредит, 2 кредита, 5 кредитов. */
+private fun loanCount(n: Int): String {
+    val tail = n % 100
+    val word = if (tail in 11..14) {
+        "кредитов"
+    } else {
+        when (n % 10) {
+            1 -> "кредит"
+            2, 3, 4 -> "кредита"
+            else -> "кредитов"
+        }
+    }
+    return "$n $word"
+}
+
+/**
+ * Строка истории условий: «17,9% · 20 000 ₽». У дифференцированного кредита платежа в записи нет,
+ * потому что тело делится из срока: показываем только ставку, чтобы не выдавать её за платёж.
+ */
+private fun termLine(rate: Bp, payment: Kop, kind: PaymentKind): String =
+    if (kind == PaymentKind.DIFFERENTIATED) bpText(rate) + "%" else bpText(rate) + "% · " + rubText(payment) + "\u00A0₽"
+
+/** Подпись вида платежа на чипе выбора. */
+internal fun paymentKindLabel(kind: PaymentKind): String = when (kind) {
+    PaymentKind.ANNUITY -> "Аннуитет"
+    PaymentKind.DIFFERENTIATED -> "Дифференцированный"
+}
+
+/** Что выбранный вид платежа значит словами: человек выбирает, а не угадывает по названию. */
+internal fun paymentKindHint(kind: PaymentKind): String = when (kind) {
+    PaymentKind.ANNUITY -> "Аннуитет: платёж один и тот же весь срок."
+    PaymentKind.DIFFERENTIATED ->
+        "Дифференцированный: тело равными долями, проценты на остаток. Платёж каждый месяц меньше."
+}
+
+/** Поле формы: подпись и однострочный ввод. */
+@Composable
+private fun LoanField(
+    label: String,
+    value: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onChange: (String) -> Unit,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
+            cursorBrush = SolidColor(Kit.Accent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag(tag)
+                .semantics { contentDescription = label },
+        )
+    }
+}
+
+/** Выбор счёта списания: накопительный счёт помечен и выбрать его нельзя. */
+@Composable
+private fun LoanChip(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    KitChip(text = text, selected = selected, tag = tag, talk = "Счёт списания " + text, onClick = onClick)
+}

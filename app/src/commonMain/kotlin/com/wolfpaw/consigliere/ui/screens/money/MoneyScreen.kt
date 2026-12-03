@@ -1,0 +1,1736 @@
+package com.wolfpaw.consigliere.ui.screens.money
+
+import com.wolfpaw.consigliere.ui.kit.KitType
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.engine.AccountEstimate
+import com.wolfpaw.consigliere.core.engine.CashLine
+import com.wolfpaw.consigliere.core.engine.Flow
+import com.wolfpaw.consigliere.core.engine.FlowKind
+import com.wolfpaw.consigliere.core.engine.MonthPart
+import com.wolfpaw.consigliere.core.engine.MoneyView
+import com.wolfpaw.consigliere.core.engine.TransferMove
+import com.wolfpaw.consigliere.core.engine.cashHint
+import com.wolfpaw.consigliere.core.engine.unboundOf
+import com.wolfpaw.consigliere.core.rubEquivalent
+import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.Op
+import com.wolfpaw.consigliere.core.model.OneOff
+import com.wolfpaw.consigliere.core.model.OneOffId
+import com.wolfpaw.consigliere.core.model.OneOffKind
+import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.Scenarios
+import com.wolfpaw.consigliere.ui.Tab
+import com.wolfpaw.consigliere.ui.Checks
+import com.wolfpaw.consigliere.ui.categories.categoryColor
+import com.wolfpaw.consigliere.ui.categories.categoryGlyph
+import com.wolfpaw.consigliere.ui.kit.CategoryIcon
+import com.wolfpaw.consigliere.ui.kit.FontStep
+import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitBar
+import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.KitCountLine
+import com.wolfpaw.consigliere.ui.kit.rubText
+import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.KitEntryLine
+import com.wolfpaw.consigliere.ui.kit.KitEmpty
+import com.wolfpaw.consigliere.ui.kit.KitIcon
+import com.wolfpaw.consigliere.ui.kit.KitIconButton
+import com.wolfpaw.consigliere.ui.kit.KitIconView
+import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.ui.kit.KitStrip
+import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.ui.kit.periodSurface
+import com.wolfpaw.consigliere.ui.kit.accessibleClick
+import com.wolfpaw.consigliere.ui.kit.behindSheet
+import com.wolfpaw.consigliere.ui.kit.fontStepOf
+import com.wolfpaw.consigliere.ui.screens.data.Section
+
+/**
+ * Вкладка «Деньги» по присланному макету: карточка «Деньги на жизнь» с месяцем и текущим периодом,
+ * сегментированная полоса с отметкой «Сегодня», три отдельные суммы (свои, лимит карт, накопления),
+ * строка сверки, рекомендация, «Что будет, если» и лента месяца по дням.
+ *
+ * Период открывается нажатием на правую колонку карточки: тогда сверху появляются чипы периодов
+ * и шкала выплат, а карточка показывает только выбранный период.
+ *
+ * Настроек в шапке нет: они живут в «Данных» (решение владельца 29.11, `B-119`).
+ * Из прошлого месяца возвращает значок «К текущему месяцу» в той же шапке: стрелками по одному
+ * до сегодняшнего дня можно идти десятки нажатий.
+ *
+ * Вид у экрана один: карточка с двумя равными блоками (решение владельца 22.11). Второй вид,
+ * «Полоса», убран решением владельца 29.11 (`B-125`) вместе с переключателем в настройках.
+ *
+ * Второго расчёта на экране нет: всё из [MoneyView].
+ */
+@Composable
+fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
+    val now = state.money()
+    if (now == null) {
+        EmptyMoney(state)
+        return
+    }
+    // Выбор периода, раскрытые дни, прокрутка и отмена живут в состоянии: правка профиля
+    // пересчитывает план, экран на миг уходит с композиции, и место человека не должно теряться.
+    val sel: Int? = state.moneyPart
+    fun pickPart(value: Int?) { state.moneyPart = value }
+    var opOpen by remember { mutableStateOf(false) }
+    // Какой раздел нажали в карточке (решение владельца 02.12, пункт 7, ответ «Б»): в одном листе
+    // видны и месяц, и период, а нажатый раздел подсвечен. null значит «лист закрыт».
+    var explain by remember { mutableStateOf<ExplainTarget?>(null) }
+    var editOp by remember { mutableStateOf<Op?>(null) }
+    var editBill by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.Bill?>(null) }
+    var flowInfo by remember { mutableStateOf<Flow?>(null) }
+    var seriesEdit by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.SeriesId?>(null) }
+    var accountsOpen by remember { mutableStateOf(false) }
+    // Лист «Доход, нужно, отложено» (B-51): причина отложенного и таблица по месяцам.
+    var setAsideOpen by remember { mutableStateOf(false) }
+    // Нехватка на счёте (B-52): лист с шагами расчёта и готовый перевод из него.
+    // Открытое дело ленты предупреждений (решение владельца 02.12, пункт 6): null значит «закрыто».
+    var warnCard by remember { mutableStateOf<WarnCard?>(null) }
+    // Экран привязки записей к счёту: одна дверь для «дохода не привязан» и «записей без счёта».
+    var attachOpen by remember { mutableStateOf(false) }
+    var shortTransfer by remember { mutableStateOf<com.wolfpaw.consigliere.core.engine.AccountShort?>(null) }
+    // Настроек в шапке больше нет: лист живёт в разделе «Данные» (решение владельца 29.11, B-119).
+    var searchOpen by remember { mutableStateOf(false) }
+    var opCheck by remember { mutableStateOf(false) }
+    // Сценарий дохода открывается из проверки покупки: тот же расчёт на копии профиля (`B-58`).
+    var slipOf by remember { mutableStateOf<Pair<com.wolfpaw.consigliere.core.model.JobId, com.wolfpaw.consigliere.core.YearMonth>?>(null) }
+    // Кнопка «плюс» на виджете просит записать трату (B-48): лист открывается сразу, без хождения
+    // по экрану. Просьба одноразовая: снимается, как только лист открыт.
+    LaunchedEffect(state.recordRequest) {
+        if (!state.recordRequest) return@LaunchedEffect
+        state.recordSpendTaken()
+        opOpen = true
+    }
+    // Прошедшие дни текущего месяца свёрнуты по умолчанию: строка раскрывается нажатием,
+    // а не остаётся единственным способом смотреть историю.
+    val pastOpen = state.moneyPastOpen
+    // Записи без счёта (решение владельца 30.11, `B-156`): сводка считается один раз на профиль,
+    // а не на каждый кадр: в большом профиле это 10 000 разовых операций.
+    val unbound = remember(state.profile) {
+        state.profile?.let { unboundOf(it) } ?: com.wolfpaw.consigliere.core.engine.Unbound(emptyList())
+    }
+    // Только что созданная запись: полоса отмены гаснет сама через шесть секунд.
+    LaunchedEffect(state.moneyUndo?.id) {
+        val shown = state.moneyUndo ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(6000)
+        if (state.moneyUndo?.id == shown.id) state.moneyUndo = null
+    }
+
+    // Любой открытый лист закрывает главное: под ним ни дерева доступности, ни клавиатурного
+    // фокуса (`B-171`, `B-189`). Окна подтверждения сюда не входят: они живут поверх листа
+    // и закрывают его только на время вопроса.
+    val sheetOpen = opOpen || opCheck || state.scenarioOpen || accountsOpen ||
+        setAsideOpen || warnCard != null || state.scenariosOpen || shortTransfer != null || searchOpen ||
+        editOp != null || editBill != null || flowInfo != null || slipOf != null ||
+        seriesEdit != null || explain != null
+    // Фокус снимается с кнопки закрытого слоя: лист это новый уровень, и человек с клавиатурой
+    // начинает с него, а не с команды, которую он уже не видит.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(sheetOpen) { if (sheetOpen) focus.clearFocus(force = true) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .behindSheet(sheetOpen),
+    ) {
+        KitStrip {
+            MoneyHeader(
+                state,
+                now,
+                onBack = { pickPart(null); state.moneyPastOpen = false },
+                onToday = {
+                    state.monthShift = 0
+                    pickPart(null)
+                    state.moneyPastOpen = false
+                },
+            )
+        }
+        Box(Modifier.weight(1f)) {
+        // Лента ленивая (B-17): строки показывает LazyColumn, поэтому месяц с тысячами записей
+        // собирает только видимые строки. Порядок строк и вид экрана при этом не меняются.
+        val feed = moneyFeed(now, sel, pastOpen)
+        val showDemo = state.demoMode
+        val showBlank = state.profile?.let { isBlankProfile(it) } == true
+        val showTips = state.demoMode && state.profile?.tipsSeen != true
+        // Отчёт по тратам периода считается здесь один раз: он же решает, стоять ли карточке.
+        val engine = state.engine
+        val spendPart = sel?.let { now.parts.getOrNull(it) }
+        val spendFrom = spendPart?.start ?: now.ym.first
+        val spendTo = spendPart?.end ?: now.ym.last
+        val spendReport = remember(engine, spendFrom, spendTo) { engine?.periodSpend(spendFrom, spendTo) }
+        val spend = spendReport?.takeIf { it.rows.isNotEmpty() }?.let { SpendCardData(spendFrom, spendTo, it) }
+        // В прошедшем месяце советовать бессмысленно: человек уже жил этот месяц.
+        val tips = if (now.isPast) emptyList() else tipTexts(
+            over = if (now.containsToday(now.partIndex)) -now.left(now.partIndex) else Kop(0),
+            errors = engine?.reconciliation?.errors.orEmpty(),
+            short = now.month.short,
+            levelAbove = now.levelAboveCapacity,
+            levelGap = now.levelGap,
+        )
+        // Отложенное месяца и платежи по счетам: числа для ленты предупреждений. Считает движок,
+        // экран только показывает: второго расчёта нет.
+        val setAsideForWarn = setAsideView(state.plan, now.ym)?.month?.setAside ?: Kop(0)
+        val payByAccount = remember(state.plan, now.ym) {
+            state.plan.firstOrNull { it.ym == now.ym }?.obligations.orEmpty()
+                .filter { it.account != null }
+                .groupBy { it.account!! }
+                .mapValues { (_, rows) -> Kop(rows.sumOf { it.amount.v }) }
+        }
+        val blocks = moneyBlocks(
+            spend = spend != null,
+            tips = tips.isNotEmpty(),
+            level = now.levelAboveCapacity && !now.short,
+        )
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = Kit.ScreenPad),
+            state = state.moneyList,
+            verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
+            contentPadding = PaddingValues(bottom = Kit.ScreenPad),
+        ) {
+            if (showDemo) item { DemoBanner { state.exitDemo() } }
+            // Профиль без единой цифры: говорим словами, что всё в порядке, и ведём в «Данные».
+            if (showBlank) item { BlankStartCard { state.tab = Tab.DATA } }
+            // Учебные подсказки 1.08-1.09: только в демо и только пока отметка не поставлена.
+            if (showTips) item { TipsWalkthrough { state.markTipsSeen() } }
+            // Профиль прочитан из копии: сказано словами, от какого числа, и основной файл не тронут.
+            state.backupSource?.let { name ->
+                item { CopyNotice(name) { state.promoteBackup() } }
+            }
+            item {
+                LifeCard(
+                    now = now,
+                    sel = sel,
+                    onPickPeriod = { pickPart(it) },
+                    onPickMonth = { pickPart(null) },
+                    onExplain = { explain = it },
+                )
+            }
+            // Включённый сценарий дохода виден сверху (решение владельца 01.12, `B-210`):
+            // числа на экране считаются под него, и человек должен знать, почему они не такие.
+            val activeScenario = Scenarios.active()
+            if (activeScenario != null) {
+                item {
+                    KitEntryLine(
+                        icon = KitIcon.BARS,
+                        title = SCENARIO_ON_TITLE,
+                        button = SCENARIO_ON_BUTTON,
+                        onClick = { state.tab = Tab.PLAN },
+                        modifier = Modifier.testTag("money-scenario"),
+                        buttonTag = "money-scenario-open",
+                        tail = activeScenario.title,
+                        talk = SCENARIO_ON_TITLE + ": " + activeScenario.title + ". План считается под него.",
+                    )
+                }
+            }
+            // Состав блоков считается до списка (решение владельца 02.12, пункт 2): пустой блок
+            // не попадает в LazyColumn вообще, иначе spacedBy даёт просвет и до него, и после.
+            val monthShorts = if (now.isPast) emptyList() else shortsOnView(now.shorts, now.ym, now.today.ym)
+            items(blocks) { block ->
+                when (block) {
+                    // Блок сумм и строка сверки открывают один список счетов (решение владельца 02.12,
+                    // `B-254`: «один список „На счетах"»). Листа сверки больше нет.
+                    MoneyBlock.METRICS -> MetricsRow(now = now, onReconcile = { accountsOpen = true })
+                    // «Куда ушёл период»: записанные траты по категориям прямо на главном (28.11, B-06).
+                    MoneyBlock.SPEND -> spend?.let { SpendPeriodCard(it, now) }
+                    // Доход, нужда и отложенное месяца: почему откладываем или берём из запаса (B-51).
+                    // Предупреждения месяца одним блоком (решение владельца 30.11, `B-197`). В прошедшем
+                    // месяце совета о нехватке нет.
+                    MoneyBlock.WARN -> MonthWarnBlock(
+                        cards = warnCards(
+                            setAside = setAsideForWarn,
+                            shorts = monthShorts,
+                            incomeAccounts = engine?.incomeAccounts.orEmpty(),
+                            payByAccount = payByAccount,
+                            unbound = unbound,
+                        ),
+                        plan = state.plan,
+                        ym = now.ym,
+                        onCard = { warnCard = it },
+                        onSetAside = { setAsideOpen = true },
+                    )
+                    MoneyBlock.TIPS -> TipsCard(tips)
+                    MoneyBlock.LEVEL -> LevelOffer(state, now)
+                    MoneyBlock.FEED -> FeedHead(now, sel, onAdd = { opOpen = true }, onSearch = { searchOpen = true })
+                }
+            }
+            items(feed) { line ->
+                FeedLineView(
+                    line = line,
+                    now = now,
+                    profile = state.profile,
+                    onTogglePast = { state.moneyPastOpen = !state.moneyPastOpen },
+                    onOp = { op -> editOp = op },
+                    onBill = { id -> editBill = state.profile?.bills?.firstOrNull { it.id == id } },
+                    onFlow = { f -> flowInfo = f },
+                )
+            }
+            item { Spacer(Modifier.height(10.dp)) }
+        }
+        // Полоса отмены стоит над лентой, а не в её начале: после записи человек уже внизу экрана.
+        state.moneyUndo?.let { op ->
+            UndoBar(
+                op = op,
+                onUndo = {
+                    state.edit { p -> p.copy(ops = p.ops.filterNot { it.id == op.id }) }
+                    state.moneyUndo = null
+                },
+            )
+        }
+        }
+    }
+
+    if (opOpen) OpSheet(state, state.asOf, onSaved = { state.moneyUndo = it }, onTyping = onTyping) { opOpen = false }
+    if (opCheck) OpSheet(
+        state,
+        state.asOf,
+        startType = OpType.CHECK,
+        onScenario = {
+            opCheck = false
+            state.openScenario()
+        },
+        onTyping = onTyping,
+    ) { opCheck = false }
+    // Сценарий дохода и сценарии вообще открываются с «Плана» (решение владельца 01.12, `B-212`).
+    // Здесь остаётся только сценарий, открытый из проверки покупки: лист живёт там, где человек стоит.
+    if (state.scenarioOpen) IncomeScenarioSheet(state) { state.closeScenario() }
+    // Проверка покупки просится из листа «Сценарии» на «Плане»: лист записи открывается здесь.
+    LaunchedEffect(state.checkRequest) {
+        if (state.checkRequest) {
+            state.checkTaken()
+            opCheck = true
+        }
+    }
+    if (accountsOpen) AccountsListSheet(
+        state = state,
+        now = now,
+        onClose = { accountsOpen = false },
+    )
+    if (setAsideOpen) SetAsideSheet(state.plan, now.ym) { setAsideOpen = false }
+    warnCard?.let { card ->
+        WarnPage(
+            card = card,
+            plan = state.plan,
+            ym = now.ym,
+            onTransfer = { short ->
+                warnCard = null
+                shortTransfer = short
+            },
+            onSetAside = {
+                warnCard = null
+                setAsideOpen = true
+            },
+            // Привязка живёт здесь же: кнопка «Счета» больше не уводит в настройки (пункт 6).
+            onAttach = {
+                warnCard = null
+                attachOpen = true
+            },
+            onClose = { warnCard = null },
+        )
+    }
+    if (attachOpen) UnboundAttachSheet(state) { attachOpen = false }
+    // Перевод из подсказки: тот же лист записи, что у кнопки «Операция», с готовыми полями.
+    shortTransfer?.let { short ->
+        OpSheet(
+            state,
+            state.asOf,
+            startType = OpType.TRANSFER,
+            startFrom = short.from,
+            startTo = short.account,
+            startAmount = short.missing,
+            startDay = transferDay(short, state.asOf),
+            onSaved = { state.moneyUndo = it },
+            onTyping = onTyping,
+        ) { shortTransfer = null }
+    }
+    if (searchOpen) OpSearchSheet(
+        state = state,
+        onPick = { op ->
+            searchOpen = false
+            editOp = op
+        },
+        onClose = { searchOpen = false },
+    )
+    editOp?.let { op -> OpEditSheet(state, op) { editOp = null } }
+    editBill?.let { bill -> BillEditSheet(state, bill) { editBill = null } }
+    flowInfo?.let { f ->
+        ExplainSheet(f.title, onClose = { flowInfo = null }) {
+            FlowDetails(
+                state,
+                f,
+                onSlip = { job, ym -> flowInfo = null; slipOf = job to ym },
+                onSeries = { id -> flowInfo = null; seriesEdit = id },
+            )
+        }
+    }
+    slipOf?.let { (job, ym) -> PayslipSheet(state, job, ym) { slipOf = null } }
+    seriesEdit?.let { id -> SeriesSheet(state, id) { seriesEdit = null } }
+    explain?.let { pressed ->
+        ExplainSheet("Из чего состоит сумма", onClose = { explain = null }) {
+            // Один лист на обе суммы: нажатый раздел подсвечен, соседний стоит рядом, и видно,
+            // как сумма месяца складывается из частей. Двух листов больше нет.
+            ExplainSection("МЕСЯЦ", pressed == ExplainTarget.MONTH, "explain-section-month") {
+                MonthExplain(state, now.month)
+            }
+            val partIndex = sel ?: now.partIndex
+            now.parts.getOrNull(partIndex)?.let { p ->
+                ExplainSection(
+                    "ПЕРИОД " + dayRange(p.start, p.end),
+                    pressed == ExplainTarget.PART,
+                    "explain-section-part",
+                ) {
+                    PartExplain(state, now, partIndex)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Полоса отмены: что записано и одна кнопка «Отменить». Показывается поверх ленты, гаснет сама.
+ * Удаление идёт по идентификатору записи, поэтому отменяется ровно то, что только что создали.
+ */
+@Composable
+private fun BoxScope.UndoBar(op: Op, onUndo: () -> Unit) {
+    Row(
+        Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = Kit.ScreenPad, vertical = Kit.ScreenPad)
+            .background(Kit.SurfaceHigh, RoundedCornerShape(Kit.Radius))
+            .padding(start = 14.dp)
+            .heightIn(min = Kit.Touch)
+            .testTag("money-undo-bar")
+            .semantics { contentDescription = undoText(op) + ". Отменить" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        KitIconView(KitIcon.CHECK, Kit.Green, 16.dp)
+        Text(undoText(op), Modifier.weight(1f), color = Kit.Soft, fontSize = KitType.Label.sp, maxLines = 2)
+        Box(
+            Modifier
+                .heightIn(min = Kit.Touch)
+                .accessibleClick(onClick = onUndo, description = "Отменить запись"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("Отменить", color = Kit.Accent, fontSize = KitType.Body.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/**
+ * Что стоит в шапке главного экрана, слева направо.
+ *
+ * Настроек в шапке нет (решение владельца 29.11, `B-119`): они открываются вкладкой «Данные».
+ * Возврата к текущему месяцу в шапке тоже нет (решение владельца 01.12, `B-215`): значок
+ * занимал место справа и сдвигал название месяца при перелистывании. Возврат теперь двойное
+ * касание по названию. Список отдельный, чтобы вид шапки проверялся числами, а не глазами.
+ */
+internal enum class MoneyHeaderSlot { PREV, TITLE, NEXT }
+
+/**
+ * Места шапки: две стрелки и название месяца, и на другом месяце те же три места.
+ * Название стоит вторым всегда, поэтому блоки под шапкой не сдвигаются ни на шаг.
+ */
+internal fun moneyHeaderSlots(): List<MoneyHeaderSlot> =
+    listOf(MoneyHeaderSlot.PREV, MoneyHeaderSlot.TITLE, MoneyHeaderSlot.NEXT)
+
+/**
+ * Что делает касание по названию месяца (решение владельца 01.12, `B-215`).
+ *
+ * Возврат к текущему месяцу это двойное касание по названию: одиночное не меняет ничего.
+ * На текущем месяце возвращаться некуда, поэтому двойное касание тоже молчит.
+ */
+internal fun monthTapAction(shifted: Boolean, double: Boolean): Boolean = shifted && double
+
+/**
+ * Шапка: две стрелки и название месяца. Настроек здесь нет: они в «Данных».
+ * Двойное касание по названию возвращает к текущему месяцу (решение владельца 01.12, `B-215`).
+ */
+@Composable
+private fun MoneyHeader(
+    state: AppState,
+    now: MoneyView,
+    onBack: () -> Unit,
+    onToday: () -> Unit,
+) {
+    val shifted = state.monthShift != 0
+    Row(
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        moneyHeaderSlots().forEach { slot ->
+            when (slot) {
+                MoneyHeaderSlot.PREV -> KitIconButton(KitIcon.LEFT, "Прошлый месяц", enabled = state.canPrevMonth) {
+                    if (state.canPrevMonth) {
+                        state.monthShift -= 1
+                        onBack()
+                    }
+                }
+                MoneyHeaderSlot.TITLE -> Text(
+                    titleCase(monthTitle(now.ym.m)) + " " + now.ym.y,
+                    Modifier
+                        .weight(1f)
+                        .padding(horizontal = 2.dp)
+                        // Двойное касание возвращает к текущему месяцу (`B-215`). Одиночное
+                        // не делает ничего: название это подпись, а не кнопка.
+                        .pointerInput(shifted) {
+                            detectTapGestures(
+                                onTap = {},
+                                onDoubleTap = { if (monthTapAction(shifted, true)) onToday() },
+                            )
+                        },
+                    color = Kit.Text,
+                    fontSize = 20.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    // При системном шрифте 2,0 название месяца не влезает в одну строку: две строки
+                    // лучше, чем «Сентябрь 20…» без года.
+                    maxLines = 2,
+                )
+                MoneyHeaderSlot.NEXT -> KitIconButton(KitIcon.RIGHT, "Следующий месяц", enabled = state.canNextMonth) {
+                    if (state.canNextMonth) {
+                        state.monthShift += 1
+                        onBack()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * «Деньги на жизнь»: слева месяц целиком, справа текущий период (он выделен).
+ * Под ними полоса месяца: каждая часть залита тем, что в ней израсходовано, и отметка «Сегодня».
+ */
+@Composable
+private fun LifeCard(
+    now: MoneyView,
+    sel: Int?,
+    onPickPeriod: (Int?) -> Unit,
+    onPickMonth: () -> Unit,
+    onExplain: (ExplainTarget) -> Unit,
+) {
+    // В текущем месяце период показан сразу, в прошлых и будущих он появляется только по нажатию на полосу.
+    val currentMonth = now.today.ym == now.ym
+    val shownPart = sel ?: now.partIndex
+    val showPart = sel != null || currentMonth
+    val part = now.parts.getOrNull(shownPart) ?: return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Kit.Surface, RoundedCornerShape(Kit.RadiusBig))
+            .padding(14.dp)
+            .testTag("now-life-card"),
+        verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Свободные деньги", Modifier.weight(1f), color = Kit.Text, fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.Bold)
+            val infoTarget = Modifier.size(Kit.Touch).clickable { onExplain(ExplainTarget.BOTH) }.semantics { contentDescription = "Как посчитано" }
+            Box(infoTarget, contentAlignment = Alignment.Center) { KitIconView(KitIcon.INFO, Kit.Accent, 18.dp) }
+        }
+        LifeColumns(now, shownPart, showPart, onPickPeriod, onPickMonth, onExplain)
+        MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
+    }
+}
+
+/**
+ * Две колонки карточки: месяц и период. На узком экране (320 dp) они встают друг под друга:
+ * рядом каждому числу достаётся меньше половины ширины, и «44 114,44 ₽» рвётся посередине.
+ */
+@Composable
+private fun LifeColumns(
+    now: MoneyView,
+    shownPart: Int,
+    showPart: Boolean,
+    onPickPeriod: (Int?) -> Unit,
+    onPickMonth: () -> Unit,
+    onExplain: (ExplainTarget) -> Unit,
+) {
+    val part = now.parts[shownPart]
+    val monthCell: @Composable (Modifier) -> Unit = { m ->
+        MoneyColumn(
+            modifier = m,
+            title = titleCase(monthTitle(now.ym.m)) + " · весь месяц",
+            left = now.monthLeft,
+            spent = now.spentMonth,
+            budget = now.monthLife,
+            selected = false,
+            state = when {
+                now.isPast -> ColumnState.PAST
+                now.isFuture -> ColumnState.FUTURE
+                else -> ColumnState.CURRENT
+            },
+            onClick = onPickMonth,
+            onAmountClick = { onExplain(ExplainTarget.MONTH) },
+            tag = "now-month-column",
+        )
+    }
+    val partCell: @Composable (Modifier) -> Unit = { m ->
+        MoneyColumn(
+            modifier = m,
+            title = dayRange(part.start, part.end) + " · " + partState(now, shownPart),
+            left = now.left(shownPart),
+            spent = now.spent(shownPart),
+            budget = part.allotted,
+            selected = true,
+            current = now.containsToday(shownPart),
+            state = when {
+                now.closed(shownPart) -> ColumnState.PAST
+                now.containsToday(shownPart) -> ColumnState.CURRENT
+                else -> ColumnState.FUTURE
+            },
+            onClick = { onPickPeriod(shownPart) },
+            onAmountClick = { onExplain(ExplainTarget.PART) },
+            tag = "now-part-column",
+        )
+    }
+    val hint: @Composable (Modifier) -> Unit = { m ->
+        // В прошлом и будущем месяце правой колонки нет. Пустое место объясняет, откуда взять период.
+        Column(m.padding(start = 12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Дни периода", color = Kit.Muted, fontSize = KitType.Caption.sp)
+            Text(
+                "Нажмите на полосу месяца: покажу дни периода, остаток и перерасход.",
+                color = Kit.Faint,
+                fontSize = KitType.Caption.sp,
+                lineHeight = 15.sp,
+            )
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 350.dp) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                monthCell(Modifier.fillMaxWidth())
+                if (!showPart) hint(Modifier.fillMaxWidth())
+                if (showPart) partCell(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                monthCell(Modifier.weight(1f))
+                if (!showPart) hint(Modifier.weight(1f))
+                if (showPart) partCell(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/**
+ * Колонка карточки: осталось, потрачено, из бюджета и полоса израсходованного лимита.
+ *
+ * Панель периода тёмная в обеих темах, поэтому у неё свои цвета текста и полосы (03.12, `B-285`).
+ * [selected] выделяет период, [current] говорит, что в нём сегодня.
+ */
+@Composable
+private fun MoneyColumn(
+    modifier: Modifier,
+    title: String,
+    left: Kop,
+    spent: Kop,
+    budget: Kop,
+    selected: Boolean,
+    state: ColumnState,
+    onClick: () -> Unit,
+    tag: String,
+    current: Boolean = false,
+    onAmountClick: (() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(Kit.RadiusSmall)
+    val onPanel = selected && current
+    val labelColor = when {
+        onPanel -> Kit.PeriodMuted
+        selected -> Kit.Soft
+        else -> Kit.Muted
+    }
+    val amountColor = when {
+        left.v < 0 && onPanel -> Kit.CurrentPeriodDanger
+        left.v < 0 -> Kit.Danger
+        onPanel -> Kit.PeriodText
+        else -> Kit.Text
+    }
+    val over = spentOver(spent, budget)
+    val barColor = when {
+        over && onPanel -> Kit.CurrentPeriodDanger
+        over -> Kit.Danger
+        onPanel -> Kit.OnPeriodGood
+        else -> Kit.Green
+    }
+    val talk = title + ". " + leftLabel(left, state) + " " + rubAmountRound(left) + ". " + spentText(spent, budget)
+    Column(
+        modifier
+            .background(periodSurface(selected, current), shape)
+            .accessibleClick(onClick, talk)
+            .padding(10.dp)
+            .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            title,
+            color = if (onPanel) Kit.PeriodText else Kit.Text,
+            fontSize = KitType.Label.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+        )
+        Text(leftLabel(left, state), color = labelColor, fontSize = KitType.Caption.sp)
+        // Крупное число держим в физическом размере: при системном шрифте 2,0 оно иначе
+        // не влезает в половину ширины и знак ₽ уезжает на вторую строку. Решение владельца 28.11:
+        // сумма остаётся прежней, подписи растут. Правило и числа держит `MoneyAmountTest`.
+        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        Text(
+            rubAmountRound(left),
+            // Нажатие на само число открывает расчёт: так обещает учебная подсказка 1.08.
+            modifier = if (onAmountClick != null) Modifier.clickable(onClick = onAmountClick) else Modifier,
+            color = amountColor,
+            fontSize = com.wolfpaw.consigliere.ui.kit.moneyAmountSp(26f, scale).sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 2,
+        )
+        // Потрачено и бюджет видны вместе: из этого складывается остаток или экономия.
+        Text(
+            spentText(spent, budget),
+            color = labelColor,
+            fontSize = KitType.Caption.sp,
+            maxLines = 3,
+        )
+        // Полоса израсходованного лимита внизу карточки (решение владельца 03.12, `B-285`):
+        // заполнение от потраченного к бюджету, зелёная в норме и красная при перерасходе.
+        KitBar(
+            permille = limitPermille(spent, budget),
+            modifier = Modifier.padding(top = 6.dp).testTag(tag + "-limit"),
+            color = barColor,
+            track = if (onPanel) Kit.PeriodLine else Kit.Line,
+            description = spentText(spent, budget),
+        )
+    }
+}
+
+/**
+ * Сколько тысячных лимита израсходовано: 1 100 из 45 214 это 24.
+ *
+ * Сравнение с пределом, а не денежная арифметика: копейки остаются копейками, делим только
+ * для показа полосы. Перерасход упирается в 1000, отрицательное тратой не считается, а нулевой
+ * бюджет полосы не имеет: делить не на что, и ноль не говорит «ничего не потрачено».
+ */
+internal fun limitPermille(spent: Kop, budget: Kop): Int {
+    if (budget.v <= 0L || spent.v <= 0L) return 0
+    val part = spent.v * 1_000L / budget.v
+    return part.coerceIn(0L, 1_000L).toInt()
+}
+
+/** Перерасход: трата больше бюджета. Нулевой бюджет не перерасход, а отсутствие лимита. */
+internal fun spentOver(spent: Kop, budget: Kop): Boolean = budget.v > 0L && spent.v > budget.v
+
+/** Полоса месяца: сегменты по частям, заливка израсходованного, отметка «Сегодня». */
+@Composable
+private fun MonthBar(now: MoneyView, onPick: (Int) -> Unit, selected: Int?) {
+    val totalDays = (now.ym.last.epochDay - now.ym.first.epochDay + 1).toFloat()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (now.today.ym == now.ym) {
+            val f = (now.today.epochDay - now.ym.first.epochDay + 1) / totalDays
+            // Подпись, затем отдельный промежуток, в котором точка стоит ровно по центру.
+            BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 14.dp)) {
+                val w = maxWidth
+                // Подпись «Сегодня 22» при крупном шрифте шире: не обрезаем её.
+                val labelWidth = (64f * minOf(1.8f, androidx.compose.ui.platform.LocalDensity.current.fontScale)).dp
+                Box(
+                    Modifier
+                        .width(labelWidth)
+                        .offset(x = (w * f - labelWidth / 2).coerceIn(0.dp, (w - labelWidth).coerceAtLeast(0.dp))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Подпись опущена к точке на 3 пункта, точка остаётся над полосой на своём месте.
+                    Text("Сегодня " + now.today.d, color = Kit.Text, fontSize = 10.sp, maxLines = 1, modifier = Modifier.offset(y = 3.dp))
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth().height(6.dp)) {
+                val w = maxWidth
+                Box(
+                    Modifier
+                        .offset(x = (w * f - 2.dp).coerceIn(0.dp, w - 4.dp))
+                        .align(Alignment.CenterStart)
+                        .size(4.dp)
+                        .background(Kit.Text, RoundedCornerShape(2.dp)),
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            now.parts.forEachIndexed { i, p ->
+                val weight = (p.end.epochDay - p.start.epochDay + 1) / totalDays
+                Segment(now, i, p, weight, selected == i) { onPick(i) }
+            }
+        }
+        // Подписи дат ставятся точно под границами отрезков, а не растягиваются по всей ширине.
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 14.dp)) {
+            val w = maxWidth
+            val marks = buildList {
+                add(now.ym.first.d to 0f)
+                now.parts.drop(1).forEach { p ->
+                    add(p.start.d to ((p.start.epochDay - now.ym.first.epochDay).toFloat() / totalDays))
+                }
+                add(now.ym.last.d to 1f)
+            }
+            // Подписи не наезжают друг на друга: при 320 dp и шрифте 2,0 «30» и «31» слипались
+            // в «3031» (`B-232`). Идём с конца, чтобы последний день месяца остался виден.
+            val placed = mutableListOf<Float>()
+            marks.asReversed().forEach { (day, f) ->
+                val x = (w * f - 8.dp).coerceIn(0.dp, w - 18.dp)
+                if (placed.any { kotlin.math.abs(it - x.value) < 18f }) return@forEach
+                placed += x.value
+                Text(
+                    "$day",
+                    Modifier.offset(x = x),
+                    color = Kit.Muted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Отрезок месяца. Заливка это доля факта от лимита периода, а не прожитые дни.
+ * Прошедший: зелёный на долю израсходованного. Перерасход: красный отрезок целиком и более тёмная
+ * красная шкала, показывающая, во сколько раз потрачено больше нормы (100 процентов = вдвое).
+ * Текущий: синий на долю факта. Будущий: серый.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.Segment(
+    now: MoneyView,
+    i: Int,
+    p: MonthPart,
+    weight: Float,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val spent = now.spent(i).v
+    val norm = p.allotted.v.coerceAtLeast(1L)
+    val over = spent - norm
+    val isOver = over > 0L
+    val spentFrac = (spent.toFloat() / norm).coerceIn(0f, 1f)
+    val savedFrac = (1f - spentFrac).coerceIn(0f, 1f)
+    Box(
+        Modifier
+            .weight(weight)
+            .height(12.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .then(if (selected) Modifier.border(2.dp, Kit.Accent, RoundedCornerShape(6.dp)) else Modifier)
+            .background(Kit.SurfaceHigh)
+            .accessibleClick(onClick = onClick, description = "Период " + dayRange(p.start, p.end)),
+    ) {
+        when {
+            // Перерасход: красный отрезок и тёмная шкала доли перерасхода, 100 процентов это две нормы.
+            isOver -> {
+                Box(Modifier.fillMaxSize().background(Kit.Danger))
+                val extra = (over.toFloat() / norm).coerceIn(0f, 1f)
+                if (extra > 0f) Box(Modifier.fillMaxWidth(extra).fillMaxHeight().background(Kit.DangerDeep))
+            }
+            // Закрытая часть: зелёным потраченное, тёмно-зелёным сэкономленное.
+            now.closed(i) -> {
+                Row(Modifier.fillMaxSize()) {
+                    if (spentFrac > 0f) Box(Modifier.weight(spentFrac).fillMaxHeight().background(Kit.Green))
+                    if (savedFrac > 0f) Box(Modifier.weight(savedFrac).fillMaxHeight().background(Kit.GreenDeep))
+                }
+            }
+            // Текущая часть: синяя заливка на долю факта от лимита, а не на прожитые дни.
+            now.containsToday(i) -> if (spentFrac > 0f) {
+                Box(Modifier.fillMaxWidth(spentFrac).fillMaxHeight().background(Kit.Accent))
+            }
+            // Будущая часть: пусто, только подложка.
+            else -> Unit
+        }
+    }
+}
+
+/**
+ * Суммы главного: три числа всегда, без сворачивания.
+ *
+ * Решение владельца 03.12: «Верни отображение трех сумм на главном экране». Свернуть надо было
+ * верхнюю информацию в окне сверки на «Плане», а не этот блок: свои деньги, свободный лимит карт
+ * и накопления это три разные величины, и складывать их нельзя.
+ */
+/**
+ * Подпись свободного лимита карт одна на всё приложение (решение владельца 03.12, `B-284`).
+ *
+ * До волны 160 одна и та же величина называлась двумя словами: в строке крупного шрифта
+ * свободным лимитом карт, в трёх суммах кредитным. Владелец выбрал второе.
+ */
+internal const val CREDIT_LIMIT_LABEL: String = "Кредитный лимит"
+
+@Composable
+private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
+    // Счёт в валюте без курса не входит ни в одну сумму и не показывает ноль: он стоит отдельной строкой.
+    val missing = now.withoutRate
+    val approx = now.estimates.filter { it.approx && !it.rateMissing }
+    val stacked = metricsStacked(androidx.compose.ui.platform.LocalDensity.current.fontScale)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
+            .padding(vertical = 12.dp)
+            .testTag("now-metrics"),
+    ) {
+        if (stacked) {
+            // Крупный шрифт: три суммы в строку не влезают. Каждая становится своей строкой,
+            // подпись слева, число справа, как в остальных строках приложения.
+            MetricLine(KitIcon.CASH, "Свои деньги", now.ownMoney)
+            MetricDivider()
+            MetricLine(KitIcon.CARD, CREDIT_LIMIT_LABEL, now.freeCredit)
+            MetricDivider()
+            MetricLine(KitIcon.TARGET, "Накопления", now.savings)
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Metric(Modifier.weight(1f), KitIcon.CASH, "Свои деньги", now.ownMoney)
+                VerticalDivider()
+                Metric(Modifier.weight(1f), KitIcon.CARD, CREDIT_LIMIT_LABEL, now.freeCredit)
+                VerticalDivider()
+                Metric(Modifier.weight(1f), KitIcon.TARGET, "Накопления", now.savings)
+            }
+        }
+        // Дата последней сверки стоит внизу блока сумм, а не отдельной строкой ниже (решение
+        // владельца 30.11, `B-204`): числа и дата, которой им можно верить, читаются вместе.
+        val last = now.observations.maxByOrNull { it.date }?.date
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .accessibleClick(onReconcile, "Сверить остатки. " + reconcileStamp(last))
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp)
+                .testTag("now-reconcile-line"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            KitIconView(if (last == null) KitIcon.INFO else KitIcon.CHECK, Kit.Muted, 14.dp)
+            Text(reconcileStamp(last), color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (missing.isNotEmpty()) {
+            Text(
+                "Валютные счета ждут курс: " + missing.joinToString(", ") { foreignAmount(it) } +
+                    ". В рубли они попадут, когда появится курс; он вводится в «Данных», раздел «Валюты и курсы».",
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).testTag("now-rate-missing"),
+                color = Kit.Warn,
+                fontSize = KitType.Caption.sp,
+                lineHeight = 15.sp,
+            )
+        } else if (approx.isNotEmpty()) {
+            Text(
+                "Курса на эту дату нет: сумма счёта «" + approx.first().name + "» посчитана по самому раннему курсу.",
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).testTag("now-rate-approx"),
+                color = Kit.Muted,
+                fontSize = KitType.Caption.sp,
+                lineHeight = 15.sp,
+            )
+        }
+    }
+}
+
+/** Сколько дошло до счёта-получателя: сумма в его валюте по курсу на день перевода. */
+private fun creditedText(t: TransferMove, profile: com.wolfpaw.consigliere.core.model.Profile?): String {
+    val currency = profile?.accounts?.firstOrNull { it.id == t.to }?.currency
+        ?: com.wolfpaw.consigliere.core.Currencies.rub.code
+    return moneyText(t.creditedMinor.v, currency)
+}
+
+/** Счёт в валюте без курса: название и остаток в своей валюте, у карты ещё и долг. */
+private fun foreignAmount(a: AccountEstimate): String {
+    val own = "«" + a.name + " " + moneyText(a.balance.v, a.currency)
+    return if (a.debt.v > 0L) own + ", долг " + moneyText(a.debt.v, a.currency) + "»" else own + "»"
+}
+
+/** Тонкая черта между суммами в строке: разделяет, но не рисует рамку. */
+@Composable
+private fun VerticalDivider() {
+    Box(Modifier.size(width = 1.dp, height = 44.dp).background(Kit.Line))
+}
+
+/** Та же черта в столбце: горизонтальная, на всю ширину блока. */
+@Composable
+private fun MetricDivider() {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(Kit.Line))
+}
+
+/** Строка суммы при крупном шрифте: значок, подпись, число справа. */
+@Composable
+private fun MetricLine(icon: KitIcon, label: String, value: Kop) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Kit.Touch).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        KitIconView(icon, Kit.Muted, 18.dp)
+        Text(label, Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp, maxLines = 2)
+        Text(rubAmountRound(value), color = Kit.Text, fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.Bold, maxLines = 2, textAlign = TextAlign.End)
+    }
+}
+
+/** Раскладка трёх сумм: до 1,25 шрифта в строку, с 1,25 в столбец (единый порог `fontStepOf`). */
+internal fun metricsStacked(fontScale: Float): Boolean = fontStepOf(fontScale).isBig
+
+/** Одна из трёх сумм: значок, подпись, значение. Складывать их нельзя, это разные величины. */
+@Composable
+private fun Metric(modifier: Modifier, icon: KitIcon, label: String, value: Kop) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(Modifier.height(18.dp), contentAlignment = Alignment.Center) { KitIconView(icon, Kit.Muted, 18.dp) }
+        Box(Modifier.heightIn(min = 26.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = Kit.Muted, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 2)
+        }
+        Text(
+            rubAmountRound(value),
+            color = Kit.Text,
+            fontSize = KitType.Body.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Дата сверки словами и числом: «Дата последней сверки: 15.11.26» (`B-204`).
+ *
+ * До волны 81 строка стояла отдельным блоком и говорила «Остатки сверены 15 ноября». Владелец
+ * попросил дату числом и место внизу блока трёх сумм: там она отвечает, можно ли верить числам.
+ * Пустая история говорит «не было», а не прячется.
+ */
+internal fun reconcileStamp(last: com.wolfpaw.consigliere.core.Date?): String {
+    if (last == null) return "Дата последней сверки: не было"
+    fun two(v: Int): String = v.toString().padStart(2, '0')
+    return "Дата последней сверки: " + two(last.d) + "." + two(last.m) + "." + two(last.y % 100)
+}
+
+/** Строка включённого сценария на главном: название и кнопка в «План». */
+internal const val SCENARIO_ON_TITLE: String = "Сценарий включён"
+
+/** Кнопка строки: одно слово, полная формулировка в названии (правило 28.11, `B-85`). */
+internal const val SCENARIO_ON_BUTTON: String = "Открыть"
+
+/** Учебный пример: честно говорим, что данные выдуманные, и даём начать своё. */
+@Composable
+private fun DemoBanner(onStart: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("demo-banner"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Учебный пример · данные выдуманные", color = Kit.Muted, fontSize = KitType.Small.sp, modifier = Modifier.weight(1f))
+        Text(
+            "Начать своё",
+            Modifier
+                .clickable(onClick = onStart)
+                .padding(6.dp)
+                .testTag("demo-exit"),
+            color = Kit.Accent,
+            fontSize = KitType.Label.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/**
+ * Учебные подсказки 1.08 и 1.09: две карточки подряд, только в демо.
+ * Первая про бюджет на жизнь, вторая про сверку остатков. «Пропустить» и «Понятно» ставят отметку
+ * в профиле, поэтому подсказки не возвращаются ни в этом месяце, ни после перезапуска.
+ */
+@Composable
+private fun TipsWalkthrough(onDone: () -> Unit) {
+    var step by remember { mutableStateOf(0) }
+    val text = if (step == 0) {
+        "Здесь ваш бюджет на жизнь. Нажмите на сумму, чтобы увидеть расчёт."
+    } else {
+        "Сверяйте остатки на счетах. Покупки записывайте по желанию."
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Kit.Selected, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("demo-tip-" + step),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Учебный пример", color = Kit.Accent, fontSize = KitType.Caption.sp, fontWeight = FontWeight.Bold)
+        Text(text, color = Kit.Text, fontSize = KitType.Body.sp, lineHeight = 20.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Пропустить",
+                Modifier
+                    .clickable(onClick = onDone)
+                    .padding(vertical = 6.dp)
+                    .testTag("demo-tip-skip"),
+                color = Kit.Muted,
+                fontSize = KitType.Label.sp,
+            )
+            Text(
+                if (step == 0) "Дальше" else "Понятно",
+                Modifier
+                    .clickable { if (step == 0) step = 1 else onDone() }
+                    .padding(vertical = 6.dp)
+                    .testTag("demo-tip-next"),
+                color = Kit.Accent,
+                fontSize = KitType.Label.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+/**
+ * Жизнь выше расчёта: приложение не понижает сумму само (FIN-LEVEL). Оно называет разницу и даёт
+ * выбор: понизить жизнь до расчёта, урезать досрочку или перенести цель. Здесь работает первый.
+ */
+@Composable
+private fun LevelOffer(state: AppState, now: MoneyView) {
+    // В нехватке предлагать нечего: жизнь уже ноль, вопрос только в том, чего не хватает.
+    if (!now.levelAboveCapacity || now.short) return
+    val capacity = now.month.capacity
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Kit.Surface, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("level-offer"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Жизнь выше расчёта", color = Kit.Text, fontSize = KitType.Body.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Сейчас на жизнь " + rubText(now.month.level) + "\u00A0₽" +
+                ", расчёт даёт " + rubText(capacity) + "\u00A0₽" +
+                ". Так бывает после перерасхода. Сумму сам не понижаю: это ваше решение.",
+            color = Kit.Muted,
+            fontSize = KitType.Label.sp,
+            lineHeight = 18.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KitButton("Понизить", Modifier.testTag("level-lower")) {
+                state.edit { p -> p.withLevel(now.today, capacity) }
+            }
+        }
+        Text(
+            "Досрочку можно урезать в «Целях», цель перенести там же.",
+            color = Kit.Muted,
+            fontSize = KitType.Small.sp,
+        )
+    }
+}
+
+/**
+ * Советы карточки «Рекомендации»: подсказка, а не требование.
+ *
+ * Сверки здесь нет: её совет несёт строка «Остатки ещё не сверялись» над карточкой, и второй
+ * такой же текст дублировал бы одну мысль дважды. Список пуст значит, что говорить нечего
+ * и карточки на экране нет.
+ */
+internal fun tipTexts(over: Kop, errors: List<String>, short: Boolean, levelAbove: Boolean, levelGap: Kop): List<String> =
+    buildList {
+        if (over.v > 0L) add("В этом периоде перерасход " + rubAmount(over) + ". Он урежет следующие периоды месяца.")
+        errors.forEach { err -> add(err) }
+        if (short) add("Обязательства больше доходов: даже при нулевой жизни платежи не покрываются.")
+        if (levelAbove) {
+            add(
+                "Жизнь выше расчёта на " + rubAmount(levelGap) +
+                    ". Так бывает после перерасхода: понизить жизнь, урезать досрочку или перенести цель.",
+            )
+        }
+    }
+
+/**
+ * «Рекомендации»: подсказка, а не требование. Показывается только когда есть что сказать:
+ * часть ушла в перерасход, сверка не применилась, своих денег не хватает, жизнь выше расчёта.
+ */
+@Composable
+private fun TipsCard(tips: List<String>) {
+    // Тексты приходят готовыми: по ним же решается, стоять ли карточке в списке блоков.
+    if (tips.isEmpty()) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Kit.TipsBg, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("now-tips"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KitIconView(KitIcon.LIGHT, Kit.TipsText, 16.dp)
+            Text("Рекомендации", color = Kit.TipsText, fontSize = KitType.Label.sp, fontWeight = FontWeight.Bold)
+        }
+        tips.forEach { Text(it, color = Kit.TipsText, fontSize = KitType.Label.sp) }
+    }
+}
+
+@Composable
+private fun FeedHead(now: MoneyView, sel: Int?, onAdd: () -> Unit, onSearch: () -> Unit) {
+    val title = if (sel != null && sel in now.parts.indices) {
+        dayRange(now.parts[sel].start, now.parts[sel].end) + " по дням"
+    } else {
+        titleCase(monthTitle(now.ym.m)) + " по дням"
+    }
+    // На 320 dp и шрифте 2,0 заголовок и «+ Операция» в одну строку не влезают: заголовок
+    // рвался слева, а кнопка справа. Тогда кнопка остаётся со значком, а название встаёт строкой выше.
+    val stacked = com.wolfpaw.consigliere.ui.kit.fontStepOf(
+        androidx.compose.ui.platform.LocalDensity.current.fontScale,
+    ).isBig
+    val rowModifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+    if (stacked) {
+        Column(rowModifier, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+            Text(title, color = Kit.Text, fontSize = KitType.Title.sp, fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(Kit.Touch)
+                        .accessibleClick(onSearch, "Поиск по записям")
+                        .testTag("money-search"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KitIconView(KitIcon.SEARCH, Kit.Muted, 20.dp)
+                }
+                KitButton("Операция", small = true, icon = KitIcon.PLUS, onClick = onAdd)
+            }
+        }
+        return
+    }
+    Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            Modifier.weight(1f),
+            color = Kit.Text,
+            fontSize = KitType.Title.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        // Поиск рядом с записью: старую покупку ищут словом или суммой, а не листанием месяцев.
+        Box(
+            Modifier
+                .size(Kit.Touch)
+                .accessibleClick(onSearch, "Поиск по записям")
+                .testTag("money-search"),
+            contentAlignment = Alignment.Center,
+        ) {
+            KitIconView(KitIcon.SEARCH, Kit.Muted, 20.dp)
+        }
+        KitButton("Операция", small = true, icon = KitIcon.PLUS, onClick = onAdd)
+    }
+}
+
+/**
+ * Строка ленты по её виду: свёрнутые прошедшие дни, название дня, плановая строка или запись человека.
+ * Каждая строка это отдельный элемент ленивого списка, поэтому в месяце с тысячами записей
+ * собираются только видимые строки (B-17).
+ */
+@Composable
+private fun FeedLineView(
+    line: FeedLine,
+    now: MoneyView,
+    profile: com.wolfpaw.consigliere.core.model.Profile?,
+    onTogglePast: () -> Unit,
+    onOp: (Op) -> Unit,
+    onBill: (com.wolfpaw.consigliere.core.model.BillId) -> Unit,
+    onFlow: (Flow) -> Unit,
+) {
+    when (line) {
+        is FeedLine.PastCollapsed -> Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = Kit.Touch)
+                .background(Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))
+                .accessibleClick(onClick = onTogglePast, description = "Показать прошедшие дни: " + pastDaysLabel(line.first, line.last, line.ops)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KitIconView(KitIcon.DOWN, Kit.Muted, 16.dp)
+            Text(
+                pastDaysLabel(line.first, line.last, line.ops),
+                color = Kit.Soft,
+                fontSize = KitType.Body.sp,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            Text("−" + rubText(line.spent), color = Kit.Text, fontSize = KitType.Body.sp, fontWeight = FontWeight.Bold)
+        }
+
+        is FeedLine.PastExpanded -> Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = Kit.Touch)
+                .accessibleClick(onClick = onTogglePast, description = "Свернуть прошедшие дни"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KitIconView(KitIcon.UP, Kit.Muted, 16.dp)
+            Text("Свернуть прошедшие дни", color = Kit.Muted, fontSize = KitType.Label.sp)
+        }
+
+        is FeedLine.DayHead -> {
+            val words = "${line.date.d} " + monthName(line.date.m).uppercase() + ", " + weekdayShort(line.date).uppercase()
+            if (line.today) TodayLine(words + " · СЕГОДНЯ") else DayLabel(words)
+        }
+
+        is FeedLine.Planned -> {
+            val f = line.flow
+            val future = f.date > now.today
+            if (f.kind == FlowKind.INCOME) {
+                // Доходная строка открывает тот же лист, что расходная: правятся одинаково (K12).
+                FlowLine(f, future, profile?.accounts.orEmpty()) { onFlow(f) }
+            } else {
+                FlowLine(f, future, profile?.accounts.orEmpty()) {
+                    val id = f.ref.removePrefix("bill:")
+                    if (f.ref.startsWith("bill:")) onBill(com.wolfpaw.consigliere.core.model.BillId(id)) else onFlow(f)
+                }
+            }
+        }
+
+        is FeedLine.Recorded -> OpLine(line.op, profile, now.transfers.firstOrNull { it.id == line.op.id }) { onOp(line.op) }
+
+        // Снятие видно двумя строками: наличные и комиссия это два разных числа.
+        is FeedLine.RecordedCash -> CashOpLine(line.op, line.line, first = line.first, profile = profile) { onOp(line.op) }
+
+        // Пустой месяц говорит словами: заголовок дня без записей ничего не объясняет (B-79).
+        is FeedLine.Nothing -> KitEmpty(line.words, Modifier.testTag("money-feed-empty"))
+    }
+}
+
+/**
+ * Подпись счёта у строки дохода (решение владельца 29.11, `B-115`).
+ *
+ * Раньше строка дохода всегда писала «Карта», даже когда счёт не был указан: это было утверждение
+ * о том, чего приложение не знает. Теперь стоит имя настоящего счёта, а без счёта честные слова
+ * «счёт не указан»: деньги идут из общей суммы, и это правда.
+ */
+internal fun incomeAccountLine(accounts: List<Account>, account: String?): String {
+    if (account == null) return "по расчёту · без счёта"
+    val name = accounts.firstOrNull { it.id.v == account }?.name ?: account
+    return "по расчёту · " + name
+}
+
+/** Плановая строка: доход или обязательство. Знак суммы ставит только показ. */
+@Composable
+private fun FlowLine(
+    f: Flow,
+    planned: Boolean,
+    accounts: List<Account>,
+    onClick: () -> Unit = {},
+) {
+    val income = f.kind == FlowKind.INCOME
+    val title = f.title
+    val sub = when (f.kind) {
+        FlowKind.INCOME -> incomeAccountLine(accounts, f.account)
+        FlowKind.PREPAY -> "по плану"
+        FlowKind.PAYMENT -> if (f.ref.startsWith("loan:")) "платёж по графику" else "каждый месяц"
+        FlowKind.GOAL -> "перевод в цель"
+        FlowKind.SPEND -> if (f.ref.startsWith("series:")) "по серии" else "разово"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .accessibleClick(onClick, title + ", " + factText(f.kind, f.amount))
+            .padding(vertical = 7.dp)
+            .testTag("flow-line-" + f.ref + "-" + f.date),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(32.dp).background(if (income) Kit.Green.copy(alpha = 0.14f) else Kit.SurfaceHigh, RoundedCornerShape(Kit.Radius)),
+            contentAlignment = Alignment.Center,
+        ) {
+            KitIconView(
+                if (income) KitIcon.PLUS else if (f.kind == FlowKind.PREPAY) KitIcon.BOLT else KitIcon.DOT,
+                if (income) Kit.Green else Kit.Muted,
+                16.dp,
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (planned) Kit.Soft else Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            factText(f.kind, f.amount),
+            color = if (income) Kit.Green else Kit.Text,
+            fontSize = KitType.Emphasis.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+/** Запись человека в ленте. */
+@Composable
+private fun OpLine(
+    op: Op,
+    profile: com.wolfpaw.consigliere.core.model.Profile?,
+    transfer: TransferMove?,
+    onClick: () -> Unit,
+) {
+    val category = profile?.let { com.wolfpaw.consigliere.core.model.categoryNameFor(it, op) } ?: op.category
+    val positive = op.amount.v > 0
+    // Сумма записи живёт в валюте её счёта, а рублёвый эквивалент считается по снимку курса:
+    // прошлое не пересчитывается сегодняшним курсом.
+    val currency = profile?.accounts?.firstOrNull { it.id == op.account }?.currency
+        ?: com.wolfpaw.consigliere.core.Currencies.rub.code
+    val foreign = com.wolfpaw.consigliere.core.Currencies.code(currency) !=
+        com.wolfpaw.consigliere.core.Currencies.rub.code
+    val rubEquivalent = op.rubEquivalent(profile?.accounts.orEmpty())
+    val talk = (op.note.ifBlank { category.ifBlank { "Запись" } }) +
+        ", " + (if (positive) "+" else "−") + moneyText(kotlin.math.abs(op.amount.v), currency)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .accessibleClick(onClick, talk)
+            .padding(vertical = 7.dp)
+            .testTag("op-line-" + op.id.v),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(32.dp)
+                .background(if (positive) Kit.Green.copy(alpha = 0.14f) else Kit.Warn.copy(alpha = 0.14f), RoundedCornerShape(Kit.Radius)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (positive) KitIconView(KitIcon.PLUS, Kit.Green, 16.dp)
+            else CategoryIcon(categoryGlyph(category), categoryColor(category), 18.dp, label = category)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(op.note.ifBlank { category.ifBlank { "Запись" } }, color = Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = listOfNotNull(
+                category.takeIf { it.isNotBlank() && it != op.note },
+                if (op.kind.name == "RECONCILE") "сверка" else null,
+                // Снятие наличных: комиссия банка отдельно от суммы на руки, она увеличила долг карты.
+                if (op.fee.v > 0L) "комиссия " + moneyText(op.fee.v, currency) + ", долг вырос" else null,
+                if (foreign) "≈ " + rubText(rubEquivalent) + "\u00A0₽ по курсу" else null,
+                // Перевод между валютами: сколько дошло до получателя и сколько съело округление.
+                if (transfer != null && transfer.cross) "зачислено " + creditedText(transfer, profile) else null,
+                if (transfer != null && transfer.cross) "разница курса " + rubText(transfer.difference) + "\u00A0₽" else null,
+            ).joinToString(" · ")
+            if (sub.isNotEmpty()) Text(sub, color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            (if (positive) "+" else "−") + moneyText(kotlin.math.abs(op.amount.v), currency),
+            color = Kit.Text,
+            fontSize = KitType.Emphasis.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+/**
+ * Строка записи снятия (FIN-CARD-CASH): наличные и комиссия отдельными строками.
+ *
+ * Первая строка это сама запись: название человека, счёт получателя или подсказка, что счёта нет.
+ * Вторая строка это комиссия банка: она ушла в долг карты, а не в расход на жизнь.
+ * Нажатие на любую из двух строк открывает одну и ту же правку записи.
+ */
+@Composable
+private fun CashOpLine(
+    op: Op,
+    line: CashLine,
+    first: Boolean,
+    profile: com.wolfpaw.consigliere.core.model.Profile?,
+    onClick: () -> Unit,
+) {
+    val currency = profile?.accounts?.firstOrNull { it.id == op.account }?.currency
+        ?: com.wolfpaw.consigliere.core.Currencies.rub.code
+    val sub = if (first) {
+        val receiver = op.to?.let { id -> profile?.accounts?.firstOrNull { it.id == id }?.name }
+        listOfNotNull(op.note.takeIf { it.isNotBlank() }, receiver?.let { "на " + it } ?: cashHint(op))
+            .joinToString(" · ")
+    } else {
+        "ушла в долг карты"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .accessibleClick(onClick, cashLineText(line, currency))
+            .padding(vertical = 7.dp)
+            .testTag("op-line-" + op.id.v + if (first) "" else "-fee"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(32.dp).background(
+                if (first) Kit.Green.copy(alpha = 0.14f) else Kit.Warn.copy(alpha = 0.14f),
+                RoundedCornerShape(Kit.Radius),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (first) KitIconView(KitIcon.PLUS, Kit.Green, 16.dp) else KitIconView(KitIcon.DOT, Kit.Warn, 16.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(line.title, color = Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            (if (first) "+" else "−") + moneyText(line.amount.v, currency),
+            color = Kit.Text,
+            fontSize = KitType.Emphasis.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun DayLabel(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), color = Kit.Muted, fontSize = KitType.Small.sp, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+private fun TodayLine(text: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(text, color = Kit.Accent, fontSize = KitType.Small.sp, fontWeight = FontWeight.ExtraBold)
+        Box(Modifier.weight(1f).height(2.dp).background(Kit.Accent, RoundedCornerShape(1.dp)))
+    }
+}
+
+
+@Composable
+private fun EmptyMoney(state: AppState) {
+    Column(Modifier.fillMaxSize().padding(Kit.ScreenPad), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+        KitTitle("Пока нечего считать")
+        KitLabel("Задайте точку отсчёта и сколько денег сейчас: остальное приложение посчитает само.")
+        KitButton("Настроить") { state.openWizard() }
+    }
+}
+
+/**
+ * Подробности плановой строки: кредит, досрочка или взнос в цель. Менять условия здесь нельзя:
+ * они правятся в «Данных», а строки плана пересчитываются из условий.
+ */
+@Composable
+private fun FlowDetails(
+    state: AppState,
+    f: Flow,
+    onSlip: (com.wolfpaw.consigliere.core.model.JobId, com.wolfpaw.consigliere.core.YearMonth) -> Unit = { _, _ -> },
+    onSeries: (com.wolfpaw.consigliere.core.model.SeriesId) -> Unit = {},
+) {
+    val profile = state.profile
+    val today = state.asOf
+    val existing = profile?.facts?.firstOrNull { it.ref == f.ref && it.date == f.date }
+    // В поле сумма без знака: знак показывает подпись, а не ввод.
+    var amountText by remember(f.ref, f.date) {
+        mutableStateOf(rubText(factAmount(f.kind, existing?.amount ?: f.amount)))
+    }
+    var saved by remember { mutableStateOf(false) }
+
+    MoneyRow("когда", value = dayMonth(f.date), tag = "flow-info-date")
+    MoneyRow(
+        label = if (f.kind == FlowKind.INCOME) "придёт по расчёту" else "спишется по расчёту",
+        value = factText(f.kind, f.amount),
+        tag = "flow-info-amount",
+    )
+    // Серия открывает свой лист: там версии условий и правка одного вхождения.
+    if (f.ref.startsWith("series:")) {
+        val id = f.ref.split(':').getOrNull(1).orEmpty()
+        Text(
+            "Править серию",
+            Modifier
+                .accessibleClick({ onSeries(com.wolfpaw.consigliere.core.model.SeriesId(id)) }, "Открыть серию"),
+            color = Kit.Accent,
+            fontSize = KitType.Label.sp,
+        )
+    }
+    // Зарплата и аванс открывают расчётный листок: видно, из чего сложилась сумма (2.21).
+    val slip = slipRef(f.ref)
+    if (slip != null) {
+        Text(
+            "Открыть листок",
+            Modifier
+                .accessibleClick({ onSlip(slip.first, slip.second) }, "Открыть расчётный листок"),
+            color = Kit.Accent,
+            fontSize = KitType.Label.sp,
+        )
+    }
+    val loan = profile?.loans?.firstOrNull { f.ref == "loan:" + it.id || f.ref == "prepay:" + it.id }
+    if (loan != null) {
+        MoneyRow("кредит", loan.name, tag = "flow-info-loan")
+        MoneyRow("остаток долга", rubAmountRound(loan.balance), tag = "flow-info-balance")
+    }
+
+    // Дата здесь не меняется: она из условий, а не из записи. Говорим, откуда она, чтобы человек не искал поле.
+    val dateSource = when {
+        slip != null -> "Дата выплаты считается по условиям работы: день выплаты и перенос на рабочий день."
+        f.ref.startsWith("bill:") -> "Дата списания считается по условиям платежа: день месяца и период."
+        f.ref.startsWith("loan:") || f.ref.startsWith("prepay:") -> "Дата платежа считается по графику кредита."
+        f.ref.startsWith("goal:") -> "Дата взноса считается по условиям цели."
+        f.kind == FlowKind.INCOME -> "Дата прихода считается по условиям источника дохода."
+        else -> "Дата считается по условиям записи."
+    }
+    Text(
+        dateSource + " Здесь меняется только сумма за этот день: чтобы сдвинуть сам день, правьте условия.",
+        color = Kit.Muted,
+        fontSize = KitType.Small.sp,
+    )
+
+    Text(
+        "Если сумма оказалась другой, исправьте её: остальные месяцы по-прежнему считаются по условиям, " +
+            "подтверждать ничего не нужно.",
+        color = Kit.Muted,
+        fontSize = KitType.Small.sp,
+    )
+    androidx.compose.foundation.text.BasicTextField(
+        value = amountText,
+        onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
+        singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(color = Kit.Text, fontSize = 24.sp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("flow-fact-amount")
+            .semantics { contentDescription = "Сумма за этот день" },
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        KitButton(if (saved) "Сохранено" else "Сохранить сумму", Modifier.testTag("flow-fact-save")) {
+            val value = parseRubText(amountText) ?: return@KitButton
+            // В профиль идёт величина без знака: движок сам знает, что платёж уменьшает деньги (K12).
+            val stored = factAmount(f.kind, value)
+            state.edit { p ->
+                p.copy(
+                    facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date } +
+                        com.wolfpaw.consigliere.core.model.Fact(
+                            ref = f.ref,
+                            date = f.date,
+                            amount = stored,
+                            recordedAt = today,
+                        ),
+                )
+            }
+            saved = true
+        }
+        if (existing != null) {
+            KitButton("Вернуть расчёт", Modifier.testTag("flow-fact-reset")) {
+                state.edit { p -> p.copy(facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date }) }
+                saved = true
+            }
+        }
+    }
+}
+
+// ---------- слова ----------
+
+/** Что это за колонка: прошедшая, текущая или будущая. Подпись суммы зависит от этого. */
+internal enum class ColumnState { PAST, CURRENT, FUTURE }
+
+/**
+ * Подпись суммы по состоянию колонки (таблица состояний money.md):
+ * у прошедшей «Экономия» или «Перерасход», у текущей «Осталось», у будущей «Выделено».
+ */
+internal fun leftLabel(left: Kop, state: ColumnState): String = when {
+    state == ColumnState.PAST && left.v < 0 -> "Перерасход"
+    state == ColumnState.PAST -> "Экономия"
+    state == ColumnState.FUTURE -> "Выделено"
+    else -> "Осталось"
+}
+
+private fun partState(now: MoneyView, i: Int): String = when {
+    now.closed(i) -> "прошёл"
+    now.containsToday(i) -> "сейчас"
+    else -> "впереди"
+}
+
+internal fun dayMonth(d: Date): String = "${d.d} " + monthName(d.m)
+
+/** Месяц в предложном падеже: «в ноябре». */
+internal fun monthIn(m: Int): String = listOf(
+    "январе", "феврале", "марте", "апреле", "мае", "июне",
+    "июле", "августе", "сентябре", "октябре", "ноябре", "декабре",
+)[(m - 1).coerceIn(0, 11)]
+
+internal fun dayRange(a: Date, b: Date): String =
+    if (a == b) dayMonth(a) else if (a.m == b.m) "${a.d}-${b.d} " + monthName(b.m) else dayMonth(a) + " - " + dayMonth(b)
+
+private fun weekdayShort(d: Date): String = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")[(d.dayOfWeek - 1).coerceIn(0, 6)]
+
+/** «сегодня», «вчера», «2 ноября». */
+internal fun relDay(d: Date, today: Date): String = when (d.epochDay) {
+    today.epochDay -> "сегодня"
+    today.epochDay - 1 -> "вчера"
+    else -> dayMonth(d)
+}
+
+/**
+ * Строка свёрнутых прошедших дней: «15 ноября · 3 операции», «1-21 ноября · 12 операций»,
+ * «28 октября - 3 ноября · 5 операций». Диапазон в одном месяце печатается числами,
+ * в разных месяцах название месяца стоит у обеих дат.
+ */
+internal fun pastDaysLabel(first: Date, last: Date, count: Int): String {
+    val range = when {
+        first == last -> dayMonth(first)
+        first.m == last.m && first.y == last.y -> "${first.d}-${last.d} " + monthName(last.m)
+        else -> dayMonth(first) + " - " + dayMonth(last)
+    }
+    return range + " · " + ops(count)
+}
+
+internal fun ops(n: Int): String {
+    val w = when {
+        n % 10 == 1 && n % 100 != 11 -> "операция"
+        n % 10 in 2..4 && n % 100 !in 12..14 -> "операции"
+        else -> "операций"
+    }
+    return "$n $w"
+}
+
+/**
+ * Месяц и работа из ссылки выплаты: `salary:<работа>:2026-10` или `advance:<работа>:2026-11`.
+ * Месяц в ссылке это месяц, за который платят, поэтому листок открывается за него.
+ */
+internal fun slipRef(ref: String): Pair<com.wolfpaw.consigliere.core.model.JobId, com.wolfpaw.consigliere.core.YearMonth>? {
+    val parts = ref.split(":")
+    if (parts.size != 3) return null
+    if (parts[0] != "salary" && parts[0] != "advance") return null
+    val ym = parts[2].split("-")
+    if (ym.size != 2) return null
+    val year = ym[0].toIntOrNull() ?: return null
+    val month = ym[1].toIntOrNull() ?: return null
+    if (month !in 1..12) return null
+    return com.wolfpaw.consigliere.core.model.JobId(parts[1]) to com.wolfpaw.consigliere.core.YearMonth(year, month)
+}

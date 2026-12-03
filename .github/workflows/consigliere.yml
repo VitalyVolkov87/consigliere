@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
 
 # Новый запуск отменяет устаревший: минуты сборки на GitHub ограничены.
 concurrency:
@@ -61,8 +63,9 @@ jobs:
           name: "Консильери: последняя сборка"
           body: |
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
-            Установите Consigliere.apk. Приложение com.wolfpaw.consigliere3 ставится рядом
-            с прошлым приложением и его данные не трогает.
-          prerelease: true
-          make_latest: false
+            Установите Consigliere.apk. Пакет com.wolfpaw.consigliere, ключ WolfPaw.
+            Если на телефоне стоит сборка с другим ключом, сначала выгрузите профиль,
+            удалите старую сборку, поставьте эту и загрузите профиль обратно.
+          prerelease: false
+          make_latest: true
           files: Consigliere.apk
