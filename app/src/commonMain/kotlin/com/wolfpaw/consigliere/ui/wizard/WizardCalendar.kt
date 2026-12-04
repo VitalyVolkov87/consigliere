@@ -27,6 +27,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.data.draft.DraftAbsence
+import com.wolfpaw.consigliere.data.draft.DraftCalendarEdit
 import com.wolfpaw.consigliere.data.draft.DraftDayKind
 import com.wolfpaw.consigliere.data.draft.WizardDraft
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -42,29 +43,33 @@ import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 
 /**
- * Личный календарь мастера: отпуска, больничные, дни за свой счёт и работа в выходной.
+ * Календарь мастера: свой календарь и производственный.
  *
- * Слова владельца 05.12 (`B-318`): «хорошо бы дать возможность нырнуть в производственный календарь
- * и проставить свои отпуска, отгулы и прочее». Уточнение того же дня: «Должен быть рабочий день
- * в выходной с оплатой в двойном размере либо с выдачей отгула и отгул за свой счет».
+ * Слова владельца 05.12: «проставить свои отпуска, отгулы и прочее», «рабочий день в выходной
+ * с оплатой в двойном размере либо с выдачей отгула и отгул за свой счет» (`B-318`), затем
+ * «выходной нужен для региональных праздников и если человек сам будет править производственный
+ * календарь» и сверхурочные часы (`B-320`).
  *
- * Отметки живут в черновике мастера, а не в профиле: до «Открыть» рабочие данные не трогаются.
- * Отпуск, больничный и «за свой счёт» задаются двумя касаниями (первый и последний день),
- * работа в выходной одним касанием. Числа листка на шаге пересчитываются сразу: это тот же [Engine].
+ * Свой календарь: отпуск, больничный, за свой счёт, работа в выходной, сверхурочные. Они принадлежат
+ * работе. Производственный: праздник региона, перенос, свой выходной. Он действует на все работы
+ * и меняет норму дней месяца, поэтому оклад за месяц не падает от лишнего праздника.
+ *
+ * Отметки живут в черновике и в профиль попадают только по «Открыть». Числа листка пересчитывает
+ * тот же [Engine], что и экран «Деньги».
  */
 @Composable
 internal fun WizardCalendarCard(draft: WizardDraft, asOf: Date, engine: Engine) {
     var open by remember { mutableStateOf(false) }
-    val records = draft.absences
+    val count = draft.absences.size + draft.calendarEdits.size
     Column(
         Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                KitLabel("Производственный календарь")
+                KitLabel("Календарь")
                 KitText(
-                    if (records.isEmpty()) "Отпуска и больничные не отмечены" else "Отметок: " + records.size,
+                    if (count == 0) "Отпуска и праздники не отмечены" else "Отметок: " + count,
                     color = Kit.Muted,
                     size = KitType.Label,
                 )
@@ -82,7 +87,8 @@ internal fun WizardCalendarCard(draft: WizardDraft, asOf: Date, engine: Engine) 
 @Composable
 private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
     var jobAt by remember { mutableStateOf(0) }
-    if (draft.jobs.size > 1) {
+    var production by remember { mutableStateOf(false) }
+    if (draft.jobs.size > 1 && !production) {
         KitLabel("Работа")
         WizardChips {
             draft.jobs.forEachIndexed { index, job ->
@@ -92,6 +98,25 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
                     tag = "wizard-calendar-job-$index",
                 ) { jobAt = index }
             }
+        }
+    }
+
+    var weekend by remember { mutableStateOf(false) }
+    var weekendDouble by remember { mutableStateOf(true) }
+    var kind by remember { mutableStateOf(DraftDayKind.VACATION) }
+    var pending by remember { mutableStateOf<Date?>(null) }
+    var dayOff by remember { mutableStateOf("") }
+    var hours by remember { mutableStateOf("") }
+
+    // Два календаря: свой и производственный (ответ владельца 05.12, `B-320`).
+    WizardChips {
+        KitChip("Свой календарь", !production, tag = "wizard-calendar-mode-own") {
+            production = false
+            pending = null
+        }
+        KitChip("Производственный", production, tag = "wizard-calendar-mode-production") {
+            production = true
+            pending = null
         }
     }
 
@@ -113,45 +138,58 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
         }
     }
 
-    var weekend by remember { mutableStateOf(false) }
-    var weekendDouble by remember { mutableStateOf(true) }
-    var kind by remember { mutableStateOf(DraftDayKind.VACATION) }
-    var pending by remember { mutableStateOf<Date?>(null) }
-    var dayOff by remember { mutableStateOf("") }
-
-    KitLabel("Вид дня")
-    // Четыре вида в одну строку не влезают: «Работа в выходной» обрезалась до «Ра…».
-    // Ряд переносится, как все ряды чипов в приложении (B-19, B-315).
-    KitChipFlow {
-        listOf(DraftDayKind.VACATION, DraftDayKind.SICK, DraftDayKind.UNPAID).forEach { k ->
-            KitChip(
-                text = k.title,
-                selected = !weekend && kind == k,
-                tag = "wizard-calendar-kind-" + k.name.lowercase(),
-            ) {
+    if (production) {
+        WizardNote(
+            "Праздник региона, перенос или свой выходной. Норма дней месяца уменьшится, оклад " +
+                "за полный месяц не изменится. Нажмите день, чтобы сделать его рабочим или нерабочим.",
+        )
+    } else {
+        KitLabel("Вид дня")
+        KitChipFlow {
+            listOf(DraftDayKind.VACATION, DraftDayKind.SICK, DraftDayKind.UNPAID).forEach { k ->
+                KitChip(
+                    text = k.title,
+                    selected = !weekend && !isOvertime(kind) && kind == k,
+                    tag = "wizard-calendar-kind-" + k.name.lowercase(),
+                ) {
+                    weekend = false
+                    kind = k
+                    pending = null
+                }
+            }
+            KitChip("Работа в выходной", weekend, tag = "wizard-calendar-kind-weekend") {
+                weekend = true
+                pending = null
+            }
+            KitChip("Сверхурочные", isOvertime(kind), tag = "wizard-calendar-kind-overtime") {
                 weekend = false
-                kind = k
+                kind = DraftDayKind.OVERTIME
                 pending = null
             }
         }
-        KitChip("Работа в выходной", weekend, tag = "wizard-calendar-kind-weekend") {
-            weekend = true
-            pending = null
+        if (weekend) {
+            WizardChips {
+                KitChip("Вдвое", weekendDouble, tag = "wizard-calendar-weekend-double") { weekendDouble = true }
+                KitChip("С отгулом", !weekendDouble, tag = "wizard-calendar-weekend-off") { weekendDouble = false }
+            }
+            if (!weekendDouble) {
+                WizardField(
+                    label = "День отгула",
+                    value = dayOff,
+                    tag = "wizard-calendar-dayoff",
+                    placeholder = "дд.мм.гггг",
+                ) { dayOff = dateInput(it) }
+                WizardNote("Сначала укажите день отгула, потом нажмите день работы в выходной.")
+            }
         }
-    }
-    if (weekend) {
-        WizardChips {
-            KitChip("Вдвое", weekendDouble, tag = "wizard-calendar-weekend-double") { weekendDouble = true }
-            KitChip("С отгулом", !weekendDouble, tag = "wizard-calendar-weekend-off") { weekendDouble = false }
-        }
-        if (!weekendDouble) {
+        if (isOvertime(kind)) {
             WizardField(
-                label = "День отгула",
-                value = dayOff,
-                tag = "wizard-calendar-dayoff",
-                placeholder = "дд.мм.гггг",
-            ) { dayOff = dateInput(it) }
-            WizardNote("Сначала укажите день отгула, потом нажмите день работы в выходной.")
+                label = "Часов сверхурочно",
+                value = hours,
+                tag = "wizard-calendar-overtime-hours",
+                placeholder = "2",
+            ) { v -> hours = v.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(4) }
+            WizardNote("Оплата по статье 152 ТК: первые два часа в полуторном размере, дальше в двойном.")
         }
     }
 
@@ -162,15 +200,32 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
                 if (day == null) {
                     Box(Modifier.weight(1f).aspectRatio(1f))
                 } else {
+                    val edit = calendarEditOn(draft.calendarEdits, day)
                     CalendarCell(
                         day = day,
-                        workday = engine.calendar.isWorkday(day),
-                        marks = marksOn(draft.absences, jobAt, day),
-                        pending = pending == day,
+                        workday = if (production) (edit?.working ?: engine.calendar.isWorkday(day)) else engine.calendar.isWorkday(day),
+                        marks = if (production) emptyList() else marksOn(draft.absences, jobAt, day),
+                        pending = !production && pending == day,
+                        edited = production && edit != null,
                         onPick = {
-                            if (weekend) {
+                            if (production) {
+                                // Второе нажатие снимает правку: официальное значение возвращается.
+                                WizardDraftStore.change { d ->
+                                    val rest = d.calendarEdits.filterNot { parseDateOrNull(it.date) == day }
+                                    d.copy(
+                                        calendarEdits = if (edit == null) {
+                                            rest + DraftCalendarEdit(dateText(day), !engine.calendar.isWorkday(day))
+                                        } else {
+                                            rest
+                                        },
+                                    )
+                                }
+                            } else if (weekend) {
                                 val k = if (weekendDouble) DraftDayKind.WEEKEND_DOUBLE else DraftDayKind.WEEKEND_DAYOFF
                                 val record = DraftAbsence(jobAt, k, dateText(day), dateText(day), if (weekendDouble) "" else dayOff)
+                                WizardDraftStore.change { d -> d.copy(absences = d.absences + record) }
+                            } else if (isOvertime(kind)) {
+                                val record = DraftAbsence(jobAt, DraftDayKind.OVERTIME, dateText(day), dateText(day), hours = hours)
                                 WizardDraftStore.change { d -> d.copy(absences = d.absences + record) }
                             } else {
                                 val start = pending
@@ -190,8 +245,32 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
             }
         }
     }
-    if (pending != null) {
+    if (!production && pending != null) {
         WizardNote("Начало " + dateText(pending!!) + ". Нажмите последний день.", color = Kit.Accent)
+    }
+
+    if (production) {
+        val edits = draft.calendarEdits.withIndex()
+        if (edits.none()) {
+            KitText("Правок нет: календарь официальный.", color = Kit.Muted, size = KitType.Label)
+        } else {
+            edits.forEach { entry ->
+                Row(Modifier.fillMaxWidth().heightIn(min = Kit.Touch), verticalAlignment = Alignment.CenterVertically) {
+                    KitText(
+                        entry.value.date + (if (entry.value.working) " · рабочий" else " · нерабочий"),
+                        Modifier.weight(1f),
+                        color = Kit.Text,
+                        size = KitType.Label,
+                    )
+                    KitTextButton("Убрать", Modifier.testTag("wizard-calendar-edit-remove-" + entry.index)) {
+                        WizardDraftStore.change { d ->
+                            d.copy(calendarEdits = d.calendarEdits.filterIndexed { index, _ -> index != entry.index })
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     val mine = draft.absences.withIndex().filter { it.value.jobAt == jobAt }
@@ -220,15 +299,27 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
     if (noOff > 0) {
         WizardNote("У работы в выходной с отгулом укажите день отгула: без даты она в листок не попадёт.", color = Kit.Warn)
     }
+    val noHours = draft.absences.count { it.kind == DraftDayKind.OVERTIME && it.overtimeOf() == null }
+    if (noHours > 0) {
+        WizardNote("У сверхурочных укажите часы: без часов отметка в листок не попадёт.", color = Kit.Warn)
+    }
     WizardNote("Отпуск и больничный меняют отработанные дни листка. Официальные праздники приложение знает само.")
 }
 
-/** Подпись отметки в списке: вид, даты и день отгула. */
+/** Сверхурочные это не работа в выходной: у них свои часы и своя оплата. */
+private fun isOvertime(kind: DraftDayKind): Boolean = kind == DraftDayKind.OVERTIME
+
+/** Правка производственного календаря на этот день, если она есть. */
+internal fun calendarEditOn(edits: List<DraftCalendarEdit>, day: Date): DraftCalendarEdit? =
+    edits.firstOrNull { parseDateOrNull(it.date) == day }
+
+/** Подпись отметки в списке: вид, даты, часы и день отгула. */
 internal fun DraftAbsence.label(): String = when (kind) {
     DraftDayKind.VACATION, DraftDayKind.SICK, DraftDayKind.UNPAID ->
         kind.title + " " + from + if (to.isBlank() || to == from) "" else " - " + to
     DraftDayKind.WEEKEND_DOUBLE -> "Работа в выходной " + from + ", вдвое"
     DraftDayKind.WEEKEND_DAYOFF -> "Работа в выходной " + from + ", отгул " + dayOff.ifBlank { "дата отгула" }
+    DraftDayKind.OVERTIME -> "Сверхурочные " + from + ", " + hours + " ч"
 }
 
 /** Сетка месяца по семь дней: пустые клетки до первого числа и после последнего. */
@@ -250,6 +341,7 @@ internal fun marksOn(records: List<DraftAbsence>, jobAt: Int, day: Date): List<D
             }
             DraftDayKind.WEEKEND_DOUBLE, DraftDayKind.WEEKEND_DAYOFF ->
                 if (a.weekendOf()?.date == day) a.kind else null
+            DraftDayKind.OVERTIME -> if (a.overtimeOf()?.date == day) a.kind else null
         }
     }
 
@@ -259,11 +351,12 @@ private fun androidx.compose.foundation.layout.RowScope.CalendarCell(
     workday: Boolean,
     marks: List<DraftDayKind>,
     pending: Boolean,
+    edited: Boolean,
     onPick: () -> Unit,
 ) {
     val dayText = day.d.toString()
     val background = when {
-        pending -> Kit.Selected
+        pending || edited -> Kit.Selected
         workday -> Kit.SurfaceHigh
         else -> Kit.Bg
     }
@@ -290,12 +383,13 @@ private fun androidx.compose.foundation.layout.RowScope.CalendarCell(
     }
 }
 
-/** Цвет отметки: отпуск зелёный, больничный красный, за свой счёт жёлтый, выходной синий. */
+/** Цвет отметки: отпуск зелёный, больничный красный, за свой счёт жёлтый, выходной и часы синие. */
 private fun markColor(kind: DraftDayKind): Color = when (kind) {
     DraftDayKind.VACATION -> Kit.Green
     DraftDayKind.SICK -> Kit.Danger
     DraftDayKind.UNPAID -> Kit.Warn
     DraftDayKind.WEEKEND_DOUBLE, DraftDayKind.WEEKEND_DAYOFF -> Kit.Accent
+    DraftDayKind.OVERTIME -> Kit.Accent
 }
 
 /** Что диктор говорит о клетке: день, рабочий он или нет и какие отметки на нём. */

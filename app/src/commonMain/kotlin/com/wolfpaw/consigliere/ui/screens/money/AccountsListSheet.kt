@@ -64,7 +64,13 @@ internal fun reconcileSummaryLines(own: Kop, credit: Kop, total: Kop): List<Reco
 )
 
 @Composable
-fun AccountsListSheet(state: AppState, now: MoneyView, onClose: () -> Unit) {
+fun AccountsListSheet(
+    state: AppState,
+    now: MoneyView,
+    onClose: () -> Unit,
+    /** Перевод на счёт из подсказки: тот же лист записи, что у кнопки «Операция». */
+    onTransferTo: (com.wolfpaw.consigliere.core.model.AccountId) -> Unit = {},
+) {
     val profile = state.profile ?: return
     val on = state.asOf
     var dateValue by remember { mutableStateOf(dateText(on)) }
@@ -75,6 +81,15 @@ fun AccountsListSheet(state: AppState, now: MoneyView, onClose: () -> Unit) {
     }
     val rows = remember(profile.accounts, profile.observations, on, estimates) {
         balanceRows(profile, on, estimates)
+    }
+    // Счёт с платежами без дохода и переводов: под оценкой стоит причина и кнопка перевода
+    // (ответ владельца 05.12, пункт 5Б). Обеспеченность считает движок.
+    val monthlyWithoutIncome = remember(state.plan, state.engine, now.ym) {
+        val funded = state.engine?.fundedAccounts.orEmpty()
+        state.plan.firstOrNull { it.ym == now.ym }?.obligations.orEmpty()
+            .filter { it.account != null && it.account !in funded }
+            .groupBy { it.account!! }
+            .mapValues { (_, objs) -> com.wolfpaw.consigliere.core.Kop(objs.sumOf { it.amount.v }) }
     }
     // Черновик живёт в листе: правки не попадают в профиль, пока человек не нажал «Сохранить остатки».
     val draft = remember(profile.accounts) { draftOf(rows) }
@@ -175,6 +190,8 @@ fun AccountsListSheet(state: AppState, now: MoneyView, onClose: () -> Unit) {
                 rows, draft, touched,
                 onEdit = { key, value -> draft[key] = value },
                 onTouch = { id -> touched[id.v] = true },
+                hintOf = { id -> monthlyWithoutIncome[id] },
+                onTransfer = onTransferTo,
             )
             BalanceDateField(dateValue) { text -> dateValue = text; hint = null }
             // Одна строка вместо двух абзацев (решение владельца 02.12, пункт 8): порядок тот же,

@@ -87,6 +87,10 @@ internal fun warnCards(
     shorts.filter { it.account in fundedAccounts }
         .sortedBy { it.date.y * 10000 + it.date.m * 100 + it.date.d }
         .forEach { add(WarnCard.Short(it)) }
+    if (setAsideWarns(setAside)) add(WarnCard.SetAside(setAside))
+    if (!unbound.empty) add(WarnCard.Unbound(unbound))
+    // Ответ владельца 05.12, пункт 6В: платежи без прихода стоят в ленте предупреждений последними,
+    // а не первой карточкой главного. Срочное дело месяца важнее напоминания о переводе.
     val unfunded = shorts.filter { it.account !in fundedAccounts }
     if (unfunded.isNotEmpty()) {
         add(
@@ -96,6 +100,4 @@ internal fun warnCards(
             ),
         )
     }
-    if (setAsideWarns(setAside)) add(WarnCard.SetAside(setAside))
-    if (!unbound.empty) add(WarnCard.Unbound(unbound))
 }

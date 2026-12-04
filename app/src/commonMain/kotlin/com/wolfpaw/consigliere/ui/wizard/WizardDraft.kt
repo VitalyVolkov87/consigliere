@@ -27,6 +27,8 @@ import com.wolfpaw.consigliere.core.model.JobTerms
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.PaymentKind
+import com.wolfpaw.consigliere.core.model.CalendarEdit
+import com.wolfpaw.consigliere.core.model.Overtime
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.SickLeave
 import com.wolfpaw.consigliere.core.model.UnpaidLeave
@@ -39,6 +41,7 @@ import com.wolfpaw.consigliere.core.model.Withholding
 import com.wolfpaw.consigliere.core.model.WorkMode
 import com.wolfpaw.consigliere.data.draft.DraftAbsence
 import com.wolfpaw.consigliere.data.draft.DraftAccount
+import com.wolfpaw.consigliere.data.draft.DraftCalendarEdit
 import com.wolfpaw.consigliere.data.draft.DraftDayKind
 import com.wolfpaw.consigliere.data.draft.DraftBonusPeriod
 import com.wolfpaw.consigliere.data.draft.DraftBill
@@ -433,6 +436,8 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         incomes = incomes.mapIndexedNotNull { i, s -> s.toIncome(i, start, accounts) },
         withholdings = withholdings.mapIndexedNotNull { i, w -> w.toWithholding(i, start) },
         bills = bills.mapIndexedNotNull { i, b -> b.toBill(i) },
+        // Правки производственного календаря: праздник региона или перенос действует на все работы.
+        calendarEdits = calendarEdits.mapNotNull { it.toEdit() },
         loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i, start)?.let { if (it.account == null) it.copy(account = cashId) else it } },
         // Тема из вопроса на итоге (`B-142`): до ответа на итоге человек видел тему по умолчанию.
         theme = theme,
@@ -527,6 +532,35 @@ internal fun DraftAbsence.daysOf(): Pair<Date, Date>? {
 }
 
 /**
+ * Сверхурочные часы из отметки (ответ владельца 05.12, `B-320`): день и часы.
+ *
+ * Часы это длительность, а не деньги, поэтому разбор через `Double` здесь допустим: в расчёт
+ * они идут целыми минутами, а деньги считает `overtimePay` в копейках. Больше 24 часов в день
+ * не бывает, мусор в поле в листок не идёт.
+ */
+internal fun DraftAbsence.overtimeOf(): Overtime? {
+    val d = parseDateOrNull(from) ?: return null
+    val minutes = parseHoursMinutes(hours) ?: return null
+    if (minutes <= 0 || minutes > 24 * 60) return null
+    return Overtime(d, minutes)
+}
+
+/** «2», «2,5», «1.5» в минуты; мусор и минус дают null. */
+internal fun parseHoursMinutes(text: String): Int? {
+    val t = text.trim().replace(',', '.').replace(" ", "")
+    if (t.isEmpty() || t.startsWith("-")) return null
+    val value = t.toDoubleOrNull() ?: return null
+    if (value <= 0.0 || value > 24.0) return null
+    return kotlin.math.round(value * 60).toInt()
+}
+
+/** Правка производственного календаря из черновика; дату не разобрать значит правки нет. */
+internal fun DraftCalendarEdit.toEdit(): CalendarEdit? {
+    val d = parseDateOrNull(date) ?: return null
+    return CalendarEdit(d, working)
+}
+
+/**
  * Работа в выходной из отметки (ст. 153 ТК): двойная оплата или одинарная с днём отгула.
  * У варианта с отгулом день отгула обязателен: без него это не отгул, а потерянная дата.
  */
@@ -583,6 +617,7 @@ private fun DraftJob.toJob(index: Int, from: Date, absences: List<DraftAbsence>)
             .map { (a, b) -> UnpaidLeave(a, b) },
         weekendWork = absences.filter { it.kind == DraftDayKind.WEEKEND_DOUBLE || it.kind == DraftDayKind.WEEKEND_DAYOFF }
             .mapNotNull { it.weekendOf() },
+        overtime = absences.filter { it.kind == DraftDayKind.OVERTIME }.mapNotNull { it.overtimeOf() },
     )
 }
 

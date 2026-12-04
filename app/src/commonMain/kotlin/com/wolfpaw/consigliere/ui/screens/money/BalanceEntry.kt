@@ -54,6 +54,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.icon
 import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitTextButton
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.fontStepOf
 
@@ -261,6 +262,9 @@ internal fun BalanceCards(
     touched: Map<String, Boolean>,
     onEdit: (String, String) -> Unit,
     onTouch: (AccountId) -> Unit,
+    /** Сколько уходит со счёта в месяц, если прихода на него нет; null значит приход есть. */
+    hintOf: (AccountId) -> Kop? = { null },
+    onTransfer: (AccountId) -> Unit = {},
 ) {
     groupTitles.forEach { title ->
         val group = rows.filter { groupOf(it.account) == title }
@@ -287,6 +291,8 @@ internal fun BalanceCards(
                         }
                         onTouch(row.account.id)
                     },
+                    monthlyWithoutIncome = hintOf(row.account.id),
+                    onTransfer = { onTransfer(row.account.id) },
                 )
             }
         }
@@ -339,6 +345,9 @@ internal fun BalanceCard(
     onMain: (String) -> Unit,
     onOwn: (String) -> Unit,
     onMatch: () -> Unit,
+    /** Месячные платежи счёта без дохода и переводов: тогда под числом стоит причина и действие. */
+    monthlyWithoutIncome: Kop? = null,
+    onTransfer: () -> Unit = {},
 ) {
     val acc = row.account
     val isCard = acc.kind == Account.Kind.CREDIT_CARD
@@ -396,6 +405,29 @@ internal fun BalanceCard(
             estimate = row.estimate,
             tag = "reconcile-diff-" + acc.id.v,
         )
+        // Слова владельца 05.12 (`B-313`): число остаётся, под ним причина и действие. Счёт с платежами
+        // без дохода и без переводов показывает, сколько с него уходит, и предлагает перевод.
+        val monthly = monthlyWithoutIncome
+        if (monthly != null && monthly.v > 0L) {
+            Row(
+                Modifier.fillMaxWidth().testTag("reconcile-no-income-" + acc.id.v),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "на счёт не приходит доход или перевод, уходит " + rubText(monthly) + " ₽ в месяц",
+                    Modifier.weight(1f),
+                    color = Kit.Warn,
+                    fontSize = KitType.Small.sp,
+                    maxLines = 2,
+                )
+                KitTextButton(
+                    "Перевод",
+                    Modifier.testTag("reconcile-transfer-" + acc.id.v),
+                    description = "Настроить перевод на счёт " + acc.name,
+                ) { onTransfer() }
+            }
+        }
     }
 }
 

@@ -380,6 +380,25 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         state = state,
         now = now,
         onClose = { accountsOpen = false },
+        // Ответ владельца 05.12, пункт 5Б: из списка счетов видно, что на счёт не приходит
+        // доход или перевод, и сразу открывается перевод. Перевод на счёт и есть лист записи.
+        onTransferTo = { id ->
+            accountsOpen = false
+            val acc = state.profile?.accounts?.firstOrNull { it.id == id }
+            val monthly = com.wolfpaw.consigliere.core.Kop(
+                state.plan.firstOrNull { it.ym == now.ym }?.obligations.orEmpty()
+                    .filter { it.account == id }
+                    .sumOf { it.amount.v },
+            )
+            shortTransfer = com.wolfpaw.consigliere.core.engine.AccountShort(
+                account = id,
+                name = acc?.name.orEmpty(),
+                date = state.asOf,
+                missing = monthly,
+                start = com.wolfpaw.consigliere.core.Kop(0),
+                steps = emptyList(),
+            )
+        },
     )
     if (setAsideOpen) SetAsideSheet(state.plan, now.ym) { setAsideOpen = false }
     warnCard?.let { card ->
