@@ -95,6 +95,8 @@ import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.Months
 import com.wolfpaw.consigliere.ui.kit.rateText
 import com.wolfpaw.consigliere.ui.kit.rubRoundText
+import com.wolfpaw.consigliere.ui.kit.rubRoundValue
+import com.wolfpaw.consigliere.ui.kit.rublesText
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.data.GoalsSheet
 import com.wolfpaw.consigliere.ui.screens.money.MoneyRow
@@ -220,6 +222,7 @@ fun GoalsScreen(state: AppState) {
                         on = state.asOf,
                         schedule = engine.schedule,
                         engine = engine,
+                        compare = compare,
                         onOpen = { prepay = true },
                         onRefinance = { refinance = it },
                     )
@@ -339,17 +342,17 @@ private fun CapitalCard(series: List<CapitalMonth>, nowYm: YearMonth) {
         BigMoney(
             value = rubRoundText(point.capital) + "\u00A0₽",
             tag = "goals-capital-value",
-            description = "Капитал: " + rubRoundText(point.capital) + " рублей, " + note,
+            // Диктор слышит полный состав с вложениями и месяцем, на экране стоит короткая строка.
+            description = "Капитал: " + rubRoundText(point.capital) + " рублей, " + note + ". " + capitalTalk(point, nowYm),
             color = if (point.capital.v >= 0L) Kit.Green else Kit.Text,
         )
         Text(
-            "все деньги минус долги · " + note,
+            capitalComposition(point),
             Modifier.fillMaxWidth().testTag("goals-capital-note"),
             color = Kit.Muted,
             fontSize = KitType.Label.sp,
             lineHeight = 18.sp,
         )
-        KitLabel(capitalComposition(point, nowYm))
     }
 }
 
@@ -359,7 +362,39 @@ private fun CapitalCard(series: List<CapitalMonth>, nowYm: YearMonth) {
  * Вложения это деньги на брокерских счетах, и они уже внутри свободных денег: строка называет их,
  * а не прибавляет второй раз. Поэтому капитал от появления портфеля не меняется.
  */
-internal fun capitalComposition(point: CapitalMonth, nowYm: YearMonth): String {
+internal fun capitalComposition(point: CapitalMonth): String {
+    val p = capitalParts(point)
+    return "накопления " + rublesText(p.savings) + "\u00A0₽ · свои деньги " + rublesText(p.free) +
+        "\u00A0₽ · долги " + rublesText(p.debt) + "\u00A0₽"
+}
+
+/** Три числа строки капитала в рублях, уже сведённые так, что накопления плюс свои минус долги равны капиталу. */
+internal data class CapitalParts(val savings: Long, val free: Long, val debt: Long)
+
+/**
+ * Округление каждого числа по отдельности может дать разницу в рубль: 161 875,43 и 5 541 934,57
+ * печатаются как 161 875 и 5 541 935, а капитал −5 380 059,14 как −5 380 059. Строка тогда
+ * не сходится на рубль, и человек видит ошибку там, где её нет. Поэтому разницу забирает
+ * самая крупная часть: правило подгонки то же, что у ячеек частей месяца.
+ */
+internal fun capitalParts(point: CapitalMonth): CapitalParts {
+    val s = rubRoundValue(point.savings)
+    val f = rubRoundValue(point.free)
+    var d = rubRoundValue(point.debt)
+    var savings = s
+    var free = f
+    val diff = rubRoundValue(point.capital) - (s + f - d)
+    when {
+        diff == 0L -> Unit
+        kotlin.math.abs(d) >= maxOf(kotlin.math.abs(s), kotlin.math.abs(f)) -> d -= diff
+        kotlin.math.abs(f) >= kotlin.math.abs(s) -> free += diff
+        else -> savings += diff
+    }
+    return CapitalParts(savings, free, d)
+}
+
+/** Тот же состав словами для диктора: вложения уже внутри свободных денег, месяц назван. */
+internal fun capitalTalk(point: CapitalMonth, nowYm: YearMonth): String {
     val savings = if (point.savings.v > 0L) ", в том числе накопления " + rubRoundText(point.savings) + "\u00A0₽" else ""
     val investments = if (point.investments.v > 0L) ", в том числе вложения " + rubRoundText(point.investments) + "\u00A0₽" else ""
     return "Свободные деньги " + rubRoundText(point.free) + "\u00A0₽" + savings + investments + " минус долги " +
@@ -491,6 +526,7 @@ private fun DebtsBlock(
     on: Date,
     schedule: List<LoanMonth>,
     engine: Engine,
+    compare: PrepayCompare?,
     onOpen: () -> Unit,
     onRefinance: (LoanId) -> Unit,
 ) {
@@ -529,12 +565,35 @@ private fun DebtsBlock(
             lineHeight = 18.sp,
         )
         if (start.v > 0L) {
+            // Одна полоса и подпись словами: вторая полоса без подписи была непонятна (слова 05.12).
+            Text(
+                "погашено " + rubRoundText(Kop(start.v - total.v)) + " ₽ из " + rubRoundText(start) +
+                    " ₽ долга на начало плана, " + permilleText(start.v - total.v, start.v),
+                Modifier.fillMaxWidth().testTag("goals-debts-bar-note"),
+                color = Kit.Muted,
+                fontSize = KitType.Label.sp,
+                lineHeight = 18.sp,
+            )
             ProgressLine(
                 part = start.v - total.v,
                 whole = start.v,
                 color = Kit.Warn,
                 tag = "goals-debts-bar",
                 description = "Погашено " + permilleText(start.v - total.v, start.v) + " от долга на начало плана",
+            )
+        }
+        // Слова владельца 05.12: «зачем эти две непонятные зеленые полосы». Полоса сэкономленных
+        // процентов убрана: числа досрочки стоят строкой, вторая полоса без подписи не нужна.
+        if (compare != null && compare.without.interest.v > 0L) {
+            val saved = Kop(compare.saving.v.coerceAtLeast(0L))
+            Text(
+                "проценты " + rubRoundText(compare.now.interest) + " ₽ вместо " +
+                    rubRoundText(compare.without.interest) + " ₽ · экономия " + rubRoundText(saved) +
+                    " ₽" + (compare.monthsEarlier?.let { ", закроются на " + it + " мес. раньше" } ?: ""),
+                Modifier.fillMaxWidth().testTag("goals-debts-interest-note"),
+                color = Kit.Muted,
+                fontSize = KitType.Label.sp,
+                lineHeight = 18.sp,
             )
         }
         if (gantt != null) DebtGanttChart(gantt)
