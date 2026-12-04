@@ -1,7 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitType
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +42,7 @@ import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 /**
@@ -228,9 +228,8 @@ private fun SeriesField(value: String, onValueChange: (String) -> Unit, tag: Str
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .background(Kit.Bg, androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusSmall))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .heightIn(min = Kit.Touch)
+            .kitInputBox(),
     ) {
         BasicTextField(
             value = value,

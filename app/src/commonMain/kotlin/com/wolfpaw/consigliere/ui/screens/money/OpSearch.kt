@@ -1,8 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitType
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +29,7 @@ import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.rubText
 import kotlin.math.abs
 
@@ -95,9 +94,8 @@ internal fun OpSearchSheet(state: AppState, onPick: (Op) -> Unit, onClose: () ->
             cursorBrush = SolidColor(Kit.Accent),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Kit.Bg, androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusSmall))
-                .border(1.dp, Kit.Line, androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusSmall))
-                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .heightIn(min = Kit.Touch)
+                .kitInputBox()
                 .testTag("op-search-field")
                 .semantics { contentDescription = "Что искать: название, категория или сумма" },
         )

@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -294,8 +295,7 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                         cursorBrush = SolidColor(Kit.Accent),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .kitInputBox()
                             .testTag("category-rename-field")
                             .semantics { contentDescription = "Новое название категории" },
                     )
@@ -350,8 +350,7 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                     cursorBrush = SolidColor(Kit.Accent),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .kitInputBox()
                         .testTag("category-name")
                         .semantics { contentDescription = "Название своей категории" },
                 )

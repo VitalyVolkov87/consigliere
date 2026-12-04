@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1038,8 +1040,7 @@ private fun LoanField(
             cursorBrush = SolidColor(Kit.Accent),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .kitInputBox()
                 .testTag(tag)
                 .semantics { contentDescription = label },
         )

@@ -1,13 +1,11 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -37,6 +35,7 @@ import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 /** Название листа: одно и то же на кнопке входа и в шапке листа. */
@@ -299,8 +298,7 @@ private fun CheckField(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = Kit.Touch)
-            .background(Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall))
-            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .kitInputBox()
             .testTag(tag)
             .semantics { contentDescription = description },
     )

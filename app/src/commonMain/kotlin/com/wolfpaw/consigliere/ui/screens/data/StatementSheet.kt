@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -118,8 +119,7 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 120.dp)
-                        .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-                        .padding(10.dp)
+                        .kitInputBox()
                         .testTag("statement-text")
                         .semantics { contentDescription = "Строки выписки" },
                 )

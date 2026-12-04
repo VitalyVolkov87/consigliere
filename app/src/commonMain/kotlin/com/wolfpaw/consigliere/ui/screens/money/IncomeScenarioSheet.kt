@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.ui.text.font.FontWeight
 import com.wolfpaw.consigliere.core.Kop
@@ -487,8 +488,7 @@ internal fun Field(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Kit.Touch)
-                .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .kitInputBox()
                 .testTag(tag)
                 .semantics { contentDescription = description },
         )

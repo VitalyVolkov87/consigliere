@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -39,7 +39,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
@@ -61,6 +60,7 @@ import com.wolfpaw.consigliere.ui.kit.KitActionPair
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconView
+import com.wolfpaw.consigliere.ui.kit.KitTextButton
 import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.rubText
 import kotlin.math.abs
@@ -426,15 +426,13 @@ internal fun EditNameField(value: String, onValueChange: (String) -> Unit, descr
         cursorBrush = SolidColor(Kit.Accent),
         modifier = Modifier
             .fillMaxWidth()
-            .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-            .border(1.dp, Kit.Line, RoundedCornerShape(Kit.RadiusSmall))
-            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .heightIn(min = Kit.Touch).kitInputBox()
             .testTag(tag)
             .semantics { contentDescription = description },
     )
 }
 
-/** Кнопка листа правки: основная кобальтовая, красная для удаления и прозрачная для отказа. */
+/** Кнопка листа правки: основная кобальтовая, красная для удаления и тихая для отказа. */
 @Composable
 internal fun EditButton(
     text: String,
@@ -446,31 +444,19 @@ internal fun EditButton(
     talk: String = text,
     onClick: () -> Unit,
 ) {
-    val background = when {
-        danger -> Kit.ErrorBg
-        plain -> Color.Transparent
-        else -> Kit.Cobalt
-    }
-    Box(
-        modifier
-            .heightIn(min = Kit.Touch)
-            .background(background, RoundedCornerShape(Kit.RadiusSmall))
-            .accessibleClick(onClick, talk)
-            .padding(horizontal = Kit.Space8, vertical = Kit.Space8)
-            .testTag(tag),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            color = when {
-                danger -> Kit.Danger
-                plain -> Kit.Text
-                else -> Kit.OnCobalt
-            },
-            fontSize = KitType.Emphasis.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-        )
+    Box(modifier) {
+        if (plain) {
+            KitTextButton(text, Modifier.fillMaxWidth().testTag(tag), color = Kit.Text, description = talk, onClick = onClick)
+        } else {
+            KitButton(
+                text,
+                Modifier.fillMaxWidth().testTag(tag),
+                danger = danger,
+                fullWidth = true,
+                description = talk,
+                onClick = onClick,
+            )
+        }
     }
 }
 

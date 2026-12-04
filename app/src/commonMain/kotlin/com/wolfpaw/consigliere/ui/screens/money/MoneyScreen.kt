@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -528,7 +529,7 @@ private fun MoneyHeader(
 ) {
     val shifted = state.monthShift != 0
     Row(
-        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 10.dp),
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         moneyHeaderSlots().forEach { slot ->
@@ -1589,8 +1590,7 @@ private fun FlowDetails(
         textStyle = androidx.compose.ui.text.TextStyle(color = Kit.Text, fontSize = 24.sp),
         modifier = Modifier
             .fillMaxWidth()
-            .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .kitInputBox()
             .testTag("flow-fact-amount")
             .semantics { contentDescription = "Сумма за этот день" },
     )

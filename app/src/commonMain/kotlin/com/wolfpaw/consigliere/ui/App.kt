@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitText
+import com.wolfpaw.consigliere.ui.kit.KitTextButton
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.fontStepOf
 import com.wolfpaw.consigliere.ui.kit.KitIcon
@@ -199,16 +199,12 @@ private fun DemoStrip(state: AppState) {
                 maxLines = 2,
             )
         }
-        Box(
-            Modifier
-                .heightIn(min = Kit.Touch)
-                .accessibleClick({ state.exitDemo() }, "Выйти из учебных данных")
-                .padding(horizontal = 4.dp)
-                .testTag("demo-exit"),
-            contentAlignment = Alignment.Center,
-        ) {
-            KitText("Выйти", color = Kit.OnDemo, size = KitType.Label, weight = FontWeight.SemiBold)
-        }
+        KitTextButton(
+            "Выйти",
+            Modifier.testTag("demo-exit"),
+            color = Kit.OnDemo,
+            description = "Выйти из учебных данных",
+        ) { state.exitDemo() }
     }
 }
 
@@ -280,14 +276,7 @@ private fun SaveErrorBar(state: AppState) {
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Row(
-                Modifier
-                    .background(Kit.Cobalt, RoundedCornerShape(10.dp))
-                    .accessibleClick({ state.retrySave() }, "Повторить запись"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Повторить", color = Kit.OnCobalt, fontSize = KitType.Body.sp, fontWeight = FontWeight.Medium)
-            }
+            KitButton("Повторить", small = true, description = "Повторить запись") { state.retrySave() }
         }
     }
 }

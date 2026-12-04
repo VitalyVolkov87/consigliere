@@ -32,6 +32,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.PLAN_HORIZON_DEFAULT_MONTHS
@@ -182,8 +183,8 @@ fun PlanScreen(state: AppState) {
                     modifier = Modifier.padding(
                         start = Kit.ScreenPad,
                         end = Kit.ScreenPad,
-                        top = 6.dp,
-                        bottom = 4.dp,
+                        top = 4.dp,
+                        bottom = 0.dp,
                     ),
                     order = order,
                     currentId = set.id,
@@ -454,14 +455,16 @@ private fun PlanSetRow(
     val scale = LocalDensity.current.fontScale
     // На обычном шрифте вкладки делят ширину поровну и встают целиком вместе с кнопкой настроек.
     // При крупном шрифте ряд снова листается: пять слов в узкую ячейку не влезают.
-    val oneRow = planSetsOneRow(scale)
+    val oneRowByFont = planSetsOneRow(scale)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val narrow = maxWidth < 360.dp
+        // На узком экране пять слов в одну строку не влезают: ряд снова листается.
+        val oneRow = oneRowByFont && !narrow
         val labelMin = if (narrow) 9f else 10f
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
+            horizontalArrangement = Arrangement.spacedBy(SetGap.dp),
         ) {
             Row(
                 (
@@ -511,16 +514,17 @@ private fun PlanSetCell(
         KitText(
             item.name,
             color = if (selected) Kit.Accent else Kit.Text,
-            size = cappedTextSp(KitType.Label, LocalDensity.current.fontScale, labelMinSp),
+            size = cappedTextSp(12f, LocalDensity.current.fontScale, labelMinSp),
             weight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 2,
+            maxLines = 1,
             align = androidx.compose.ui.text.style.TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 /** Отступ в наборе по бокам и просвет между наборами: ужаты, чтобы пять вкладок встали в ряд. */
-private const val SetChipPad = 4
+private const val SetChipPad = 3
 private const val SetGap = 4
 
 /**

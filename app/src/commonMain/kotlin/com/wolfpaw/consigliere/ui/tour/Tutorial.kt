@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -149,12 +148,14 @@ internal enum class TourCaptionPlace { BELOW, ABOVE, BOTTOM }
 internal fun tourCaptionPlace(
     holeTop: Float,
     holeBottom: Float,
-    cardHeight: Float,
     screenHeight: Float,
     gap: Float,
 ): TourCaptionPlace = when {
-    holeBottom + gap + cardHeight <= screenHeight -> TourCaptionPlace.BELOW
-    holeTop - gap - cardHeight >= 0f -> TourCaptionPlace.ABOVE
+    // Цель в верхней половине: карточка встаёт под ней и растёт вниз.
+    holeBottom <= screenHeight / 2f -> TourCaptionPlace.BELOW
+    // Цель в нижней половине: карточка встаёт над ней и растёт вверх.
+    holeTop >= screenHeight / 2f -> TourCaptionPlace.ABOVE
+    // Цель во весь экран: карточка у нижнего края, поверх затемнения.
     else -> TourCaptionPlace.BOTTOM
 }
 
@@ -177,7 +178,6 @@ fun TutorialOverlay(state: AppState) {
     val version = rects.version
     var origin by remember { mutableStateOf(Offset.Zero) }
     var screen by remember { mutableStateOf(IntSize.Zero) }
-    var cardHeight by remember { mutableStateOf(0f) }
     val density = LocalDensity.current
     val gapPx = with(density) { 12.dp.toPx() }
     val radiusPx = with(density) { 14.dp.toPx() }
@@ -244,7 +244,6 @@ fun TutorialOverlay(state: AppState) {
         val place = if (hole == null) TourCaptionPlace.BOTTOM else tourCaptionPlace(
             holeTop = hole.top,
             holeBottom = hole.bottom,
-            cardHeight = cardHeight,
             screenHeight = screen.height.toFloat(),
             gap = gapPx,
         )
@@ -265,7 +264,6 @@ fun TutorialOverlay(state: AppState) {
                     .fillMaxWidth()
                     .background(Kit.SurfaceHigh, RoundedCornerShape(Kit.Radius))
                     .padding(16.dp)
-                    .onSizeChanged { cardHeight = it.height.toFloat() }
                     .testTag("tour-card"),
             ) {
                 // Слова владельца 04.12: «Дальше» справа от текста, а не криво под ним.

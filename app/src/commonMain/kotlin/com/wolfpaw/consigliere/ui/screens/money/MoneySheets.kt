@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.kit.KitScreen
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1334,7 +1335,7 @@ private fun OpRepeatPicker(
         BasicTextField(
             value = daysText,
             onValueChange = { text -> onDays(text.filter { it.isDigit() }.take(3)) },
-            Modifier.fillMaxWidth().testTag("op-repeat-days"),
+            Modifier.fillMaxWidth().heightIn(min = Kit.Touch).kitInputBox().testTag("op-repeat-days"),
             textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Emphasis.sp),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
@@ -1542,9 +1543,7 @@ private fun OpNameField(value: String, onValueChange: (String) -> Unit) {
         cursorBrush = SolidColor(Kit.Accent),
         modifier = Modifier
             .fillMaxWidth()
-            .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-            .border(1.dp, Kit.Line, RoundedCornerShape(Kit.RadiusSmall))
-            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .heightIn(min = Kit.Touch).kitInputBox()
             .testTag("op-name")
             .semantics { contentDescription = "Название покупки" },
     )

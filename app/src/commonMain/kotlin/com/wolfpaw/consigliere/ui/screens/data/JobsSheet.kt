@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1038,9 +1039,7 @@ private fun JobField(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
-                .border(1.dp, Kit.Line, RoundedCornerShape(Kit.RadiusSmall))
-                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .heightIn(min = Kit.Touch).kitInputBox()
                 .testTag(tag)
                 .semantics { contentDescription = description },
         )

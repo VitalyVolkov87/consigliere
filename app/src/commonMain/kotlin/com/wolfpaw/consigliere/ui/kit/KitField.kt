@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.kit
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -34,6 +36,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/**
+ * Одна рамка для всех полей ввода: фон, линия и поля внутри.
+ *
+ * Слова владельца 04.12: поле суммы в форме цели было без рамки, все поля для ввода сумм
+ * должны выглядеть одинаково. Поэтому рамка живёт в ките, а не в каждой форме.
+ */
+fun Modifier.kitInputBox(): Modifier = this
+    .fillMaxWidth()
+    .heightIn(min = Kit.Touch)
+    .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
+    .border(1.dp, Kit.Line, RoundedCornerShape(Kit.RadiusSmall))
+    .padding(horizontal = 12.dp, vertical = 10.dp)
 
 /**
  * Поле ввода кита: одно на всё приложение.
@@ -85,7 +100,7 @@ fun KitField(
             Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
             if (unit != null) Text(unit, color = Kit.Faint, fontSize = KitType.Label.sp)
         }
-        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Box(Modifier.heightIn(min = Kit.Touch).kitInputBox()) {
             if (typed.text.isEmpty() && placeholder.isNotEmpty()) {
                 Text(placeholder, color = Kit.Faint.copy(alpha = 0.55f), fontSize = size.sp)
             }
@@ -113,7 +128,5 @@ fun KitField(
                     .then(if (tag == null) Modifier else Modifier.testTag(tag)),
             )
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
     }
-
 }

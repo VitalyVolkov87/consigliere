@@ -788,7 +788,7 @@ fun KitChip(
         modifier
             .heightIn(min = Kit.Touch)
             .widthIn(min = Kit.Touch)
-            .background(if (selected) Kit.Cobalt else Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall))
+            .background(if (selected) Kit.Selected else Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall))
             .accessibleClick(onClick, (talk ?: text) + if (selected) ", выбрано" else "")
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(horizontal = Kit.Space12, vertical = Kit.Space8),
@@ -796,7 +796,7 @@ fun KitChip(
     ) {
         Text(
             text,
-            color = if (selected) Kit.OnCobalt else Kit.Text,
+            color = if (selected) Kit.Accent else Kit.Text,
             fontSize = KitType.Body.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )

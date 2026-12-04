@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
@@ -84,15 +85,36 @@ fun KitIconSquare(
     Box(
         modifier
             .size(Kit.Touch)
+            .background(Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall))
             .then(if (enabled) Modifier.accessibleClick(onClick, description) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(36.dp).background(Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall)),
-            contentAlignment = Alignment.Center,
-        ) {
-            KitIconView(icon, if (enabled) Kit.Accent else Kit.Muted.copy(alpha = 0.4f), 18.dp)
-        }
+        KitIconView(icon, if (enabled) Kit.Accent else Kit.Muted.copy(alpha = 0.4f), 20.dp)
+    }
+}
+
+/**
+ * Тихая текстовая кнопка: «Блоки», «Выйти» и другие действия без подложки.
+ *
+ * Один тип на всё приложение: высота касания 48 dp, кегль [KitType.Emphasis], полужирный,
+ * цвет задаёт экран. Раньше такие действия были каждый своего размера.
+ */
+@Composable
+fun KitTextButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Kit.Accent,
+    description: String = text,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .heightIn(min = Kit.Touch)
+            .accessibleClick(onClick, description)
+            .padding(horizontal = Kit.Space8),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = color, fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

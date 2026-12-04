@@ -90,6 +90,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitText
+import com.wolfpaw.consigliere.ui.kit.KitTextButton
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.Months
 import com.wolfpaw.consigliere.ui.kit.rateText
@@ -191,16 +192,11 @@ fun GoalsScreen(state: AppState) {
         // даже когда лента пуста: иначе выключенные блоки было бы нечем вернуть.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Лента достижения целей", Modifier.weight(1f))
-            Box(
-                Modifier
-                    .heightIn(min = Kit.Touch)
-                    .clickable { blocksSheet = true }
-                    .padding(horizontal = 6.dp)
-                    .testTag("goals-blocks"),
-                contentAlignment = Alignment.Center,
-            ) {
-                KitText("Блоки", color = Kit.Accent, size = KitType.Label, weight = FontWeight.SemiBold)
-            }
+            KitTextButton(
+                "Блоки",
+                Modifier.testTag("goals-blocks"),
+                description = "Блоки на ленте: включить и выключить блоки",
+            ) { blocksSheet = true }
         }
         if (road.isEmpty()) {
             KitCard(Modifier.testTag("goals-road-empty")) {
