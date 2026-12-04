@@ -615,7 +615,11 @@ private fun LifeCard(
         Modifier
             .fillMaxWidth()
             .background(Kit.Surface, RoundedCornerShape(Kit.RadiusBig))
-            .padding(14.dp)
+            // Слова владельца 05.12: «зачем такое расстояние» над «Свободными деньгами». Строка
+            // заголовка высокая из-за кнопки «Как посчитано» 48 dp, и заголовок центрировался
+            // в ней: сверху выходила пустая полоса. Верх карточки держит 2 dp, заголовок
+            // стоит в 14 dp от края, как обычный отступ карточки.
+            .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp)
             .testTag("now-life-card")
             .tourTarget("now-life-card"),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
