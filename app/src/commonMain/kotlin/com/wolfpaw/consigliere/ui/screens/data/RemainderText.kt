@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.RemainderReason
+import com.wolfpaw.consigliere.core.model.FixedSide
 import com.wolfpaw.consigliere.core.model.RemainderPolicy
 import com.wolfpaw.consigliere.ui.kit.rubText
 
@@ -44,8 +45,26 @@ internal fun savingsTargetHint(profile: com.wolfpaw.consigliere.core.model.Profi
 internal fun remainderPolicyHint(policy: RemainderPolicy, prepayDay: Int = 20): String = when (policy) {
     RemainderPolicy.NONE -> "Остаток остаётся на счёте: его можно потратить или отложить самому."
     RemainderPolicy.PREPAY -> "Остаток каждого месяца уходит в досрочку " + prepayDayText(prepayDay) + ", по порядку долгов."
-    RemainderPolicy.SAVINGS -> "Остаток каждого месяца переводится на счёт с галочкой накоплений."
+    RemainderPolicy.SAVINGS -> "Остаток каждого месяца переводится на счёт накоплений: оттуда деньги идут на подушку и цели."
 }
+
+/**
+ * Что произойдёт с учётом фиксированной стороны. Слова владельца 04.12: важно не только куда,
+ * но и что держится ровным. Если фиксирована досрочка, остатка на политику не остаётся,
+ * и обещать «уйдёт в накопления» нельзя.
+ */
+internal fun remainderOutcomeHint(policy: RemainderPolicy, side: FixedSide, prepayDay: Int = 20): String =
+    if (side == FixedSide.PREPAY && policy != RemainderPolicy.NONE) {
+        when (policy) {
+            RemainderPolicy.PREPAY ->
+                "Досрочка идёт своей суммой, на жизнь остаётся всё остальное. Политика остатка не применяется."
+            RemainderPolicy.SAVINGS ->
+                "Досрочка идёт своей суммой, на жизнь остаётся всё остальное. В накопления остаток не уходит."
+            RemainderPolicy.NONE -> remainderPolicyHint(policy, prepayDay)
+        }
+    } else {
+        remainderPolicyHint(policy, prepayDay)
+    }
 
 /** Почему политика не работает. Причина называется словами, а не молчанием. */
 internal fun remainderReasonText(reason: RemainderReason): String = when (reason) {
@@ -61,7 +80,7 @@ internal fun remainderHint(policy: RemainderPolicy, reason: RemainderReason?, pr
     if (reason != null) remainderReasonText(reason) else remainderPolicyHint(policy, prepayDay)
 
 /**
- * Строка листа досрочки: «Чтобы сохранить на жизнь 44 114,44 ₽, в досрочку можно 30 000 ₽».
+ * Строка листа досрочки: «Чтобы сохранить на жизнь 50 000,00 ₽, в досрочку можно 30 000 ₽».
  *
  * [free] это остаток месяца по расчёту, [debt] остаток долга: больше долга досрочка не бывает.
  * Отрицательный или нулевой остаток говорит словами, что свободных денег нет: минус досрочкой не бывает.

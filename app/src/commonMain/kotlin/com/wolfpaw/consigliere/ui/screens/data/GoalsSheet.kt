@@ -33,11 +33,13 @@ import com.wolfpaw.consigliere.core.engine.CUSHION_MONTHS
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Goal
+import com.wolfpaw.consigliere.core.model.GoalBlock
 import com.wolfpaw.consigliere.core.model.GoalId
 import com.wolfpaw.consigliere.core.model.GoalOp
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.goalNeedAt
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.screens.goals.GoalBlockSwitch
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -96,6 +98,8 @@ fun GoalsSheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Цели", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            // Галочка блока стоит в его настройках, а не на ленте (слова владельца 04.12).
+            GoalBlockSwitch(state, GoalBlock.GOALS)
             if (profile.goals.isEmpty()) {
                 KitLabel("Своих целей пока нет: кредиты и досрочка уже в плане.")
             } else {

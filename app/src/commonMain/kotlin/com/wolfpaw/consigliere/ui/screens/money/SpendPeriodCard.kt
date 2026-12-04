@@ -22,10 +22,8 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.report.PeriodSpend
 import com.wolfpaw.consigliere.core.report.SpendCategoryRow
-import com.wolfpaw.consigliere.core.report.limitPermille
 import com.wolfpaw.consigliere.ui.categories.limitRestText
 import com.wolfpaw.consigliere.ui.kit.Kit
-import com.wolfpaw.consigliere.ui.kit.KitBar
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitTitle
@@ -91,7 +89,6 @@ internal fun SpendPeriodCard(data: SpendCardData, now: MoneyView) {
         cut.shown.forEach { row ->
             SpendBar(
                 row,
-                report.total,
                 withLimit = wholeMonth,
                 tag = "money-spend-" + (row.categoryId.ifBlank { "none" }),
             )
@@ -134,7 +131,7 @@ internal fun SpendPeriodCard(data: SpendCardData, now: MoneyView) {
  * а без лимита - долю категории во всём периоде. Доля это показ, в расчёт она не входит.
  */
 @Composable
-private fun SpendBar(row: SpendCategoryRow, total: Kop, withLimit: Boolean, tag: String) {
+private fun SpendBar(row: SpendCategoryRow, withLimit: Boolean, tag: String) {
     val limited = withLimit && row.limit.v > 0L
     val over = limited && row.limitOver.v > 0L
     Column(Modifier.fillMaxWidth().testTag(tag)) {
@@ -146,15 +143,8 @@ private fun SpendBar(row: SpendCategoryRow, total: Kop, withLimit: Boolean, tag:
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            Text(rubText(row.amount) + "\u00A0₽", color = Kit.Text, fontSize = KitType.Body.sp, fontWeight = FontWeight.SemiBold)
+            Text(rubText(row.amount) + " ₽", color = Kit.Text, fontSize = KitType.Body.sp, fontWeight = FontWeight.SemiBold)
         }
-        val spoken = row.name + ": " +
-            if (limited) limitRestText(row.amount, row.limit) else shareText(row.amount, total)
-        KitBar(
-            permille = if (limited) limitPermille(row) else sharePermille(row.amount, total),
-            color = if (over) Kit.Danger else Kit.Accent,
-            description = spoken,
-        )
         if (limited) {
             KitLabel(
                 limitRestText(row.amount, row.limit),
@@ -163,15 +153,6 @@ private fun SpendBar(row: SpendCategoryRow, total: Kop, withLimit: Boolean, tag:
         }
     }
 }
-
-/** Доля строки в промилле: полоса показывает часть, а не деньги. */
-internal fun sharePermille(part: Kop, whole: Kop): Int {
-    if (whole.v <= 0L) return 0
-    return ((part.v.coerceIn(0L, whole.v) * 1000L) / whole.v).toInt()
-}
-
-/** «53%» без дробей: 53,3% это 53, а 3,9% это 4. */
-internal fun shareText(part: Kop, whole: Kop): String = ((sharePermille(part, whole) + 5) / 10).toString() + "%"
 
 /** Подпись с суммой справа: то же, что KitRow, но сумма берётся уже готовым текстом. */
 @Composable

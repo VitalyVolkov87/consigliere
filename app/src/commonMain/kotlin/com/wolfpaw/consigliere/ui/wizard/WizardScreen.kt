@@ -26,14 +26,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.data.draft.DraftAccount
-import com.wolfpaw.consigliere.data.draft.DraftBill
 import com.wolfpaw.consigliere.data.draft.DraftLoan
+import com.wolfpaw.consigliere.data.draft.DraftLoanMode
 import com.wolfpaw.consigliere.data.draft.WizardDraft
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
@@ -62,7 +65,6 @@ enum class WizardStep(val title: String) {
     // и кредит заводятся без счёта, а счёт становится обязательным везде (`B-156`).
     ACCOUNTS("Сколько денег сейчас"),
     EXTRA("Подработка"),
-    BILLS("Обязательные платежи"),
     LOANS("Кредиты и карты"),
     RESULT("Итог"),
     ;
@@ -117,12 +119,11 @@ fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> 
             when (step) {
                 WizardStep.INCOMES -> IncomeStep(draft)
                 WizardStep.SCHEDULE -> ScheduleStep(draft)
-                WizardStep.SALARY -> SalaryStep(draft)
+                WizardStep.SALARY -> SalaryStep(draft, state.asOf)
                 WizardStep.BONUSES -> BonusStep(draft)
                 WizardStep.PAYDAYS -> PaydaysStep(draft)
                 WizardStep.WITHHOLDINGS -> PayslipStep(draft, state.asOf)
                 WizardStep.EXTRA -> ExtraIncomeStep(draft, state.asOf)
-                WizardStep.BILLS -> BillsStep(draft)
                 WizardStep.LOANS -> LoansStep(draft)
                 WizardStep.ACCOUNTS -> MoneyStep(draft, state.asOf)
                 WizardStep.RESULT -> Unit
@@ -324,19 +325,62 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
         placeholder = "125 000",
     ) { v -> WizardDraftStore.change { it.copy(money = moneyInput(v)) } }
     WizardNote("Одна сумма на все счета. Можно пропустить: тогда деньги на начало будут нулевыми, а план посчитается по расходам.")
-    draft.accounts.forEachIndexed { i, account -> AccountCard(i, account) }
-    WizardLink("Добавить счёт", "wizard-account-add", color = Kit.Accent) {
+    // Счёт можно сохранить и поправить позже: кнопка подтверждает, что остаток учтён в деньгах на начало.
+    var savedAccount by remember { mutableStateOf<Int?>(null) }
+    draft.accounts.forEachIndexed { i, account ->
+        AccountCard(i, account, saved = savedAccount == i, onSaved = { savedAccount = i })
+    }
+    KitButton(
+        "Добавить счёт",
+        Modifier.testTag("wizard-account-add"),
+        secondary = true,
+        fullWidth = true,
+        icon = KitIcon.PLUS,
+    ) {
         WizardDraftStore.change { it.copy(accounts = it.accounts + DraftAccount()) }
+        savedAccount = null
     }
     val money = draft.summary(asOf)
-    KitLabel(
-        "Деньги на начало: " + rubText(money.profile.startMoney) + "\u00A0₽" +
-            if (money.moneyFromAccounts) " (по остаткам на каждом счёте)" else " (общей суммой)",
-    )
+    // Суммы по счетам и в верхнем поле должны сходиться. Если человек ввёл счета на 70, а сверху 100,
+    // приложение говорит, что 30 не разложены, и предлагает добавить счёт или наличные (слова владельца 04.12).
+    val freeSum = Kop(draft.accounts.filter { !it.savings }.sumOf { parseKop(it.balance).v })
+    val typed = parseKop(draft.money)
+    val balancesEntered = draft.accounts.any { !it.savings && parseKop(it.balance).v != 0L }
+    if (balancesEntered) {
+        KitLabel("По остаткам на счетах: " + rubText(freeSum) + " ₽")
+    }
+    val gapWords = moneyGapWords(typed, freeSum, balancesEntered)
+    if (gapWords != null) {
+        WizardNote(gapWords, Modifier.fillMaxWidth().testTag("wizard-money-gap"), color = Kit.Warn)
+    } else {
+        KitLabel(
+            "Деньги на начало: " + rubText(money.profile.startMoney) + " ₽" +
+                if (money.moneyFromAccounts) " (по остаткам на каждом счёте)" else " (общей суммой)",
+        )
+    }
+}
+
+/**
+ * Что сказать, если общая сумма и остатки на счетах разошлись.
+ *
+ * Слова владельца 04.12: «если человек введёт счета и карты на 70 рублей, вверху введёт общий
+ * остаток 100, система не предлагает указать ещё один счёт или наличные». Возвращает null,
+ * когда сходится или когда одна из сумм не введена.
+ */
+internal fun moneyGapWords(typed: Kop, onAccounts: Kop, balancesEntered: Boolean): String? {
+    if (!balancesEntered || typed.v <= 0L || typed == onAccounts) return null
+    val gap = if (typed.v > onAccounts.v) typed.v - onAccounts.v else onAccounts.v - typed.v
+    return if (typed.v > onAccounts.v) {
+        "В поле " + rubText(typed) + " ₽, а на счетах " + rubText(onAccounts) + " ₽. " +
+            "Не разложено " + rubText(Kop(gap)) + " ₽: добавьте ещё счёт или наличные."
+    } else {
+        "На счетах " + rubText(onAccounts) + " ₽, а в поле " + rubText(typed) + " ₽. " +
+            "Проверьте, не забыт ли счёт: разница " + rubText(Kop(gap)) + " ₽."
+    }
 }
 
 @Composable
-private fun AccountCard(index: Int, account: DraftAccount) {
+private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = false, onSaved: () -> Unit = {}) {
     val card = account.kind == Account.Kind.CREDIT_CARD
     Column(
         Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
@@ -468,52 +512,21 @@ private fun AccountCard(index: Int, account: DraftAccount) {
             }
             WizardNote("Минимальный платёж входит в обязательства месяца, а проценты считаются по ставке после льготы.")
         }
-    }
-}
-
-/** Шаг «Обязательные платежи»: то, что платится каждый месяц. */
-@Composable
-private fun BillsStep(draft: WizardDraft) {
-    WizardNote("То, что платите каждый месяц. Кредиты на следующем шаге.")
-    WizardNote("Можно пропустить: тогда эти деньги останутся внутри суммы на жизнь, и она просто будет больше.")
-    draft.bills.forEachIndexed { i, bill -> BillCard(i, bill) }
-    WizardLink("Добавить платёж", "wizard-bill-add", color = Kit.Accent) {
-        WizardDraftStore.change { it.copy(bills = it.bills + DraftBill()) }
-    }
-}
-
-@Composable
-private fun BillCard(index: Int, bill: DraftBill) {
-    Column(
-        Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            KitLabel("Платёж ${index + 1}", Modifier.weight(1f))
-            WizardLink("Убрать", "wizard-bill-remove-$index", color = Kit.Muted) {
-                WizardDraftStore.change { it.withoutBill(index) }
-            }
-        }
-        WizardField("Название", bill.name, "wizard-bill-name-$index") { v ->
-            WizardDraftStore.change { d -> d.withBill(index) { it.copy(name = v) } }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            WizardField(
-                label = "Сумма",
-                value = bill.amount,
-                tag = "wizard-bill-amount-$index",
-                numeric = true,
-                suffix = "₽",
-                modifier = Modifier.weight(1f),
-            ) { v -> WizardDraftStore.change { d -> d.withBill(index) { it.copy(amount = moneyInput(v)) } } }
-            WizardField(
-                label = "День месяца",
-                value = bill.day,
-                tag = "wizard-bill-day-$index",
-                numeric = true,
-                placeholder = "10",
-                modifier = Modifier.weight(1f),
-            ) { v -> WizardDraftStore.change { d -> d.withBill(index) { it.copy(day = dayInput(v)) } } }
+        val ready = account.name.isNotBlank() && account.balance.isNotBlank()
+        KitButton(
+            "Сохранить счёт",
+            Modifier.testTag("wizard-account-save-" + index),
+            secondary = true,
+            enabled = ready,
+        ) { onSaved() }
+        if (saved) {
+            WizardNote(
+                "Счёт сохранён: остаток " + rubText(parseKop(account.balance)) + " ₽ учтён в деньгах на начало.",
+                Modifier.testTag("wizard-account-saved-" + index),
+                color = Kit.Green,
+            )
+        } else if (!ready) {
+            WizardNote("Название и остаток нужны, чтобы сохранить счёт.")
         }
     }
 }
@@ -526,12 +539,14 @@ private fun LoansStep(draft: WizardDraft) {
     WizardLink("Добавить кредит", "wizard-loan-add", color = Kit.Accent) {
         WizardDraftStore.change { it.copy(loans = it.loans + DraftLoan()) }
     }
-    WizardNote("Достаточно остатка, ставки и платежа: график посчитается сам. Цифры есть в приложении банка.")
+    WizardNote("Выберите, как задан кредит: по платежу из банка или по сумме, дате выдачи, ставке и сроку. График посчитается сам.")
 }
 
 @Composable
 private fun LoanCard(index: Int, loan: DraftLoan) {
-    val noPayment = parseKop(loan.balance).v > 0L && parseKop(loan.payment).v == 0L
+    val annuity = loan.kind == PaymentKind.ANNUITY
+    val byTerm = loan.mode == DraftLoanMode.TERM
+    val noPayment = !byTerm && annuity && parseKop(loan.balance).v > 0L && parseKop(loan.payment).v == 0L
     Column(
         Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
@@ -545,41 +560,142 @@ private fun LoanCard(index: Int, loan: DraftLoan) {
         WizardField("Название", loan.name, "wizard-loan-name-$index") { v ->
             WizardDraftStore.change { d -> d.withLoan(index) { it.copy(name = v) } }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            WizardField(
-                label = "Остаток",
-                value = loan.balance,
-                tag = "wizard-loan-balance-$index",
-                numeric = true,
-                suffix = "₽",
-                modifier = Modifier.weight(1f),
-            ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(balance = moneyInput(v)) } } }
-            WizardField(
-                label = "Платёж",
-                value = loan.payment,
-                tag = "wizard-loan-payment-$index",
-                numeric = true,
-                suffix = "₽",
-                modifier = Modifier.weight(1f),
-            ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(payment = moneyInput(v)) } } }
+        KitLabel("Как задан кредит")
+        WizardChips {
+            WizardChoice(
+                title = "По платежу",
+                selected = loan.mode == DraftLoanMode.PAYMENT,
+                tag = "wizard-loan-mode-$index-payment",
+                icon = KitIcon.CARD,
+                hint = "остаток и платёж из банка",
+            ) {
+                WizardDraftStore.change { d -> d.withLoan(index) { it.copy(mode = DraftLoanMode.PAYMENT) } }
+            }
+            WizardChoice(
+                title = "По сроку",
+                selected = byTerm,
+                tag = "wizard-loan-mode-$index-term",
+                icon = KitIcon.CAL,
+                hint = "сумма, дата, ставка, срок",
+            ) {
+                WizardDraftStore.change { d -> d.withLoan(index) { it.copy(mode = DraftLoanMode.TERM) } }
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            WizardField(
-                label = "Ставка, %",
-                value = loan.rate,
-                tag = "wizard-loan-rate-$index",
-                numeric = true,
-                modifier = Modifier.weight(1f),
-            ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(rate = percentInput(v)) } } }
+        KitLabel("Вид платежа")
+        WizardChips {
+            WizardChoice(
+                title = "Аннуитет",
+                selected = annuity,
+                tag = "wizard-loan-kind-$index-annuity",
+                icon = KitIcon.BARS,
+                hint = "платёж одинаковый",
+            ) {
+                WizardDraftStore.change { d -> d.withLoan(index) { it.copy(kind = PaymentKind.ANNUITY) } }
+            }
+            WizardChoice(
+                title = "Дифференцированный",
+                selected = !annuity,
+                tag = "wizard-loan-kind-$index-diff",
+                icon = KitIcon.BARS,
+                hint = "тело равными долями",
+            ) {
+                WizardDraftStore.change { d -> d.withLoan(index) { it.copy(kind = PaymentKind.DIFFERENTIATED) } }
+            }
+        }
+        if (byTerm) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                WizardField(
+                    label = "Сумма кредита",
+                    value = loan.amount,
+                    tag = "wizard-loan-amount-$index",
+                    numeric = true,
+                    suffix = "₽",
+                    modifier = Modifier.weight(1f),
+                ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(amount = moneyInput(v)) } } }
+                WizardField(
+                    label = "Дата выдачи",
+                    value = loan.issuedOn,
+                    tag = "wizard-loan-issued-$index",
+                    placeholder = "01.01.2027",
+                    modifier = Modifier.weight(1f),
+                ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(issuedOn = dateInput(v)) } } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                WizardField(
+                    label = "Ставка, %",
+                    value = loan.rate,
+                    tag = "wizard-loan-rate-$index",
+                    numeric = true,
+                    modifier = Modifier.weight(1f),
+                ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(rate = percentInput(v)) } } }
+                WizardField(
+                    label = "Срок, месяцев",
+                    value = loan.termMonths,
+                    tag = "wizard-loan-term-$index",
+                    numeric = true,
+                    placeholder = "60",
+                    modifier = Modifier.weight(1f),
+                ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(termMonths = countInput(v)) } } }
+            }
             WizardField(
                 label = "День платежа",
                 value = loan.day,
                 tag = "wizard-loan-day-$index",
                 numeric = true,
                 placeholder = "25",
-                modifier = Modifier.weight(1f),
             ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(day = dayInput(v)) } } }
+            WizardNote("Платёж посчитается по сумме, ставке и сроку. Платежи до начала плана учтёт график.")
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                WizardField(
+                    label = "Остаток",
+                    value = loan.balance,
+                    tag = "wizard-loan-balance-$index",
+                    numeric = true,
+                    suffix = "₽",
+                    modifier = Modifier.weight(1f),
+                ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(balance = moneyInput(v)) } } }
+                if (annuity) {
+                    WizardField(
+                        label = "Платёж",
+                        value = loan.payment,
+                        tag = "wizard-loan-payment-$index",
+                        numeric = true,
+                        suffix = "₽",
+                        modifier = Modifier.weight(1f),
+                    ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(payment = moneyInput(v)) } } }
+                } else {
+                    WizardField(
+                        label = "Осталось месяцев",
+                        value = loan.termMonths,
+                        tag = "wizard-loan-term-$index",
+                        numeric = true,
+                        placeholder = "60",
+                        modifier = Modifier.weight(1f),
+                    ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(termMonths = countInput(v)) } } }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                WizardField(
+                    label = "Ставка, %",
+                    value = loan.rate,
+                    tag = "wizard-loan-rate-$index",
+                    numeric = true,
+                    modifier = Modifier.weight(1f),
+                ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(rate = percentInput(v)) } } }
+                WizardField(
+                    label = "День платежа",
+                    value = loan.day,
+                    tag = "wizard-loan-day-$index",
+                    numeric = true,
+                    placeholder = "25",
+                    modifier = Modifier.weight(1f),
+                ) { v -> WizardDraftStore.change { d -> d.withLoan(index) { it.copy(day = dayInput(v)) } } }
+            }
+            if (noPayment) WizardNote("Без платежа кредит в план не попадёт.", color = Kit.Warn)
+            if (!annuity && loan.termMonths.isBlank()) {
+                WizardNote("Дифференцированному платежу нужен срок в месяцах.", color = Kit.Warn)
+            }
         }
-        if (noPayment) WizardNote("Без платежа кредит в план не попадёт.", color = Kit.Warn)
     }
 }

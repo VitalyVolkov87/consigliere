@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -165,8 +166,9 @@ fun PlanScreen(state: AppState) {
     }
 
     // Вкладки наборов стоят там же, где шапка месяца на «Деньгах»: поля 12 по бокам, 6 сверху.
-    // Над ними одна строка с квадратной кнопкой настроек (решение владельца 03.12, `B-285`):
-    // порядок наборов и поля живут в листе, а не в жестах на вкладке.
+    // Слова владельца 04.12: «В Плане не нужен заголовок сверху. Линии наборов надо ужать и
+    // вместить кнопку настроек на одной линии с ними». Поэтому ни подписи, ни отдельной строки
+    // под кнопку: наборы идут прокручиваемым рядом, квадрат настроек стоит справа в том же ряду.
     // Лист поверх плана закрывает фон для диктора (решение 01.12, `B-194`): иначе обход
     // доступности читает строки таблицы, которых человек под листом не видит.
     val sheetOpen = state.scenariosOpen || state.scenarioOpen || settingsOpen || full || compareOpen
@@ -174,23 +176,17 @@ fun PlanScreen(state: AppState) {
         KitStrip {
             // Столбец обязателен: KitStrip это Box, и два ребёнка легли бы друг на друга.
             Column(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = Kit.ScreenPad, end = Kit.ScreenPad, top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
-                ) {
-                    KitLabel("Порядок наборов и поля", Modifier.weight(1f))
-                    KitIconSquare(
-                        KitIcon.SLIDERS,
-                        "Настройки плана: порядок наборов и поля",
-                        Modifier.testTag("plan-settings"),
-                    ) { settingsOpen = true }
-                }
-                PlanSetGrid(
-                    Modifier.padding(start = Kit.ScreenPad, end = Kit.ScreenPad, top = 4.dp),
+                PlanSetRow(
+                    modifier = Modifier.padding(
+                        start = Kit.ScreenPad,
+                        end = Kit.ScreenPad,
+                        top = 6.dp,
+                        bottom = 4.dp,
+                    ),
                     order = order,
                     currentId = set.id,
                     onPick = { id -> currentId = id },
+                    onSettings = { settingsOpen = true },
                 )
             }
         }
@@ -413,29 +409,37 @@ private fun PlanEmpty(state: AppState) {
  * в сетке равных ячеек перетаскивать нечего, а порядок виден и правится стрелками.
  */
 @Composable
-private fun PlanSetGrid(
+private fun PlanSetRow(
     modifier: Modifier = Modifier,
     order: List<PlanSet>,
     currentId: String,
     onPick: (String) -> Unit,
+    onSettings: () -> Unit,
 ) {
-    val columns = planSetColumns(LocalDensity.current.fontScale)
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SetGap.dp)) {
-        planSetRows(order, columns).forEach { row ->
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(SetGap.dp),
-            ) {
-                row.forEach { item ->
-                    PlanSetCell(
-                        item = item,
-                        selected = item.id == currentId,
-                        modifier = Modifier.weight(1f),
-                        onPick = { onPick(item.id) },
-                    )
-                }
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
+    ) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(SetGap.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            order.forEach { item ->
+                PlanSetCell(
+                    item = item,
+                    selected = item.id == currentId,
+                    modifier = Modifier.widthIn(min = 52.dp),
+                    onPick = { onPick(item.id) },
+                )
             }
         }
+        KitIconSquare(
+            KitIcon.SLIDERS,
+            "Настройки плана: порядок наборов и поля",
+            Modifier.testTag("plan-settings"),
+        ) { onSettings() }
     }
 }
 

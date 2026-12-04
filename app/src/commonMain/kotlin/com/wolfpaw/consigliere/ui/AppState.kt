@@ -11,11 +11,13 @@ import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.imports.ImportOutcome
 import com.wolfpaw.consigliere.core.imports.StatementOptions
+import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Observation
 import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.migrateBillsToSeries
 import com.wolfpaw.consigliere.data.BackupInfo
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.data.MAIN_PROFILE
@@ -376,6 +378,27 @@ class AppState(
     }
 
     /**
+     * Счёт «Наличные» по требованию: создаётся перед первой записью, а не при чтении профиля.
+     * Так старый файл не меняется от одного открытия, а новая трата уже не остаётся без счёта.
+     */
+    fun ensureCashAccount(): AccountId? {
+        val p = profile ?: return null
+        val existing = p.accounts.firstOrNull { it.kind == Account.Kind.CASH }
+        if (existing != null) return existing.id
+        val id = com.wolfpaw.consigliere.core.model.CASH_ACCOUNT_ID
+        val updated = p.copy(
+            accounts = p.accounts + Account(
+                id = id,
+                name = "Наличные",
+                kind = Account.Kind.CASH,
+                balance = com.wolfpaw.consigliere.core.Kop(0),
+            ),
+        )
+        val outcome = update(updated)
+        return if (outcome is SaveOutcome.Failed) null else id
+    }
+
+    /**
      * Записать правку профиля. Возвращает исход: экран вправе не закрываться, если запись не прошла.
      * При отказе профиль в памяти остаётся прежним: на диске и в памяти одно и то же число (`B-267`).
      */
@@ -416,6 +439,15 @@ class AppState(
         introOpen = false
         wizardOpen = false
         saveError = null
+        // Слова владельца 04.12: после нажатия «Учебный пример» человек должен сразу увидеть
+        // главный экран, а не остаться в том разделе, откуда нажал. Иначе кажется, что кнопка
+        // не работает: профиль уже подменён, а на экране прежние настройки.
+        tab = Tab.MONEY
+        monthShift = 0
+        moneyPart = null
+        moneyPastOpen = false
+        scenarioOpen = false
+        scenariosOpen = false
         // Учебный проход пишет свой черновик: свой ввод человека пример не подменяет.
         WizardDraftStore.bind(drafts, DraftSlot.DEMO, draftStamp)
     }
@@ -523,12 +555,16 @@ class AppState(
     fun reload() {
         when (val r = store.load()) {
             is LoadResult.Ok -> {
-                profile = r.profile
+                val migrated = r.profile.migrateBillsToSeries()
+                profile = migrated
                 cached = null
                 saveError = null
                 loadError = null
                 introOpen = false
                 wizardOpen = false
+                // Старые обязательные платежи становились сериями один раз: файл переписывается,
+                // чтобы следующий запуск уже не нёс две сущности про одно и то же.
+                if (migrated != r.profile) update(migrated)
             }
             else -> Unit
         }
@@ -592,12 +628,14 @@ class AppState(
 
     fun restoreBackup(name: String): String? = when (val r = store.restore(name)) {
         is LoadResult.Ok -> {
-            profile = r.profile
+            val migrated = r.profile.migrateBillsToSeries()
+            profile = migrated
             cached = null
             saveError = null
             loadError = null
             wizardOpen = false
             tab = Tab.MONEY
+            if (migrated != r.profile) update(migrated)
             null
         }
         is LoadResult.Failed -> r.reason
@@ -748,11 +786,15 @@ class AppState(
             saveHypotheses: (String) -> Unit = {},
             loadHypotheses: (String) -> Unit = {},
         ): AppState = when (val r = store.load()) {
-            is LoadResult.Ok ->
-                AppState(
-                    store, asOf, r.profile, notice = r.notice, drafts = drafts, draftStamp = draftStamp,
+            is LoadResult.Ok -> {
+                val migrated = r.profile.migrateBillsToSeries()
+                val state = AppState(
+                    store, asOf, migrated, notice = r.notice, drafts = drafts, draftStamp = draftStamp,
                     saveHypotheses = saveHypotheses, loadHypotheses = loadHypotheses,
                 ).also { it.backupSource = r.backupName }
+                if (migrated != r.profile) state.update(migrated)
+                state
+            }
             is LoadResult.Empty ->
                 AppState(
                     store, asOf, null, drafts = drafts, draftStamp = draftStamp,

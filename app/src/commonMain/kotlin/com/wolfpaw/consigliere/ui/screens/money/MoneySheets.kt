@@ -316,7 +316,7 @@ fun OpSheet(
         )
     }
     var card by remember { mutableStateOf(profile.accounts.firstOrNull { it.kind == Account.Kind.CREDIT_CARD }?.id) }
-    var cashTo by remember { mutableStateOf<AccountId?>(null) }
+    var cashTo by remember { mutableStateOf<AccountId?>(profile.accounts.firstOrNull { it.kind == Account.Kind.CASH }?.id) }
     var loan by remember { mutableStateOf(profile.loans.firstOrNull()?.id) }
     var effect by remember { mutableStateOf(PrepayEffect.TERM) }
     var day by remember { mutableStateOf(startDay ?: asOf) }
@@ -902,12 +902,11 @@ fun OpSheet(
                     if (receivers.isEmpty()) {
                         OpNote("Заведите счёт, куда зачислять наличные.")
                     } else {
-                        OpOptionalAccountChips(receivers, cashTo, "op-cash-to") { picked ->
+                        // Наличные всегда приходят на счёт: «Без счёта» больше нет, по умолчанию
+                        // это «Наличные» (слова владельца 04.12). Счёт можно сменить.
+                        OpAccountChips(receivers, cashTo ?: receivers.first().id) { picked ->
                             cashTo = picked
                             hint = null
-                        }
-                        if (cashTo == null) {
-                            OpNote("Выберите счёт: иначе наличные не зачислятся, а долг карты вырастет.")
                         }
                     }
                 }
@@ -1487,13 +1486,37 @@ private fun OpAmountField(
     val focusManager = LocalFocusManager.current
     val fontScale = LocalDensity.current.fontScale
     Column(Modifier.fillMaxWidth()) {
+        OpLabel("Сумма")
+        // Знак валюты и крестик стоят в одной строке с числом, по центру его высоты. Раньше они
+        // были отдельной строкой над полем, и на экране казалось, что они висят выше суммы
+        // (слова владельца 04.12).
         Row(
             Modifier.fillMaxWidth().heightIn(min = Kit.Touch),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OpLabel("Сумма")
-            Spacer(Modifier.weight(1f))
-            Text(sign, color = Kit.Muted, fontSize = 26.sp)
+            BoxWithConstraints(Modifier.weight(1f)) {
+                // Кегль зависит от ширины поля и от того, сколько знаков уже набрано: цифры растут
+                // слева направо, а поле стоит на месте.
+                val sp = opAmountSp(opAmountFitDp(maxWidth.value), value, fontScale)
+                if (value.isEmpty()) {
+                    Text("0", color = Kit.Faint, fontSize = sp.sp, fontWeight = FontWeight.Bold)
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = Kit.Text, fontSize = sp.sp, fontWeight = FontWeight.Bold),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    cursorBrush = SolidColor(Kit.Accent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("op-amount")
+                        .onFocusChanged { onTyping(it.isFocused) }
+                        .semantics { contentDescription = "Сумма" },
+                )
+            }
+            Text(sign, color = Kit.Muted, fontSize = 26.sp, modifier = Modifier.padding(start = 8.dp))
             Box(
                 Modifier
                     .size(Kit.Touch)
@@ -1503,28 +1526,6 @@ private fun OpAmountField(
             ) {
                 Text("×", color = Kit.Muted, fontSize = KitType.Big.sp)
             }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Кегль зависит от ширины поля и от того, сколько знаков уже набрано: цифры растут
-            // слева направо, а поле стоит на месте.
-            val sp = opAmountSp(opAmountFitDp(maxWidth.value), value, fontScale)
-            if (value.isEmpty()) {
-                Text("0", color = Kit.Faint, fontSize = sp.sp, fontWeight = FontWeight.Bold)
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = TextStyle(color = Kit.Text, fontSize = sp.sp, fontWeight = FontWeight.Bold),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                cursorBrush = SolidColor(Kit.Accent),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("op-amount")
-                    .onFocusChanged { onTyping(it.isFocused) }
-                    .semantics { contentDescription = "Сумма" },
-            )
         }
         Box(Modifier.fillMaxWidth().height(2.dp).background(Kit.Accent, RoundedCornerShape(1.dp)))
     }
@@ -1552,23 +1553,7 @@ private fun OpNameField(value: String, onValueChange: (String) -> Unit) {
 /** Счета траты: плитки макета 2.09. Накопления не предлагаются, жизнь их не трогает. */
 @Composable
 private fun OpAccountChips(accounts: List<Account>, selected: AccountId, onPick: (AccountId) -> Unit) {
-    OpAccountGrid(accounts, selected, "op-account", allowNone = false) { picked ->
-        if (picked != null) onPick(picked)
-    }
-}
-
-/**
- * Счета получателя наличных: выбор можно не делать, и тогда деньги на счёт не зачисляются.
- * Первая плитка «Без счёта» возвращает запись в это состояние: сменить решение можно без удаления записи.
- */
-@Composable
-private fun OpOptionalAccountChips(
-    accounts: List<Account>,
-    selected: AccountId?,
-    tagPrefix: String,
-    onPick: (AccountId?) -> Unit,
-) {
-    OpAccountGrid(accounts, selected, tagPrefix, allowNone = true, onPick = onPick)
+    OpAccountGrid(accounts, selected, "op-account") { onPick(it) }
 }
 
 /**
@@ -1589,9 +1574,8 @@ internal class AccountChoice(
  * Полное имя счёта уходит и в подпись плитки, и в озвучивание: двумя строками рисуется только
  * типовое имя, а диктор всегда читает то, что человек видит в профиле.
  */
-internal fun accountChoices(accounts: List<Account>, allowNone: Boolean, tagPrefix: String): List<AccountChoice> {
-    val out = ArrayList<AccountChoice>(accounts.size + 1)
-    if (allowNone) out += AccountChoice(null, "Без счёта", "Без счёта", tagPrefix + "-none")
+internal fun accountChoices(accounts: List<Account>, tagPrefix: String): List<AccountChoice> {
+    val out = ArrayList<AccountChoice>(accounts.size)
     accounts.forEach { acc ->
         out += AccountChoice(acc.id, acc.name, "Счёт " + acc.name, tagPrefix + "-" + acc.id.v, acc.kind)
     }
@@ -1610,10 +1594,9 @@ private fun OpAccountGrid(
     accounts: List<Account>,
     selected: AccountId?,
     tagPrefix: String,
-    allowNone: Boolean,
-    onPick: (AccountId?) -> Unit,
+    onPick: (AccountId) -> Unit,
 ) {
-    val choices = remember(accounts, allowNone, tagPrefix) { accountChoices(accounts, allowNone, tagPrefix) }
+    val choices = remember(accounts, tagPrefix) { accountChoices(accounts, tagPrefix) }
     // Мерит именно слово: имя переносится по словам, а не режется посередине.
     val words = remember(choices) {
         choices.flatMap { accountTileLines(it.name) }.flatMap { it.split(' ') }.filter { it.isNotBlank() }
@@ -1632,7 +1615,7 @@ private fun OpAccountGrid(
                             choice = choice,
                             on = choice.id == selected,
                             modifier = Modifier.weight(1f),
-                        ) { onPick(choice.id) }
+                        ) { onPick(choice.id!!) }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }

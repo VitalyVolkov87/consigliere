@@ -22,7 +22,6 @@ enum class WizardSection(val title: String, val steps: List<WizardStep>) {
             WizardStep.EXTRA,
         ),
     ),
-    BILLS("Платежи", listOf(WizardStep.BILLS)),
     DEBTS("Долги", listOf(WizardStep.LOANS)),
     ACCOUNTS("Счета", listOf(WizardStep.ACCOUNTS)),
 }
@@ -48,7 +47,6 @@ enum class WizardPart(val section: WizardSection, val steps: List<WizardStep>) {
         ),
     ),
     EXTRA(WizardSection.INCOMES, listOf(WizardStep.EXTRA)),
-    BILLS(WizardSection.BILLS, listOf(WizardStep.BILLS)),
     DEBTS(WizardSection.DEBTS, listOf(WizardStep.LOANS)),
     ACCOUNTS(WizardSection.ACCOUNTS, listOf(WizardStep.ACCOUNTS)),
 }
@@ -62,12 +60,16 @@ fun WizardStep.part(): WizardPart? =
     WizardPart.entries.firstOrNull { this in it.steps }
 
 /**
- * Счётчик шага в шапке: «1 из 6». Считает шаги части, а не всего мастера: на экране «Доходы»
- * четыре раздела и внутри раздела свой счёт. У итога счётчика нет.
+ * Счётчик шага в шапке: «4 из 10». Считает все шаги мастера подряд.
+ *
+ * Слова владельца 04.12: «десятый первый шаг, двадцатый первый шаг, у тебя нумерация ебанутая».
+ * Прежний счётчик считал шаги внутри части и на каждом разделе начинал с «1 из 1».
+ * У итога счётчика нет.
  */
 fun WizardStep.counter(): String? {
-    val part = part() ?: return null
-    return "${part.steps.indexOf(this) + 1} из ${part.steps.size}"
+    if (this == WizardStep.RESULT) return null
+    val all = WizardStep.entries.filter { it != WizardStep.RESULT }
+    return "${all.indexOf(this) + 1} из ${all.size}"
 }
 
 /** Сколько шагов в разделе: по нему рисуется полоса шагов. */
@@ -94,6 +96,9 @@ fun placeOf(stepIndex: Int): DraftPlace {
 fun stepOfPlace(place: DraftPlace): Int {
     // Пустой раздел значит черновик первой схемы: там известен только плоский номер шага.
     if (place.section.isBlank()) return place.step.coerceIn(0, WizardStep.RESULT.ordinal)
+    // Секция «Платежи» была в черновиках до волны 175. Платёж теперь задаётся Операцией,
+    // поэтому старый черновик продолжает с шага кредитов, а не начинает мастер заново.
+    if (place.section == "BILLS") return WizardStep.LOANS.ordinal
     val section = WizardSection.entries.firstOrNull { it.name == place.section } ?: return 0
     val step = section.steps.getOrNull(place.step) ?: section.steps.last()
     return step.ordinal

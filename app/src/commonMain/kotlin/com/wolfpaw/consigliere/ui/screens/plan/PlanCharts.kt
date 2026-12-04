@@ -1405,7 +1405,11 @@ private fun WaterfallView(data: Waterfall, stateWords: String) {
                                         Modifier.fillMaxWidth().padding(top = 2.dp),
                                         color = if (bar.total) Kit.Text else Kit.Muted,
                                         fontSize = nameSp.sp,
-                                        maxLines = 2,
+                                        // Одна строка с многоточием: при семи столбцах «Кредиты» и
+                                        // «Платежи» переносились на вторую строку и наезжали на соседей.
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center,
                                     )
                             }

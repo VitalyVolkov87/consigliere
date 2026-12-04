@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Date
@@ -28,11 +29,13 @@ import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.WithholdKind
 import com.wolfpaw.consigliere.core.model.WorkMode
 import com.wolfpaw.consigliere.data.draft.DraftAccount
+import com.wolfpaw.consigliere.data.draft.DraftBonusPeriod
 import com.wolfpaw.consigliere.data.draft.DraftIncome
 import com.wolfpaw.consigliere.data.draft.DraftJob
 import com.wolfpaw.consigliere.data.draft.DraftWithholding
 import com.wolfpaw.consigliere.data.draft.WizardDraft
 import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitText
@@ -55,7 +58,15 @@ internal fun IncomeStep(draft: WizardDraft) {
     WizardNote("Отметьте всё, что есть. Мест работы может быть несколько, каждое посчитаем отдельно.")
     WizardNote("Можно пропустить: тогда доходов в плане не будет, останутся только расходы. Это нормально.")
     draft.jobs.forEachIndexed { i, job -> WorkCard(i, job) }
-    WizardLink("Добавить работу", "wizard-job-add", color = Kit.Accent) {
+    // Кнопка стоит сразу после карточек и до пояснений: на низком экране прежняя ссылка
+    // уходила за нижнюю панель, и работу было некуда добавить (слова владельца 04.12).
+    KitButton(
+        "Добавить работу",
+        Modifier.testTag("wizard-job-add"),
+        secondary = true,
+        fullWidth = true,
+        icon = KitIcon.PLUS,
+    ) {
         WizardDraftStore.change { it.copy(jobs = it.jobs + DraftJob()) }
     }
     WizardNote("Оклад, коэффициенты и дни выплат спросим на следующих шагах. Подработка настраивается отдельным шагом.")
@@ -66,7 +77,13 @@ internal fun IncomeStep(draft: WizardDraft) {
 internal fun ExtraIncomeStep(draft: WizardDraft, asOf: Date) {
     WizardNote("Второе место дохода: заказы, аренда, другое. Шаг можно пропустить.")
     draft.incomes.forEachIndexed { i, income -> IncomeCard(i, income, draft.accounts, asOf) }
-    WizardLink("Добавить подработку", "wizard-income-add", color = Kit.Accent) {
+    KitButton(
+        "Добавить подработку",
+        Modifier.testTag("wizard-income-add"),
+        secondary = true,
+        fullWidth = true,
+        icon = KitIcon.PLUS,
+    ) {
         WizardDraftStore.change { it.copy(incomes = it.incomes + DraftIncome()) }
     }
     if (draft.incomes.isEmpty()) {
@@ -227,19 +244,16 @@ private fun IncomeCard(index: Int, income: DraftIncome, accounts: List<DraftAcco
         }
         if (accounts.isNotEmpty()) {
             KitLabel("Счёт")
-            val choices = listOf(-1) + accounts.indices.toList()
-            choices.chunked(2).forEach { pair ->
+            accounts.indices.toList().chunked(2).forEach { pair ->
                 WizardChips {
                     pair.forEach { at ->
-                        val title = if (at < 0) "Без счёта" else accounts[at].name.trim().ifBlank { "Счёт ${at + 1}" }
-                        val icon = if (at < 0) KitIcon.DOT else accountIcon(accounts[at].kind)
-                        val hint = if (at < 0) "придёт на общую сумму" else accounts[at].kind.title
+                        val account = accounts[at]
                         WizardChoice(
-                            title = title,
+                            title = account.name.trim().ifBlank { "Счёт ${at + 1}" },
                             selected = income.accountAt == at,
-                            tag = "wizard-income-account-$index-" + if (at < 0) "none" else at.toString(),
-                            icon = icon,
-                            hint = hint,
+                            tag = "wizard-income-account-$index-" + at,
+                            icon = accountIcon(account.kind),
+                            hint = account.kind.title,
                         ) {
                             WizardDraftStore.change { d -> d.withIncome(index) { it.copy(accountAt = at) } }
                         }
@@ -263,7 +277,7 @@ private fun IncomeCard(index: Int, income: DraftIncome, accounts: List<DraftAcco
 
 /** Шаг «Оклад и надбавки»: сколько платят до налога и какие коэффициенты. */
 @Composable
-internal fun SalaryStep(draft: WizardDraft) {
+internal fun SalaryStep(draft: WizardDraft, asOf: Date) {
     if (draft.jobs.isEmpty()) {
         WizardNote("Работ пока нет: этот шаг можно пропустить. Работу можно добавить на первом шаге.")
         return
@@ -275,6 +289,13 @@ internal fun SalaryStep(draft: WizardDraft) {
             verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
         ) {
             NoRemoveHeader(job.name.trim().ifBlank { "Работа ${i + 1}" })
+            WizardField(
+                label = "С какого дня платится оклад",
+                value = job.startFrom,
+                tag = "wizard-job-start-$i",
+                placeholder = dateText(draft.startOn(asOf)),
+            ) { v -> WizardDraftStore.change { d -> d.withJob(i) { it.copy(startFrom = dateInput(v)) } } }
+            WizardNote("Пусто значит с точки отсчёта мастера. Раньше этой даты зарплаты в плане не будет.")
             WizardField(
                 label = "Оклад в месяц, до налога",
                 value = job.salary,
@@ -396,6 +417,37 @@ internal fun BonusStep(draft: WizardDraft) {
                 numeric = true,
                 placeholder = "0",
             ) { v -> WizardDraftStore.change { d -> d.withJob(i) { it.copy(bonus = percentInput(v)) } } }
+            KitLabel("Как часто платят")
+            WizardChips {
+                DraftBonusPeriod.entries.forEach { period ->
+                    WizardChoice(
+                        title = when (period) {
+                            DraftBonusPeriod.MONTHLY -> "Каждый месяц"
+                            DraftBonusPeriod.QUARTERLY -> "Раз в квартал"
+                            DraftBonusPeriod.YEARLY -> "Раз в год"
+                        },
+                        selected = job.bonusPeriod == period,
+                        tag = "wizard-job-bonus-period-$i-${period.name}",
+                        icon = KitIcon.CASH,
+                        hint = when (period) {
+                            DraftBonusPeriod.MONTHLY -> "12 выплат в году"
+                            DraftBonusPeriod.QUARTERLY -> "март, июнь, сентябрь, декабрь"
+                            DraftBonusPeriod.YEARLY -> "один раз в году"
+                        },
+                    ) {
+                        WizardDraftStore.change { d -> d.withJob(i) { it.copy(bonusPeriod = period) } }
+                    }
+                }
+            }
+            if (job.bonusPeriod == DraftBonusPeriod.YEARLY) {
+                WizardField(
+                    label = "Месяц годовой премии",
+                    value = job.bonusMonth,
+                    tag = "wizard-job-bonus-month-$i",
+                    numeric = true,
+                    placeholder = "12",
+                ) { v -> WizardDraftStore.change { d -> d.withJob(i) { it.copy(bonusMonth = countInput(v)) } } }
+            }
             WizardCheck(
                 text = "Премия не гарантирована",
                 checked = !job.bonusGuaranteed,
@@ -597,7 +649,12 @@ private fun WithholdingCard(index: Int, withholding: DraftWithholding, start: Da
                 modifier = Modifier.weight(1f),
             ) { v -> WizardDraftStore.change { d -> d.withWithholding(index) { it.copy(until = dateInput(v)) } } }
         }
-        WizardField("Получатель", withholding.payee, "wizard-withhold-payee-$index", placeholder = "на двоих детей") { v ->
+        WizardField(
+            "Получатель",
+            withholding.payee,
+            "wizard-withhold-payee-$index",
+            placeholder = withholdPayeeHint(withholding.kind),
+        ) { v ->
             WizardDraftStore.change { d -> d.withWithholding(index) { it.copy(payee = v) } }
         }
         val problem = withholding.problem(start)
@@ -637,7 +694,7 @@ private fun dayProblem(label: String, text: String): String? {
 }
 
 /** Текст в поле даты: цифры и разделители, больше десяти знаков не нужно. */
-private fun dateInput(text: String): String =
+internal fun dateInput(text: String): String =
     text.filter { it.isDigit() || it == '.' || it == '-' || it == '/' }.take(10)
 
 /** Что останется на руки с суммы, которая идёт в план: диапазон берёт выбранную оценку. */

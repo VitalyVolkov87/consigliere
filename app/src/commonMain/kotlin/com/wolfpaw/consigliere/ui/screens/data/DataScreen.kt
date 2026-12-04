@@ -132,7 +132,6 @@ private fun SectionView(
     when (opened) {
         Section.ACCOUNTS -> AccountsSheet(state, close)
         Section.SETTINGS -> DataSettingsScreen(state, close) { next -> openPart(sectionOf(next)) }
-        Section.BILLS -> BillsSheet(state, close)
         Section.LOANS -> LoansSheet(state, close)
         Section.GOALS -> GoalsSheet(state, close)
         Section.JOBS -> JobsSheet(state, close)
@@ -210,7 +209,6 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
                     SeriesCard(state, p) { open(it) }
                 }
                 DataJump.DEBTS -> {
-                    BillsCard(state, p) { open(it) }
                     LoansCard(state, p) { open(it) }
                     GoalsCard(p) { open(it) }
                 }
@@ -350,20 +348,6 @@ private fun WithholdsCard(p: com.wolfpaw.consigliere.core.model.Profile, open: (
                 val how = if (w.shareBp.v > 0) com.wolfpaw.consigliere.ui.screens.money.bpText(w.shareBp) + " %" else "${rubText(w.amount)}\u00A0₽"
                 KitRow(w.name.ifBlank { "Удержание" }, value = how + " с " + w.from.d + "." + w.from.m)
             }
-        }
-    }
-}
-
-@Composable
-private fun BillsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
-    KitCard {
-        CardHead("Обязательные платежи") { open(Section.BILLS) }
-        if (p.bills.isEmpty()) {
-            KitLabel("нет. Это нормально: сумма на жизнь просто больше.")
-        } else {
-            val sum = p.bills.filter { it.active(p.startMonth) }.sumOf { it.amountOn(p.startMonth.day(it.day)).v }
-            KitLabel("${count(p.bills.size, "платёж", "платежа", "платежей")} · ${rubText(com.wolfpaw.consigliere.core.Kop(sum))} в месяц")
-            p.bills.forEach { b -> KitRow(b.name, value = "${rubText(b.amount)}\u00A0₽, ${b.day} числа") }
         }
     }
 }
@@ -607,7 +591,6 @@ private fun DataJumpTab(
 internal sealed interface Section {
     data object ACCOUNTS : Section
     data object SETTINGS : Section
-    data object BILLS : Section
     data object LOANS : Section
     data object GOALS : Section
     data object JOBS : Section

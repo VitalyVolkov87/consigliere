@@ -92,6 +92,18 @@ internal fun withholdHint(kind: WithholdKind): String = when (kind) {
 }
 
 /**
+ * Подсказка в поле «Получатель» для выбранного вида удержания. Раньше там всегда стояло
+ * «на двоих детей», даже у профсоюза и банка (слова владельца 04.12).
+ */
+internal fun withholdPayeeHint(kind: WithholdKind): String = when (kind) {
+    WithholdKind.ALIMONY -> "на двоих детей"
+    WithholdKind.WRIT -> "банк или взыскатель"
+    WithholdKind.UNION -> "профсоюз"
+    WithholdKind.LOAN -> "банк или человек"
+    WithholdKind.VOLUNTARY -> "кому перечислять"
+}
+
+/**
  * Значок вида счёта уже живёт в ките вместе с названием: у дебетовой и кредитной карты он один,
  * другого карточного значка в наборе нет, различает их подпись.
  */

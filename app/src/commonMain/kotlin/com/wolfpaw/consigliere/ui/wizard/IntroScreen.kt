@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.ui.kit.BrandMark
 import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitIcon
@@ -136,7 +138,7 @@ fun IntroScreen(
                                 IntroPicture(page)
                             }
 
-                            IntroBlock.ACTIONS -> IntroFooter(page, hasDraft, go)
+                            IntroBlock.ACTIONS -> IntroFooter(page, hasDraft, { page = it }, go)
                         }
                     }
                 }
@@ -173,7 +175,7 @@ fun IntroScreen(
 
             // Действия стоят внизу экрана, а не сразу под текстом: на большом экране между ними
             // была пустая полоса в половину экрана. На низком экране они в общем потоке.
-            if (!oneScroll) IntroFooter(page, hasDraft, go)
+            if (!oneScroll) IntroFooter(page, hasDraft, { page = it }, go)
         }
     }
 }
@@ -444,13 +446,13 @@ private fun ArtRow(line: IntroLine) {
 
 /** Низ страницы: точки, полная формулировка над кнопкой, главная кнопка и вторичные в ряд. */
 @Composable
-private fun IntroFooter(page: Int, hasDraft: Boolean, onPrimary: (IntroGo) -> Unit) {
+private fun IntroFooter(page: Int, hasDraft: Boolean, onPage: (Int) -> Unit, onPrimary: (IntroGo) -> Unit) {
     val actions = introActions(page, hasDraft)
     Column(
         Modifier.padding(horizontal = Kit.ScreenPad, vertical = Kit.ScreenPad),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
-        IntroDots(page)
+        IntroDots(page, onPage)
         KitText(actions.lead, color = Kit.Muted, size = KitType.Small, lineHeight = KitType.NoteLine)
         KitButton(
             actions.primary.label,
@@ -470,14 +472,16 @@ private fun IntroFooter(page: Int, hasDraft: Boolean, onPrimary: (IntroGo) -> Un
                 description = action.talk,
             ) { onPrimary(action.go) }
         } else {
-            FlowRow(
+            // Две нижние кнопки делят ширину поровну и вместе дают ширину верхней
+            // (слова владельца 04.12: «кнопки не выровнены друг с другом по ширине»).
+            Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Kit.BlockGap, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
+                horizontalArrangement = Arrangement.spacedBy(Kit.BlockGap),
             ) {
                 actions.secondary.forEach { action ->
                     KitButton(
                         action.label,
+                        modifier = Modifier.weight(1f),
                         secondary = true,
                         icon = action.icon,
                         description = action.talk,
@@ -489,9 +493,12 @@ private fun IntroFooter(page: Int, hasDraft: Boolean, onPrimary: (IntroGo) -> Un
     }
 }
 
-/** Точки страниц: текущая длинная. Строка читается целиком, «страница 2 из 5». */
+/**
+ * Точки страниц: текущая длинная. Каждая точка это кнопка перехода на свою страницу,
+ * поэтому объяснения можно листать в обе стороны, а не только вперёд.
+ */
 @Composable
-private fun IntroDots(page: Int) {
+private fun IntroDots(page: Int, onPage: (Int) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -503,11 +510,18 @@ private fun IntroDots(page: Int) {
             val on = i == page
             Box(
                 Modifier
-                    .padding(horizontal = 3.dp)
-                    .width(if (on) 22.dp else 6.dp)
-                    .height(6.dp)
-                    .background(if (on) Kit.Accent else Kit.SurfaceHigh, CircleShape),
-            )
+                    .size(Kit.Touch)
+                    .accessibleClick({ onPage(i) }, "Страница ${i + 1} из $INTRO_PAGES")
+                    .testTag("intro-page-" + (i + 1)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .width(if (on) 22.dp else 6.dp)
+                        .height(6.dp)
+                        .background(if (on) Kit.Accent else Kit.SurfaceHigh, CircleShape),
+                )
+            }
         }
     }
 }

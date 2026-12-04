@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.debt.annuityPayment
+import com.wolfpaw.consigliere.core.debt.issuedLoan
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bill
@@ -23,17 +25,20 @@ import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.JobTerms
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.WithholdId
 import com.wolfpaw.consigliere.core.model.WithholdKind
 import com.wolfpaw.consigliere.core.model.Withholding
 import com.wolfpaw.consigliere.core.model.WorkMode
 import com.wolfpaw.consigliere.data.draft.DraftAccount
+import com.wolfpaw.consigliere.data.draft.DraftBonusPeriod
 import com.wolfpaw.consigliere.data.draft.DraftBill
 import com.wolfpaw.consigliere.data.draft.DraftIncome
 import com.wolfpaw.consigliere.data.draft.DraftJob
 import com.wolfpaw.consigliere.data.draft.DraftLoad
 import com.wolfpaw.consigliere.data.draft.DraftLoan
+import com.wolfpaw.consigliere.data.draft.DraftLoanMode
 import com.wolfpaw.consigliere.data.draft.DraftPlace
 import com.wolfpaw.consigliere.data.draft.DraftSlot
 import com.wolfpaw.consigliere.data.draft.DraftStore
@@ -185,11 +190,6 @@ fun WizardDraft.withWithholding(index: Int, block: (DraftWithholding) -> DraftWi
 
 fun WizardDraft.withoutWithholding(index: Int): WizardDraft =
     copy(withholdings = withholdings.filterIndexed { i, _ -> i != index })
-
-fun WizardDraft.withBill(index: Int, block: (DraftBill) -> DraftBill): WizardDraft =
-    copy(bills = bills.mapIndexed { i, b -> if (i == index) block(b) else b })
-
-fun WizardDraft.withoutBill(index: Int): WizardDraft = copy(bills = bills.filterIndexed { i, _ -> i != index })
 
 fun WizardDraft.withLoan(index: Int, block: (DraftLoan) -> DraftLoan): WizardDraft =
     copy(loans = loans.mapIndexed { i, l -> if (i == index) block(l) else l })
@@ -390,7 +390,19 @@ fun WizardDraft.startOn(today: Date): Date = parseDate(startDate, today)
  */
 fun WizardDraft.summary(today: Date): WizardSummary {
     val start = startOn(today)
-    val accs = accounts.mapIndexedNotNull { i, a -> a.toAccount(i) }
+    val entered = accounts.mapIndexedNotNull { i, a -> a.toAccount(i) }
+    // Слова владельца 04.12: «Без счёта» больше нет, вместо него счёт «Наличные»; он создаётся
+    // автоматически и не удаляется. Нулевой остаток денег не меняет.
+    val accs = if (entered.any { it.kind == Account.Kind.CASH }) {
+        entered
+    } else {
+        entered + Account(
+            id = AccountId("acc-cash"),
+            name = "Наличные",
+            kind = Account.Kind.CASH,
+            balance = Kop(0),
+        )
+    }
     // Накопления не участвуют в жизни (решение владельца 22.11): в стартовые деньги идут только счета
     // без галочки накоплений.
     val freeAccounts = accs.filter { !it.savings }
@@ -400,15 +412,18 @@ fun WizardDraft.summary(today: Date): WizardSummary {
     val balancesEntered = freeAccounts.any { it.balance.v != 0L }
     val fromAccounts = accs.isNotEmpty() && balancesEntered
     val money = if (fromAccounts) byAccounts else parseKop(this.money)
+    val cashId = accs.first { it.kind == Account.Kind.CASH }.id
     val profile = Profile(
         startDate = start,
         startMoney = money,
         accounts = accs,
-        jobs = jobs.mapIndexedNotNull { i, j -> j.toJob(i, start) },
+        // Слова владельца 04.12: у дохода и кредита есть счёт. Если человек его не выбрал,
+        // это «Наличные», а не пустая ссылка.
+        jobs = jobs.mapIndexedNotNull { i, j -> j.toJob(i, start)?.let { if (it.account == null) it.copy(account = cashId) else it } },
         incomes = incomes.mapIndexedNotNull { i, s -> s.toIncome(i, start, accounts) },
         withholdings = withholdings.mapIndexedNotNull { i, w -> w.toWithholding(i, start) },
         bills = bills.mapIndexedNotNull { i, b -> b.toBill(i) },
-        loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i) },
+        loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i, start)?.let { if (it.account == null) it.copy(account = cashId) else it } },
         // Тема из вопроса на итоге (`B-142`): до ответа на итоге человек видел тему по умолчанию.
         theme = theme,
         // Новый профиль начинает с пустых блоков «Целей» (слова владельца 02.12, `B-261`):
@@ -473,12 +488,14 @@ private fun DraftJob.toJob(index: Int, from: Date): Job? {
     val cycleOffDays = parseCount(cycleOff, 0, 0..30)
     val byCycle = mode == WorkMode.SHIFT || mode == WorkMode.WATCH
     if (name.isBlank() && salaryKop.v == 0L && districtBp.v == 0 && northBp.v == 0) return null
+    // Дата начала оклада: пустое поле значит точки отсчёта, как было до этого поля.
+    val jobStart = parseDate(startFrom, from)
     return Job(
         id = JobId("job-${index + 1}"),
         name = name.trim().ifBlank { "Работа ${index + 1}" },
         terms = listOf(
             JobTerms(
-                from = from,
+                from = jobStart,
                 salary = salaryKop,
                 districtBp = districtBp,
                 northBp = northBp,
@@ -487,21 +504,31 @@ private fun DraftJob.toJob(index: Int, from: Date): Job? {
                 bonuses = bonusTerms(),
             ),
         ),
-        startedAt = from,
+        startedAt = jobStart,
         mode = mode,
         cycle = if (byCycle && cycleOnDays > 0 && cycleOffDays > 0) {
-            Cycle(on = cycleOnDays, off = cycleOffDays, start = from)
+            Cycle(on = cycleOnDays, off = cycleOffDays, start = jobStart)
         } else {
             Cycle()
         },
     )
 }
 
-/** Премия работы: одна ставка в процентах от оклада. Ноль значит «премий нет», и список пустой. */
+/**
+ * Премия работы: ставка в процентах от оклада и её периодичность.
+ *
+ * Ноль значит «премий нет», и список пустой. Квартальная платится в марте, июне, сентябре и декабре,
+ * годовая в выбранном месяце (по умолчанию декабрь). Слова владельца 04.12: премия бывает не только месячной.
+ */
 private fun DraftJob.bonusTerms(): List<Bonus> {
     val bp = parseBp(bonus)
     if (bp.v <= 0) return emptyList()
-    return listOf(Bonus(name = "Премия", bp = bp, guaranteed = bonusGuaranteed))
+    val months = when (bonusPeriod) {
+        DraftBonusPeriod.MONTHLY -> emptySet()
+        DraftBonusPeriod.QUARTERLY -> setOf(3, 6, 9, 12)
+        DraftBonusPeriod.YEARLY -> setOf((bonusMonth.trim().toIntOrNull() ?: 12).coerceIn(1, 12))
+    }
+    return listOf(Bonus(name = "Премия", bp = bp, guaranteed = bonusGuaranteed, months = months))
 }
 
 private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAccount>): IncomeSource? {
@@ -520,6 +547,10 @@ private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAcc
     val dayValue = parseDay(day, 27)
     val account = accounts.getOrNull(accountAt)?.let { draft ->
         if (draft.toAccount(accountAt) != null) AccountId("acc-${accountAt + 1}") else null
+    } ?: accounts.indexOfFirst { it.kind == Account.Kind.CASH }.let { cashAt ->
+        // Счёта не выбрали: доход идёт на «Наличные», а не в пустоту. Если такого счёта в черновике
+        // нет, итог добавит его сам с номером acc-cash.
+        if (cashAt >= 0) AccountId("acc-${cashAt + 1}") else AccountId("acc-cash")
     }
     return IncomeSource(
         id = IncomeId("income-${index + 1}"),
@@ -567,18 +598,70 @@ private fun DraftBill.toBill(index: Int): Bill? {
     )
 }
 
-private fun DraftLoan.toLoan(index: Int): Loan? {
-    val balanceKop = parseKop(balance)
-    val paymentKop = parseKop(payment)
-    if (name.isBlank() && balanceKop.v == 0L && paymentKop.v == 0L) return null
-    // Без остатка платить нечего, без платежа график не построить: такая строка в план не идёт.
-    if (balanceKop.v <= 0L || paymentKop.v <= 0L) return null
-    return Loan(
-        id = LoanId("loan-${index + 1}"),
-        name = name.trim().ifBlank { "Кредит ${index + 1}" },
-        balance = balanceKop,
-        rateBp = parseBp(rate),
-        payment = paymentKop,
-        day = parseDay(day, 25),
-    )
+private fun DraftLoan.toLoan(index: Int, start: Date): Loan? {
+    val id = LoanId("loan-${index + 1}")
+    val title = name.trim().ifBlank { "Кредит ${index + 1}" }
+    val dayOfMonth = parseDay(day, 25)
+    val rateBp = parseBp(rate)
+    return when (mode) {
+        DraftLoanMode.PAYMENT -> {
+            val balanceKop = parseKop(balance)
+            val paymentKop = if (kind == PaymentKind.DIFFERENTIATED) Kop(0) else parseKop(payment)
+            val term = if (kind == PaymentKind.DIFFERENTIATED) {
+                termMonths.trim().toIntOrNull()?.coerceIn(1, 600) ?: 0
+            } else {
+                0
+            }
+            if (name.isBlank() && balanceKop.v == 0L && paymentKop.v == 0L) return null
+            // Без остатка платить нечего, без платежа или срока график не построить.
+            if (balanceKop.v <= 0L) return null
+            if (kind == PaymentKind.ANNUITY && paymentKop.v <= 0L) return null
+            if (kind == PaymentKind.DIFFERENTIATED && term < 1) return null
+            Loan(
+                id = id,
+                name = title,
+                balance = balanceKop,
+                rateBp = rateBp,
+                payment = paymentKop,
+                day = dayOfMonth,
+                kind = kind,
+                termMonths = term,
+                amount = parseKop(amount).takeIf { it.v > 0L } ?: Kop(0),
+                issuedOn = parseDateOrNull(issuedOn),
+            )
+        }
+        DraftLoanMode.TERM -> {
+            val amountKop = parseKop(amount)
+            val term = termMonths.trim().toIntOrNull()?.coerceIn(1, 600) ?: 0
+            if (amountKop.v <= 0L || term < 1) return null
+            val issued = parseDate(issuedOn, start)
+            val paymentKop = if (kind == PaymentKind.ANNUITY) {
+                annuityPayment(amountKop, rateBp, term)
+            } else {
+                Kop(0)
+            }
+            val base = issuedLoan(
+                id = id,
+                name = title,
+                amount = amountKop,
+                issuedOn = issued,
+                rateBp = rateBp,
+                day = dayOfMonth,
+                payment = paymentKop,
+                planStart = start.ym,
+            )
+            // Если кредит выдан раньше начала плана, срок к началу плана уже короче.
+            // Остаток пересчитан графиком от выдачи, поэтому дифференцированному нужен остаток срока.
+            val elapsed = (start.y * 12 + start.m) - (issued.y * 12 + issued.m)
+            val left = (term - elapsed.coerceAtLeast(0)).coerceAtLeast(1)
+            val settled = base.copy(
+                kind = kind,
+                termMonths = if (kind == PaymentKind.DIFFERENTIATED) left else 0,
+                payment = paymentKop,
+                issuedOn = issued,
+                amount = amountKop,
+            )
+            if (settled.balance.v <= 0L) null else settled
+        }
+    }
 }

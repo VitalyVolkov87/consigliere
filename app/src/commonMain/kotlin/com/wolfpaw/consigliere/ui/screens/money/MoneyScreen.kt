@@ -62,6 +62,7 @@ import com.wolfpaw.consigliere.core.engine.unboundOf
 import com.wolfpaw.consigliere.core.rubEquivalent
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Op
+import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.OneOff
 import com.wolfpaw.consigliere.core.model.OneOffId
 import com.wolfpaw.consigliere.core.model.OneOffKind
@@ -123,6 +124,11 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val sel: Int? = state.moneyPart
     fun pickPart(value: Int?) { state.moneyPart = value }
     var opOpen by remember { mutableStateOf(false) }
+    // Перед первой записью профиль получает счёт «Наличные»: «Без счёта» больше нет.
+    fun openOperation() {
+        state.ensureCashAccount()
+        opOpen = true
+    }
     // Какой раздел нажали в карточке (решение владельца 02.12, пункт 7, ответ «Б»): в одном листе
     // видны и месяц, и период, а нажатый раздел подсвечен. null значит «лист закрыт».
     var explain by remember { mutableStateOf<ExplainTarget?>(null) }
@@ -149,7 +155,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     LaunchedEffect(state.recordRequest) {
         if (!state.recordRequest) return@LaunchedEffect
         state.recordSpendTaken()
-        opOpen = true
+        openOperation()
     }
     // Прошедшие дни текущего месяца свёрнуты по умолчанию: строка раскрывается нажатием,
     // а не остаётся единственным способом смотреть историю.
@@ -159,13 +165,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val unbound = remember(state.profile) {
         state.profile?.let { unboundOf(it) } ?: com.wolfpaw.consigliere.core.engine.Unbound(emptyList())
     }
-    // Только что созданная запись: полоса отмены гаснет сама через шесть секунд.
-    LaunchedEffect(state.moneyUndo?.id) {
-        val shown = state.moneyUndo ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(6000)
-        if (state.moneyUndo?.id == shown.id) state.moneyUndo = null
-    }
-
     // Любой открытый лист закрывает главное: под ним ни дерева доступности, ни клавиатурного
     // фокуса (`B-171`, `B-189`). Окна подтверждения сюда не входят: они живут поверх листа
     // и закрывают его только на время вопроса.
@@ -231,11 +230,36 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             tips = tips.isNotEmpty(),
             level = now.levelAboveCapacity && !now.short,
         )
+        val activeScenario = Scenarios.active()
+        // Сколько строк стоит до ленты: по этому числу прокрутка находит новую запись.
+        val feedHeaderItems = (if (showDemo) 1 else 0) + (if (showBlank) 1 else 0) +
+            (if (showTips) 1 else 0) + (if (state.backupSource != null) 1 else 0) +
+            1 + (if (activeScenario != null) 1 else 0) + blocks.size
+    // Только что созданная запись: полоса отмены гаснет сама через шесть секунд.
+    // Пока полоса стоит, лента получает нижний отступ на её высоту и прокручивается к самой записи,
+    // а не в конец месяца: человек видит, что именно попало в ленту (слова владельца 04.12).
+    LaunchedEffect(state.moneyUndo?.id) {
+        val shown = state.moneyUndo ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(80)
+        val at = feed.indexOfFirst { line ->
+            when (line) {
+                is FeedLine.Recorded -> line.op.id == shown.id
+                is FeedLine.RecordedCash -> line.op.id == shown.id
+                else -> false
+            }
+        }
+        if (at >= 0) state.moneyList.animateScrollToItem(feedHeaderItems + at)
+        kotlinx.coroutines.delay(6000)
+        if (state.moneyUndo?.id == shown.id) state.moneyUndo = null
+    }
+
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = Kit.ScreenPad),
             state = state.moneyList,
             verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
-            contentPadding = PaddingValues(bottom = Kit.ScreenPad),
+            // Отступ снизу равен высоте полосы отмены: самая нижняя запись читается целиком.
+            // Полоса исчезла, отступ вернулся к обычному, и лента снова прижата к нижнему краю.
+            contentPadding = PaddingValues(bottom = if (state.moneyUndo != null) 84.dp else Kit.ScreenPad),
         ) {
             if (showDemo) item { DemoBanner { state.exitDemo() } }
             // Профиль без единой цифры: говорим словами, что всё в порядке, и ведём в «Данные».
@@ -257,7 +281,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             }
             // Включённый сценарий дохода виден сверху (решение владельца 01.12, `B-210`):
             // числа на экране считаются под него, и человек должен знать, почему они не такие.
-            val activeScenario = Scenarios.active()
             if (activeScenario != null) {
                 item {
                     KitEntryLine(
@@ -300,7 +323,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     )
                     MoneyBlock.TIPS -> TipsCard(tips)
                     MoneyBlock.LEVEL -> LevelOffer(state, now)
-                    MoneyBlock.FEED -> FeedHead(now, sel, onAdd = { opOpen = true }, onSearch = { searchOpen = true })
+                    MoneyBlock.FEED -> FeedHead(now, sel, onAdd = { openOperation() }, onSearch = { searchOpen = true })
                 }
             }
             items(feed) { line ->
@@ -586,7 +609,7 @@ private fun LifeCard(
 
 /**
  * Две колонки карточки: месяц и период. На узком экране (320 dp) они встают друг под друга:
- * рядом каждому числу достаётся меньше половины ширины, и «44 114,44 ₽» рвётся посередине.
+ * рядом каждому числу достаётся меньше половины ширины, и «50 000,00 ₽» рвётся посередине.
  */
 @Composable
 private fun LifeColumns(
@@ -912,9 +935,13 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
     val missing = now.withoutRate
     val approx = now.estimates.filter { it.approx && !it.rateMissing }
     val stacked = metricsStacked(androidx.compose.ui.platform.LocalDensity.current.fontScale)
+    val last = now.observations.maxByOrNull { it.date }?.date
     Column(
         Modifier
             .fillMaxWidth()
+            // Три суммы это один вход в сверку (слова владельца 04.12): нажатие на любую из них
+            // открывает тот же список счетов, что и подпись даты.
+            .accessibleClick(onReconcile, "Сверить остатки. " + reconcileStamp(last))
             .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
             .padding(vertical = 12.dp)
             .testTag("now-metrics"),
@@ -938,19 +965,19 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
         }
         // Дата последней сверки стоит внизу блока сумм, а не отдельной строкой ниже (решение
         // владельца 30.11, `B-204`): числа и дата, которой им можно верить, читаются вместе.
-        val last = now.observations.maxByOrNull { it.date }?.date
-        Row(
+        // Слова владельца 04.12: подпись выровнена по правому краю и без значка вопроса.
+        Text(
+            reconcileStamp(last),
             Modifier
                 .fillMaxWidth()
-                .accessibleClick(onReconcile, "Сверить остатки. " + reconcileStamp(last))
                 .padding(start = 12.dp, end = 12.dp, top = 10.dp)
                 .testTag("now-reconcile-line"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            KitIconView(if (last == null) KitIcon.INFO else KitIcon.CHECK, Kit.Muted, 14.dp)
-            Text(reconcileStamp(last), color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
+            color = Kit.Muted,
+            fontSize = KitType.Small.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+        )
         if (missing.isNotEmpty()) {
             Text(
                 "Валютные счета ждут курс: " + missing.joinToString(", ") { foreignAmount(it) } +
@@ -1349,7 +1376,7 @@ private fun FeedLineView(
  * «счёт не указан»: деньги идут из общей суммы, и это правда.
  */
 internal fun incomeAccountLine(accounts: List<Account>, account: String?): String {
-    if (account == null) return "по расчёту · без счёта"
+    if (account == null) return "по расчёту · Наличные"
     val name = accounts.firstOrNull { it.id.v == account }?.name ?: account
     return "по расчёту · " + name
 }
@@ -1396,7 +1423,8 @@ private fun FlowLine(
         }
         Text(
             factText(f.kind, f.amount),
-            color = if (income) Kit.Green else Kit.Text,
+            // Слова владельца 04.12: приходы зелёные, расходы красные, в том числе плановые строки.
+            color = if (income) Kit.Green else Kit.Danger,
             fontSize = KitType.Emphasis.sp,
             fontWeight = FontWeight.SemiBold,
         )
@@ -1455,7 +1483,13 @@ private fun OpLine(
         }
         Text(
             (if (positive) "+" else "−") + moneyText(kotlin.math.abs(op.amount.v), currency),
-            color = Kit.Text,
+            // Слова владельца 04.12: приход зелёный, расход красный. Перевод и сверка не доход
+            // и не трата, поэтому остаются обычным цветом текста.
+            color = when (op.kind) {
+                OpKind.INCOME -> Kit.Green
+                OpKind.SPEND -> Kit.Danger
+                else -> Kit.Text
+            },
             fontSize = KitType.Emphasis.sp,
             fontWeight = FontWeight.SemiBold,
         )

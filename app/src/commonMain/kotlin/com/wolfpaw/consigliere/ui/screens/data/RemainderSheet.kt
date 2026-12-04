@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.model.FixedSide
 import com.wolfpaw.consigliere.core.model.RemainderPolicy
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -34,6 +35,7 @@ fun RemainderSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
     val outcome = state.engine?.remainder
     var choice by remember { mutableStateOf(outcome?.policy ?: profile.remainderPolicy) }
+    var side by remember { mutableStateOf(profile.fixedSideNow) }
     val reason = if (choice == profile.remainderPolicy) outcome?.reason else null
 
     ExplainSheet("Остаток месяца", onClose) {
@@ -46,6 +48,20 @@ fun RemainderSheet(state: AppState, onClose: () -> Unit) {
                 tag = { "remainder-" + it.name.lowercase() },
                 onPick = { choice = it },
             )
+            // Слова владельца 04.12: важно не только куда, но и что держится ровным.
+            // Пока не выбрано, куда откладывать, вопрос «что фиксировано» смысла не имеет.
+            if (choice != RemainderPolicy.NONE) {
+                KitTitle("Что фиксировано")
+                ChoiceChips(
+                    options = FixedSide.entries.toList(),
+                    selected = side,
+                    label = { fixedSideChip(it) },
+                    tag = { "remainder-side-" + it.name.lowercase() },
+                    onPick = { side = it },
+                )
+                val monthLevel = state.engine?.plan?.firstOrNull { it.ym == state.asOf.ym }?.level
+                KitLabel(fixedSideHint(side, monthLevel))
+            }
             // Куда копить (решение владельца 01.12, `B-211`): по умолчанию зарплатная карта, человек может выбрать другой счёт.
             if (choice == RemainderPolicy.SAVINGS) {
                 KitCard {
@@ -74,7 +90,7 @@ fun RemainderSheet(state: AppState, onClose: () -> Unit) {
             }
             KitCard {
                 KitTitle("Что произойдёт")
-                KitLabel(remainderPolicyHint(choice, profile.prepayDay))
+                KitLabel(remainderOutcomeHint(choice, side, profile.prepayDay))
             }
             reason?.let {
                 KitText(
@@ -85,7 +101,11 @@ fun RemainderSheet(state: AppState, onClose: () -> Unit) {
                 )
             }
             KitButton("Сохранить", Modifier.fillMaxWidth().testTag("remainder-save"), fullWidth = true) {
-                if (choice != profile.remainderPolicy) state.edit { p -> p.copy(remainderPolicy = choice) }
+                if (choice != profile.remainderPolicy || side != profile.fixedSideNow) {
+                    state.edit { p ->
+                        p.copy(remainderPolicy = choice).withFixedSide(side)
+                    }
+                }
                 onClose()
             }
             KitLabel("Правило работает только при заданной сумме на жизнь: без неё на жизнь идёт всё, что остаётся.")

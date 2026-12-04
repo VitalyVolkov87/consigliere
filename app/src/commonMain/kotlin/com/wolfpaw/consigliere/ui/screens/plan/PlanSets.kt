@@ -1,7 +1,5 @@
 package com.wolfpaw.consigliere.ui.screens.plan
 
-import com.wolfpaw.consigliere.ui.kit.fontStepOf
-
 /**
  * Колонка таблицы плана: имя для человека и устойчивый ключ для файла и testTag.
  *
@@ -117,22 +115,6 @@ internal fun planOrderMoved(ids: List<String>, id: String, up: Boolean): List<St
     val to = if (up) at - 1 else at + 1
     if (to !in ids.indices) return null
     return moved(ids, at, to)
-}
-
-/**
- * Сколько вкладок набора стоит в одном ряду (решение владельца 03.12, `B-285`).
- *
- * Пять наборов делят ширину поровну: пятой вкладке некуда уезжать за край. При системном
- * шрифте 2,0 подпись удваивается, и пять ячеек в ряд дают по два слова в строку: тогда
- * вкладки встают в две колонки, как в выбранном макете на 320 dp.
- */
-internal fun planSetColumns(fontScale: Float): Int =
-    if (fontStepOf(fontScale).isBig) 2 else 5
-
-/** Ряды вкладок: по [columns] штук, последний ряд не добивается пустыми ячейками. */
-internal fun <T> planSetRows(items: List<T>, columns: Int): List<List<T>> {
-    if (items.isEmpty()) return emptyList()
-    return items.chunked(columns.coerceAtLeast(1))
 }
 
 /**

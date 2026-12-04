@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.data.draft
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.IncomeEstimate
 import com.wolfpaw.consigliere.core.model.IncomeKind
+import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.ThemeKind
 import com.wolfpaw.consigliere.core.model.WithholdKind
 import com.wolfpaw.consigliere.core.model.WorkMode
@@ -69,11 +70,20 @@ data class DraftAccount(
     val minDay: String = "",
 )
 
+/** Как часто платят премию. Слова владельца 04.12: месячная, квартальная и годовая. */
+@Serializable
+enum class DraftBonusPeriod { MONTHLY, QUARTERLY, YEARLY }
+
 /** Работа в черновике: оклад, дни аванса и зарплаты, коэффициенты в процентах, режим и премия. */
 @Serializable
 data class DraftJob(
     val name: String = "",
     val salary: String = "",
+    /**
+     * С какого дня платится оклад. Пусто значит «с точки отсчёта мастера»: прежнее поведение.
+     * Поле нужно, чтобы программа не начисляла зарплату за месяцы до начала работы (слова владельца 04.12).
+     */
+    val startFrom: String = "",
     val advanceDay: String = "",
     val salaryDay: String = "",
     val district: String = "",
@@ -85,6 +95,10 @@ data class DraftJob(
     val cycleOff: String = "",
     /** Премия в процентах от оклада. */
     val bonus: String = "",
+    /** Как часто платится премия: каждый месяц, раз в квартал или раз в год. */
+    val bonusPeriod: DraftBonusPeriod = DraftBonusPeriod.MONTHLY,
+    /** Месяц годовой премии, 1..12. Для месячной и квартальной не читается. */
+    val bonusMonth: String = "12",
     /** Премия гарантирована договором; снятая отметка значит «в осторожный план не идёт». */
     val bonusGuaranteed: Boolean = true,
 )
@@ -146,11 +160,25 @@ data class DraftBill(
     val day: String = "",
 )
 
-/** Кредит в черновике: остаток, ставка, платёж, день. */
+/** Как задан кредит: по платежу из банка или по сумме, дате выдачи, ставке и сроку. */
+@Serializable
+enum class DraftLoanMode { PAYMENT, TERM }
+
 @Serializable
 data class DraftLoan(
     val name: String = "",
+    /** Режим: по платежу из банка или по сроку и сумме выдачи. */
+    val mode: DraftLoanMode = DraftLoanMode.PAYMENT,
+    /** Вид платежа: аннуитет или дифференцированный. */
+    val kind: PaymentKind = PaymentKind.ANNUITY,
+    /** Остаток на сегодня для режима «по платежу». */
     val balance: String = "",
+    /** Сумма выдачи для режима «по сроку». */
+    val amount: String = "",
+    /** Дата выдачи для режима «по сроку». */
+    val issuedOn: String = "",
+    /** Срок в месяцах для режима «по сроку» и для дифференцированного платежа. */
+    val termMonths: String = "",
     val rate: String = "",
     val payment: String = "",
     val day: String = "",

@@ -87,7 +87,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
     var noteText by remember(op.id) { mutableStateOf(op.note) }
     var category by remember(op.id) { mutableStateOf(op.category) }
     var account by remember(op.id) { mutableStateOf(op.account) }
-    var cashTo by remember(op.id) { mutableStateOf(op.to) }
+    var cashTo by remember(op.id) { mutableStateOf(op.to ?: profile.accounts.firstOrNull { it.kind == Account.Kind.CASH }?.id) }
     var dateInput by remember(op.id) { mutableStateOf(dateText(op.date)) }
     var hint by remember(op.id) { mutableStateOf<String?>(null) }
     var askDelete by remember(op.id) { mutableStateOf(false) }
@@ -168,14 +168,14 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                 EditAccountChips(accounts, account, "op-edit-account") { picked -> account = picked }
             }
 
-            // Снятие: куда пришли наличные. Счёт можно не указывать, тогда деньги не зачисляются.
+            // Снятие: куда пришли наличные. «Без счёта» больше нет, по умолчанию «Наличные».
             if (op.kind == OpKind.CARD_CASH) {
                 EditLabel(CASH_RECEIVER_HINT)
                 val receivers = profile.accounts.filter { it.kind != Account.Kind.CREDIT_CARD }
                 if (receivers.isEmpty()) {
                     EditNote("Заведите счёт, куда зачислять наличные")
                 } else {
-                    EditOptionalAccountChips(receivers, cashTo, "op-edit-cash-to") { picked -> cashTo = picked }
+                    EditAccountChips(receivers, cashTo ?: receivers.first().id, "op-edit-cash-to") { picked -> cashTo = picked }
                 }
             }
 
@@ -327,30 +327,6 @@ private fun EditAccountChips(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        accounts.forEach { acc ->
-            EditChip(acc.name, acc.id == selected, tagPrefix + "-" + acc.id.v, "Счёт " + acc.name) { onPick(acc.id) }
-        }
-    }
-}
-
-/**
- * Счета получателя наличных: выбор можно не делать, и первый чип возвращает запись в это состояние.
- * Правка старой записи без счёта поэтому ничего не теряет: «Без счёта» остаётся доступным ответом.
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun EditOptionalAccountChips(
-    accounts: List<Account>,
-    selected: AccountId?,
-    tagPrefix: String,
-    onPick: (AccountId?) -> Unit,
-) {
-    androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        EditChip("Без счёта", selected == null, tagPrefix + "-none") { onPick(null) }
         accounts.forEach { acc ->
             EditChip(acc.name, acc.id == selected, tagPrefix + "-" + acc.id.v, "Счёт " + acc.name) { onPick(acc.id) }
         }

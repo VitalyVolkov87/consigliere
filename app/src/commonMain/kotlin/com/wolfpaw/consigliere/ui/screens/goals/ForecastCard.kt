@@ -31,12 +31,9 @@ import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.CapitalMonth
-import com.wolfpaw.consigliere.core.engine.RoadPoint
-import com.wolfpaw.consigliere.core.engine.RoadStep
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
-import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.KitType
@@ -116,20 +113,29 @@ internal fun ForecastCard(capital: List<CapitalMonth>) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FORECAST_HORIZONS.forEach { horizon ->
                 val on = horizon == years
-                KitText(
-                    horizon.toString() + " лет",
+                // Текст по центру кнопки, а не по её верхнему краю: слова владельца 04.12.
+                Box(
                     Modifier
+                        .weight(1f)
                         .heightIn(min = Kit.Touch)
-                        .background(if (on) Kit.Selected else Kit.SurfaceHigh, androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusSmall))
+                        .background(
+                            if (on) Kit.Selected else Kit.SurfaceHigh,
+                            androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusSmall),
+                        )
                         .clickable { years = horizon }
                         .padding(horizontal = 14.dp)
                         .testTag("goals-forecast-" + horizon),
-                    color = if (on) Kit.Accent else Kit.Muted,
-                    size = KitType.Emphasis,
-                    weight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    align = androidx.compose.ui.text.style.TextAlign.Center,
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KitText(
+                        horizon.toString() + " лет",
+                        color = if (on) Kit.Accent else Kit.Muted,
+                        size = KitType.Emphasis,
+                        weight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        align = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
             }
         }
     }
@@ -189,69 +195,3 @@ private fun ForecastLineChart(line: List<CapitalMonth>) {
 /** Месяц в родительном падеже: «декабря». */
 private fun monthGenitive(m: Int): String =
     com.wolfpaw.consigliere.ui.screens.money.monthTitleGenitive(m)
-
-/**
- * Название шага и его сумма: «Долги, 5 699 998 ₽». Суммы нет, когда шаг не посчитать.
- */
-internal fun roadLabel(point: RoadPoint): String {
-    val title = when (point.step) {
-        RoadStep.DEBTS -> "Долги"
-        RoadStep.CUSHION -> "Подушка на 3 месяца"
-        RoadStep.MILLION -> "Первый миллион"
-        RoadStep.INTEREST -> "Жить на проценты"
-    }
-    val need = point.need?.takeIf { it.v > 0L }?.let { ", " + rubRoundText(it) + "\u00A0₽" }.orEmpty()
-    return title + need
-}
-
-/**
- * Дата шага или причина, почему её нет: «к августу 2030», «набрана», «не посчитать: ставки нет».
- *
- * Даты долгов стоят с «к»: месяц долга это первый месяц без долга, то есть долг закрыт к его началу.
- * Остальные шаги называют месяц, когда сумма уже набрана.
- */
-internal fun roadValue(point: RoadPoint): String {
-    val at = point.at
-    return when {
-        point.done -> when (point.step) {
-            RoadStep.DEBTS -> "долгов нет"
-            RoadStep.CUSHION -> "набрана"
-            RoadStep.MILLION -> "есть"
-            RoadStep.INTEREST -> "можно"
-        }
-        point.need == null -> when (point.step) {
-            RoadStep.INTEREST -> "не посчитать: ставки нет"
-            else -> "не посчитать: расходов нет"
-        }
-        at == null -> when (point.step) {
-            // Подушка не набирается не из-за конца плана, а потому что копить некуда: накопительного счёта нет.
-            RoadStep.CUSHION -> "по плану не наберётся"
-            else -> "за планом"
-        }
-        point.step == RoadStep.DEBTS -> "к " + monthTo(at)
-        else -> "в " + monthIn(at)
-    }
-}
-
-/**
- * Карточка пути: четыре шага первой версии продукта по порядку, у каждого дата или причина её отсутствия.
- *
- * [now] нужен только для подписи под шагами: ставка берётся у накопительного счёта, а не задаётся здесь.
- */
-@Composable
-internal fun RoadCard(road: List<RoadPoint>, now: YearMonth) {
-    if (road.isEmpty()) return
-    KitCard(Modifier.testTag("goals-path")) {
-        KitTitle("Путь к свободе")
-        KitLabel("четыре шага по плану: долги, подушка, первый миллион, проценты")
-        road.forEach { point ->
-            KitRow(
-                label = roadLabel(point),
-                modifier = Modifier.testTag("goals-path-" + point.step.name.lowercase()),
-                value = roadValue(point),
-                valueColor = if (point.done) Kit.Green else Kit.Text,
-            )
-        }
-        KitLabel("проценты считаются по ставке накопительного счёта, а подушка по расходам " + monthGen(now) + ".")
-    }
-}

@@ -61,7 +61,7 @@ fun LevelSheet(state: AppState, onClose: () -> Unit) {
                     onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
                     label = "Сумма на месяц",
                     tag = "level-amount",
-                    hint = "Например, 44 114,44",
+                    hint = "Например, 50 000,00",
                 )
                 Text(
                     "с " + fullDate(from),

@@ -456,7 +456,12 @@ private fun AccountForm(
                 }
             }
             if (!isNew) {
-                KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), fullWidth = true) { onDelete(account!!) }
+                // «Наличные» создаются автоматически и не удаляются (слова владельца 04.12).
+                if (account!!.kind == Account.Kind.CASH) {
+                    KitLabel("Счёт «Наличные» создаётся автоматически и не удаляется: без него трата не к чему привязать.")
+                } else {
+                    KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), fullWidth = true) { onDelete(account) }
+                }
             }
         }
     }

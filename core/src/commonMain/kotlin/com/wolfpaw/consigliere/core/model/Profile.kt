@@ -1228,6 +1228,28 @@ enum class GoalBlock(val title: String) {
 /** Какие блоки «Целей» включены: null значит все в обычном порядке, пусто значит ни один. */
 fun Profile.goalBlocksOn(): List<GoalBlock> = goalBlocks ?: GoalBlock.entries.toList()
 
+/** Идентификатор счёта «Наличные»: он создаётся автоматически и не удаляется. */
+val CASH_ACCOUNT_ID: AccountId = AccountId("acc-cash")
+
+/**
+ * Профиль со счётом «Наличные». Слова владельца 04.12: «Без счёта» больше нет, вместо него
+ * счёт «Наличные», который создаётся автоматически и не может быть удалён.
+ *
+ * Нулевой остаток денег не меняет, прошлое не пересчитывается. Старый файл без такого счёта
+ * получает его в памяти, а на диск он попадёт при первой же правке профиля.
+ */
+fun Profile.withCashAccount(): Profile {
+    if (accounts.any { it.kind == Account.Kind.CASH }) return this
+    return copy(
+        accounts = accounts + Account(
+            id = CASH_ACCOUNT_ID,
+            name = "Наличные",
+            kind = Account.Kind.CASH,
+            balance = Kop(0),
+        ),
+    )
+}
+
 /**
  * Вид главного экрана. Вид один: карточка с двумя равными блоками (решение владельца 22.11).
  *

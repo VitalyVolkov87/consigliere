@@ -323,9 +323,13 @@ class Engine(
         if (caps.isEmpty()) prepay else prepay.copy(cap = caps, skip = emptySet())
     }
 
-    /** Сумма обязательств месяца без досрочки: платежи, кредиты, карта, разовые траты, цели. */
+    /** Сумма обязательств месяца без досрочки: платежи, серии трат, кредиты, карта, разовые траты, цели. */
     private fun mandatorySum(ym: YearMonth, probe: List<LoanMonth>): Long = buildList {
         profile.bills.filter { it.active(ym) }.forEach { b -> if (b.amountOn(ym.day(b.day)).v > 0L) add(b.amountOn(ym.day(b.day)).v) }
+        // Слова владельца 04.12: обязательным считается всё, у чего настроена периодичность.
+        // Серия траты это и есть периодическая операция, поэтому она входит в обязательства месяца.
+        series.filter { it.date.ym == ym && it.kind == OpKind.SPEND && it.amount.v > 0L }
+            .forEach { add(it.amount.v) }
         probe.firstOrNull { it.ym == ym }?.rows?.forEach { row ->
             add(row.pay.v)
             // Разовые досрочки обязательные: деньги на них уже отданы, в потолок досрочки они не входят.
@@ -856,6 +860,14 @@ class Engine(
                 val day = ym.day(b.day)
                 val amount = b.amountOn(day)
                 if (amount.v > 0L) add(Obligation(day, b.name, amount, "bill:${b.id}", b.account))
+            }
+            // Периодическая трата задаётся Операцией и становится обязательством месяца.
+            // Ссылка серии та же, что у вхождения, поэтому записанная сумма заменяет план (`facts`).
+            seriesIn(ym).filter { it.kind == OpKind.SPEND && it.amount.v > 0L }.forEach { entry ->
+                val title = entry.note.ifBlank {
+                    entry.categoryName.ifBlank { "Платёж" }
+                }
+                add(Obligation(entry.date, title, entry.amount, entry.ref, entry.account))
             }
             sched.firstOrNull { it.ym == ym }?.rows?.forEach { row ->
                 val loan = profile.loans.first { it.id == row.loan }
