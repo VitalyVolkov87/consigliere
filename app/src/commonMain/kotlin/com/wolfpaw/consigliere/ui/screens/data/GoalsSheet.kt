@@ -198,7 +198,7 @@ private fun GoalCard(goal: Goal, profile: Profile, now: YearMonth, open: () -> U
  * а не умножается с одного. Своё число жизни заменяет план во всех трёх месяцах.
  */
 @Composable
-internal fun CushionCard(state: AppState) {
+internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
     val profile = state.profile ?: return
     val month = state.currentMonth
     val cushion = state.engine?.cushion
@@ -216,7 +216,8 @@ internal fun CushionCard(state: AppState) {
     var problem by remember { mutableStateOf<String?>(null) }
 
     KitCard(Modifier.testTag("cushion-card")) {
-        KitTitle("Подушка на $CUSHION_MONTHS месяца жизни")
+        // В листе заголовок «Подушка» уже стоит сверху: второй такой же внутри карточки не нужен.
+        if (showTitle) KitTitle("Подушка на $CUSHION_MONTHS месяца жизни")
         KitLabel("Деньги на случай потери дохода: счета, кредиты и карты плюс жизнь без новых поступлений.")
         if (months.isEmpty()) {
             KitLabel("Плана ещё нет: подушку считать не из чего.")
@@ -292,7 +293,7 @@ internal fun CushionCard(state: AppState) {
 @Composable
 fun CushionSheet(state: AppState, onClose: () -> Unit) {
     ExplainSheet("Подушка", onClose) {
-        CushionCard(state)
+        CushionCard(state, showTitle = false)
     }
 }
 

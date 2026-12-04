@@ -113,13 +113,15 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
             KitLabel(prepayEffectHint(effect))
 
             KitTitle("Порядок долгов")
-            listOf(
-                "rate" to "Сначала дорогие",
-                "small" to "Сначала маленькие",
-                "free" to "Быстрее освободить платёж",
-                "custom" to "Свой порядок",
-            ).forEach { (key, title) ->
-                ChoiceRow(title, strategy == key, "prepay-strategy-" + key) { strategy = key }
+            // Описания вернулись (слова владельца 05.12: «пропало описание каждой стратегии»):
+            // надпись без объяснения не говорит, что произойдёт с долгами.
+            prepayStrategyOptions.forEach { option ->
+                ChoiceRow(
+                    title = option.title,
+                    hint = option.hint,
+                    selected = strategy == option.key,
+                    tag = "prepay-strategy-" + option.key,
+                ) { strategy = option.key }
             }
 
             if (strategy == "custom") {
@@ -203,19 +205,41 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
 
 /** Один выбор в листе: точка, подпись и озвучивание с отметкой «выбран». */
 @Composable
-private fun ChoiceRow(title: String, selected: Boolean, tag: String, onPick: () -> Unit) {
+private fun ChoiceRow(
+    title: String,
+    selected: Boolean,
+    tag: String,
+    hint: String? = null,
+    onPick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .testTag(tag)
-            .accessibleClick(onPick, title + if (selected) ", выбран" else ""),
+            .accessibleClick(onPick, title + (hint?.let { ". " + it } ?: "") + if (selected) ", выбран" else ""),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         KitText(if (selected) "•" else "", color = Kit.Accent, size = KitType.Emphasis)
-        KitText(title, color = if (selected) Kit.Accent else Kit.Text, size = KitType.Emphasis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            KitText(title, color = if (selected) Kit.Accent else Kit.Text, size = KitType.Emphasis)
+            if (hint != null) {
+                KitText(hint, color = Kit.Muted, size = KitType.Label, lineHeight = 16f)
+            }
+        }
     }
 }
+
+/** Вариант порядка долгов: ключ для профиля, надпись и объяснение, что он делает. */
+internal data class PrepayStrategyOption(val key: String, val title: String, val hint: String)
+
+/** Четыре порядка долгов с описаниями (3.16). Проценты и даты считает один движок. */
+internal val prepayStrategyOptions: List<PrepayStrategyOption> = listOf(
+    PrepayStrategyOption("rate", "Сначала дорогие", "досрочка уходит в кредит с самой высокой ставкой: меньше процентов"),
+    PrepayStrategyOption("small", "Сначала маленькие", "закрываем маленькие долги: платежи освобождаются быстрее"),
+    PrepayStrategyOption("free", "Быстрее освободить платёж", "сначала долг с самым большим платежом: освободить деньги месяца"),
+    PrepayStrategyOption("custom", "Свой порядок", "очередь задаёте вы: стрелками ниже"),
+)
 
 /** Меняет местами две соседние строки порядка. */
 private fun moveOrder(list: List<LoanId>, index: Int, delta: Int): List<LoanId> {

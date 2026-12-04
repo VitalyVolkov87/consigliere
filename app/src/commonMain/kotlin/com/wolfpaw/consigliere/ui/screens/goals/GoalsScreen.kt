@@ -155,8 +155,8 @@ fun GoalsScreen(state: AppState) {
     val cushionGoal = remember(profile.goals) { profile.goals.any { it.name.startsWith(CUSHION_NAME, ignoreCase = true) } }
     // Включённые блоки «Целей» (решение владельца 02.12, `B-261`): null значит все, как было.
     val blocks = profile.goalBlocksOn()
-    val road = remember(profile.goals, debts, lastClose, blocks) {
-        roadItems(profile.goals, debts, lastClose, blocks)
+    val road = remember(profile.goals, debts, lastClose, blocks, cushionGoal) {
+        roadItems(profile.goals, debts, lastClose, blocks, cushionGoal)
     }
 
     // Правка живёт здесь же: человек настраивает цель, счета и подушку на «Целях»,
@@ -537,7 +537,13 @@ private fun DebtsBlock(
     val strategy = strategyOf(profile.strategy)
     val gantt = remember(lines, schedule, on) { debtGantt(schedule, lines, on.ym) }
 
-    KitCard(Modifier.testTag("goals-debts")) {
+    // Вся карточка открывает досрочку, а не только заголовок (слова владельца 05.12). Строки
+    // долгов внутри перехватывают нажатие сами: они раскрывают договор.
+    KitCard(
+        Modifier.testTag("goals-debts"),
+        onClick = onOpen,
+        talk = "Погасить кредиты, открыть досрочку и порядок долгов",
+    ) {
         BlockHead("Погасить кредиты", KitIcon.CARD_CREDIT, onOpen)
         Text(
             rubRoundText(total) + "\u00A0₽",
@@ -1404,13 +1410,15 @@ internal fun roadItems(
     debts: List<DebtLine>,
     lastClose: YearMonth?,
     blocks: List<GoalSection> = GoalSection.entries.toList(),
+    /** В профиле есть своя цель «Подушка»: системную подушку не дублируем (слова владельца 05.12). */
+    cushionGoal: Boolean = false,
 ): List<RoadItem> {
     val goalItems = if (GoalSection.GOALS in blocks) goals.map { RoadItem.GoalBlock(it, it.until) } else emptyList()
     val debtItems = if (debts.isEmpty() || GoalSection.DEBTS !in blocks) emptyList() else listOf(RoadItem.Debts(lastClose))
     val dated = (goalItems + debtItems)
         .sortedWith(compareBy<RoadItem, YearMonth?>(nullsLast()) { it.date })
     val out = dated.toMutableList()
-    if (GoalSection.CUSHION in blocks) out += RoadItem.Cushion
+    if (GoalSection.CUSHION in blocks && !cushionGoal) out += RoadItem.Cushion
     if (GoalSection.SAVINGS in blocks) out += RoadItem.Savings
     return out
 }
