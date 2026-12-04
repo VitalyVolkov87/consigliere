@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.model.GoalBlock
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.ui.AppState
@@ -71,8 +70,6 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Досрочка", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            // Галочка блока «Долги» живёт в настройках этого блока.
-            GoalBlockSwitch(state, GoalBlock.DEBTS)
             Field("Сколько в месяц, руб", amount, "prepay-amount", "Сумма досрочки") { amount = it; error = null }
             Field("С какого месяца, мм.гггг", fromText, "prepay-from", "Месяц начала досрочки") { fromText = it; error = null }
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }

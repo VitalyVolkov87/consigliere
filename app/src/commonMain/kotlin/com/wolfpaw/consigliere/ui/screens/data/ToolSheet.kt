@@ -73,7 +73,7 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
     // Портфели, в которых инструмент уже стоит: удалять из-под них нельзя, состав станет неполным.
     val usedBy = profile.portfolios.filter { pf -> existing != null && pf.shares.any { it.tool == existing.id } }
 
-    ExplainSheet(if (existing == null) "Новый инструмент" else existing.name, onClose) {
+    ExplainSheet(if (existing == null) "Новое вложение" else existing.name, onClose) {
         KitLabel(
             "Доходность это ваша оценка, а не обещание приложения. Обычную можно не задавать: " +
                 "тогда обычный год портфеля не считается.",
@@ -81,7 +81,7 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
 
         KitCard {
             KitTitle("Что это")
-            Field("Название", name, "tool-name", "Название инструмента") { name = it }
+            Field("Название", name, "tool-name", "Название вложения") { name = it }
             KitLabel("Вид")
             KindChips(kind) { picked -> kind = picked; error = null }
             Field("Валюта", currency, "tool-currency", "Валюта инструмента, три буквы") {
@@ -116,7 +116,7 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
 
         KitCard {
             KitTitle("Заметка")
-            Field("Для себя", note, "tool-note", "Заметка об инструменте") { note = it }
+            Field("Для себя", note, "tool-note", "Заметка о вложении") { note = it }
             EditNote("Например: снять по сроку, сделка на три месяца.")
         }
 

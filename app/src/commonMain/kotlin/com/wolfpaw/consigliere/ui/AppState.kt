@@ -276,6 +276,22 @@ class AppState(
     var demoMode: Boolean by mutableStateOf(false)
         private set
 
+    /**
+     * Шаг учебного обзора: подсветка элемента и объяснение. Минус один значит обзор закрыт.
+     * Обзор идёт только в примере и только пока подсказки не прочитаны.
+     */
+    var tourStep: Int by mutableStateOf(-1)
+        private set
+
+    /** Места элементов экрана для подсветки: заполняются раскладкой, обзор только читает. */
+    val tourRects: com.wolfpaw.consigliere.ui.tour.TourRects = com.wolfpaw.consigliere.ui.tour.TourRects()
+
+    /** Дальше: последний шаг закрывает обзор той же отметкой, что «Понятно». */
+    fun tourNext() {
+        if (tourStep < 0) return
+        if (com.wolfpaw.consigliere.ui.tour.tourIsLast(tourStep)) markTipsSeen() else tourStep += 1
+    }
+
     /** Профиль, который был до примера: возвращаем его при выходе. */
     private var beforeDemo: Profile? = null
 
@@ -436,6 +452,8 @@ class AppState(
         profile = com.wolfpaw.consigliere.core.demo.trainingProfile(asOf.ym.first).copy(tipsSeen = seen)
         cached = null
         demoMode = true
+        // Обзор начинается сразу и только один раз: после отметки «прочитано» его нет.
+        tourStep = if (seen) -1 else 0
         introOpen = false
         wizardOpen = false
         saveError = null
@@ -457,6 +475,7 @@ class AppState(
         profile = beforeDemo
         cached = null
         demoMode = false
+        tourStep = -1
         wizardOpen = beforeDemo == null
         beforeDemo = null
         // Возвращаемся к своему черновику, учебный остался в своём файле.
@@ -468,6 +487,7 @@ class AppState(
      * пример собирается заново при каждом входе, а подсказки не должны возвращаться после перезапуска.
      */
     fun markTipsSeen() {
+        tourStep = -1
         val p = profile ?: return
         val seen = p.copy(tipsSeen = true)
         if (demoMode) {

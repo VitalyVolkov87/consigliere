@@ -33,13 +33,11 @@ import com.wolfpaw.consigliere.core.engine.CUSHION_MONTHS
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Goal
-import com.wolfpaw.consigliere.core.model.GoalBlock
 import com.wolfpaw.consigliere.core.model.GoalId
 import com.wolfpaw.consigliere.core.model.GoalOp
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.goalNeedAt
 import com.wolfpaw.consigliere.ui.AppState
-import com.wolfpaw.consigliere.ui.screens.goals.GoalBlockSwitch
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -79,10 +77,11 @@ import com.wolfpaw.consigliere.ui.screens.goals.goalPricesLine
  * Лист не прокручивается сам: ExplainSheet прокручивает своё содержимое.
  */
 @Composable
-fun GoalsSheet(state: AppState, onClose: () -> Unit) {
+fun GoalsSheet(state: AppState, onClose: () -> Unit, openGoal: Goal? = null) {
     val profile = state.profile ?: return
     var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Goal?>(null) }
+    // С ленты карточка цели открывает сразу свою форму: одним касанием, а не списком (04.12).
+    var editing by remember(openGoal) { mutableStateOf<Goal?>(openGoal) }
     var message by remember { mutableStateOf<String?>(null) }
     val now = state.asOf.ym
 
@@ -98,8 +97,6 @@ fun GoalsSheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Цели", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            // Галочка блока стоит в его настройках, а не на ленте (слова владельца 04.12).
-            GoalBlockSwitch(state, GoalBlock.GOALS)
             if (profile.goals.isEmpty()) {
                 KitLabel("Своих целей пока нет: кредиты и досрочка уже в плане.")
             } else {
@@ -132,7 +129,7 @@ fun GoalsSheet(state: AppState, onClose: () -> Unit) {
             KitButton("Добавить цель", Modifier.fillMaxWidth().testTag("goals-add"), fullWidth = true) { adding = true }
             KitLabel("Взнос цели это обязательство плана: он уже вычтен из суммы на жизнь.")
 
-            CushionCard(state) { text -> message = text }
+            CushionCard(state)
         }
     }
 }
@@ -199,9 +196,8 @@ private fun GoalCard(goal: Goal, profile: Profile, now: YearMonth, open: () -> U
  * а не умножается с одного. Своё число жизни заменяет план во всех трёх месяцах.
  */
 @Composable
-private fun CushionCard(state: AppState, onMessage: (String) -> Unit) {
+internal fun CushionCard(state: AppState) {
     val profile = state.profile ?: return
-    val now = state.asOf.ym
     val month = state.currentMonth
     val cushion = state.engine?.cushion
     val months = cushion?.months.orEmpty()
@@ -276,44 +272,25 @@ private fun CushionCard(state: AppState, onMessage: (String) -> Unit) {
             )
         }
         if (free.v > 0L) {
-            MoneyRow("свободно в месяц", rubText(free) + "\u00A0₽", tag = "cushion-free")
+            MoneyRow("свободно в месяц", rubText(free) + " ₽", tag = "cushion-free")
         }
         if (savings.v > 0L) {
-            MoneyRow("уже на накоплениях", rubText(savings) + "\u00A0₽", tag = "cushion-savings")
+            MoneyRow("уже на накоплениях", rubText(savings) + " ₽", tag = "cushion-savings")
         }
-        // Подпись короткая (`B-85`): полная формулировка это заголовок карточки «Подушка на N месяца жизни».
-        KitButton("Создать цель", Modifier.fillMaxWidth().testTag("cushion-create"), fullWidth = true) {
-            val existing = profile.goals.any { it.name.startsWith("Подушка", ignoreCase = true) }
-            val perMonth = if (months.isEmpty()) Kop(0) else Kop(need.v / months.size)
-            when {
-                existing -> onMessage("Цель на подушку уже есть в списке: откройте её и поправьте взнос.")
-                perMonth.v <= 0L -> onMessage("Подушка сложится, когда в плане появятся платежи и жизнь.")
-                free.v <= 0L -> onMessage(
-                    "Свободных денег в месяце нет, подушку не из чего копить. Сначала уменьшите платежи или жизнь.",
-                )
-                else -> {
-                    val monthsToSave = ceilMonths(need, free)
-                    val until = shift(now, monthsToSave - 1)
-                    val goal = Goal(
-                        id = nextGoalId(profile.goals),
-                        name = "Подушка на $CUSHION_MONTHS месяца жизни",
-                        monthly = free,
-                        until = until,
-                        day = contributionDay(profile),
-                        account = freeAccount(profile)?.id,
-                        target = need,
-                        // Сумма посчитана из жизни этих месяцев: это и есть её сегодняшние деньги.
-                        pricesOn = now,
-                    )
-                    state.edit { p -> p.copy(goals = p.goals + goal) }
-                    onMessage(
-                        "Цель на подушку создана: " + rubText(need) + "\u00A0₽ по " + rubText(free) +
-                            "\u00A0₽ в месяц, наберётся к " + monthName(until.m) + " " + until.y + ".",
-                    )
-                }
-            }
-        }
-        KitLabel("Взнос равен свободным деньгам этого месяца. Если жизнь станет дороже, подушка сдвинется.")
+        KitLabel("Включается галочкой «Подушка» в «Блоках». Куда идут излишки месяца, решает «Остаток месяца».")
+    }
+}
+
+/**
+ * Лист подушки с ленты «Целей» (слова владельца 04.12: подушка должна вести в правку).
+ *
+ * Числа те же, что в листе «Цели»: размер считает движок по трём месяцам плана, а человек может
+ * заменить жизнь своим минимумом и сохранить. Галочка «Подушка» в «Блоках» ставит её на ленту. Второго расчёта здесь нет.
+ */
+@Composable
+fun CushionSheet(state: AppState, onClose: () -> Unit) {
+    ExplainSheet("Подушка", onClose) {
+        CushionCard(state)
     }
 }
 

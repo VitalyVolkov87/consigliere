@@ -110,7 +110,12 @@ internal fun ForecastCard(capital: List<CapitalMonth>) {
             Modifier.testTag("goals-forecast-caption"),
         )
         ForecastLineChart(line)
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            // Кнопки выровнены по центру ряда, а не по верхнему краю: слова владельца 04.12.
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             FORECAST_HORIZONS.forEach { horizon ->
                 val on = horizon == years
                 // Текст по центру кнопки, а не по её верхнему краю: слова владельца 04.12.

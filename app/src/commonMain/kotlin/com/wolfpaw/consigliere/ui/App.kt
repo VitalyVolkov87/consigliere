@@ -48,6 +48,9 @@ import com.wolfpaw.consigliere.ui.screens.error.LoadErrorScreen
 import com.wolfpaw.consigliere.ui.screens.goals.GoalsScreen
 import com.wolfpaw.consigliere.ui.screens.money.MoneyScreen
 import com.wolfpaw.consigliere.ui.screens.plan.PlanScreen
+import com.wolfpaw.consigliere.ui.tour.LocalTourRects
+import com.wolfpaw.consigliere.ui.tour.TutorialOverlay
+import com.wolfpaw.consigliere.ui.tour.tourTarget
 import com.wolfpaw.consigliere.ui.wizard.IntroScreen
 import com.wolfpaw.consigliere.ui.wizard.WizardDraftStore
 import com.wolfpaw.consigliere.ui.wizard.WizardScreen
@@ -75,7 +78,7 @@ fun App(state: AppState) {
         systemDark = isSystemInDarkTheme(),
     )
     // Стек навигации видят листы и вложенные экраны: они сами встают на него, пока стоят на экране.
-    CompositionLocalProvider(LocalNav provides state.nav) {
+    CompositionLocalProvider(LocalNav provides state.nav, LocalTourRects provides state.tourRects) {
         Box(Modifier.fillMaxSize().background(Kit.Bg).safeDrawingPadding()) {
             when {
                 // Блокировка раньше всего: пока код не введён, суммы на экране не показываем.
@@ -137,23 +140,75 @@ private fun MainTabs(state: AppState) {
     // На 320 при шрифте 2,0 и в альбоме 900 на 411 вместе с ними поле и «Записать» не помещаются (`B-186`).
     var typing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        // Крупного заголовка над «Данными» нет (решение владельца 30.11, `B-209`): название раздела
-        // уже стоит на нижней кнопке, а список начинается с полосы разделов, как «План» с наборов.
-        // У открытого раздела свой заголовок, и второй над ним не нужен тем более.
+        // Жёлтая полоса учебных данных стоит выше всех вкладок и видна на каждой (слова владельца
+        // 04.12). Она остаётся выше обзора: выйти из примера можно в любой момент, даже во время
+        // обучения, поэтому обзор лежит только на содержимом ниже полосы.
+        if (state.demoMode) DemoStrip(state)
         Box(Modifier.weight(1f)) {
-            if (!firstReady) {
-                LoadingPlan()
-            } else when (state.tab) {
-                Tab.MONEY -> MoneyScreen(state, onTyping = { typing = it })
-                Tab.PLAN -> PlanScreen(state)
-                Tab.GOALS -> GoalsScreen(state)
-                Tab.DATA -> DataScreen(state)
+            Column(Modifier.fillMaxSize()) {
+                // Крупного заголовка над «Данными» нет (решение владельца 30.11, `B-209`): название
+                // раздела уже стоит на нижней кнопке, а список начинается с полосы разделов, как «План».
+                Box(Modifier.weight(1f)) {
+                    if (!firstReady) {
+                        LoadingPlan()
+                    } else when (state.tab) {
+                        Tab.MONEY -> MoneyScreen(state, onTyping = { typing = it })
+                        Tab.PLAN -> PlanScreen(state)
+                        Tab.GOALS -> GoalsScreen(state)
+                        Tab.DATA -> DataScreen(state)
+                    }
+                }
+                // Строка состояния стоит над вкладками: причина записи видна на любом экране.
+                NoticeBar(state)
+                SaveErrorBar(state)
+                if (!typing) BottomBar(state)
             }
+            // Обзор лежит поверх содержимого и нижних вкладок, но не поверх жёлтой полосы.
+            // Пока человек читает шаг, экран под ним не нажимается; полоса остаётся живой.
+            if (state.tourStep >= 0 && firstReady) TutorialOverlay(state)
         }
-        // Строка состояния стоит над вкладками: причина записи видна на любом экране, а не только там, где правили.
-        NoticeBar(state)
-        SaveErrorBar(state)
-        if (!typing) BottomBar(state)
+    }
+}
+
+/**
+ * Учебные данные: жёлтая полоса во всю ширину, без скруглений, самой верхней строкой.
+ *
+ * Слова владельца 04.12: «У блок "Учебные данные" в режиме учебных данных сделай самым верхним
+ * жёлтым блоком во всю ширину без скруглений углов, который показывается во всех вкладках
+ * и из него в любой момент можно выйти». Поэтому полоса живёт в общей рамке вкладок, а не в ленте
+ * «Денег»: человек видит, что данные выдуманные, на любом экране.
+ */
+@Composable
+private fun DemoStrip(state: AppState) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Kit.DemoBg)
+            .padding(start = Kit.ScreenPad, end = Kit.ScreenPad, top = 6.dp, bottom = 6.dp)
+            .testTag("demo-strip"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        KitIconView(KitIcon.INFO, Kit.OnDemo, 16.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            KitText("Учебные данные", color = Kit.OnDemo, size = KitType.Label, weight = FontWeight.Bold)
+            KitText(
+                "Это пример: правки не попадут в ваш профиль.",
+                color = Kit.OnDemo,
+                size = KitType.Caption,
+                maxLines = 2,
+            )
+        }
+        Box(
+            Modifier
+                .heightIn(min = Kit.Touch)
+                .accessibleClick({ state.exitDemo() }, "Выйти из учебных данных")
+                .padding(horizontal = 4.dp)
+                .testTag("demo-exit"),
+            contentAlignment = Alignment.Center,
+        ) {
+            KitText("Выйти", color = Kit.OnDemo, size = KitType.Label, weight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -264,7 +319,7 @@ private fun BottomBar(state: AppState) {
     // Полоса делится на четыре равные доли, выбранная залита целиком (решение владельца 02.12,
     // пункт 1, ответ «Б 1»). Линия сверху отделяет полосу от содержимого в обеих темах: разница
     // цвета Surface и Bg всего 1,1 по контрасту, одной заливки мало.
-    Column(Modifier.fillMaxWidth().background(Kit.Surface)) {
+    Column(Modifier.fillMaxWidth().background(Kit.Surface).testTag("bottom-bar").tourTarget("bottom-bar")) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
         BoxWithConstraints(Modifier.fillMaxWidth().height(68.dp)) {
             // На узком экране (320 dp) и при крупном шрифте подпись не влезает в четверть ширины.

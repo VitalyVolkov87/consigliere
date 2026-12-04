@@ -253,9 +253,6 @@ class Engine(
         monthsFrom(profile.startMonth, count)
     }
 
-    /** Сколько месяцев вперёд идут платежи по кредитам и картам: по нему «До платежа» режет показ. */
-    val monthsToLastPayment: Int get() = byObligations
-
     /**
      * Горизонт нормы жизни: до последнего обязательства, но не меньше двух лет.
      *

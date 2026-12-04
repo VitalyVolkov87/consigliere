@@ -104,7 +104,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
 
     ExplainSheet(if (existing == null) "Новый портфель" else existing.name, onClose) {
         if (tools.isEmpty()) {
-            KitLabel("Сначала добавьте инструмент: портфель это доли инструментов.")
+            KitLabel("Сначала добавьте вложение: портфель это доли вложений.")
             EditButton("Понятно", "portfolio-no-tools", Modifier.fillMaxWidth()) { onClose() }
         } else {
             KitLabel("Сумма и доли на дату. Обычный год считается по доходности, которую вы задали инструментам.")

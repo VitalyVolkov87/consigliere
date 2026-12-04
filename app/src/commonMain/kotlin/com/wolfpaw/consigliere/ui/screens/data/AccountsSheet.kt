@@ -213,10 +213,12 @@ private fun accountLabel(acc: Account): String {
  * всегда ноль и null.
  */
 @Composable
-private fun AccountForm(
+internal fun AccountForm(
     state: AppState,
     account: Account?,
     initialError: String? = null,
+    /** Новый счёт сразу с галочкой «Накопления»: так его заводит лист «Накопления». */
+    initialSavings: Boolean = false,
     onClose: () -> Unit,
     onDelete: (Account) -> Unit,
 ) {
@@ -225,7 +227,7 @@ private fun AccountForm(
     val startKind = account?.kind ?: Account.Kind.ACCOUNT
     var name by remember { mutableStateOf(account?.name ?: "") }
     var kind by remember { mutableStateOf(startKind) }
-    var savings by remember { mutableStateOf(account?.savings ?: false) }
+    var savings by remember { mutableStateOf(account?.savings ?: initialSavings) }
     var currency by remember { mutableStateOf(account?.currency ?: Currencies.rub.code) }
     var balance by remember { mutableStateOf(account?.balance?.let { rubText(it) } ?: "") }
     var savedRate by remember { mutableStateOf(account?.rateBp?.let { com.wolfpaw.consigliere.ui.screens.money.bpText(it) } ?: "0") }

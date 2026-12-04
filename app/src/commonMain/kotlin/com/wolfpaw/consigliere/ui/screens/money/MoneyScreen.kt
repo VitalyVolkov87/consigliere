@@ -83,6 +83,7 @@ import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitEntryLine
 import com.wolfpaw.consigliere.ui.kit.KitEmpty
 import com.wolfpaw.consigliere.ui.kit.KitIcon
+import com.wolfpaw.consigliere.ui.tour.tourTarget
 import com.wolfpaw.consigliere.ui.kit.KitIconButton
 import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitLabel
@@ -182,7 +183,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             .fillMaxSize()
             .behindSheet(sheetOpen),
     ) {
-        KitStrip {
+        KitStrip(Modifier.testTag("money-header").tourTarget("money-header")) {
             MoneyHeader(
                 state,
                 now,
@@ -198,9 +199,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         // Лента ленивая (B-17): строки показывает LazyColumn, поэтому месяц с тысячами записей
         // собирает только видимые строки. Порядок строк и вид экрана при этом не меняются.
         val feed = moneyFeed(now, sel, pastOpen)
-        val showDemo = state.demoMode
         val showBlank = state.profile?.let { isBlankProfile(it) } == true
-        val showTips = state.demoMode && state.profile?.tipsSeen != true
         // Отчёт по тратам периода считается здесь один раз: он же решает, стоять ли карточке.
         val engine = state.engine
         val spendPart = sel?.let { now.parts.getOrNull(it) }
@@ -232,8 +231,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         )
         val activeScenario = Scenarios.active()
         // Сколько строк стоит до ленты: по этому числу прокрутка находит новую запись.
-        val feedHeaderItems = (if (showDemo) 1 else 0) + (if (showBlank) 1 else 0) +
-            (if (showTips) 1 else 0) + (if (state.backupSource != null) 1 else 0) +
+        val feedHeaderItems = (if (showBlank) 1 else 0) +
+            (if (state.backupSource != null) 1 else 0) +
             1 + (if (activeScenario != null) 1 else 0) + blocks.size
     // Только что созданная запись: полоса отмены гаснет сама через шесть секунд.
     // Пока полоса стоит, лента получает нижний отступ на её высоту и прокручивается к самой записи,
@@ -254,18 +253,19 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     }
 
         LazyColumn(
-            Modifier.fillMaxSize().padding(horizontal = Kit.ScreenPad),
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = Kit.ScreenPad)
+                .testTag("money-feed")
+                .tourTarget("money-feed"),
             state = state.moneyList,
             verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
             // Отступ снизу равен высоте полосы отмены: самая нижняя запись читается целиком.
             // Полоса исчезла, отступ вернулся к обычному, и лента снова прижата к нижнему краю.
             contentPadding = PaddingValues(bottom = if (state.moneyUndo != null) 84.dp else Kit.ScreenPad),
         ) {
-            if (showDemo) item { DemoBanner { state.exitDemo() } }
             // Профиль без единой цифры: говорим словами, что всё в порядке, и ведём в «Данные».
             if (showBlank) item { BlankStartCard { state.tab = Tab.DATA } }
-            // Учебные подсказки 1.08-1.09: только в демо и только пока отметка не поставлена.
-            if (showTips) item { TipsWalkthrough { state.markTipsSeen() } }
             // Профиль прочитан из копии: сказано словами, от какого числа, и основной файл не тронут.
             state.backupSource?.let { name ->
                 item { CopyNotice(name) { state.promoteBackup() } }
@@ -594,7 +594,8 @@ private fun LifeCard(
             .fillMaxWidth()
             .background(Kit.Surface, RoundedCornerShape(Kit.RadiusBig))
             .padding(14.dp)
-            .testTag("now-life-card"),
+            .testTag("now-life-card")
+            .tourTarget("now-life-card"),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -796,7 +797,10 @@ internal fun spentOver(spent: Kop, budget: Kop): Boolean = budget.v > 0L && spen
 @Composable
 private fun MonthBar(now: MoneyView, onPick: (Int) -> Unit, selected: Int?) {
     val totalDays = (now.ym.last.epochDay - now.ym.first.epochDay + 1).toFloat()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        Modifier.fillMaxWidth().testTag("now-month-bar").tourTarget("now-month-bar"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         if (now.today.ym == now.ym) {
             val f = (now.today.epochDay - now.ym.first.epochDay + 1) / totalDays
             // Подпись, затем отдельный промежуток, в котором точка стоит ровно по центру.
@@ -1078,78 +1082,6 @@ internal const val SCENARIO_ON_TITLE: String = "Сценарий включён"
 /** Кнопка строки: одно слово, полная формулировка в названии (правило 28.11, `B-85`). */
 internal const val SCENARIO_ON_BUTTON: String = "Открыть"
 
-/** Учебный пример: честно говорим, что данные выдуманные, и даём начать своё. */
-@Composable
-private fun DemoBanner(onStart: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .testTag("demo-banner"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Учебный пример · данные выдуманные", color = Kit.Muted, fontSize = KitType.Small.sp, modifier = Modifier.weight(1f))
-        Text(
-            "Начать своё",
-            Modifier
-                .clickable(onClick = onStart)
-                .padding(6.dp)
-                .testTag("demo-exit"),
-            color = Kit.Accent,
-            fontSize = KitType.Label.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
-/**
- * Учебные подсказки 1.08 и 1.09: две карточки подряд, только в демо.
- * Первая про бюджет на жизнь, вторая про сверку остатков. «Пропустить» и «Понятно» ставят отметку
- * в профиле, поэтому подсказки не возвращаются ни в этом месяце, ни после перезапуска.
- */
-@Composable
-private fun TipsWalkthrough(onDone: () -> Unit) {
-    var step by remember { mutableStateOf(0) }
-    val text = if (step == 0) {
-        "Здесь ваш бюджет на жизнь. Нажмите на сумму, чтобы увидеть расчёт."
-    } else {
-        "Сверяйте остатки на счетах. Покупки записывайте по желанию."
-    }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(Kit.Selected, RoundedCornerShape(14.dp))
-            .padding(12.dp)
-            .testTag("demo-tip-" + step),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text("Учебный пример", color = Kit.Accent, fontSize = KitType.Caption.sp, fontWeight = FontWeight.Bold)
-        Text(text, color = Kit.Text, fontSize = KitType.Body.sp, lineHeight = 20.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Пропустить",
-                Modifier
-                    .clickable(onClick = onDone)
-                    .padding(vertical = 6.dp)
-                    .testTag("demo-tip-skip"),
-                color = Kit.Muted,
-                fontSize = KitType.Label.sp,
-            )
-            Text(
-                if (step == 0) "Дальше" else "Понятно",
-                Modifier
-                    .clickable { if (step == 0) step = 1 else onDone() }
-                    .padding(vertical = 6.dp)
-                    .testTag("demo-tip-next"),
-                color = Kit.Accent,
-                fontSize = KitType.Label.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
-}
 
 /**
  * Жизнь выше расчёта: приложение не понижает сумму само (FIN-LEVEL). Оно называет разницу и даёт
@@ -1247,6 +1179,7 @@ private fun FeedHead(now: MoneyView, sel: Int?, onAdd: () -> Unit, onSearch: () 
         androidx.compose.ui.platform.LocalDensity.current.fontScale,
     ).isBig
     val rowModifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+        .testTag("money-feed-head").tourTarget("money-feed-head")
     if (stacked) {
         Column(rowModifier, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
             Text(title, color = Kit.Text, fontSize = KitType.Title.sp, fontWeight = FontWeight.Bold)

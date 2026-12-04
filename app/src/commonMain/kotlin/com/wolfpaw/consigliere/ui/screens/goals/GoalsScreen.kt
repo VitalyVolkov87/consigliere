@@ -96,8 +96,6 @@ import com.wolfpaw.consigliere.ui.kit.rateText
 import com.wolfpaw.consigliere.ui.kit.rubRoundText
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.data.GoalsSheet
-import com.wolfpaw.consigliere.ui.screens.data.InvestSheet
-import com.wolfpaw.consigliere.ui.screens.data.LoansSheet
 import com.wolfpaw.consigliere.ui.screens.money.MoneyRow
 import com.wolfpaw.consigliere.ui.screens.money.monthName
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
@@ -158,24 +156,23 @@ fun GoalsScreen(state: AppState) {
         roadItems(profile.goals, debts, lastClose, blocks)
     }
 
-    // Правка живёт здесь же: человек настраивает цель, кредит и вложения на «Целях»,
+    // Правка живёт здесь же: человек настраивает цель, счета и подушку на «Целях»,
     // а не ходит за этим в «Данные». Листы те же самые, чтобы не заводить второй редактор.
     var goalsSheet by remember { mutableStateOf(false) }
-    var loansSheet by remember { mutableStateOf(false) }
-    var investSheet by remember { mutableStateOf(false) }
-    // Настройки блока без своего листа: подушка и накопления. Галочка включения живёт там.
-    var blockSettings by remember { mutableStateOf<GoalSection?>(null) }
+    var goalToOpen by remember { mutableStateOf<Goal?>(null) }
+    var cushionSheet by remember { mutableStateOf(false) }
+    // Накопления это один лист: счета с галочкой и вложения рядом (слова владельца 04.12).
+    var savingsSheet by remember { mutableStateOf(false) }
+    // Один лист на все галочки ленты: отдельные настройки блоков убраны (слова владельца 04.12).
+    var blocksSheet by remember { mutableStateOf(false) }
     // Настройка остатка месяца: досрочка, накопления, подушка и цели, фиксированная сумма или остаток.
     var remainderSheet by remember { mutableStateOf(false) }
 
-    // Решение владельца 04.12: нажатие на блок открывает его настройки, отдельной кнопки
-    // «Настроить» на карточках нет. Галочка включения стоит внутри этих настроек.
-    val openBlockSettings: (GoalSection) -> Unit = { block ->
-        when (block) {
-            GoalSection.GOALS -> goalsSheet = true
-            GoalSection.DEBTS -> prepay = true
-            GoalSection.CUSHION, GoalSection.SAVINGS -> blockSettings = block
-        }
+    // Карточка ленты ведёт туда, где заданы её числа: цель в свой лист, долги в досрочку,
+    // накопления в счета. Отдельной кнопки «Настроить» на карточках нет.
+    val openGoal: (Goal?) -> Unit = { goal ->
+        goalToOpen = goal
+        goalsSheet = true
     }
 
     Column(
@@ -189,22 +186,34 @@ fun GoalsScreen(state: AppState) {
         ForecastCard(capital)
         RemainderCard(profile) { remainderSheet = true }
 
-        if (road.isNotEmpty()) {
-            SectionLabel("Лента достижения целей")
+        // Заголовок ленты одной строкой с входом в «Блоки»: галочки включения больше не спрятаны
+        // внутри карточек, а собраны в одном листе (слова владельца 04.12). Заголовок стоит всегда,
+        // даже когда лента пуста: иначе выключенные блоки было бы нечем вернуть.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            SectionLabel("Лента достижения целей", Modifier.weight(1f))
+            Box(
+                Modifier
+                    .heightIn(min = Kit.Touch)
+                    .clickable { blocksSheet = true }
+                    .padding(horizontal = 6.dp)
+                    .testTag("goals-blocks"),
+                contentAlignment = Alignment.Center,
+            ) {
+                KitText("Блоки", color = Kit.Accent, size = KitType.Label, weight = FontWeight.SemiBold)
+            }
         }
         if (road.isEmpty()) {
             KitCard(Modifier.testTag("goals-road-empty")) {
-                KitLabel("Лента пуста: ни целей, ни долгов.")
-                KitLabel("Добавьте цель или кредит кнопкой ниже: правка живёт здесь же.")
+                KitLabel("На ленте пока ничего нет.")
+                KitLabel("Добавьте цель кнопкой ниже или включите блок в «Блоках».")
             }
         }
-        // Отдельного заголовка «Свои цели» нет: он дублировал карточку «Своя цель» внизу,
-        // а настройки блока открываются нажатием на любую карточку цели.
+        // Отдельного заголовка «Свои цели» нет: он дублировал карточку «Своя цель» внизу.
         road.forEach { item ->
             when (item) {
                 is RoadItem.GoalBlock -> {
                     RoadRow(item.date, "goals-road-goal-" + item.goal.id.v) {
-                        GoalBlock(goal = item.goal, today = today, profile = profile) { goalsSheet = true }
+                        GoalBlock(goal = item.goal, today = today, profile = profile) { openGoal(item.goal) }
                     }
                 }
                 is RoadItem.Debts -> RoadRow(item.date, "goals-road-debts") {
@@ -215,23 +224,21 @@ fun GoalsScreen(state: AppState) {
                         on = state.asOf,
                         schedule = engine.schedule,
                         engine = engine,
-                        onOpen = { openBlockSettings(GoalSection.DEBTS) },
+                        onOpen = { prepay = true },
                         onRefinance = { refinance = it },
                     )
                 }
                 RoadItem.Cushion -> RoadRow(null, "goals-road-cushion") {
-                    CushionLine(
-                        cushion = cushion,
-                        today = today,
-                        onOpen = { openBlockSettings(GoalSection.CUSHION) },
-                    )
+                    // Слова владельца 04.12: подушку считает система, но человек может её поправить.
+                    // Карточка ведёт в лист, где видно расчёт и поле своего минимума жизни.
+                    CushionLine(cushion = cushion, today = today, onOpen = { cushionSheet = true })
                 }
                 RoadItem.Savings -> RoadRow(null, "goals-road-savings") {
                     SavingsCard(
                         profile = profile,
                         capital = capital,
                         nowYm = nowYm,
-                        onOpen = { openBlockSettings(GoalSection.SAVINGS) },
+                        onOpen = { savingsSheet = true },
                     )
                 }
             }
@@ -239,45 +246,34 @@ fun GoalsScreen(state: AppState) {
 
         if (debts.isNotEmpty() && GoalSection.DEBTS in blocks) {
             // С досрочкой и без неё (B-50): карточка только там, где сумма в месяц действительно задана.
-            // Порядок долгов и стратегия живут в настройках блока «Долги», а не на главном «Целей».
+            // Порядок долгов и стратегия живут в листе «Досрочка», а не на главном «Целей».
             if (compare != null && profile.prepay.v > 0L) PrepayCompareCard(compare, profile.prepay)
         }
 
-        // Внизу только выключенные блоки. Галочек здесь нет: нажатие открывает настройки блока,
-        // и включается он там же (слова владельца 04.12).
-        val off = GoalSection.entries.filter { it !in blocks }
-        if (off.isNotEmpty()) {
-            SectionLabel("Неактивные блоки")
-            KitCard(Modifier.testTag("goals-blocks-off")) {
-                off.forEach { block ->
-                    InactiveBlockRow(block) { openBlockSettings(block) }
+        TodoSection(hasGoals = profile.goals.isNotEmpty()) { kind ->
+            when (kind) {
+                Todo.GOAL -> {
+                    // Цель, заведённая из «Можно добавить», должна сразу встать на ленту:
+                    // иначе она сохранилась бы в файл и пропала с глаз.
+                    if (GoalSection.GOALS !in blocks) setGoalBlock(state, GoalSection.GOALS, true)
+                    openGoal(null)
                 }
             }
         }
-
-        TodoSection(
-            hasGoals = profile.goals.isNotEmpty(),
-            hasInvestments = profile.tools.isNotEmpty() || profile.portfolios.isNotEmpty(),
-        ) { kind ->
-            when (kind) {
-                Todo.INVEST -> investSheet = true
-                Todo.GOAL -> goalsSheet = true
-            }
-        }
     }
 
-    if (goalsSheet) GoalsSheet(state) { goalsSheet = false }
-    if (loansSheet) LoansSheet(state) { loansSheet = false }
-    if (investSheet) InvestSheet(state) { investSheet = false }
+    if (goalsSheet) GoalsSheet(
+        state,
+        onClose = {
+            goalsSheet = false
+            goalToOpen = null
+        },
+        openGoal = goalToOpen,
+    )
+    if (cushionSheet) com.wolfpaw.consigliere.ui.screens.data.CushionSheet(state) { cushionSheet = false }
+    if (savingsSheet) com.wolfpaw.consigliere.ui.screens.data.SavingsSheet(state) { savingsSheet = false }
     if (remainderSheet) com.wolfpaw.consigliere.ui.screens.data.RemainderSheet(state) { remainderSheet = false }
-    blockSettings?.let { block ->
-        GoalBlockSettingsSheet(
-            state = state,
-            block = block,
-            onOpenGoals = { goalsSheet = true },
-            onClose = { blockSettings = null },
-        )
-    }
+    if (blocksSheet) GoalBlocksSheet(state) { blocksSheet = false }
 }
 
 /** Профиля нет или плана нет: говорим об этом словами и даём один путь дальше. */
@@ -848,12 +844,12 @@ private fun CushionLine(
     today: YearMonth,
     onOpen: () -> Unit,
 ) {
-    // Подушка это одна из целей, а не отдельный экран: одна строка с полосой вместо крупной
-    // карточки (документ `docs/audit/цели-макет_2026-12-02.md`, блок 5).
+    // Размер подушки считает движок по плану, но человек может его поправить: карточка открывает
+    // лист с расчётом и полем своего минимума жизни (слова владельца 04.12).
     KitCard(
         Modifier.testTag("goals-cushion"),
         onClick = onOpen,
-        talk = "Подушка на " + CUSHION_MONTHS + " месяца жизни, открыть настройки",
+        talk = "Подушка на " + CUSHION_MONTHS + " месяца жизни, открыть расчёт и поправить размер",
     ) {
         BlockHead("Подушка на " + CUSHION_MONTHS + " месяца жизни", KitIcon.CASH, onOpen)
         if (cushion.need.v <= 0L) {
@@ -883,6 +879,7 @@ private fun CushionLine(
             fontSize = KitType.Label.sp,
             lineHeight = 18.sp,
         )
+        KitLabel("Размер считаю по плану. Нажмите, чтобы поправить свой минимум жизни.", Modifier.testTag("goals-cushion-edit"))
     }
 }
 
@@ -912,21 +909,11 @@ private fun cushionStartText(cushion: Cushion, today: YearMonth): String = when 
  * или портфель: держать настроенное в списке ненастроенного значило бы врать человеку.
  */
 @Composable
-private fun TodoSection(hasGoals: Boolean, hasInvestments: Boolean, onTodo: (Todo) -> Unit) {
+private fun TodoSection(hasGoals: Boolean, onTodo: (Todo) -> Unit) {
+    // На «Целях» остаётся только то, что относится к целям. Вложения живут в «Данных»:
+    // на ленте целей им не место (слова владельца 04.12: «какие нахуй вложения»).
+    if (hasGoals) return
     SectionLabel("Можно добавить")
-    if (!hasGoals) {
-        KitCard(Modifier.testTag("goals-no-goals")) {
-            KitLabel("Своих целей пока нет: кредиты и досрочка уже в плане.")
-            KitLabel("Первая цель заводится в «Данных», взнос сразу попадёт в план.")
-        }
-    }
-    if (!hasInvestments) {
-        TodoCard(
-            title = "Вложения",
-            hint = "что вам доступно и какой риск готовы нести",
-            tag = "goals-todo-invest",
-        ) { onTodo(Todo.INVEST) }
-    }
     TodoCard(
         title = "Своя цель",
         hint = "машина, ремонт, учёба - что угодно",
@@ -960,10 +947,10 @@ private fun TodoCard(
 
 /** Подпись раздела мелким шрифтом с разрядкой: «ПО ПОРЯДКУ ДАТ», «ЕЩЁ НЕ НАСТРОЕНО». */
 @Composable
-private fun SectionLabel(text: String) {
+private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text.uppercase(),
-        Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp),
+        modifier.padding(start = 4.dp, top = 4.dp),
         color = Kit.Faint,
         fontSize = KitType.Caption.sp,
         fontWeight = FontWeight.SemiBold,
@@ -1381,10 +1368,13 @@ internal fun roadItems(
 private fun BlockHead(
     title: String,
     icon: KitIcon,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().accessibleClick(onClick, "Открыть настройки блока «" + title + "»"),
+        Modifier.fillMaxWidth().then(
+            if (onClick == null) Modifier
+            else Modifier.accessibleClick(onClick, "Открыть «" + title + "»"),
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Значок блока (решение владельца 03.12, `B-285`): кредиты, подушка, цели и накопления
@@ -1401,24 +1391,6 @@ private fun BlockHead(
     }
 }
 
-/** Выключенный блок внизу: название и вход в настройки, где стоит галочка включения. */
-@Composable
-private fun InactiveBlockRow(block: GoalSection, onOpen: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = Kit.Touch)
-            .accessibleClick(onOpen, "Открыть настройки блока «" + block.title + "»"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            block.title,
-            Modifier.weight(1f),
-            color = Kit.Muted,
-            fontSize = KitType.Body.sp,
-        )
-    }
-}
 
 /**
  * Накопления блоком: сумма по счетам с галочкой «Накопления» из того же капитала месяца,
@@ -1435,11 +1407,11 @@ internal fun SavingsCard(
     KitCard(
         Modifier.testTag("goals-savings"),
         onClick = onOpen,
-        talk = "Накопления, открыть настройки блока",
+        talk = "Накопления: счета и вложения, открыть",
     ) {
         BlockHead(GoalSection.SAVINGS.title, KitIcon.BANK, onOpen)
         KitRow("Всего накоплений", value = rubText(point?.savings ?: Kop(0)) + " ₽")
-        KitLabel("Сумма по счетам с галочкой «Накопления»: жизнь их не трогает.")
+        KitLabel("Счета с галочкой и вложения. Жизнь их не трогает: открываются одним листом.")
     }
 }
 
@@ -1505,7 +1477,7 @@ private fun strategyOf(key: String): Strategy =
     Strategy.entries.firstOrNull { it.key == key } ?: Strategy.CUSTOM
 
 /** Пункт «ещё не настроено»: вложения или своя цель. */
-private enum class Todo { INVEST, GOAL }
+private enum class Todo { GOAL }
 
 /** Прочерк на месте числа: тире в интерфейсе не используется. */
 private const val NO_VALUE = "-"

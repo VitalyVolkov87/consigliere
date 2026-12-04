@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,7 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.Engine
+import com.wolfpaw.consigliere.core.model.PLAN_HORIZON_DEFAULT_MONTHS
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Checks
 import com.wolfpaw.consigliere.ui.Tab
@@ -63,9 +64,10 @@ import com.wolfpaw.consigliere.ui.screens.money.WhatIfSheet
 /**
  * План: диаграмма набора и длинная таблица по месяцам (требование 45).
  *
- * Верхняя полоска это наборы одним рядом: нажатие выбирает, полоса листается вбок, долгое нажатие
- * открывает лист «Порядок наборов». Порядок и скрытые столбцы пишутся в профиль, поэтому переживают
- * перезапуск. Самый левый набор открывается по умолчанию (решение 77).
+ * Верхняя полоска это наборы одним рядом: нажатие выбирает набор, квадрат справа открывает лист
+ * «Настройки плана». На обычном шрифте пять наборов делят ширину поровну и встают целиком,
+ * при крупном шрифте ряд листается вбок. Порядок и скрытые столбцы пишутся в профиль, поэтому
+ * переживают перезапуск. Самый левый набор открывается по умолчанию (решение 77).
  *
  * У каждого набора своя диаграмма, как в сборке G: жизнь по месяцам, водопад денег месяца, долги,
  * накопления, капитал и доходы. Свёрнутость одна на все наборы и тоже живёт в профиле.
@@ -85,7 +87,7 @@ fun PlanScreen(state: AppState) {
     }
     val horizon = profile.planHorizonMonths
     val plan = remember(all, horizon) {
-        all.take(planShownCount(horizon, all.size, engine.monthsToLastPayment))
+        all.take(planShownCount(horizon, all.size))
     }
     val order = remember(profile.planOrder) { planOrder(profile.planOrder) }
     var currentId by remember(order) { mutableStateOf(order.firstOrNull()?.id ?: PlanSets.first().id) }
@@ -192,13 +194,21 @@ fun PlanScreen(state: AppState) {
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad)) {
             val sideBySide = planBodyLandscape(maxWidth.value, maxHeight.value)
+            // Предел верха запоминается числом: внутри Column имя maxHeight перекрыто оболочкой.
+            val topLimit = maxHeight * 0.6f
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
                 // Верх (диаграмма и сценарий) берёт не больше трёх пятых высоты и листается вниз.
                 // На 320 dp со шрифтом 2,0 они вдвоём выше тела плана (403 dp и 287 dp при 703 dp),
-                // и без прокрутки полоска таблицы сжималась до 6 dp, а команда «Развернуть»
-                // уходила за нижнюю панель (`B-180`). Таблица получает остаток и не сжимается.
+                // и без предела полоска таблицы сжималась до 6 dp, а команда «Развернуть»
+                // уходила за нижнюю панель (`B-180`). Предел это heightIn, а не weight: вес
+                // оставлял под таблицей пустое место, когда верх был ниже своей доли (слова
+                // владельца 04.12: «таблицы обрезаются, остаётся промежуток до вкладок»).
+                // Таблица теперь забирает весь остаток высоты и доходит до нижней полосы.
                 Column(
-                    Modifier.weight(3f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = topLimit)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
                 ) {
                     if (sideBySide) {
@@ -269,7 +279,7 @@ fun PlanScreen(state: AppState) {
                         )
                     }
                 }
-                Box(Modifier.weight(2f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                     PlanTable(
                         plan = plan,
                         capital = capital,
@@ -331,15 +341,41 @@ fun PlanScreen(state: AppState) {
 /**
  * Сколько месяцев показывает таблица плана.
  *
- * План считается не меньше двадцати лет (решение владельца 29.11, `B-112`), поэтому «До платежа»
- * больше не равно всему плану: оно режет показ по последнему платежу. Если платежей нет, остаётся
- * прежняя норма в два года, иначе человек без кредитов увидел бы одну строку. Выбранный срок не может
- * быть больше расчёта и меньше одного месяца.
+ * Горизонт это только показ: расчёт идёт не меньше двадцати лет (решение владельца 29.11, `B-112`).
+ * Пункта «До платежа» больше нет (слова владельца 04.12), поэтому ноль старых файлов читается
+ * как пять лет, а не как конец последнего платежа. Выбранный срок не может быть больше расчёта
+ * и меньше одного месяца.
  */
-internal fun planShownCount(horizon: Int, total: Int, toLastPayment: Int): Int {
-    val want = if (horizon <= 0) maxOf(toLastPayment, Engine.NORM_MIN_MONTHS) else horizon
+internal fun planShownCount(horizon: Int, total: Int): Int {
+    val want = if (horizon <= 0) PLAN_HORIZON_DEFAULT_MONTHS else horizon
     return want.coerceIn(1, maxOf(total, 1))
 }
+
+/**
+ * Горизонты показа в листе настроек. «До платежа» убрано: человек не понимал, что оно значит
+ * (слова владельца 04.12), а по умолчанию стоит пять лет.
+ */
+internal val PLAN_HORIZON_OPTIONS: List<Pair<Int, String>> = listOf(
+    12 to "1 год",
+    36 to "3 года",
+    PLAN_HORIZON_DEFAULT_MONTHS to "5 лет",
+    120 to "10 лет",
+    240 to "20 лет",
+)
+
+/**
+ * Сколько чипов горизонта встаёт в один ряд: при крупном системном шрифте их делят на два ряда.
+ * На обычном шрифте пять чипов делят ширину поровну, и слово стоит по центру своей ячейки.
+ * Порог берётся из [fontStepOf], а не числом: числа ступеней живут в одном месте кита.
+ */
+internal fun planHorizonColumns(scale: Float): Int = if (fontStepOf(scale).isBig) 3 else 5
+
+/**
+ * Вкладки наборов встают в одну строку без прокрутки на обычном шрифте: слова владельца 04.12
+ * «наборы совсем чуть-чуть не влазят в ленту, сожми их». При крупном шрифте ряд снова листается:
+ * пять слов в половину ладони не влезают, и резать их нельзя.
+ */
+internal fun planSetsOneRow(scale: Float): Boolean = !fontStepOf(scale).isBig
 
 /**
  * Стоят ли диаграмма и сценарий рядом: альбом это ширина от 720 dp и высота меньше ширины.
@@ -400,13 +436,12 @@ private fun PlanEmpty(state: AppState) {
 }
 
 /**
- * Вкладки наборов сеткой (решение владельца 03.12, `B-285`): пять наборов делят ширину поровну,
- * при системном шрифте 2,0 встают в две колонки. Последний ряд не добивается пустыми ячейками:
- * в макете «Доходы» на 320 dp занимают всю ширину.
+ * Вкладки наборов одной строкой (решение владельца 04.12): на обычном шрифте пять наборов
+ * делят ширину поровну и встают целиком вместе с квадратной кнопкой настроек справа.
+ * При системном шрифте 2,0 ряд листается: пять слов в узкую ячейку не влезают.
  *
- * Порядок и поля больше не живут в жестах: их меняет лист настроек, который открывает квадратная
- * кнопка с ползунками над вкладками. Долгое нажатие с перетаскиванием убрано вместе с лентой:
- * в сетке равных ячеек перетаскивать нечего, а порядок виден и правится стрелками.
+ * Порядок и поля меняет лист настроек, который открывает кнопка с ползунками: в ряду
+ * равных ячеек перетаскивать нечего, а порядок виден и правится стрелками.
  */
 @Composable
 private fun PlanSetRow(
@@ -416,30 +451,42 @@ private fun PlanSetRow(
     onPick: (String) -> Unit,
     onSettings: () -> Unit,
 ) {
-    Row(
-        modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
-    ) {
+    val scale = LocalDensity.current.fontScale
+    // На обычном шрифте вкладки делят ширину поровну и встают целиком вместе с кнопкой настроек.
+    // При крупном шрифте ряд снова листается: пять слов в узкую ячейку не влезают.
+    val oneRow = planSetsOneRow(scale)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val narrow = maxWidth < 360.dp
+        val labelMin = if (narrow) 9f else 10f
         Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(SetGap.dp),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
         ) {
-            order.forEach { item ->
-                PlanSetCell(
-                    item = item,
-                    selected = item.id == currentId,
-                    modifier = Modifier.widthIn(min = 52.dp),
-                    onPick = { onPick(item.id) },
-                )
+            Row(
+                (
+                    if (oneRow) Modifier.weight(1f)
+                    else Modifier.weight(1f).horizontalScroll(rememberScrollState())
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(SetGap.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                order.forEach { item ->
+                    PlanSetCell(
+                        item = item,
+                        selected = item.id == currentId,
+                        modifier = if (oneRow) Modifier.weight(1f) else Modifier.widthIn(min = 52.dp),
+                        labelMinSp = labelMin,
+                        onPick = { onPick(item.id) },
+                    )
+                }
             }
+            KitIconSquare(
+                KitIcon.SLIDERS,
+                "Настройки плана: порядок наборов и поля",
+                Modifier.testTag("plan-settings"),
+            ) { onSettings() }
         }
-        KitIconSquare(
-            KitIcon.SLIDERS,
-            "Настройки плана: порядок наборов и поля",
-            Modifier.testTag("plan-settings"),
-        ) { onSettings() }
     }
 }
 
@@ -449,6 +496,7 @@ private fun PlanSetCell(
     item: PlanSet,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    labelMinSp: Float = 10f,
     onPick: () -> Unit,
 ) {
     Box(
@@ -463,7 +511,7 @@ private fun PlanSetCell(
         KitText(
             item.name,
             color = if (selected) Kit.Accent else Kit.Text,
-            size = cappedTextSp(KitType.Label, LocalDensity.current.fontScale, 10f),
+            size = cappedTextSp(KitType.Label, LocalDensity.current.fontScale, labelMinSp),
             weight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 2,
             align = androidx.compose.ui.text.style.TextAlign.Center,
@@ -471,9 +519,9 @@ private fun PlanSetCell(
     }
 }
 
-/** Отступ в наборе по бокам и просвет между наборами. */
-private const val SetChipPad = 6
-private const val SetGap = 6
+/** Отступ в наборе по бокам и просвет между наборами: ужаты, чтобы пять вкладок встали в ряд. */
+private const val SetChipPad = 4
+private const val SetGap = 4
 
 /**
  * Что человек может сделать с набором: он не первый и не последний, поэтому стрелка жива.
@@ -589,25 +637,41 @@ private fun PlanSettingsSheet(
             PlanSwitch(showPast)
         }
         KitTitle("Горизонт")
-        val options = listOf(0 to "До платежа", 12 to "1 год", 36 to "3 года", 60 to "5 лет", 120 to "10 лет", 240 to "20 лет")
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            options.forEach { (months, title) ->
-                val on = horizon == months
-                KitText(
-                    title,
-                    Modifier
-                        .heightIn(min = Kit.Touch)
-                        .background(if (on) Kit.Selected else Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))
-                        .clickable { onHorizon(months) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("plan-horizon-" + months),
-                    color = if (on) Kit.Accent else Kit.Muted,
-                    size = KitType.Small,
-                    maxLines = 1,
-                )
+        // На обычном шрифте пять чипов делят ширину поровну, слово стоит по центру ячейки.
+        // Раньше чип был текстом с heightIn: текст рисовался у верхнего края (слова владельца 04.12).
+        val horizonColumns = planHorizonColumns(LocalDensity.current.fontScale)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PLAN_HORIZON_OPTIONS.chunked(horizonColumns).forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    row.forEach { (months, title) ->
+                        // Ноль старых файлов показывается как выбранные пять лет.
+                        val on = if (horizon <= 0) months == PLAN_HORIZON_DEFAULT_MONTHS else horizon == months
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = Kit.Touch)
+                                .background(if (on) Kit.Selected else Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))
+                                .clickable { onHorizon(months) }
+                                .padding(horizontal = 4.dp)
+                                .testTag("plan-horizon-" + months),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            KitText(
+                                title,
+                                color = if (on) Kit.Accent else Kit.Muted,
+                                size = KitType.Small,
+                                maxLines = 1,
+                                align = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
+                    // Последний ряд не добивается пустыми ячейками до края: он короче остальных.
+                    repeat(horizonColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
         KitLabel("Таблица и диаграмма показывают выбранный срок. План считается не меньше двадцати лет: горизонт срок расчёта не сокращает.")

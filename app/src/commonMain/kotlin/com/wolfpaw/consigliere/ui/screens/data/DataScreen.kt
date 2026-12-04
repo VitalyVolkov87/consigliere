@@ -243,6 +243,9 @@ private fun RootProfiles(open: () -> Unit) {
 
 @Composable
 private fun RootDemo(state: AppState) {
+    // В учебном режиме вход в пример не нужен: жёлтая полоса сверху и есть этот режим,
+    // а из неё есть выход (слова владельца 04.12).
+    if (state.demoMode) return
     KitCard {
         CardHead("Учебный пример") { state.openDemo() }
         KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")

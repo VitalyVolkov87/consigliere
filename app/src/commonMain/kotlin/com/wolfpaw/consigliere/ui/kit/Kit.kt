@@ -95,6 +95,13 @@ internal class KitPalette(
     val greenDeep: Color,
     val dangerDeep: Color,
     val scrim: Color,
+    /**
+     * Жёлтая полоса учебных данных. Цвет один в обеих темах: полоса стоит на всех вкладках
+     * и должна читаться как предупреждение, а не как карточка темы.
+     */
+    val demoBg: Color,
+    /** Текст и значки на жёлтой полосе: тёмные в обеих темах, иначе на жёлтом не читается. */
+    val onDemo: Color,
 )
 
 /**
@@ -141,6 +148,8 @@ object Kit {
         greenDeep = Color(0xFF2E7D5B),
         dangerDeep = Color(0xFFC94A50),
         scrim = Color.Black.copy(alpha = 0.72f),
+        demoBg = Color(0xFFFFD45C),
+        onDemo = Color(0xFF2B2100),
     )
 
     /**
@@ -179,6 +188,8 @@ object Kit {
         greenDeep = Color(0xFF084D2F),
         dangerDeep = Color(0xFF9E1B24),
         scrim = Color.Black.copy(alpha = 0.45f),
+        demoBg = Color(0xFFFFD45C),
+        onDemo = Color(0xFF2B2100),
     )
 
     private var palette: KitPalette by mutableStateOf(Dark)
@@ -259,6 +270,10 @@ object Kit {
      * В светлой теме затемнение легче: 0,72 поверх белого не оставляет видно, где стоишь.
      */
     val Scrim: Color get() = palette.scrim
+
+    /** Жёлтая полоса учебных данных: подложка и тёмный текст на ней. */
+    val DemoBg: Color get() = palette.demoBg
+    val OnDemo: Color get() = palette.onDemo
 
     /**
      * Оттенки, которые раньше задавались на месте: подложка совета, тёмная доля полосы,

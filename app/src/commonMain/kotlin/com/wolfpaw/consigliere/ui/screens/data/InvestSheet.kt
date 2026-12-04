@@ -31,7 +31,6 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
  */
 @Composable
 fun InvestSheet(state: AppState, onClose: () -> Unit) {
-    val profile = state.profile ?: return
     // Пустая строка значит «новый»: так окно правки отличает создание от изменения.
     var toolEdit by remember { mutableStateOf<String?>(null) }
     var portfolioEdit by remember { mutableStateOf<String?>(null) }
@@ -45,40 +44,99 @@ fun InvestSheet(state: AppState, onClose: () -> Unit) {
     }
 
     ExplainSheet("Вложения", onClose) {
+        InvestmentsBlock(
+            state = state,
+            onTool = { id -> toolEdit = id },
+            onPortfolioEdit = { id -> portfolioEdit = id },
+            onPortfolioOpen = { id -> portfolioOpen = id },
+        )
+    }
+}
+
+/**
+ * Вложения без своего каркаса. Три части собираются по-разному: лист «Вложения» из «Данных»
+ * показывает обе, лист «Накопления» с «Целей» ставит их разворачиваемыми строками.
+ *
+ * Слова владельца 04.12: «Твои кнопки инструменты и портфели мне непонятны. Нельзя на одном листе
+ * настроек накоплений вывести все настройки, которые позволят ... биткоины, акции и другие
+ * инструменты?» Поэтому на экране нет слова «инструмент»: есть «Во что вкладывать» и примеры.
+ */
+@Composable
+private fun ToolsContent(state: AppState, onTool: (String) -> Unit, title: Boolean) {
+    val profile = state.profile ?: return
+    if (title) KitTitle("Во что вкладывать")
+    if (profile.tools.isEmpty()) {
+        KitEmpty("Пока пусто. Акции, биткоин, вклад или валюта: добавьте и задайте свою доходность.")
+    } else {
+        profile.tools.forEach { tool ->
+            KitRow(tool.name, value = toolRowText(tool), onClick = { onTool(tool.id.v) })
+        }
+    }
+    EditButton("Добавить вложение", "tool-add", Modifier.fillMaxWidth()) { onTool("") }
+}
+
+@Composable
+internal fun ToolsBlock(state: AppState, onTool: (String) -> Unit, embedded: Boolean = false) {
+    if (embedded) {
+        ToolsContent(state, onTool, title = false)
+    } else {
+        KitCard { ToolsContent(state, onTool, title = true) }
+    }
+}
+
+@Composable
+private fun PortfoliosContent(
+    state: AppState,
+    onPortfolioEdit: (String) -> Unit,
+    onPortfolioOpen: (String) -> Unit,
+    title: Boolean,
+) {
+    val profile = state.profile ?: return
+    if (title) KitTitle("Портфели")
+    if (profile.portfolios.isEmpty()) {
+        KitEmpty("Пока пусто. Портфель это несколько вложений с долями: из них видно худший, обычный и лучший год.")
+    } else {
+        profile.portfolios.forEach { portfolio ->
+            KitRow(
+                portfolio.name,
+                value = portfolioRowText(portfolio, profile.tools),
+                onClick = { onPortfolioOpen(portfolio.id.v) },
+            )
+        }
+    }
+    EditButton("Добавить портфель", "portfolio-add", Modifier.fillMaxWidth()) { onPortfolioEdit("") }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        EditNote("Худший год это не среднее: в кризис падает всё сразу, поэтому исходы считаются по границам.")
+        EditNote("Обычный год считается, когда у всех частей состава есть доходность: выдумывать её нельзя.")
+    }
+}
+
+@Composable
+internal fun PortfoliosBlock(
+    state: AppState,
+    onPortfolioEdit: (String) -> Unit,
+    onPortfolioOpen: (String) -> Unit,
+    embedded: Boolean = false,
+) {
+    if (embedded) {
+        PortfoliosContent(state, onPortfolioEdit, onPortfolioOpen, title = false)
+    } else {
+        KitCard { PortfoliosContent(state, onPortfolioEdit, onPortfolioOpen, title = true) }
+    }
+}
+
+/** Обе части вместе: так их показывает лист «Вложения» из «Данных». */
+@Composable
+internal fun InvestmentsBlock(
+    state: AppState,
+    onTool: (String) -> Unit,
+    onPortfolioEdit: (String) -> Unit,
+    onPortfolioOpen: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
         KitLabel("Доходность задаёте вы. Приложение не подставляет за вас типичные числа и не выдаёт их за статистику.")
-
-        KitCard {
-            KitTitle("Инструменты")
-            if (profile.tools.isEmpty()) {
-                KitEmpty("Пока пусто. Добавьте банк, рынок, крипту или опцион и задайте свои числа.")
-            } else {
-                profile.tools.forEach { tool ->
-                    KitRow(tool.name, value = toolRowText(tool), onClick = { toolEdit = tool.id.v })
-                }
-            }
-            EditButton("Добавить инструмент", "tool-add", Modifier.fillMaxWidth()) { toolEdit = "" }
-        }
-
-        KitCard {
-            KitTitle("Портфели")
-            if (profile.portfolios.isEmpty()) {
-                KitEmpty("Пока пусто. Портфель это сумма и доли инструментов: из них видно худший, обычный и лучший год.")
-            } else {
-                profile.portfolios.forEach { portfolio ->
-                    KitRow(
-                        portfolio.name,
-                        value = portfolioRowText(portfolio, profile.tools),
-                        onClick = { portfolioOpen = portfolio.id.v },
-                    )
-                }
-            }
-            EditButton("Добавить портфель", "portfolio-add", Modifier.fillMaxWidth()) { portfolioEdit = "" }
-        }
-
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            EditNote("Худший год это не среднее: в кризис падает всё сразу, поэтому исходы считаются по границам.")
-            EditNote("Обычный год считается, когда у всех частей состава есть доходность: выдумывать её нельзя.")
-            KitLabel("Вложения не входят в план месяцев: числа на главном от них не меняются.", color = Kit.Muted)
-        }
+        ToolsBlock(state, onTool)
+        PortfoliosBlock(state, onPortfolioEdit, onPortfolioOpen)
+        KitLabel("Вложения не входят в план месяцев: числа на главном от них не меняются.", color = Kit.Muted)
     }
 }
