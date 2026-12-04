@@ -711,7 +711,7 @@ private fun PlanFieldChecks(
                             .heightIn(min = Kit.Touch)
                             .accessibleClick(
                                 { planFieldToggled(rows, shown, column.id)?.let { onFields(set.id, it) } },
-                                column.title + ", " + if (on) "включено" else "выключено",
+                                column.talk + ", " + if (on) "включено" else "выключено",
                                 role = androidx.compose.ui.semantics.Role.Checkbox,
                             )
                             .testTag("plan-field-" + set.id + "-" + column.id),

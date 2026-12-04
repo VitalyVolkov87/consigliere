@@ -89,13 +89,6 @@ fun DataScreen(state: AppState) {
             }
             RootProfiles { openSection(Section.PROFILES) }
             RootDemo(state)
-            Text(
-                "Раздел открывается своим экраном. Карточка со стрелкой открывает запись.",
-                Modifier.testTag("data-hint"),
-                color = Kit.Muted,
-                fontSize = KitType.Small.sp,
-                lineHeight = 16.sp,
-            )
         }
     }
 }
@@ -526,36 +519,71 @@ internal fun jumpTalk(jump: DataJump, current: Boolean): String =
     jumpLabel(jump) + if (current) ", вы здесь" else ""
 
 /**
- * Полоса частей: стоит над списком и всегда листается вбок (решение владельца 03.12, `B-285`).
+ * Полоса частей: на обычном шрифте и широком экране шесть вкладок делят ширину поровну.
  *
- * «Данные»: шесть вкладок в один прокручиваемый ряд. До волны 162 при ширине 400 dp и выше
- * разделы делили ширину поровну и подпись сжималась до 10 sp. Теперь ширина одна на все экраны:
- * касание 48 dp, подпись 12 sp, ряд прокручивается, а за край ничего не уезжает.
+ * Решение владельца 04.12: «Влезают все шесть». На 411 dp и шрифте 1,0 каждой вкладке достаётся
+ * около 61 dp, «Настройкам» при 10 sp нужно 51 dp подписи и 8 dp полей, поэтому ничего не уезжает
+ * за край. Когда места не хватает (узкий экран или крупный шрифт), ряд листается вбок, как раньше.
  * Поля 12 dp совпадают с полями карточек: первая закладка стоит на одной оси с краем карточки.
  */
 @Composable
 private fun DataJumpBar(modifier: Modifier = Modifier, current: DataJump?, onJump: (DataJump) -> Unit) {
-    androidx.compose.foundation.layout.Row(
-        modifier
-            .fillMaxWidth()
-            .background(Kit.Bg)
-            .padding(top = 4.dp)
-            .padding(horizontal = Kit.ScreenPad)
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        DataJump.entries.forEach { jump ->
-            DataJumpTab(
-                jump = jump,
-                selected = jump == current,
-                onJump = onJump,
-                modifier = Modifier,
-                labelSp = KitType.Label,
-                sidePad = Kit.Space12,
-            )
+    BoxWithConstraints(modifier.fillMaxWidth().background(Kit.Bg).padding(top = 4.dp)) {
+        val even = dataTabsEven(maxWidth.value.toInt(), androidx.compose.ui.platform.LocalDensity.current.fontScale)
+        if (even) {
+            androidx.compose.foundation.layout.Row(
+                Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                DataJump.entries.forEach { jump ->
+                    DataJumpTab(
+                        jump = jump,
+                        selected = jump == current,
+                        onJump = onJump,
+                        modifier = Modifier.weight(1f),
+                        labelSp = DATA_TAB_EVEN_SP,
+                        sidePad = 4.dp,
+                    )
+                }
+            }
+        } else {
+            androidx.compose.foundation.layout.Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Kit.ScreenPad)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DataJump.entries.forEach { jump ->
+                    DataJumpTab(
+                        jump = jump,
+                        selected = jump == current,
+                        onJump = onJump,
+                        modifier = Modifier,
+                        labelSp = KitType.Label,
+                        sidePad = Kit.Space12,
+                    )
+                }
+            }
         }
     }
 }
+
+/**
+ * Ширина, при которой шесть разделов делят экран поровну.
+ *
+ * Вкладок шесть (решение владельца 03.12: у настроек своя вкладка), и подпись мельче: на 411 dp
+ * каждой вкладке достаётся около 61 dp, «Настройкам» при 10 sp нужно 51 dp подписи и 8 dp полей.
+ * На 360 dp достаётся 52 dp, и подпись перестаёт влезать: там полоса листается, как раньше.
+ */
+internal const val DATA_TABS_EVEN_DP = 400
+
+/** Кегль подписи вкладки, когда шесть разделов делят ширину. */
+internal const val DATA_TAB_EVEN_SP = 10f
+
+/** Поровну или вбок: ширина решает вместе с системным шрифтом. */
+internal fun dataTabsEven(contentDp: Int, fontScale: Float): Boolean =
+    contentDp >= DATA_TABS_EVEN_DP && fontStepOf(fontScale) == FontStep.NORMAL
 
 /** Один раздел полосы: тот же вид, что у набора «Плана». */
 @Composable

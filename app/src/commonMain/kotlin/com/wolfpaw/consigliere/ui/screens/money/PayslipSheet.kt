@@ -65,8 +65,15 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
         }
         KitCard {
             KitTitle("Как приходит")
-            Row2("Аванс " + day(slip.advanceDate), rub(slip.advanceNet), "payslip-advance")
-            Row2("Расчёт " + day(slip.salaryDate), rub(slip.salaryNet), "payslip-salary")
+            // Выплаты по порядку дат (слова владельца 05.12, `B-317`): 10.12 раньше 25.12.
+            payslipPaysOf(slip).forEach { pay ->
+                val salary = pay.kind == PayslipPayKind.SALARY
+                Row2(
+                    (if (salary) "Расчёт " else "Аванс ") + payDayText(pay.date),
+                    rub(pay.amount),
+                    if (salary) "payslip-salary" else "payslip-advance",
+                )
+            }
             if (slip.watch.v > 0L) Row2("Вахтовая надбавка", rub(slip.watch), "payslip-watch")
         }
         if (state.profile?.withholdings?.isNotEmpty() == true) {
@@ -94,4 +101,3 @@ private fun Row2(title: String, value: String, tag: String, strong: Boolean = fa
 
 private fun rub(k: com.wolfpaw.consigliere.core.Kop): String = rubText(k) + "\u00A0₽"
 
-private fun day(d: Date): String = d.d.toString().padStart(2, '0') + "." + d.m.toString().padStart(2, '0')

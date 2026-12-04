@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.engine.DeductionRule
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.MortgageDeduction
+import com.wolfpaw.consigliere.core.model.cashAccountId
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.data.deductionBasisLine
 import com.wolfpaw.consigliere.ui.screens.data.deductionEmptyLine
@@ -289,17 +290,19 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit) {
                         onPick = { m -> state.edit { p -> p.copy(deduction = p.deduction.copy(month = m)) } },
                     )
                     // Счёт возврата (решение владельца 29.11, `B-103`): деньги приходят на свой счёт.
+                    // Варианта «Без счёта» больше нет (решение 05.12, `B-314`): доход без привязки
+                    // падает на «Наличные», и выбор показывает этот счёт сразу.
                     KitLabel("Счёт, на который приходит возврат")
-                    ChoiceChips(
-                        options = listOf<AccountId?>(null) + state.profile?.accounts.orEmpty().map { it.id },
-                        selected = d.account,
-                        label = { id ->
-                            if (id == null) "Без счёта" else accountName(state.profile?.accounts.orEmpty(), id)
-                        },
-                        tag = { id -> "deduction-account-" + (id?.v ?: "none") },
+                    val accounts = state.profile?.accounts.orEmpty()
+                    val cashId = state.profile?.cashAccountId()
+                    ChoiceChips<AccountId?>(
+                        options = accounts.map { it.id },
+                        selected = d.account ?: cashId,
+                        label = { id -> id?.let { accountName(accounts, it) }.orEmpty() },
+                        tag = { id -> "deduction-account-" + (id?.v ?: "cash") },
                         onPick = { id -> state.edit { p -> p.copy(deduction = p.deduction.copy(account = id)) } },
                     )
-                    KitLabel("Без счёта возврат идёт в общую сумму, как и любой доход без счёта.")
+                    KitLabel("Деньги приходят на выбранный счёт. По умолчанию это «Наличные».")
                     val years = state.engine?.deductionYears.orEmpty()
                     val next = years.firstOrNull { it.refund.v > 0L }
                     if (next != null) {

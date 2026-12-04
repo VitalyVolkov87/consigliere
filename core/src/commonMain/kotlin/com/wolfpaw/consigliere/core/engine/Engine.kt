@@ -641,9 +641,19 @@ class Engine(
     }
 
     /**
+     * Счёт, на который падает доход без привязки: «Наличные».
+     *
+     * Слова владельца 05.12 (`B-314`): «Любой доход обязан быть на этапе настроек дохода привязан
+     * к счету», а если деньги появились без привязки, они падают на обязательный неудаляемый счёт
+     * «Наличные». Старому файлу и книге счёт добавляется в памяти: деньги на конец от этого
+     * не меняются, меняются только остатки счетов.
+     */
+    private val cashAccount: AccountId by lazy { profile.cashAccountId() }
+
+    /**
      * Счёт, на который приходит доход: свой у работы, источника дохода, пенсии и у возврата вычета
-     * (`B-115`, `B-103`). Пусто значит «в общую сумму»: приложение не знает, на какую карту перевели
-     * деньги, и выдумывать счёт нельзя (FIN-MONEY-AGGREGATE).
+     * (`B-115`, `B-103`). Доход без привязки падает на «Наличные» (`B-314`): в общую сумму он больше
+     * не уходит, иначе в сверке один и тот же доход был бы и нигде, и везде.
      */
     private fun incomeAccount(ref: String): AccountId? = when {
         // Проценты на остаток приходят на свой счёт: оценка остатка его видит (`B-35`).
@@ -655,12 +665,13 @@ class Engine(
             AccountId(ref.removePrefix(CASHBACK_REF).substringBeforeLast(':'))
 
         // Возврат вычета идёт на свой счёт вычета (решение владельца 29.11, `B-103`).
-        ref.startsWith(DEDUCTION_REF) -> profile.deduction.account
+        ref.startsWith(DEDUCTION_REF) -> profile.deduction.account ?: cashAccount
 
         // Зарплата, аванс, премия, отпускные и больничный приходят на счёт работы (`B-115`).
         else -> jobAccountOf(ref)
             ?: profile.incomes.firstOrNull { "income:${it.id.v}" == ref }?.account
             ?: profile.pensions.firstOrNull { "pension:${it.id.v}" == ref }?.account
+            ?: cashAccount
     }
 
     /** Счёт работы по ссылке её выплаты: `salary:`, `advance:`, `bonus:`, `vacation:` или `sick:`. */
@@ -2144,6 +2155,22 @@ class Engine(
     }
 
     /**
+     * Счета, на которые план приносит деньги: доход или перевод, включая перевод по расписанию.
+     *
+     * Слова владельца 05.12 (`B-313`): «Может, на эту карту я не получаю доход, но регулярно перевожу
+     * с других карт, чтобы вносить платежи». Такой счёт обеспечен, и нехватка на нём честная:
+     * переводы уже входят в движения проверки нехватки. Счёт без дохода и без переводов просит
+     * не «привязать доход», а настроить перевод.
+     *
+     * Окно то же, что у проверки нехватки: до конца второго месяца вперёд. Перевод через год
+     * сегодняшнюю нехватку не закрывает.
+     */
+    val fundedAccounts: Set<AccountId> by lazy {
+        val end = asOf.ym.next().next().last
+        incomeAccounts + transfers.filter { it.date <= end && it.credited.v > 0L }.map { it.to }
+    }
+
+    /**
      * Нехватка на счетах на дату расчёта [asOf]: где и когда платёж с этого счёта не пройдёт
      * и откуда можно перевести (`B-52`). Считается один раз: план за время жизни движка неизменен.
      *
@@ -2195,17 +2222,23 @@ class Engine(
     fun money(view: YearMonth? = null, today: Date = asOf): MoneyView {
         val ym = view ?: today.ym
         val mb = plan.firstOrNull { it.ym == ym } ?: plan.last()
+        val monthObligations = obligations(mb.ym)
+        // Ссылки обязательств: серия траты уже стоит в обязательствах месяца (`B-290`), и её
+        // вхождение в дневнике дало бы вторую строку на ту же сумму (найдено 05.12 на волне 185).
+        val plannedRefs = monthObligations.map { it.ref }.toSet()
         val flows = (
             incomes(mb.ym).map {
                 // Счёт дохода виден в ленте (`B-115`): пусто значит «счёт не указан», а не «Карта».
                 Flow(it.date, FlowKind.INCOME, it.title, it.amount, it.ref, incomeAccount(it.ref)?.v)
             } +
-                obligations(mb.ym).map { obligationFlow(it) } +
+                monthObligations.map { obligationFlow(it) } +
                 // Вхождения трат и переводов это дневник: они видны в ленте, но денег не двигают.
                 seriesIn(mb.ym)
                     // Погашение карты по расписанию в ленту не идёт: его строка уже стоит
                     // в обязательствах месяца, и вторая была бы дублем (пункт 17).
                     .filter { it.kind != OpKind.INCOME && !it.payCard }
+                    // Трата по серии уже посчитана обязательством месяца: второй строки нет.
+                    .filter { it.ref !in plannedRefs }
                     .map { Flow(it.date, FlowKind.SPEND, it.note.ifBlank { "Повтор" }, it.amount, it.ref, it.account.v) }
             ).sortedBy { it.date }
         val ops = profile.ops.filter { it.date.ym == mb.ym }

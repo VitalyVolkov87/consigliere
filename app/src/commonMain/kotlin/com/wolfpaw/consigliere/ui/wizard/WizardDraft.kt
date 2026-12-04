@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.debt.annuityPayment
 import com.wolfpaw.consigliere.core.debt.issuedLoan
 import com.wolfpaw.consigliere.core.model.Account
@@ -27,11 +28,18 @@ import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.SickLeave
+import com.wolfpaw.consigliere.core.model.UnpaidLeave
+import com.wolfpaw.consigliere.core.model.Vacation
+import com.wolfpaw.consigliere.core.model.WeekendPay
+import com.wolfpaw.consigliere.core.model.WeekendWork
 import com.wolfpaw.consigliere.core.model.WithholdId
 import com.wolfpaw.consigliere.core.model.WithholdKind
 import com.wolfpaw.consigliere.core.model.Withholding
 import com.wolfpaw.consigliere.core.model.WorkMode
+import com.wolfpaw.consigliere.data.draft.DraftAbsence
 import com.wolfpaw.consigliere.data.draft.DraftAccount
+import com.wolfpaw.consigliere.data.draft.DraftDayKind
 import com.wolfpaw.consigliere.data.draft.DraftBonusPeriod
 import com.wolfpaw.consigliere.data.draft.DraftBill
 import com.wolfpaw.consigliere.data.draft.DraftIncome
@@ -419,7 +427,9 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         accounts = accs,
         // Слова владельца 04.12: у дохода и кредита есть счёт. Если человек его не выбрал,
         // это «Наличные», а не пустая ссылка.
-        jobs = jobs.mapIndexedNotNull { i, j -> j.toJob(i, start)?.let { if (it.account == null) it.copy(account = cashId) else it } },
+        jobs = jobs.mapIndexedNotNull { i, j ->
+            j.toJob(i, start, absences.filter { it.jobAt == i })?.let { if (it.account == null) it.copy(account = cashId) else it }
+        },
         incomes = incomes.mapIndexedNotNull { i, s -> s.toIncome(i, start, accounts) },
         withholdings = withholdings.mapIndexedNotNull { i, w -> w.toWithholding(i, start) },
         bills = bills.mapIndexedNotNull { i, b -> b.toBill(i) },
@@ -439,6 +449,35 @@ fun WizardDraft.summary(today: Date): WizardSummary {
 
 /** Профиль для «Открыть». Тот же итог, что показан на проверке. */
 fun WizardDraft.toProfile(today: Date): Profile = summary(today).profile
+
+/**
+ * Месяцы листков работы: от начала заданного оклада и до полугода назад и вперёд (`B-317`).
+ *
+ * Слова владельца 05.12: «расчётные листы формировались на все месяца с начала заданного периода
+ * оклада и вперёд хотя бы на 6 месяцев (и на до 6 месяцев назад), чтобы можно было сверить
+ * с уже полученными расчётными листами». Отсюда нижняя граница это начало оклада, а верхняя
+ * не меньше шести месяцев вперёд от сегодня.
+ */
+fun payslipMonths(job: Job, asOf: Date): List<YearMonth> {
+    val termStart = job.terms.minOfOrNull { it.from } ?: asOf
+    var back = asOf.ym
+    repeat(6) { back = back.prev() }
+    var forward = asOf.ym
+    repeat(6) { forward = forward.next() }
+    val first = minOf(termStart.ym, back)
+    val last = maxOf(termStart.ym, forward)
+    val out = ArrayList<YearMonth>()
+    var ym = first
+    while (ym <= last) {
+        out += ym
+        ym = ym.next()
+    }
+    return out
+}
+
+/** Подпись месяца в ряду листков: «дек 2026». Год нужен: оклад бывает на годы назад. */
+fun payslipMonthLabel(ym: YearMonth): String =
+    com.wolfpaw.consigliere.ui.screens.money.monthTitle(ym.m).take(3) + " " + ym.y
 
 private fun DraftAccount.toAccount(index: Int): Account? {
     val card = kind == Account.Kind.CREDIT_CARD
@@ -480,7 +519,30 @@ private fun DraftAccount.cardTerms(): CardTerms? {
     )
 }
 
-private fun DraftJob.toJob(index: Int, from: Date): Job? {
+/** Дни отсутствия из отметки: пустой конец значит один день, конец раньше начала это ошибка разбора. */
+internal fun DraftAbsence.daysOf(): Pair<Date, Date>? {
+    val a = parseDateOrNull(from) ?: return null
+    val b = parseDateOrNull(to) ?: a
+    return if (b < a) null else a to b
+}
+
+/**
+ * Работа в выходной из отметки (ст. 153 ТК): двойная оплата или одинарная с днём отгула.
+ * У варианта с отгулом день отгула обязателен: без него это не отгул, а потерянная дата.
+ */
+internal fun DraftAbsence.weekendOf(): WeekendWork? {
+    val d = parseDateOrNull(from) ?: return null
+    return when (kind) {
+        DraftDayKind.WEEKEND_DOUBLE -> WeekendWork(d, WeekendPay.DOUBLE)
+        DraftDayKind.WEEKEND_DAYOFF -> {
+            val off = parseDateOrNull(dayOff) ?: return null
+            WeekendWork(d, WeekendPay.DAY_OFF, off)
+        }
+        else -> null
+    }
+}
+
+private fun DraftJob.toJob(index: Int, from: Date, absences: List<DraftAbsence>): Job? {
     val salaryKop = parseKop(salary)
     val districtBp = parseBp(district)
     val northBp = parseBp(north)
@@ -511,6 +573,16 @@ private fun DraftJob.toJob(index: Int, from: Date): Job? {
         } else {
             Cycle()
         },
+        // Личный календарь работы из мастера (слова владельца 05.12, `B-318`). Неразобранные
+        // и перевёрнутые даты в профиль не идут: строка остаётся в черновике с причиной.
+        vacations = absences.filter { it.kind == DraftDayKind.VACATION }.mapNotNull { it.daysOf() }
+            .map { (a, b) -> Vacation(a, b) },
+        sick = absences.filter { it.kind == DraftDayKind.SICK }.mapNotNull { it.daysOf() }
+            .map { (a, b) -> SickLeave(a, b) },
+        unpaid = absences.filter { it.kind == DraftDayKind.UNPAID }.mapNotNull { it.daysOf() }
+            .map { (a, b) -> UnpaidLeave(a, b) },
+        weekendWork = absences.filter { it.kind == DraftDayKind.WEEKEND_DOUBLE || it.kind == DraftDayKind.WEEKEND_DAYOFF }
+            .mapNotNull { it.weekendOf() },
     )
 }
 

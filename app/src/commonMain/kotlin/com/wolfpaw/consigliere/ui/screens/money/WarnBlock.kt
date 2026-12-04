@@ -189,19 +189,21 @@ internal fun WarnPage(
         }
         is WarnCard.NoIncome -> ExplainSheet(card.title, onClose) {
             KitLabel(
-                "Платежи привязаны к счетам, а доход нет: приложение не знает, куда приходит зарплата, " +
-                    "и не может честно посчитать остаток. Привяжите доход к счёту, и проверка нехватки " +
+                "С этих счетов уходят платежи, а денег на них не поступает: ни дохода, ни переводов. " +
+                    "Настройте перевод с другого счёта, и приложение учтёт его в плане: проверка нехватки " +
                     "станет точной.",
             )
             // Каждый счёт со своим месячным платежом: видно, о каких деньгах речь.
             card.parts.forEach { (name, monthly) ->
                 KitRow(name, value = rubText(monthly) + " ₽ в месяц")
             }
+            // Действие это перевод, а не привязка дохода (слова владельца 05.12, `B-313`): на карту
+            // можно не получать доход и всё равно вносить на неё платежи переводами.
             KitButton(
-                "Привязать доход",
-                Modifier.fillMaxWidth().testTag("warn-attach-income"),
+                "Настроить перевод",
+                Modifier.fillMaxWidth().testTag("warn-transfer-setup"),
                 fullWidth = true,
-            ) { onAttach() }
+            ) { card.shorts.firstOrNull()?.let(onTransfer) }
         }
         is WarnCard.SetAside -> ExplainSheet("Отложенное в минусе", onClose) {
             KitLabel(

@@ -6,19 +6,20 @@ package com.wolfpaw.consigliere.ui.screens.plan
  * Колонка это данные, а не место на экране: набор задаёт список колонок, а ширина и порядок
  * считаются по настоящим числам (пп. 3 и 4 `docs/spec/plan-goals.md`).
  */
-internal enum class PlanColumn(val id: String, val title: String) {
+internal enum class PlanColumn(val id: String, val title: String, val talk: String = title) {
     MONTH("month", "Месяц"),
     INCOME("income", "Доход"),
     LOANS("loans", "Кредиты"),
     BILLS("bills", "Платежи"),
-    PREPAY("prepay", "Досроч."),
+    /** В шапке стоит сокращение ради ширины колонки, диктор читает полное слово (`B-312`). */
+    PREPAY("prepay", "Досроч.", "Досрочка"),
     GOALS("goals", "Цели"),
     LIFE("life", "Жизнь"),
     /**
      * Обязательные платежи месяца: кредиты и платежи по счетам. Досрочка и цели сюда не входят:
      * это решения человека, а не обязательства (решение владельца 29.11, `B-121`).
      */
-    SETASIDE("setaside", "Обязат."),
+    SETASIDE("setaside", "Обязат.", "Обязательные"),
     /**
      * Все обязательства месяца одной суммой: кредиты, платежи, досрочка и цели.
      * Называется «Всего», потому что «Платежи» занято платежами по счетам (`B-121`).

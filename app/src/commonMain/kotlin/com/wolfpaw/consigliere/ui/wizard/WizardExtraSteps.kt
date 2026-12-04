@@ -2,6 +2,8 @@ package com.wolfpaw.consigliere.ui.wizard
 
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,7 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -36,12 +41,16 @@ import com.wolfpaw.consigliere.data.draft.DraftWithholding
 import com.wolfpaw.consigliere.data.draft.WizardDraft
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.KitChip
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.title
+import com.wolfpaw.consigliere.ui.screens.money.PayslipPayKind
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
+import com.wolfpaw.consigliere.ui.screens.money.payDayText
+import com.wolfpaw.consigliere.ui.screens.money.payslipPaysOf
 
 /**
  * Шаги мастера, которых не было в первой версии: работа по частям (кто, сколько платят, как вы работаете,
@@ -421,7 +430,15 @@ internal fun BonusStep(draft: WizardDraft) {
             WizardChips {
                 DraftBonusPeriod.entries.forEach { period ->
                     WizardChoice(
+                        // Короткие слова вместо переноса (слова владельца 05.12, `B-315`, `B-316`):
+                        // «Каждый месяц» на узкой кнопке обрезалось до «Кажд…». Полное имя читает
+                        // диктор, заголовок «Как часто платят» объясняет смысл.
                         title = when (period) {
+                            DraftBonusPeriod.MONTHLY -> "Месяц"
+                            DraftBonusPeriod.QUARTERLY -> "Квартал"
+                            DraftBonusPeriod.YEARLY -> "Год"
+                        },
+                        talk = when (period) {
                             DraftBonusPeriod.MONTHLY -> "Каждый месяц"
                             DraftBonusPeriod.QUARTERLY -> "Раз в квартал"
                             DraftBonusPeriod.YEARLY -> "Раз в год"
@@ -429,11 +446,8 @@ internal fun BonusStep(draft: WizardDraft) {
                         selected = job.bonusPeriod == period,
                         tag = "wizard-job-bonus-period-$i-${period.name}",
                         icon = KitIcon.CASH,
-                        hint = when (period) {
-                            DraftBonusPeriod.MONTHLY -> "12 выплат в году"
-                            DraftBonusPeriod.QUARTERLY -> "март, июнь, сентябрь, декабрь"
-                            DraftBonusPeriod.YEARLY -> "один раз в году"
-                        },
+                        // Подсказки у трёх кнопок убраны (`B-316`): строка «март, июнь, сентябрь,
+                        // декабрь» переносилась и делала среднюю кнопку выше соседних.
                     ) {
                         WizardDraftStore.change { d -> d.withJob(i) { it.copy(bonusPeriod = period) } }
                     }
@@ -516,7 +530,16 @@ internal fun PayslipStep(draft: WizardDraft, asOf: Date) {
     } else {
         val profile = draft.toProfile(asOf)
         val engine = remember(profile, asOf) { Engine(profile, asOf = asOf) }
-        profile.jobs.forEach { job -> PayslipPreview(engine, job.name, job.id, asOf.ym) }
+        // Листок можно посмотреть за любой месяц условий оклада (слова владельца 05.12, `B-317`).
+        // По умолчанию открыт текущий месяц: ответ владельца 05.12.
+        profile.jobs.forEachIndexed { index, job ->
+            var month by remember(job.id) { mutableStateOf(asOf.ym) }
+            val months = remember(job.id, asOf.y, asOf.m) { payslipMonths(job, asOf) }
+            PayslipMonthPick(months, month, index) { month = it }
+            PayslipPreview(engine, job.name, job.id, month)
+        }
+        // Личный календарь работы: здесь же, потому что отпуск и больничный меняют именно листок.
+        WizardCalendarCard(draft, asOf, engine)
     }
     KitLabel("УДЕРЖАНИЯ ИЗ ЗАРПЛАТЫ")
     WizardNote("Больше половины выплаты удержать нельзя: остаток перенесётся на следующий раз. Шаг можно пропустить.")
@@ -537,6 +560,30 @@ internal fun PayslipStep(draft: WizardDraft, asOf: Date) {
  * Расчётный листок работы на текущий месяц: то же, что человек увидит в листке на «Деньгах».
  * Ничего не вводит и не сохраняет: это показ уже введённых условий.
  */
+/** Ряд месяцев листка: от начала оклада и на полгода вперёд (`B-317`).
+ *
+ * Месяцев бывает много (оклад задан на годы назад), поэтому ряд листается вбок. Подпись короткая:
+ * «дек 2026». Нажатие показывает листок этого месяца в той же карточке ниже.
+ */
+@Composable
+private fun PayslipMonthPick(months: List<YearMonth>, selected: YearMonth, jobIndex: Int, onPick: (YearMonth) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        KitText("Листок за месяц", color = Kit.Muted, size = KitType.Label)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            months.forEach { ym ->
+                KitChip(
+                    text = payslipMonthLabel(ym),
+                    selected = ym == selected,
+                    tag = "wizard-payslip-month-$jobIndex-" + ym,
+                ) { onPick(ym) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PayslipPreview(engine: Engine, jobTitle: String, jobId: JobId, ym: YearMonth) {
     val slip = remember(engine, jobId, ym) { engine.payslip(jobId, ym) }
@@ -556,8 +603,15 @@ private fun PayslipPreview(engine: Engine, jobTitle: String, jobId: JobId, ym: Y
         if (slip.north.v > 0L) PayLine("Северная", rubText(slip.north) + "\u00A0₽")
         PayLine("Начислено", rubText(slip.gross) + "\u00A0₽", strong = true)
         PayLine("НДФЛ", "−" + rubText(slip.ndfl) + "\u00A0₽")
-        PayLine("Аванс " + dayText(slip.advanceDate), rubText(slip.advanceNet) + "\u00A0₽")
-        PayLine("Зарплата " + dayText(slip.salaryDate), rubText(slip.salaryNet) + "\u00A0₽", strong = true)
+        // Выплаты по порядку дат (слова владельца 05.12, `B-317`): 10.12 раньше 25.12.
+        payslipPaysOf(slip).forEach { pay ->
+            val salary = pay.kind == PayslipPayKind.SALARY
+            PayLine(
+                (if (salary) "Зарплата " else "Аванс ") + payDayText(pay.date),
+                rubText(pay.amount) + "\u00A0₽",
+                strong = salary,
+            )
+        }
     }
 }
 
@@ -580,10 +634,6 @@ private fun PayLine(label: String, value: String, strong: Boolean = false) {
         )
     }
 }
-
-/** День выплаты без года: «10.12». Год лишний, листок всегда про свой месяц. */
-private fun dayText(d: Date): String =
-    d.d.toString().padStart(2, '0') + "." + d.m.toString().padStart(2, '0')
 
 /** Карточка удержания: вид, правило в доле или сумме, сроки и получатель. */
 @Composable

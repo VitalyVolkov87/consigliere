@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitIcon
@@ -27,6 +28,8 @@ import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitField
 import com.wolfpaw.consigliere.ui.kit.countTyping
+import com.wolfpaw.consigliere.ui.kit.labelMaxLines
+import com.wolfpaw.consigliere.ui.kit.labelWraps
 import com.wolfpaw.consigliere.ui.kit.dayTyping
 import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.percentTyping
@@ -115,6 +118,8 @@ internal fun RowScope.WizardChoice(
     tag: String,
     icon: KitIcon,
     hint: String? = null,
+    /** Полное имя для диктора, когда на кнопке стоит короткое (`B-315`). */
+    talk: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -125,22 +130,33 @@ internal fun RowScope.WizardChoice(
                 if (selected) Kit.Selected else Kit.SurfaceHigh,
                 RoundedCornerShape(Kit.RadiusSmall),
             )
-            .accessibleClick({ onClick() }, if (selected) "$title, выбрано" else title)
+            .accessibleClick({ onClick() }, (talk ?: title) + if (selected) ", выбрано" else "")
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         KitIconView(icon, if (selected) Kit.Accent else Kit.Muted, 18.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            // Решение владельца 05.12 (`B-315`, `B-316`): на обычном шрифте название одной строкой,
+            // иначе «Каждый месяц» рвался на «Кажды» и «й», а кнопки ряда выходили разной высоты.
             KitText(
                 title,
                 color = if (selected) Kit.Text else Kit.Muted,
                 size = KitType.Body,
                 weight = if (selected) FontWeight.Medium else null,
-                maxLines = 2,
+                maxLines = labelMaxLines(scale),
+                overflow = TextOverflow.Ellipsis,
             )
             if (hint != null) {
-                KitText(hint, color = Kit.Faint, size = KitType.Caption, lineHeight = 14f, maxLines = 2)
+                KitText(
+                    hint,
+                    color = Kit.Faint,
+                    size = KitType.Caption,
+                    lineHeight = 14f,
+                    maxLines = if (labelWraps(scale)) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         if (selected) KitIconView(KitIcon.CHECK, Kit.Accent, 14.dp, stroke = 2.2f)

@@ -310,7 +310,9 @@ fun OpSheet(
     val categoryTiles = remember { com.wolfpaw.consigliere.ui.categories.visibleCategories(profile) }
     var categoryFill by remember { mutableStateOf(CategoryFill()) }
     val category = categoryFill.name
-    var account by remember { mutableStateOf(startFrom ?: defaultSpendAccount(profile)) }
+    // Источник перевода не бывает получателем: лист «перевод на этот счёт» иначе открывался бы
+    // с переводом счёта на себя (дефект найден 05.12 на карточке «платежи без прихода»).
+    var account by remember { mutableStateOf(startFrom ?: defaultTransferSource(profile, startTo)) }
     var toAccount by remember {
         mutableStateOf(
             startTo ?: profile.accounts.firstOrNull { it.savings }?.id ?: defaultSpendAccount(profile),
@@ -1372,6 +1374,21 @@ private fun defaultSpendAccount(profile: Profile): AccountId =
     profile.accounts.firstOrNull { it.holdsFreeMoney }?.id
         ?: profile.accounts.firstOrNull { it.kind == Account.Kind.CREDIT_CARD }?.id
         ?: firstAccount(profile)
+
+/**
+ * Откуда переводить, когда в листе задан только получатель ([target]).
+ *
+ * Сначала «Наличные»: туда падает доход без привязки (`B-314`), и деньги на переводе обычно оттуда.
+ * Потом обычный счёт трат. Сам получатель источником не бывает: перевод счёта на себя это не перевод.
+ */
+internal fun defaultTransferSource(profile: Profile, target: com.wolfpaw.consigliere.core.model.AccountId?): com.wolfpaw.consigliere.core.model.AccountId =
+    listOfNotNull(
+        profile.accounts.firstOrNull { it.kind == Account.Kind.CASH && it.id != target }?.id,
+        defaultSpendAccount(profile).takeIf { it != target },
+        profile.accounts.firstOrNull { it.id != target && it.holdsFreeMoney }?.id,
+        profile.accounts.firstOrNull { it.id != target }?.id,
+        defaultSpendAccount(profile),
+    ).first()
 
 /** Название счёта словами; счёт без записи в профиле показывается как «Карта». */
 private fun accountName(profile: Profile, id: AccountId): String =

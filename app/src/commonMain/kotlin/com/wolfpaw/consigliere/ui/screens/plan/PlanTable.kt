@@ -471,7 +471,7 @@ private fun PlanCaption(
                     actionTitle,
                     active = false,
                     tag = "plan-fullscreen",
-                    description = "Таблица на весь экран, без шапки и нижней панели",
+                    description = "Развернуть таблицу на весь экран",
                     onClick = onFullScreen,
                 )
             }
@@ -1016,7 +1016,7 @@ private fun rowDescription(row: PlanRow, columns: List<PlanColumn>, current: Boo
         .filter { it != PlanColumn.MONTH }
         .joinToString(", ") { column ->
             val value = row.value(column)
-            column.title + " " + if (value == null) "нет данных" else rubRoundText(value) + " рублей"
+            column.talk + " " + if (value == null) "нет данных" else rubRoundText(value) + " рублей"
         }
     return head + monthTitle(row.month.ym.m) + " " + row.month.ym.y + ": " + values + ". " + tail
 }

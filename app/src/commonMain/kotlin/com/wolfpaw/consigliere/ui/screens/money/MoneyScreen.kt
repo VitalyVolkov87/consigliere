@@ -313,7 +313,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         cards = warnCards(
                             setAside = setAsideForWarn,
                             shorts = monthShorts,
-                            incomeAccounts = engine?.incomeAccounts.orEmpty(),
+                            // Обеспеченность считает движок: доход ИЛИ перевод, в том числе
+                            // по расписанию (слова владельца 05.12, `B-313`).
+                            fundedAccounts = engine?.fundedAccounts.orEmpty(),
                             payByAccount = payByAccount,
                             unbound = unbound,
                         ),
@@ -945,8 +947,9 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
         Modifier
             .fillMaxWidth()
             // Три суммы это один вход в сверку (слова владельца 04.12): нажатие на любую из них
-            // открывает тот же список счетов, что и подпись даты.
-            .accessibleClick(onReconcile, "Сверить остатки. " + reconcileStamp(last))
+            // открывает тот же список счетов, что и подпись даты. Диктор читает все три числа
+            // из подписи узла: `clearAndSetSemantics` стирает тексты внутри (`B-308`).
+            .accessibleClick(onReconcile, metricsTalk(now.ownMoney, now.freeCredit, now.savings, last))
             .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
             .padding(vertical = 12.dp)
             .testTag("now-metrics"),
@@ -1076,6 +1079,22 @@ internal fun reconcileStamp(last: com.wolfpaw.consigliere.core.Date?): String {
     fun two(v: Int): String = v.toString().padStart(2, '0')
     return "Дата последней сверки: " + two(last.d) + "." + two(last.m) + "." + two(last.y % 100)
 }
+
+/**
+ * Подпись блока трёх сумм для диктора: все три числа и дата сверки одной строкой (`B-308`).
+ *
+ * До волны 185 узел читался только как «Сверить остатки. Дата…»: `clearAndSetSemantics` стирал
+ * подписи и числа внутри блока, и слепой человек не слышал ни «Свои деньги», ни «Накопления».
+ * Числа берутся с копейками, а не округлёнными: в озвучивании место есть, и терять точность незачем.
+ */
+internal fun metricsTalk(
+    own: com.wolfpaw.consigliere.core.Kop,
+    credit: com.wolfpaw.consigliere.core.Kop,
+    savings: com.wolfpaw.consigliere.core.Kop,
+    last: com.wolfpaw.consigliere.core.Date?,
+): String = "Сверить остатки. Свои деньги " + rubAmount(own) +
+    ". " + CREDIT_LIMIT_LABEL + " " + rubAmount(credit) +
+    ". Накопления " + rubAmount(savings) + ". " + reconcileStamp(last)
 
 /** Строка включённого сценария на главном: название и кнопка в «План». */
 internal const val SCENARIO_ON_TITLE: String = "Сценарий включён"

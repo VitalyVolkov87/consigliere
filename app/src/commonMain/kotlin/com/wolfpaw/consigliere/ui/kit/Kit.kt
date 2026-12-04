@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
@@ -656,6 +657,18 @@ fun KitRow(
 }
 
 /**
+ * Сколько строк занимает подпись кнопки или чипа при системном шрифте [fontScale].
+ *
+ * Решение владельца 05.12 (`B-315`): «Речь не про шрифт 2.0, а про 1.0». На обычном шрифте подпись
+ * стоит одной строкой с многоточием, полное имя остаётся в озвучке; с 1,25 подпись переносится,
+ * как раньше, потому что обрезать слово на крупном шрифте значит спрятать его от человека.
+ */
+internal fun labelMaxLines(fontScale: Float): Int = if (fontStepOf(fontScale).isBig) 2 else 1
+
+/** Переносится ли подпись на вторую строку: только на крупном шрифте (`B-315`). */
+internal fun labelWraps(fontScale: Float): Boolean = fontStepOf(fontScale).isBig
+
+/**
  * Кнопка действия: одна на экран, заметная. Вторая кнопка рядом с ней делается вторичной,
  * иначе два кобальтовых прямоугольника спорят за внимание и непонятно, что главное.
  *
@@ -731,11 +744,12 @@ fun KitButton(
                 fontSize = (if (small) KitType.Label else KitType.Emphasis).sp,
                 fontWeight = if (secondary) FontWeight.Medium else FontWeight.SemiBold,
                 lineHeight = (if (small) KitType.NoteLine else KitType.EmphasisLine).sp,
-                // Две строки вместо одной (решение 01.12, `B-201`): при 320 dp и шрифте 2,0
-                // «Проверить покупку» обрезалась до «Проверить покупк». Кегль не уменьшаем
-                // и слово не рвём: подпись переносится по пробелу.
-                maxLines = 2,
-                softWrap = true,
+                // Решение владельца 05.12 (`B-315`): на обычном шрифте подпись одна строка с
+                // многоточием, полное имя читает диктор (оно в `description`). С 1,25 подпись
+                // переносится, как с волны 104 (`B-201`): там обрезать слово нельзя.
+                maxLines = labelMaxLines(androidx.compose.ui.platform.LocalDensity.current.fontScale),
+                softWrap = labelWraps(androidx.compose.ui.platform.LocalDensity.current.fontScale),
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
         }
@@ -801,6 +815,10 @@ fun KitChip(
             color = if (selected) Kit.Accent else Kit.Text,
             fontSize = KitType.Body.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            // Обычный шрифт: чип одной строкой, длинное имя обрезается многоточием (`B-315`).
+            // Крупный шрифт переносит подпись, как раньше: слово целиком важнее высоты ряда.
+            maxLines = if (labelWraps(androidx.compose.ui.platform.LocalDensity.current.fontScale)) Int.MAX_VALUE else 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

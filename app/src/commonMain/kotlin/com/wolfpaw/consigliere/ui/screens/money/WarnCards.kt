@@ -31,20 +31,27 @@ internal sealed interface WarnCard {
         override val talk: String get() = accountShortTitle(short)
     }
 
-    /** Платежи к счёту привязаны, а доход нет: сравнение не с чем, просим привязать доход. */
-    data class NoIncome(val parts: List<Pair<String, Kop>>) : WarnCard {
-        /** Имена счетов, к которым не привязан доход. */
+    /**
+     * Платежи к счёту привязаны, а денег на него не приходит: ни дохода, ни переводов.
+     *
+     * Слова владельца 05.12 (`B-313`): «Почему именно доход не привязан. Может, на эту карту я не
+     * получаю доход, но регулярно перевожу с других карт, чтобы вносить платежи». Поэтому дело
+     * называется «платежи без прихода», а действие это перевод: счёт, на который регулярно
+     * переводят, получает честную нехватку ([Short]), а не эту карточку.
+     */
+    data class NoIncome(val parts: List<Pair<String, Kop>>, val shorts: List<AccountShort>) : WarnCard {
+        /** Имена счетов, на которые не приходит ни доход, ни перевод. */
         val names: List<String> get() = parts.map { it.first }
         val monthly: Kop get() = Kop(parts.sumOf { it.second.v })
         override val title: String
-            get() = if (names.size == 1) "«" + names[0] + "»: доход не привязан" else "Доход не привязан к счетам"
+            get() = if (names.size == 1) "«" + names[0] + "»: платежи без прихода" else "Платежи без прихода"
         override val value: String
             get() = if (monthly.v > 0L) {
-                (if (names.size == 1) "с него уходит " else "с них уходит ") + rubText(monthly) + " ₽ в месяц"
+                (if (names.size == 1) "с него уходит " else "с них уходит ") + rubText(monthly) + " ₽ в месяц"
             } else {
-                "доход не привязан ни к какому счёту"
+                "на этот счёт не приходит ни доход, ни перевод"
             }
-        override val talk: String get() = title + ". " + value + ". Привязать доход"
+        override val talk: String get() = title + ". " + value + ". Настроить перевод"
     }
 
     /** Отложенное в минусе: обязательные платежи и желаемое отложить больше, чем есть. */
@@ -66,25 +73,26 @@ internal sealed interface WarnCard {
  * Дела месяца в порядке ленты: счета с нехваткой по дате, затем счета без привязанного дохода,
  * затем отложенное, затем записи без счёта.
  *
- * [incomeAccounts] это счета, которым план приносит доход ([Engine.incomeAccounts]). Счёт вне этого
- * множества получает карточку «доход не привязан» вместо минуса.
+ * [fundedAccounts] это счета, которым план приносит деньги: доход или перевод ([Engine.fundedAccounts]).
+ * Счёт вне этого множества получает карточку «платежи без прихода» вместо минуса.
  * [payByAccount] это обязательные платежи месяца по счетам: число для такой карточки.
  */
 internal fun warnCards(
     setAside: Kop,
     shorts: List<AccountShort>,
-    incomeAccounts: Set<AccountId>,
+    fundedAccounts: Set<AccountId>,
     payByAccount: Map<AccountId, Kop>,
     unbound: EngineUnbound,
 ): List<WarnCard> = buildList {
-    shorts.filter { it.account in incomeAccounts }
+    shorts.filter { it.account in fundedAccounts }
         .sortedBy { it.date.y * 10000 + it.date.m * 100 + it.date.d }
         .forEach { add(WarnCard.Short(it)) }
-    val withoutIncome = shorts.filter { it.account !in incomeAccounts }
-    if (withoutIncome.isNotEmpty()) {
+    val unfunded = shorts.filter { it.account !in fundedAccounts }
+    if (unfunded.isNotEmpty()) {
         add(
             WarnCard.NoIncome(
-                withoutIncome.map { it.name to (payByAccount[it.account] ?: Kop(0)) },
+                parts = unfunded.map { it.name to (payByAccount[it.account] ?: Kop(0)) },
+                shorts = unfunded,
             ),
         )
     }
