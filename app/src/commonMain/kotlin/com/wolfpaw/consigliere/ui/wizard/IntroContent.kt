@@ -228,7 +228,7 @@ internal enum class IntroGo { NEXT, HELP, DEMO, OWN, CONTINUE }
 internal data class IntroAction(val label: String, val icon: KitIcon?, val talk: String, val go: IntroGo)
 
 /** Низ страницы: полная формулировка над кнопкой, главная кнопка и не больше двух вторичных. */
-internal data class IntroActions(val lead: String, val primary: IntroAction, val secondary: List<IntroAction>)
+internal data class IntroActions(val primary: IntroAction, val secondary: List<IntroAction>)
 
 private fun demoAction() = IntroAction(
     "Учебный пример",
@@ -252,13 +252,6 @@ private fun continueAction() = IntroAction(
 )
 
 /**
- * Подпись под точками стартовой страницы: называет столько страниц, сколько точек (`B-90`).
- * Было «Четыре страницы» при пяти точках: человек считал точки и читал другое число.
- */
-internal val introStartLead: String =
-    "Шесть страниц: план, зарплата, ровные месяцы, кредиты, цели, минимум ввода."
-
-/**
  * Кнопки страницы. [hasDraft] значит, что мастер уже начинали: тогда главная кнопка это
  * «Продолжить», и она возвращает на тот же шаг с теми же значениями.
  *
@@ -266,7 +259,6 @@ internal val introStartLead: String =
  */
 internal fun introActions(page: Int, hasDraft: Boolean): IntroActions = when {
     page <= 0 && hasDraft -> IntroActions(
-        lead = "Мастер не закончен: «Продолжить» вернёт на тот же шаг.",
         primary = continueAction(),
         secondary = listOf(
             IntroAction(
@@ -279,12 +271,10 @@ internal fun introActions(page: Int, hasDraft: Boolean): IntroActions = when {
         ),
     )
     page <= 0 -> IntroActions(
-        lead = introStartLead,
         primary = IntroAction("Как работает", null, "Как работает: пять страниц объяснения", IntroGo.HELP),
         secondary = listOf(demoAction(), ownAction()),
     )
     page >= INTRO_PAGES - 1 -> IntroActions(
-        lead = "Дальше мастер: доходы, платежи, долги, счета.",
         primary = if (hasDraft) {
             continueAction()
         } else {
@@ -293,7 +283,6 @@ internal fun introActions(page: Int, hasDraft: Boolean): IntroActions = when {
         secondary = listOf(demoAction()),
     )
     else -> IntroActions(
-        lead = "Дальше " + introPageSubject(page) + ". «Пропустить» закроет объяснение.",
         primary = IntroAction("Дальше", null, "Дальше: следующая страница объяснения", IntroGo.NEXT),
         secondary = listOf(
             demoAction(),
@@ -305,15 +294,6 @@ internal fun introActions(page: Int, hasDraft: Boolean): IntroActions = when {
             ),
         ),
     )
-}
-
-/** О чём следующая страница: нужно для строки над кнопкой. */
-internal fun introPageSubject(page: Int): String = when (page) {
-    1 -> "расчётный листок"
-    2 -> "ровные месяцы"
-    3 -> "досрочка по кредитам"
-    4 -> "минимум ручного ввода"
-    else -> "объяснение"
 }
 
 /** Подпись страницы: надстрочная строка, заголовок, текст и тихое пояснение под ним. */

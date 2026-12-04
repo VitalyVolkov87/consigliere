@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.wizard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -88,7 +90,7 @@ fun IntroScreen(
 
     val go: (IntroGo) -> Unit = { target ->
         when (target) {
-            IntroGo.NEXT -> page += 1
+            IntroGo.NEXT -> page = (page + 1).coerceAtMost(INTRO_PAGES - 1)
             IntroGo.HELP -> page = 1
             IntroGo.DEMO -> onDemo()
             IntroGo.OWN -> onStart()
@@ -96,7 +98,32 @@ fun IntroScreen(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Kit.Bg)) {
+    var dragX by remember { mutableStateOf(0f) }
+    val swipeThreshold = with(LocalDensity.current) { 64.dp.toPx() }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Kit.Bg)
+            // Свайп влево и вправо листает страницы. Точки остаются вторым способом.
+            .pointerInput(page) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onHorizontalDrag = { change, amount ->
+                        dragX += amount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        if (dragX <= -swipeThreshold) {
+                            page = (page + 1).coerceAtMost(INTRO_PAGES - 1)
+                        } else if (dragX >= swipeThreshold) {
+                            page = (page - 1).coerceAtLeast(0)
+                        }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                )
+            },
+    ) {
         // Узкий или низкий экран и крупный шрифт идут одной прокруткой: на 320 dp свободного места
         // на раскладку макета нет, и знак вместе с чипами не встаёт рядом с текстом.
         val oneScroll = introOneScroll(
@@ -453,7 +480,6 @@ private fun IntroFooter(page: Int, hasDraft: Boolean, onPage: (Int) -> Unit, onP
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
         IntroDots(page, onPage)
-        KitText(actions.lead, color = Kit.Muted, size = KitType.Small, lineHeight = KitType.NoteLine)
         KitButton(
             actions.primary.label,
             fullWidth = true,
