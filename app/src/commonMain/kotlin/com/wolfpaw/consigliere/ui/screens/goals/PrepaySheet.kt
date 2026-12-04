@@ -65,6 +65,9 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
     var minimumText by remember {
         mutableStateOf(if (profile.prepayMinimum.v > 0L) rubText(profile.prepayMinimum) else "")
     }
+    // Всё, что осталось после жизни, в досрочку (слова владельца 05.12: «где отдавать всё, кроме
+    // заложенной суммы на жизнь»). Это политика остатка месяца PREPAY, она уже есть в профиле.
+    var rest by remember { mutableStateOf(profile.remainderPolicy == com.wolfpaw.consigliere.core.model.RemainderPolicy.PREPAY) }
     var effect by remember { mutableStateOf(profile.prepayEffect) }
     var strategy by remember { mutableStateOf(profile.strategy) }
     var order by remember { mutableStateOf(profile.prepayOrder.ifEmpty { profile.loans.map { it.id } }) }
@@ -72,7 +75,22 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Досрочка", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            Field("Сколько в месяц, руб", amount, "prepay-amount", "Сумма досрочки") { amount = it; error = null }
+            KitTitle("Сколько отдавать")
+            ChoiceRow(
+                title = "Фиксированная сумма в месяц",
+                hint = "каждый месяц одна и та же досрочка",
+                selected = !rest,
+                tag = "prepay-mode-fixed",
+            ) { rest = false }
+            if (!rest) {
+                Field("Сумма в месяц, руб", amount, "prepay-amount", "Сумма досрочки") { amount = it; error = null }
+            }
+            ChoiceRow(
+                title = "Всё, что осталось после жизни",
+                hint = "жизнь по плану, остальные деньги месяца в досрочку",
+                selected = rest,
+                tag = "prepay-mode-rest",
+            ) { rest = true }
             Field("С какого месяца, мм.гггг", fromText, "prepay-from", "Месяц начала досрочки") { fromText = it; error = null }
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }
             Field(
@@ -183,13 +201,24 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                         } else {
                             state.edit { p ->
                                 p.copy(
-                                    prepay = Kop(sum),
+                                    // Режимы исключают друг друга: «после жизни» не складывается с суммой.
+                                    prepay = if (rest) Kop(0) else Kop(sum),
                                     prepayFrom = from,
                                     prepayDay = day,
                                     prepayMinimum = Kop(minimum),
                                     prepayEffect = effect,
                                     strategy = strategy,
                                     prepayOrder = if (strategy == "custom") order else emptyList(),
+                                    // «Всё, что осталось после жизни» это политика остатка месяца.
+                                    // Выключение возвращает NONE только если включённой была именно досрочка:
+                                    // накопления и «ничего» человек настраивал в своём листе, их не трогаем.
+                                    remainderPolicy = when {
+                                        rest -> com.wolfpaw.consigliere.core.model.RemainderPolicy.PREPAY
+                                        p.remainderPolicy == com.wolfpaw.consigliere.core.model.RemainderPolicy.PREPAY ->
+                                            com.wolfpaw.consigliere.core.model.RemainderPolicy.NONE
+                                        else -> p.remainderPolicy
+                                    },
+                                    fixedSide = if (rest) com.wolfpaw.consigliere.core.model.FixedSide.LIFE else p.fixedSide,
                                 )
                             }
                             onClose()
@@ -235,8 +264,8 @@ internal data class PrepayStrategyOption(val key: String, val title: String, val
 
 /** Четыре порядка долгов с описаниями (3.16). Проценты и даты считает один движок. */
 internal val prepayStrategyOptions: List<PrepayStrategyOption> = listOf(
-    PrepayStrategyOption("rate", "Сначала дорогие", "досрочка уходит в кредит с самой высокой ставкой: меньше процентов"),
-    PrepayStrategyOption("small", "Сначала маленькие", "закрываем маленькие долги: платежи освобождаются быстрее"),
+    PrepayStrategyOption("rate", "Лавина: сначала дорогие", "досрочка уходит в кредит с самой высокой ставкой: меньше процентов"),
+    PrepayStrategyOption("small", "Снежный ком: сначала маленькие", "закрываем маленькие долги: платежи освобождаются быстрее"),
     PrepayStrategyOption("free", "Быстрее освободить платёж", "сначала долг с самым большим платежом: освободить деньги месяца"),
     PrepayStrategyOption("custom", "Свой порядок", "очередь задаёте вы: стрелками ниже"),
 )
