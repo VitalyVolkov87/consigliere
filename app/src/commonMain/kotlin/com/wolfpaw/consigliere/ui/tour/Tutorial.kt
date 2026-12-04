@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.Tab
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitText
@@ -66,7 +67,7 @@ internal data class TourStep(
     val capFromBottom: Boolean = false,
 )
 
-/** Шесть шагов по главному экрану: сверху вниз, от месяца до нижних вкладок. */
+/** Восемь шагов: шесть по «Деньгам», два по «Плану», в конце нижние вкладки. */
 internal val TOUR_STEPS: List<TourStep> = listOf(
     TourStep(
         key = "money-header",
@@ -96,11 +97,36 @@ internal val TOUR_STEPS: List<TourStep> = listOf(
         capFromBottom = true,
     ),
     TourStep(
+        key = "plan-chart",
+        title = "План на месяцы",
+        text = "План считает месяцы вперёд: сколько останется после кредитов, платежей, целей и жизни. Нажмите на месяц, чтобы открыть его.",
+    ),
+    TourStep(
+        key = "plan-table",
+        title = "Таблица месяцев",
+        text = "Каждая строка это месяц. Кредиты, платежи, досрочка, цели и жизнь стоят отдельными столбцами.",
+        capHeightDp = 190,
+    ),
+    TourStep(
         key = "bottom-bar",
         title = "Четыре раздела",
         text = "«План» считает месяцы вперёд, «Цели» показывает капитал и долги, «Данные» хранит счета и правила.",
     ),
 )
+
+/**
+ * На какую вкладку встаёт обзор на этом шаге.
+ *
+ * Деньги идут первыми, потом обзор сам открывает План и показывает его диаграмму и таблицу.
+ */
+internal fun tourTabFor(step: Int): Tab? {
+    val key = TOUR_STEPS.getOrNull(step)?.key ?: return null
+    return when {
+        key.startsWith("plan-") -> Tab.PLAN
+        step == 0 -> Tab.MONEY
+        else -> null
+    }
+}
 
 /**
  * Где стоят элементы экрана, в координатах корня композиции.

@@ -96,9 +96,12 @@ fun MoneyField(
     tag: String,
     hint: String? = null,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         KitLabel(label)
-        Box(Modifier.heightIn(min = Kit.Touch).kitInputBox()) {
+        Box(
+            Modifier.heightIn(min = Kit.Touch).kitInputBox(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,

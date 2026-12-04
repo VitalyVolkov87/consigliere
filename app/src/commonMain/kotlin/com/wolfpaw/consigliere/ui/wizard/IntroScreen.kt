@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,12 +80,10 @@ fun IntroScreen(
     onContinue: () -> Unit = onStart,
 ) {
     var page by remember { mutableStateOf(0) }
-    val artScroll = rememberScrollState()
     val copyScroll = rememberScrollState()
 
     // Новая страница всегда начинается сверху, иначе человек попадает в середину чужого текста.
     LaunchedEffect(page) {
-        artScroll.scrollTo(0)
         copyScroll.scrollTo(0)
     }
 
@@ -170,50 +169,66 @@ fun IntroScreen(
                     }
                 }
             } else {
+                // Рисунок получает одно место на всех страницах, поэтому при свайпе не прыгает
+                // ни он, ни текст. Текст стоит по центру между низом рисунка и точками.
+                val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.25f)
+                val artHeight = (INTRO_ART_HEIGHT_DP * fontScale).dp
+                val copyMinHeight = (INTRO_COPY_MIN_HEIGHT_DP * fontScale).dp
                 Column(Modifier.weight(1f).fillMaxWidth()) {
-                    // Верхняя часть отдана рисунку: знак стоит по центру того места, что осталось
-                    // от текста и кнопок, как в макете `s1-p01`.
-                    BoxWithConstraints(
-                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = Kit.ScreenPad),
-                    ) {
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(artScroll)
-                                .heightIn(min = maxHeight),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            IntroPicture(page)
-                        }
-                    }
-
-                    // Текст стоит сразу над кнопками: так его читают перед нажатием.
-                    Column(
+                    Spacer(Modifier.weight(0.55f))
+                    Box(
                         Modifier
                             .fillMaxWidth()
-                            .verticalScroll(copyScroll)
+                            .height(artHeight)
                             .padding(horizontal = Kit.ScreenPad),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        IntroCopyBlock(introPageCopy(page))
+                        IntroPicture(page, Modifier.fillMaxSize())
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        // Низ текста доходит до центра точек, а не до верха их касания:
+                        // только тогда текст стоит посередине между рисунком и точками.
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = Kit.ScreenPad)
+                                .padding(bottom = Kit.Touch / 2),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = copyMinHeight)
+                                    .verticalScroll(copyScroll),
+                            ) {
+                                IntroCopyBlock(introPageCopy(page))
+                            }
+                        }
+                        IntroDots(
+                            page,
+                            { page = it },
+                            Modifier.align(Alignment.BottomCenter).padding(horizontal = Kit.ScreenPad),
+                        )
                     }
                 }
             }
 
             // Действия стоят внизу экрана, а не сразу под текстом: на большом экране между ними
             // была пустая полоса в половину экрана. На низком экране они в общем потоке.
-            if (!oneScroll) IntroFooter(page, hasDraft, { page = it }, go)
+            if (!oneScroll) IntroFooter(page, hasDraft, { page = it }, go, withDots = false)
         }
     }
 }
 
 /** Рисунок страницы: знак с чипами или мини-карточка. На низком экране знак и чипы стоят отдельно. */
 @Composable
-private fun IntroPicture(page: Int) {
-    if (page == 0) {
-        IntroMarkAndChips(INTRO_MARK_FULL_DP.dp)
-    } else {
-        introArt(page)?.let { art -> IntroArtCard(art) }
+private fun IntroPicture(page: Int, modifier: Modifier = Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (page == 0) {
+            IntroMarkAndChips(INTRO_MARK_FULL_DP.dp)
+        } else {
+            introArt(page)?.let { art -> IntroArtCard(art, Modifier.fillMaxSize()) }
+        }
     }
 }
 
@@ -277,8 +292,11 @@ private fun IntroCopyBlock(copy: IntroCopy) {
 
 /** Мини-карточка страницы: рисунок, оговорка и слово «Учебный пример» под ним. */
 @Composable
-private fun IntroArtCard(art: IntroArt) {
-    KitCard {
+private fun IntroArtCard(art: IntroArt, modifier: Modifier = Modifier) {
+    KitCard(
+        modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    ) {
         when (art.kind) {
             IntroArtKind.SHEET -> SheetArt(art)
             IntroArtKind.BARS -> BarsArt(art)
@@ -473,13 +491,19 @@ private fun ArtRow(line: IntroLine) {
 
 /** Низ страницы: точки, полная формулировка над кнопкой, главная кнопка и вторичные в ряд. */
 @Composable
-private fun IntroFooter(page: Int, hasDraft: Boolean, onPage: (Int) -> Unit, onPrimary: (IntroGo) -> Unit) {
+private fun IntroFooter(
+    page: Int,
+    hasDraft: Boolean,
+    onPage: (Int) -> Unit,
+    onPrimary: (IntroGo) -> Unit,
+    withDots: Boolean = true,
+) {
     val actions = introActions(page, hasDraft)
     Column(
         Modifier.padding(horizontal = Kit.ScreenPad, vertical = Kit.ScreenPad),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
-        IntroDots(page, onPage)
+        if (withDots) IntroDots(page, onPage)
         KitButton(
             actions.primary.label,
             fullWidth = true,
@@ -528,9 +552,9 @@ private fun IntroFooter(page: Int, hasDraft: Boolean, onPage: (Int) -> Unit, onP
  * поэтому объяснения можно листать в обе стороны, а не только вперёд.
  */
 @Composable
-private fun IntroDots(page: Int, onPage: (Int) -> Unit) {
+private fun IntroDots(page: Int, onPage: (Int) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .semantics { contentDescription = "Страница ${page + 1} из $INTRO_PAGES" },
         horizontalArrangement = Arrangement.Center,

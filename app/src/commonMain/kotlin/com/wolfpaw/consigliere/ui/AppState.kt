@@ -289,7 +289,14 @@ class AppState(
     /** Дальше: последний шаг закрывает обзор той же отметкой, что «Понятно». */
     fun tourNext() {
         if (tourStep < 0) return
-        if (com.wolfpaw.consigliere.ui.tour.tourIsLast(tourStep)) markTipsSeen() else tourStep += 1
+        if (com.wolfpaw.consigliere.ui.tour.tourIsLast(tourStep)) {
+            markTipsSeen()
+        } else {
+            val next = tourStep + 1
+            // Шаги Плана показываются на самой вкладке «План», а не на «Деньгах».
+            com.wolfpaw.consigliere.ui.tour.tourTabFor(next)?.let { tab = it }
+            tourStep = next
+        }
     }
 
     /** Профиль, который был до примера: возвращаем его при выходе. */

@@ -105,7 +105,7 @@ private fun PortfoliosContent(
         }
     }
     EditButton("Добавить портфель", "portfolio-add", Modifier.fillMaxWidth()) { onPortfolioEdit("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         EditNote("Худший год это не среднее: в кризис падает всё сразу, поэтому исходы считаются по границам.")
         EditNote("Обычный год считается, когда у всех частей состава есть доходность: выдумывать её нельзя.")
     }

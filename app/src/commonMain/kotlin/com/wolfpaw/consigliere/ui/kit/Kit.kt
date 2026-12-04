@@ -573,6 +573,8 @@ fun KitCard(
     onClick: (() -> Unit)? = null,
     /** Подпись карточки для озвучивания. Без неё нажимаемая карточка читается безымянной. */
     talk: String? = null,
+    /** Как раскладывать содержимое по высоте. Нужно карточкам с заданной высотой. */
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
     content: @Composable () -> Unit,
 ) {
     val press = when {
@@ -585,7 +587,7 @@ fun KitCard(
         .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
         .then(press)
         .padding(16.dp)
-    Column(base, verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+    Column(base, verticalArrangement = verticalArrangement) { content() }
 }
 
 /**

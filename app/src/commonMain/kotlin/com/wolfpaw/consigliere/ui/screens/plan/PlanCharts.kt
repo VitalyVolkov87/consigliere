@@ -571,6 +571,7 @@ fun PlanChart(
                 .fillMaxWidth()
                 .height(64.dp)
                 .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
+                .padding(start = 16.dp, end = 8.dp)
                 .accessibleClick(onClick = onToggle, description = "Диаграмма свёрнута. Развернуть"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -642,16 +643,14 @@ fun PlanChart(
  */
 @Composable
 private fun ChartActions(onToggle: () -> Unit) {
-    Box(
-        Modifier
-            .size(Kit.Touch)
-            .background(Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall))
-            .accessibleClick(onToggle, "Свернуть диаграмму")
-            .testTag("plan-chart-toggle"),
-        contentAlignment = Alignment.Center,
-    ) {
-        KitIconView(KitIcon.UP, Kit.Accent, 18.dp)
-    }
+    // В развёрнутом виде та же круглая кнопка, что и в свёрнутом: раньше здесь стоял
+    // квадрат 48 dp и он спорил с круглой кнопкой соседнего состояния.
+    KitIconButton(
+        KitIcon.UP,
+        "Свернуть диаграмму",
+        Modifier.testTag("plan-chart-toggle"),
+        onClick = onToggle,
+    )
 }
 
 internal fun chartTitle(kind: PlanChartKind, selected: YearMonth, part: MonthPart? = null): String = when (kind) {

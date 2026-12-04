@@ -831,7 +831,7 @@ private fun goalAlreadyText(goal: Goal, now: YearMonth): String {
 
 @Composable
 private fun Field(label: String, value: String, tag: String, description: String, onChange: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
         BasicTextField(
             value = value,

@@ -18,6 +18,9 @@ import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.JobTerms
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.Op
+import com.wolfpaw.consigliere.core.model.OpId
+import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.Vacation
 import com.wolfpaw.consigliere.core.rub
@@ -27,12 +30,13 @@ import com.wolfpaw.consigliere.core.rub
  *
  * Условия из спецификации, раздел 17: оклад 50 000, премия 20 процентов за отработанные дни,
  * районный коэффициент 1,2, северная надбавка 16 процентов, аванс 25-го, зарплата 10-го следующего месяца,
- * отпуск 23–29 ноября, кредитка 118 400 под 27,9 с платежом 2 600, потребкредит 266 900 под 14,9
- * с платежом 18 600, досрочка 15 000 в месяц, обязательные платежи 7 800, цель «Отпуск» 7 000 до июня 2027,
- * резерв на 1 ноября 2026 - 10 700.
+ * отпуск в третьей неделе текущего месяца, кредитка 118 400 под 27,9 с платежом 2 600, потребкредит
+ * 266 900 под 14,9 с платежом 18 600, досрочка 15 000 в месяц, обязательные платежи 7 800, цель
+ * «Отпуск» 7 000 на восемь месяцев вперёд, резерв на первый день месяца 10 700.
  *
- * Чего в примере нет: подработки 26 042 (в модели пока нет источников дохода кроме работы) и листка
- * с удержаниями. Это отмечено в `docs/spec/wizard.md`; числа примера пересчитает тот, кто добавит источники.
+ * Подработка 26 042 с налогом 4 процента в примере есть. Листка с удержаниями нет: это отмечено
+ * в `docs/spec/wizard.md`. Записи ленты стоят в первый день месяца установки, поэтому лента
+ * не пустая в любом месяце.
  *
  * Пример не смешивается с настоящим профилем: [Profile.demo] помечает его, а выход один - «Начать своё».
  */
@@ -96,7 +100,34 @@ fun trainingProfile(start: Date = Date(2026, 11, 1)): Profile = Profile(
         ),
     ),
     goals = listOf(
-        Goal(GoalId("demo-vacation"), "Отпуск", monthly = rub(7_000), until = YearMonth(2027, 6), day = 10),
+        Goal(
+            GoalId("demo-vacation"), "Отпуск", monthly = rub(7_000),
+            until = YearMonth(start.y + (start.m + 7) / 12, (start.m + 7) % 12 + 1), day = 10,
+        ),
+    ),
+    // Лента учебного примера живёт в текущем месяце, а не в ноябре 2026: человек ставит
+    // приложение в любой день и должен сразу увидеть записи, а не пустой экран.
+    ops = listOf(
+        Op(
+            OpId("demo-op-food"), start, Kop(-12_000), AccountId("demo-card"),
+            OpKind.SPEND, start, category = "Продукты", categoryId = "Продукты", note = "Магнит",
+        ),
+        Op(
+            OpId("demo-op-transport"), start, Kop(-9_000), AccountId("demo-card"),
+            OpKind.SPEND, start, category = "Общественный", categoryId = "Общественный", note = "Метро",
+        ),
+        Op(
+            OpId("demo-op-cafe"), start, Kop(-8_000), AccountId("demo-card"),
+            OpKind.SPEND, start, category = "Кафе", categoryId = "Кафе", note = "Обед",
+        ),
+        Op(
+            OpId("demo-op-pharmacy"), start, Kop(-6_000), AccountId("demo-card"),
+            OpKind.SPEND, start, category = "Аптека", categoryId = "Аптека", note = "Лекарства",
+        ),
+        Op(
+            OpId("demo-op-home"), start, Kop(-10_000), AccountId("demo-card"),
+            OpKind.SPEND, start, category = "Бытовое", categoryId = "Бытовое", note = "Хозяйственное",
+        ),
     ),
     prepay = rub(15_000),
     prepayFrom = start.ym,

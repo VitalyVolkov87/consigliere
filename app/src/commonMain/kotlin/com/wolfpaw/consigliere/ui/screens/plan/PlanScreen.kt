@@ -39,6 +39,7 @@ import com.wolfpaw.consigliere.core.model.PLAN_HORIZON_DEFAULT_MONTHS
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Checks
 import com.wolfpaw.consigliere.ui.Tab
+import com.wolfpaw.consigliere.ui.tour.tourTarget
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -233,7 +234,7 @@ fun PlanScreen(state: AppState) {
                                     selectedPart = null
                                     openKey = monthKey(ym)
                                 },
-                                modifier = Modifier.weight(0.6f),
+                                modifier = Modifier.weight(0.6f).tourTarget("plan-chart"),
                                 monthState = selectedState,
                                 debtWithout = debtWithout,
                                 debtNote = debtNote,
@@ -263,7 +264,7 @@ fun PlanScreen(state: AppState) {
                                 selectedPart = null
                                 openKey = monthKey(ym)
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().tourTarget("plan-chart"),
                             monthState = selectedState,
                             debtWithout = debtWithout,
                             debtNote = debtNote,
@@ -280,7 +281,7 @@ fun PlanScreen(state: AppState) {
                         )
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().tourTarget("plan-table")) {
                     PlanTable(
                         plan = plan,
                         capital = capital,

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,6 +50,8 @@ fun Modifier.kitInputBox(): Modifier = this
     .background(Kit.Bg, RoundedCornerShape(Kit.RadiusSmall))
     .border(1.dp, Kit.Line, RoundedCornerShape(Kit.RadiusSmall))
     .padding(horizontal = 12.dp, vertical = 10.dp)
+    // Текст стоит по центру поля: без этого при высоте касания 48 он прилипал к верху.
+    .wrapContentHeight(Alignment.CenterVertically)
 
 /**
  * Поле ввода кита: одно на всё приложение.
@@ -91,6 +94,7 @@ fun KitField(
             .heightIn(min = Kit.Touch)
             .clickable { focus.requestFocus() }
             .semantics { contentDescription = spoken },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -100,7 +104,10 @@ fun KitField(
             Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
             if (unit != null) Text(unit, color = Kit.Faint, fontSize = KitType.Label.sp)
         }
-        Box(Modifier.heightIn(min = Kit.Touch).kitInputBox()) {
+        Box(
+            Modifier.heightIn(min = Kit.Touch).kitInputBox(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
             if (typed.text.isEmpty() && placeholder.isNotEmpty()) {
                 Text(placeholder, color = Kit.Faint.copy(alpha = 0.55f), fontSize = size.sp)
             }

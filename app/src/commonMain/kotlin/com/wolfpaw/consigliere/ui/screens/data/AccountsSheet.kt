@@ -501,7 +501,7 @@ private fun CheckToggle(label: String, checked: Boolean, tag: String, onCheckedC
 
 @Composable
 private fun Field(label: String, value: String, tag: String, onChange: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
         androidx.compose.foundation.text.BasicTextField(
             value = value,

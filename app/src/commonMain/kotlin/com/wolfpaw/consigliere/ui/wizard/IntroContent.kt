@@ -354,7 +354,7 @@ internal const val INTRO_ONE_SCROLL_WIDTH = 380
  * Порог высоты одной прокрутки: альбом 900 на 411 при шрифте 1,0 тоже не встаёт раскладкой макета,
  * и знак в ней срезается (`B-185`).
  */
-internal const val INTRO_ONE_SCROLL_HEIGHT = 560
+internal const val INTRO_ONE_SCROLL_HEIGHT = 760
 
 /**
  * Одна прокрутка вместо раскладки макета.
@@ -362,13 +362,19 @@ internal const val INTRO_ONE_SCROLL_HEIGHT = 560
  * Раскладка макета требует свободного места: знак, четыре чипа, текст и кнопки должны встать
  * одновременно. На узком экране, на низком экране и при крупном шрифте места нет, и тогда заголовок,
  * обещание, смысл и действия идут одной прокруткой друг за другом: так ни знак, ни подпись
- * не теряются. Ширина 380 dp, высота 560 dp и шрифт 1,25 это границы, за которыми знак без прокрутки
- * уже не встаёт целиком.
+ * не теряются. Ширина 380 dp, высота 760 dp и шрифт 1,25 это границы, за которыми знак и место
+ * под рисунок без прокрутки уже не встают целиком.
  */
 internal fun introOneScroll(widthDp: Int, heightDp: Int, fontScale: Float): Boolean =
     widthDp < INTRO_ONE_SCROLL_WIDTH ||
         heightDp < INTRO_ONE_SCROLL_HEIGHT ||
         fontStepOf(fontScale).isBig
+
+/** Высота одного места под рисунок на всех страницах: картинки не прыгают при свайпе. */
+internal const val INTRO_ART_HEIGHT_DP = 240
+
+/** Минимальная высота текста: у всех страниц один верх, даже когда строк меньше. */
+internal const val INTRO_COPY_MIN_HEIGHT_DP = 155
 
 /** Знак на обычном экране, как в макете `s1-p01`. */
 internal const val INTRO_MARK_FULL_DP = 176

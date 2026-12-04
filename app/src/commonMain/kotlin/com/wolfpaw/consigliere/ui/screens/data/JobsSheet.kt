@@ -1024,7 +1024,7 @@ private fun JobField(
     numeric: Boolean = false,
     onChange: (String) -> Unit,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
         BasicTextField(
             value = value,

@@ -476,7 +476,7 @@ internal fun Field(
     keyboard: KeyboardType = KeyboardType.Decimal,
     onChange: (String) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         KitText(label, color = Kit.Muted, size = KitType.Label)
         BasicTextField(
             value = value,
