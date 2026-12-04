@@ -812,20 +812,26 @@ private fun LoanForm(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (!graceOver && graceFrom <= state.asOf.ym) {
-                                KitButton(
-                                    "Закончить",
-                                    Modifier.weight(1f).testTag("loan-grace-end"),
-                                    secondary = true,
-                                    small = true,
-                                ) { endGrace() }
+                                Box(Modifier.weight(1f)) {
+                                    KitButton(
+                                        "Закончить",
+                                        Modifier.testTag("loan-grace-end"),
+                                        secondary = true,
+                                        small = true,
+                                        fullWidth = true,
+                                    ) { endGrace() }
+                                }
                             }
                             if (graceFrom > state.asOf.ym) {
-                                KitButton(
-                                    "Убрать",
-                                    Modifier.weight(1f).testTag("loan-grace-remove"),
-                                    secondary = true,
-                                    small = true,
-                                ) { removeGrace() }
+                                Box(Modifier.weight(1f)) {
+                                    KitButton(
+                                        "Убрать",
+                                        Modifier.testTag("loan-grace-remove"),
+                                        secondary = true,
+                                        small = true,
+                                        fullWidth = true,
+                                    ) { removeGrace() }
+                                }
                             }
                         }
                     }

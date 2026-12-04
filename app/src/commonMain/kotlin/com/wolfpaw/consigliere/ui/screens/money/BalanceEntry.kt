@@ -957,8 +957,12 @@ private fun HistoryRow(
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                KitButton("Сохранить", Modifier.weight(1f).testTag("reconcile-history-save-" + o.id.v)) { onEditSave() }
-                KitButton("Отмена", Modifier.weight(1f).testTag("reconcile-history-cancel-" + o.id.v)) { onEditCancel() }
+                Box(Modifier.weight(1f)) {
+                    KitButton("Сохранить", Modifier.testTag("reconcile-history-save-" + o.id.v), fullWidth = true) { onEditSave() }
+                }
+                Box(Modifier.weight(1f)) {
+                    KitButton("Отмена", Modifier.testTag("reconcile-history-cancel-" + o.id.v), fullWidth = true) { onEditCancel() }
+                }
             }
         } else if (entry.editable) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

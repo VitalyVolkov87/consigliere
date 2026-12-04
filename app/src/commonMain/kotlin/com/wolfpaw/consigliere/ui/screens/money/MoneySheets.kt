@@ -1756,17 +1756,23 @@ internal fun OpCalendar(asOf: Date, selected: Date, ops: List<Op>, onPick: (Date
         backLabel = "Назад",
         bottom = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                KitButton(
-                    text = "Отмена",
-                    modifier = Modifier.weight(1f).testTag("op-calendar-cancel"),
-                    secondary = true,
-                    onClick = onClose,
-                )
-                KitButton(
-                    text = "Выбрать " + dateLabel(draft),
-                    modifier = Modifier.weight(1f).testTag("op-calendar-pick"),
-                    onClick = { onPick(draft) },
-                )
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        text = "Отмена",
+                        modifier = Modifier.testTag("op-calendar-cancel"),
+                        secondary = true,
+                        fullWidth = true,
+                        onClick = onClose,
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        text = "Выбрать " + dateLabel(draft),
+                        modifier = Modifier.testTag("op-calendar-pick"),
+                        fullWidth = true,
+                        onClick = { onPick(draft) },
+                    )
+                }
             }
         },
     ) {

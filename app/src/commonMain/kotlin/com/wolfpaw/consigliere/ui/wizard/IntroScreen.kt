@@ -479,13 +479,17 @@ private fun IntroFooter(page: Int, hasDraft: Boolean, onPage: (Int) -> Unit, onP
                 horizontalArrangement = Arrangement.spacedBy(Kit.BlockGap),
             ) {
                 actions.secondary.forEach { action ->
-                    KitButton(
-                        action.label,
-                        modifier = Modifier.weight(1f),
-                        secondary = true,
-                        icon = action.icon,
-                        description = action.talk,
-                    ) { onPrimary(action.go) }
+                    // Ячейка задаёт ширину, кнопка внутри заполняет её целиком:
+                    // иначе фон кнопки сжимался по тексту, и «Учебный пример» был шире «К своим».
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            action.label,
+                            secondary = true,
+                            fullWidth = true,
+                            icon = action.icon,
+                            description = action.talk,
+                        ) { onPrimary(action.go) }
+                    }
                 }
             }
         }

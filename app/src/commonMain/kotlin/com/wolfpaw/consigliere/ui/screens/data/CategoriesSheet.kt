@@ -251,13 +251,15 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                                 )
                             }
                             Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                KitButton("Сохранить", Modifier.weight(1f).testTag("category-limit-save")) {
-                                    val sum = parseRubText(limitText)
-                                    if (sum == null) {
-                                        limitError = "Нужна сумма, например 30 000"
-                                    } else {
-                                        state.edit { p -> p.copy(categories = setCategoryLimit(p.categories, c, sum)) }
-                                        limitEditing = null
+                                Box(Modifier.weight(1f)) {
+                                    KitButton("Сохранить", Modifier.testTag("category-limit-save"), fullWidth = true) {
+                                        val sum = parseRubText(limitText)
+                                        if (sum == null) {
+                                            limitError = "Нужна сумма, например 30 000"
+                                        } else {
+                                            state.edit { p -> p.copy(categories = setCategoryLimit(p.categories, c, sum)) }
+                                            limitEditing = null
+                                        }
                                     }
                                 }
                                 val has = c.limit.v > 0L
