@@ -184,7 +184,13 @@ data class LoanRow(
 )
 
 /** Месяц погашения: по каждому кредиту и итогами. Строки ищутся по [LoanId], а не по номеру в списке. */
-data class LoanMonth(val ym: YearMonth, val rows: List<LoanRow>, val policy: Kop = Kop(0)) {
+data class LoanMonth(
+    val ym: YearMonth,
+    val rows: List<LoanRow>,
+    val policy: Kop = Kop(0),
+    /** Платежи закрытых кредитов месяца: при выключенном снежном коме идут в накопления. */
+    val freed: Kop = Kop(0),
+) {
     val payments: Kop get() = Kop(rows.sumOf { it.pay.v })
     val prepay: Kop get() = Kop(rows.sumOf { it.prepay.v })
     val interest: Kop get() = Kop(rows.sumOf { it.interest.v })
@@ -393,10 +399,10 @@ fun loanSchedule(
         }
         // Кредит, закрытый рефинансированием в этот месяц и не раньше дня регулярной досрочки, ещё принимает
         // ежемесячную досрочку: она идёт в свой день из настроек.
-        val takesExtra = closing.filter { i -> loans[i].closedOn?.let { it >= prepay.dayIn(ym) } == true }
+        val takesExtra = closing.filter { i -> loans[i].closedOn?.let { it >= prepay.dayIn(loans[i], ym) } == true }
         closing.filter { it !in takesExtra }.forEach { bal[it] = 0L }
         var budget = if (prepay.noPrepay(ym)) 0L else {
-            val want = prepay.monthly.v + freed + carry
+            val want = prepay.monthly.v + (if (prepay.snowball) freed else 0L) + carry
             minOf(want, prepay.cap[ym]?.v ?: Long.MAX_VALUE)
         }
         // Остаток месяца (FIN-REMAINDER) идёт своим бюджетом поверх ежемесячной досрочки: пропуск месяца
@@ -409,7 +415,7 @@ fun loanSchedule(
         val regularPaid = LongArray(loans.size)
         // Что ушло досрочкой в этом месяце: нужно для процентов по дням до дня досрочки (`B-105`).
         val prepaidHere = LongArray(loans.size)
-        fun distribute(start: Long, minimum: Kop, regular: Boolean): Long {
+        fun distribute(start: Long, regular: Boolean): Long {
             var left = start
             for (ref in order) {
                 if (left <= 0L) break
@@ -421,6 +427,7 @@ fun loanSchedule(
                         if (loans[i].firstPayMonth()?.let { ym < it } == true) continue
                         val x = minOf(left, bal[i])
                         if (x <= 0L) continue
+                        val minimum = loans[i].prepayMinimum
                         if (x < minimum.v && x < bal[i]) continue
                         bal[i] -= x
                         left -= x
@@ -439,7 +446,7 @@ fun loanSchedule(
             }
             return left
         }
-        val leftRegular = distribute(budget, prepay.minimum, true)
+        val leftRegular = distribute(budget, true)
         // Остаток бюджета не теряется: он копится до следующего месяца. В пропущенном месяце накопление
         // не тратится и не сбрасывается, а без единого долга копить некуда.
         carry = when {
@@ -464,7 +471,7 @@ fun loanSchedule(
                 }
             }
         }
-        val policyApplied = wanted - distribute(wanted, Kop(0), false)
+        val policyApplied = wanted - distribute(wanted, false)
         // Проценты по дням до дня досрочки (решение владельца 29.11, `B-105`): банк берёт проценты за дни,
         // когда деньги были должны. Тело, погашенное раньше дня платежа, после своего дня процентов не несёт,
         // погашенное позже - несёт их ещё несколько дней. Поправка та же, что в первой версии:
@@ -476,7 +483,7 @@ fun loanSchedule(
                 return if (amount <= 0L || days == 0L) 0L
                 else divRound(amount * loans[i].rateAt(day).v * days, 3_650_000L)
             }
-            var corr = corrOf(prepaidHere[i], prepay.dayIn(ym))
+            var corr = corrOf(prepaidHere[i], prepay.dayIn(loans[i], ym))
             oncePaid[i].forEach { corr += corrOf(it.amount.v, it.date) }
             if (corr != 0L) {
                 eachInt[i] += corr
@@ -498,6 +505,7 @@ fun loanSchedule(
                 )
             },
             Kop(policyApplied),
+            Kop(freed),
         )
     }
 }
@@ -587,7 +595,7 @@ fun loanDebtAt(loan: Loan, months: List<LoanMonth>, d: Date, prepay: PrepayPlan 
     if (last == null || last.ym < d.ym) {
         inMonth.filter { it.date <= d }.forEach { early += it.date to it.amount }
         val monthly = (months.firstOrNull { it.ym == d.ym }?.prepayOf(loan.id)?.v ?: 0L) - inMonth.sumOf { it.amount.v }
-        val on = prepay.dayIn(d.ym)
+        val on = prepay.dayIn(loan, d.ym)
         if (monthly > 0L && on <= d) early += on to Kop(monthly)
     }
     var num = 0L

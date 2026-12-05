@@ -225,7 +225,8 @@ class Engine(
         // День и минимум регулярной досрочки (решение владельца 28.11, `B-42`) и то, что она уменьшает
         // (`B-44`). Значения по умолчанию (20, ноль и срок) оставляют книгу владельца прежней.
         day = profile.prepayDay,
-        minimum = profile.prepayMinimum,
+        snowball = profile.snowball,
+        freedToSavings = profile.freedToSavings,
         effect = profile.prepayEffect,
         strategy = PrepayStrategy.parse(profile.strategy),
         // Разовые досрочки из записей идут в график: иначе деньги уходят, а долг не уменьшается.
@@ -312,7 +313,7 @@ class Engine(
                 val probePlan = planMonths(remainders, profile.startMoney)
                 months.mapIndexedNotNull { i, ym ->
                     val shortage = probePlan[i].shortage.v
-                    val ahead = ym > asOf.ym || (ym == asOf.ym && prepay.dayIn(ym) >= asOf)
+                    val ahead = ym > asOf.ym || (ym == asOf.ym && prepay.commonDayIn(ym) >= asOf)
                     if (shortage > 0L && ahead) ym to Kop((prepay.monthly.v - shortage).coerceAtLeast(0L)) else null
                 }.toMap()
             }
@@ -885,7 +886,7 @@ class Engine(
                 val byDate = LinkedHashMap<Date, Long>()
                 row.once.forEach { o -> byDate[o.date] = (byDate[o.date] ?: 0L) + o.amount.v }
                 val regular = row.prepay.v - row.once.sumOf { it.amount.v }
-                val regularDay = prepay.dayIn(ym)
+                val regularDay = prepay.dayIn(loan, ym)
                 if (regular > 0L) byDate[regularDay] = (byDate[regularDay] ?: 0L) + regular
                 byDate.forEach { (at, sum) ->
                     if (sum > 0L) add(Obligation(at, "Досрочно: ${loan.name}", Kop(sum), "prepay:${loan.id}", loan.account))
@@ -1802,15 +1803,35 @@ class Engine(
         // «покрыть нехватку» должен знать разрыв получателя, а не гадать.
         val obligationsOfPlan = months.associateWith { ym -> computeObligations(ym, sched) }
         val cover = coverTransfers(obligationsOfPlan)
-        val moves = (profileTransfers + cover + savingsTransfers(requested, target, source))
+        // Снежный ком выключен, а освободившиеся платежи идут в накопления (ответ владельца 05.12):
+        // платёж закрытого кредита перекладывается на счёт накоплений, капитал не меняется.
+        val freedToSavings = if (!profile.snowball && profile.freedToSavings) {
+            savingsTransfers(
+                sched.associate { it.ym to it.freed },
+                savingsTarget(profile),
+                savingsSource(profile.accounts),
+                idPrefix = "snowball",
+            )
+        } else {
+            emptyList()
+        }
+        val moves = (profileTransfers + cover + savingsTransfers(requested, target, source) + freedToSavings)
             .sortedWith(compareBy({ it.date }, { it.id.v }))
         val monthFlows = months.associateWith { ym ->
             MonthFlow(obligationsOfPlan.getValue(ym), moves.filter { it.date.ym == ym })
         }
+        // Движение самой политики не уменьшает ёмкость: она перекладывает остаток после жизни,
+        // а не забирает деньги, на которые жизнь рассчитана. Без этого поправка PREPAY снижала
+        // ёмкость и экран писал «Жизнь выше расчёта» (ответ владельца 05.12).
+        fun policyMove(ym: YearMonth): Long = when (profile.remainderPolicy) {
+            RemainderPolicy.NONE -> 0L
+            RemainderPolicy.PREPAY -> sched.firstOrNull { it.ym == ym }?.policy?.v ?: 0L
+            RemainderPolicy.SAVINGS -> requested[ym]?.v ?: 0L
+        }
         // Переплата по карте это прибавка к свободным деньгам месяца, а не расход (B-01).
         fun freeFlow(ym: YearMonth): Kop = Kop(
             incomeSum(ym).v - monthFlows.getValue(ym).obligationSum.v + monthFlows.getValue(ym).transferDelta.v +
-                cardOwnGain(ym).v,
+                cardOwnGain(ym).v + policyMove(ym),
         )
         // Ёмкость без поправок сверки: из неё ставится уровень. Только на горизонте нормы:
         // на двадцати годах минимум средних обнулил бы жизнь тому, кто живёт с накоплений.
@@ -1829,7 +1850,6 @@ class Engine(
         val policy = profile.remainderPolicy
         val free = LinkedHashMap<YearMonth, Kop>(months.size)
         val next = LinkedHashMap<YearMonth, Kop>(months.size)
-        var money = profile.startMoney
         months.forEachIndexed { i, ym ->
             val month = finalPlan[i]
             // Движение самой политики в этом месяце, уже записанное в график или в переводы.
@@ -1838,15 +1858,15 @@ class Engine(
                 RemainderPolicy.PREPAY -> sched.firstOrNull { it.ym == ym }?.policy?.v ?: 0L
                 RemainderPolicy.SAVINGS -> requested[ym]?.v ?: 0L
             }
-            // Движение политики уже вычтено из потока месяца, поэтому возвращается со знаком плюс.
+            // Остаток месяца это только его собственные деньги: доходы минус обязательства и жизнь.
+            // Запас прошлых месяцев политика не трогает (ответ владельца 05.12): иначе забирался
+            // буфер, и жизнь следующих месяцев оказывалась выше расчёта.
             val flow = Kop(month.moneyEnd.v - month.moneyStart.v + moved)
-            val own = Kop(money.v + flow.v)
-            free[ym] = own
+            free[ym] = flow
             // Сколько политика может взять в этом месяце: долг не больше остатка, деньги двигаются всегда.
             val room = if (policy == RemainderPolicy.PREPAY) roomFor(ym, requested, sched) else Long.MAX_VALUE
-            val take = if (own.v > 0L && policy.appliesOn(ym, asOf, profile.prepayDay)) minOf(own.v, room) else 0L
+            val take = if (flow.v > 0L && policy.appliesOn(ym, asOf, profile.prepayDay)) minOf(flow.v, room) else 0L
             next[ym] = Kop(take)
-            money = Kop(own.v - take)
         }
         return RemainderPass(free, next, sched, moves, rec, finalPlan, reason, planUsed)
     }

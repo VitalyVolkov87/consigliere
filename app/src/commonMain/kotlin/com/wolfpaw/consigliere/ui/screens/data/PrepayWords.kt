@@ -1,7 +1,9 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.engine.savingsTarget
 import com.wolfpaw.consigliere.core.model.PrepayEffect
+import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 /**
@@ -38,3 +40,14 @@ internal fun prepayMinimumHint(minimum: Kop): String? = if (minimum.v <= 0L) {
 /** Строка настроек: «30 000 ₽ в месяц, 5-го числа, срок». */
 internal fun prepayRegularText(monthly: Kop, day: Int, effect: PrepayEffect): String =
     rubText(monthly) + "\u00A0₽ в месяц, " + prepayDayText(day) + ", " + prepayEffectLabel(effect).lowercase()
+
+/**
+ * Куда пойдут освободившиеся платежи: слова о счёте накоплений (ответ владельца 05.12).
+ * Если счёта нет, деньги останутся свободными, и молчать об этом нельзя.
+ */
+internal fun prepaySavingsNote(profile: Profile): String =
+    if (savingsTarget(profile) == null) {
+        "Счёта накоплений нет: освободившиеся платежи останутся свободными на счёте."
+    } else {
+        "Перевод идёт на счёт накоплений в последний день месяца."
+    }

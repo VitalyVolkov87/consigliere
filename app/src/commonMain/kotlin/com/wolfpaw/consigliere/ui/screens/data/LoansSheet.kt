@@ -229,6 +229,14 @@ private fun LoanForm(
     var paymentText by remember(key) { mutableStateOf(loan?.payment?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var termText by remember(key) { mutableStateOf(loan?.termMonths?.takeIf { it > 0 }?.toString() ?: "") }
     var dayText by remember(key) { mutableStateOf((loan?.day ?: 25).toString()) }
+    // Свой день и свой минимум досрочки у кредита (ответ владельца 05.12). Пусто значит
+    // общий день из листа «Досрочка» и минимума нет.
+    var prepayDayText by remember(key) {
+        mutableStateOf(loan?.prepayDay?.takeIf { it in 1..31 }?.toString() ?: "")
+    }
+    var prepayMinText by remember(key) {
+        mutableStateOf(loan?.prepayMinimum?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
+    }
     var accountId by remember(key) { mutableStateOf<AccountId?>(loan?.account) }
     var issuedText by remember(key) { mutableStateOf(loan?.issuedOn?.let { dateText(it) } ?: "") }
     var amountText by remember(key) { mutableStateOf(loan?.amount?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
@@ -331,6 +339,16 @@ private fun LoanForm(
             error = "День платежа от 1 до 31."
             return
         }
+        val prepayDay = if (prepayDayText.isBlank()) 0 else prepayDayText.trim().toIntOrNull()
+        if (prepayDay == null || prepayDay !in 1..31) {
+            error = "День досрочки от 1 до 31 или пусто."
+            return
+        }
+        val prepayMin = if (prepayMinText.isBlank()) Kop(0) else parseRubText(prepayMinText)
+        if (prepayMin == null || prepayMin.v < 0L) {
+            error = "Минимальная досрочка не читается."
+            return
+        }
         val issued = if (issuedText.isBlank()) null else parseDateText(issuedText)
         if (issuedText.isNotBlank() && issued == null) {
             error = "Дата выдачи не распознана. Пишите так: 21.11.2026."
@@ -368,6 +386,8 @@ private fun LoanForm(
             rateBp = Bp(bp),
             payment = payTyped ?: Kop(0),
             day = day,
+            prepayDay = prepayDay,
+            prepayMinimum = prepayMin,
             terms = old?.terms.orEmpty(),
             account = chosen,
             issuedOn = issued,
@@ -614,6 +634,11 @@ private fun LoanForm(
                     LoanField("Платёж в месяц", paymentText, "loan-payment") { paymentText = it }
                 }
                 LoanField("День платежа, число месяца", dayText, "loan-day") { dayText = it }
+                LoanField("День досрочки, число месяца", prepayDayText, "loan-prepay-day") { prepayDayText = it }
+                KitLabel("Пусто значит общий день из листа «Досрочка». Свой день нужен, когда банк принимает досрочку только в этот день.")
+                LoanField("Минимальная досрочка у банка, руб", prepayMinText, "loan-prepay-minimum") { prepayMinText = it }
+                val minimumNow = parseRubText(prepayMinText)
+                prepayMinimumHint(minimumNow ?: Kop(0))?.let { KitLabel(it) }
 
                 val shown = hint
                 if (shown != null) {

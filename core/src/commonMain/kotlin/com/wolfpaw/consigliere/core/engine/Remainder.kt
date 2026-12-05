@@ -66,7 +66,7 @@ internal fun RemainderPolicy.appliesOn(ym: YearMonth, asOf: Date, prepayDay: Int
  * не подходит: план считается в рублях, и пересчитывать остаток по курсу, которого может не быть,
  * значит выдумывать число.
  */
-internal fun savingsTarget(profile: Profile): Account? {
+fun savingsTarget(profile: Profile): Account? {
     // Копить можно только в рублях и не на кредитку: с карты деньги это долг, а не накопления.
     fun usable(a: Account): Boolean = a.kind != Account.Kind.CREDIT_CARD && a.currency == "RUB"
     // Явный выбор человека сильнее умолчания.
@@ -99,12 +99,13 @@ internal fun savingsTransfers(
     amounts: Map<YearMonth, Kop>,
     target: Account?,
     source: Account?,
+    idPrefix: String = "remainder",
 ): List<TransferMove> {
     if (target == null || source == null) return emptyList()
     return amounts.mapNotNull { (ym, sum) ->
         if (sum.v <= 0L) return@mapNotNull null
         TransferMove(
-            id = OpId("remainder:$ym"),
+            id = OpId("$idPrefix:$ym"),
             date = ym.last,
             from = source.id,
             to = target.id,

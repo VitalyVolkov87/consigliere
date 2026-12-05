@@ -43,7 +43,7 @@ import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.data.prepayEffectHint
 import com.wolfpaw.consigliere.ui.screens.data.prepayEffectLabel
-import com.wolfpaw.consigliere.ui.screens.data.prepayMinimumHint
+import com.wolfpaw.consigliere.ui.screens.data.prepaySavingsNote
 import com.wolfpaw.consigliere.ui.screens.data.prepayRoomNote
 import com.wolfpaw.consigliere.ui.screens.data.prepayRoomText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
@@ -64,12 +64,12 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
     var amount by remember { mutableStateOf(if (profile.prepay.v > 0L) rubText(profile.prepay) else "") }
     var fromText by remember { mutableStateOf(monthText(profile.prepayFrom)) }
     var dayText by remember { mutableStateOf(profile.prepayDay.toString()) }
-    var minimumText by remember {
-        mutableStateOf(if (profile.prepayMinimum.v > 0L) rubText(profile.prepayMinimum) else "")
-    }
-    // Всё, что осталось после жизни, в досрочку (слова владельца 05.12: «где отдавать всё, кроме
-    // заложенной суммы на жизнь»). Это политика остатка месяца PREPAY, она уже есть в профиле.
+    // Остаток месяца в досрочку (ответ владельца 05.12): политика остатка PREPAY.
     var rest by remember { mutableStateOf(profile.remainderPolicy == com.wolfpaw.consigliere.core.model.RemainderPolicy.PREPAY) }
+    // Платёж закрытого кредита: 0 следующий кредит, 1 накопления, 2 остаётся на счёте.
+    var freed by remember {
+        mutableStateOf(if (profile.snowball) 0 else if (profile.freedToSavings) 1 else 2)
+    }
     var effect by remember { mutableStateOf(profile.prepayEffect) }
     var strategy by remember { mutableStateOf(profile.strategy) }
     var order by remember { mutableStateOf(profile.prepayOrder.ifEmpty { profile.loans.map { it.id } }) }
@@ -88,8 +88,8 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                 Field("Сумма в месяц, руб", amount, "prepay-amount", "Сумма досрочки") { amount = it; error = null }
             }
             ChoiceRow(
-                title = "Всё, что осталось после жизни",
-                hint = "жизнь по плану, остальные деньги месяца в досрочку",
+                title = "Остаток месяца в досрочку",
+                hint = "сверх жизни и платежей, запас прошлых месяцев не трогаем",
                 selected = rest,
                 tag = "prepay-mode-rest",
             ) { rest = true }
@@ -101,15 +101,7 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                 KitLabel("Остаток месяца идёт в досрочку с текущего месяца; «С какого месяца» задаёт фиксированную сумму.")
             }
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }
-            Field(
-                "Минимальная досрочка у банка, руб", minimumText, "prepay-minimum",
-                "Минимальная досрочка у банка", placeholder = "нет",
-            ) {
-                minimumText = it
-                error = null
-            }
-            val minimumNow = parseRubText(minimumText)
-            prepayMinimumHint(minimumNow ?: Kop(0))?.let { KitLabel(it) }
+            KitLabel("Общий день досрочки. У кредита можно задать свой день в его карточке.")
 
             // Сколько можно отдать в досрочку, не роняя уровень: остаток месяца по расчёту, но не больше долга.
             val engine = state.engine
@@ -185,6 +177,18 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                 }
             }
 
+            KitTitle("Платёж закрытого кредита")
+            // Три состояния словами (ответ владельца 05.12): снежный ком включён, выключен с переводом
+            // в накопления или выключен совсем. Два поля профиля показываются одним выбором.
+            listOf(
+                Triple("Следующему кредиту", "снежный ком: платёж идёт в досрочку по порядку", "prepay-freed-next"),
+                Triple("В накопления", "освободившиеся платежи копятся на счёте накоплений", "prepay-freed-savings"),
+                Triple("Остаётся на счёте", "деньги месяца остаются свободными", "prepay-freed-account"),
+            ).forEachIndexed { index, (title, hint, tag) ->
+                ChoiceRow(title = title, hint = hint, selected = freed == index, tag = tag) { freed = index }
+            }
+            if (freed == 1) KitLabel(prepaySavingsNote(profile))
+
             error?.let {
                 KitText(
                     it,
@@ -197,11 +201,9 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
             KitButton("Сохранить", Modifier.fillMaxWidth().testTag("prepay-save"), fullWidth = true) {
                 val sum = if (amount.isBlank()) 0L else (parseRubText(amount)?.v ?: -1L)
                 val day = dayText.trim().toIntOrNull()
-                val minimum = if (minimumText.isBlank()) 0L else (parseRubText(minimumText)?.v ?: -1L)
                 when {
                     sum < 0L -> error = "Сумма не читается"
                     day == null || day !in 1..31 -> error = "День месяца от 1 до 31"
-                    minimum < 0L -> error = "Минимальная сумма не читается"
                     else -> {
                         val from = parseMonth(fromText)
                         if (fromText.isNotBlank() && from == null) {
@@ -213,11 +215,12 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                                     prepay = if (rest) Kop(0) else Kop(sum),
                                     prepayFrom = from,
                                     prepayDay = day,
-                                    prepayMinimum = Kop(minimum),
+                                    snowball = freed == 0,
+                                    freedToSavings = freed != 2,
                                     prepayEffect = effect,
                                     strategy = strategy,
                                     prepayOrder = if (strategy == "custom") order else emptyList(),
-                                    // «Всё, что осталось после жизни» это политика остатка месяца.
+                                    // «Остаток месяца в досрочку» это политика остатка месяца PREPAY.
                                     // Выключение возвращает NONE только если включённой была именно досрочка:
                                     // накопления и «ничего» человек настраивал в своём листе, их не трогаем.
                                     remainderPolicy = when {
