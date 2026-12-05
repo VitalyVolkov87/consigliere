@@ -31,6 +31,8 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.PrepayEffect
+import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.RemainderPolicy
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -92,6 +94,12 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                 tag = "prepay-mode-rest",
             ) { rest = true }
             Field("С какого месяца, мм.гггг", fromText, "prepay-from", "Месяц начала досрочки") { fromText = it; error = null }
+            if (rest) {
+                // Остаток месяца это политика FIN-REMAINDER: она работает с текущего месяца, а поле
+                // «с какого месяца» задаёт только фиксированную сумму. Иначе человек думает, что
+                // настраивает начало остатка, и не находит его в плане.
+                KitLabel("Остаток месяца идёт в досрочку с текущего месяца; «С какого месяца» задаёт фиксированную сумму.")
+            }
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }
             Field(
                 "Минимальная досрочка у банка, руб", minimumText, "prepay-minimum",
@@ -258,6 +266,14 @@ private fun ChoiceRow(
         }
     }
 }
+
+/**
+ * Есть ли у человека досрочка: сумма в месяц или весь остаток месяца по политике `PREPAY`.
+ * Проверять одну сумму мало: в режиме остатка она равна нулю, и карточка долгов писала «досрочки нет»,
+ * хотя деньги в долг шли.
+ */
+internal fun hasPrepay(profile: Profile): Boolean =
+    profile.prepay.v > 0L || profile.remainderPolicy == RemainderPolicy.PREPAY
 
 /** Вариант порядка долгов: ключ для профиля, надпись и объяснение, что он делает. */
 internal data class PrepayStrategyOption(val key: String, val title: String, val hint: String)

@@ -246,7 +246,7 @@ fun GoalsScreen(state: AppState) {
         if (debts.isNotEmpty() && GoalSection.DEBTS in blocks) {
             // С досрочкой и без неё (B-50): карточка только там, где сумма в месяц действительно задана.
             // Порядок долгов и стратегия живут в листе «Досрочка», а не на главном «Целей».
-            if (compare != null && profile.prepay.v > 0L) PrepayCompareCard(compare, profile.prepay)
+            if (compare != null && hasPrepay(profile)) PrepayCompareCard(compare, profile.prepay)
         }
 
         TodoSection(hasGoals = profile.goals.isNotEmpty()) { kind ->
@@ -556,11 +556,15 @@ private fun DebtsBlock(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            if (profile.prepay.v > 0L) {
-                "досрочно " + rubRoundText(profile.prepay) + "\u00A0₽ в месяц, " +
-                    prepayDayText(profile.prepayDay) + " · " + strategy.title
-            } else {
-                "досрочки нет, платежи по графику · " + strategy.title
+            when {
+                profile.prepay.v > 0L ->
+                    "досрочно " + rubRoundText(profile.prepay) + "\u00A0₽ в месяц, " +
+                        prepayDayText(profile.prepayDay) + " · " + strategy.title
+                // Режим остатка месяца (FIN-REMAINDER): суммы в месяц нет, но досрочка есть.
+                // До волны 195 карточка в этом режиме писала «досрочки нет».
+                hasPrepay(profile) ->
+                    "в досрочку весь остаток месяца, " + prepayDayText(profile.prepayDay) + " · " + strategy.title
+                else -> "досрочки нет, платежи по графику · " + strategy.title
             },
             Modifier
                 .fillMaxWidth()
