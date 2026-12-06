@@ -33,7 +33,6 @@ import com.wolfpaw.consigliere.ui.screens.data.deductionHint
 import com.wolfpaw.consigliere.ui.screens.data.deductionMonthLabel
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.ThemeKind
-import com.wolfpaw.consigliere.data.BackupPolicy
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.ReminderSettings
 import com.wolfpaw.consigliere.ui.reminderDaysWord
@@ -62,12 +61,6 @@ import com.wolfpaw.consigliere.ui.screens.data.accountName
  */
 @Composable
 fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit = {}) {
-    // Свежая копия сверху: четыре показанные это четыре последние, а не четыре по алфавиту (`B-89`).
-    val backups = remember {
-        val all = state.backups()
-        BackupPolicy.freshFirst(all.map { it.name }).mapNotNull { name -> all.firstOrNull { it.name == name } }
-    }
-    var ask by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     var lockAsk by remember { mutableStateOf<String?>(null) }
     // Форма «ставка с даты»: день, новое число и своё сообщение об ошибке.
@@ -76,8 +69,6 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
     var rateTyped by remember { mutableStateOf("") }
     var rateProblem by remember { mutableStateOf<String?>(null) }
     var rateCalendar by remember { mutableStateOf(false) }
-    // Семь копий подряд занимали весь первый экран настроек: показываем четыре, остальные по кнопке.
-    var allBackups by remember { mutableStateOf(false) }
 
     ExplainSheet("Настройки", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
@@ -376,32 +367,6 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
             }
 
             KitCard {
-                KitTitle("Резервные копии")
-                if (backups.isEmpty()) {
-                    KitLabel("Копий пока нет: они делаются при первом сохранении за день.")
-                } else {
-                    KitLabel("Хранятся ${copies(backups.size)}. Восстановление заменяет профиль целиком.")
-                    val shown = if (allBackups) backups else backups.take(4)
-                    shown.forEach { b ->
-                        KitRow(
-                            b.name,
-                            value = "восстановить",
-                            valueColor = Kit.Accent,
-                            onClick = { ask = b.name },
-                        )
-                    }
-                    if (backups.size > shown.size || allBackups) {
-                        KitRow(
-                            if (allBackups) "Свернуть список" else "Показать все копии (${backups.size})",
-                            value = if (allBackups) "свернуть" else "открыть",
-                            valueColor = Kit.Accent,
-                            onClick = { allBackups = !allBackups },
-                        )
-                    }
-                }
-            }
-
-            KitCard {
                 KitTitle("Блокировка входа")
                 if (com.wolfpaw.consigliere.ui.AppLock.enabled) {
                     KitLabel("При запуске приложение спрашивает код из четырёх цифр.")
@@ -473,34 +438,6 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
                 KitLabel("Добавить: долгое нажатие на свободном месте рабочего стола, «Виджеты», «Консильери».")
             }
 
-            KitCard {
-                KitTitle("Файл профиля")
-                KitLabel("Экспорт отдаёт тот же файл, что лежит на устройстве. Импорт проверяет версию и снимает копию.")
-                KitRow(
-                    "Экспорт файла",
-                    value = "сохранить",
-                    valueColor = Kit.Accent,
-                    onClick = {
-                        val run = com.wolfpaw.consigliere.ui.FileTransfer.export
-                        if (run == null) note = "Экспорт недоступен на этом устройстве" else { run(); note = "Выберите место для файла" }
-                    },
-                )
-                KitRow(
-                    "Импорт файла",
-                    value = "заменить",
-                    valueColor = Kit.Accent,
-                    onClick = {
-                        val run = com.wolfpaw.consigliere.ui.FileTransfer.import
-                        if (run == null) note = "Импорт недоступен на этом устройстве" else { run(); note = "Выберите файл профиля" }
-                    },
-                )
-            }
-
-            KitCard {
-                KitTitle("Что с данными")
-                KitLabel("Профиль хранится одним файлом на устройстве.")
-                KitLabel("Работает без интернета: данные лежат на телефоне и никуда не уходят.")
-            }
         }
     }
 
@@ -574,17 +511,6 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
         }
     }
 
-    ask?.let { name ->
-        ExplainSheet("Восстановить копию", { ask = null }) {
-            KitLabel("Профиль заменится целиком: записи, сверки и настройки станут как в копии $name.")
-            restorePreview(name)
-            KitButton("Восстановить", Modifier.fillMaxWidth().testTag("settings-restore"), fullWidth = true) {
-                val problem = state.restoreBackup(name)
-                ask = null
-                note = if (problem == null) "Восстановлено из копии $name" else "Не получилось: $problem"
-            }
-        }
-    }
 }
 
 /**
@@ -612,12 +538,3 @@ private fun count(n: Int, one: String, few: String, many: String): String {
 }
 
 /** Сколько копий: 1 копия, 2 копии, 5 копий. */
-private fun copies(n: Int): String {
-    val tail = n % 100
-    val word = if (tail in 11..14) "копий" else when (n % 10) {
-        1 -> "копия"
-        2, 3, 4 -> "копии"
-        else -> "копий"
-    }
-    return "$n $word"
-}
