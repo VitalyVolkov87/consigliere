@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.CUSHION_MONTHS
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Goal
@@ -41,6 +40,7 @@ import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.goalNeedAt
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitCheck
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitChip
@@ -217,8 +217,42 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
 
     KitCard(Modifier.testTag("cushion-card")) {
         // В листе заголовок «Подушка» уже стоит сверху: второй такой же внутри карточки не нужен.
-        if (showTitle) KitTitle("Подушка на $CUSHION_MONTHS месяца жизни")
+        if (showTitle) KitTitle("Подушка на " + profile.cushionMonths + " месяцев жизни")
         KitLabel("Деньги на случай потери дохода: счета, кредиты и карты плюс жизнь без новых поступлений.")
+        KitLabel("Срок подушки", Modifier.testTag("cushion-months-label"))
+        KitChipFlow {
+            listOf(2, 3, 6, 7, 12).forEach { n ->
+                KitChip(
+                    n.toString() + " мес",
+                    profile.cushionMonths == n,
+                    tag = "cushion-months-" + n,
+                    talk = "Срок подушки " + n + " месяцев",
+                ) { state.edit { p -> p.copy(cushionMonths = n) } }
+            }
+        }
+        // Своя сумма заменяет расчёт: поле видно только тогда, когда галочка стоит.
+        val ownSum = profile.cushionOwn?.takeIf { it.v > 0L }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            KitCheck(on = ownSum != null, tag = "cushion-own-check", talk = "Своя сумма подушки") {
+                state.edit { p -> p.copy(cushionOwn = if (ownSum == null) need else null) }
+            }
+            KitLabel("Своя сумма", color = Kit.Text)
+        }
+        if (ownSum != null) {
+            var ownText by remember(ownSum) { mutableStateOf(rubText(ownSum)) }
+            KitField(
+                "Сумма подушки",
+                ownText,
+                { text -> ownText = text },
+                unit = "₽",
+                numeric = true,
+                tag = "cushion-own-sum",
+            )
+            KitButton("Сохранить сумму", Modifier.fillMaxWidth().testTag("cushion-own-save"), fullWidth = true) {
+                val sum = com.wolfpaw.consigliere.ui.screens.money.parseRubText(ownText)
+                if (sum != null && sum.v > 0L) state.edit { p -> p.copy(cushionOwn = sum) }
+            }
+        }
         if (months.isEmpty()) {
             KitLabel("Плана ещё нет: подушку считать не из чего.")
             return@KitCard
@@ -231,7 +265,7 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
                 caption = "платежи " + rubText(m.mustPay) + "\u00A0₽ · жизнь " + rubText(m.life) + "\u00A0₽",
             )
         }
-        MoneyRow("итого за " + months.size + " месяца", rubText(need) + "\u00A0₽", tag = "cushion-total")
+        MoneyRow("итого за " + months.size + " " + com.wolfpaw.consigliere.core.goal.monthsWord(months.size), rubText(need) + "\u00A0₽", tag = "cushion-total")
         KitLabel(
             if (own == null) {
                 "Жизнь берётся из плана каждого месяца. Разовые траты, досрочка, цели и налоги в подушку не входят."

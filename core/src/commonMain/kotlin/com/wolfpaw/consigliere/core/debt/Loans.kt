@@ -246,6 +246,8 @@ fun loanSchedule(
     // Режим «уменьшить платёж» ставит сюда пересчитанный платёж: дальше он идёт до конца срока.
     val payOverride = arrayOfNulls<Long>(loans.size)
     val payOverrideFrom = arrayOfNulls<YearMonth>(loans.size)
+    // Поздняя досрочка: платёж следующего месяца пересчитывается по остатку (`B-336`).
+    val pendingRecalc = BooleanArray(loans.size)
     // Тело дифференцированного платежа: считается один раз из остатка и срока, а потом
     // уменьшает остаток равными долями. Ноль значит аннуитет: у него платёж один на весь срок.
     val body = LongArray(loans.size) { i ->
@@ -288,6 +290,7 @@ fun loanSchedule(
             // Разовые досрочки этого кредита в этом месяце: у каждой своя дата из записи.
             val mine = prepay.once.filter { it.loan == l.id && it.date.ym == ym }.sortedBy { it.date }
             // Досрочки после платежа: каждая гасит то, что осталось на её день.
+            var latePaid = false
             fun payOnce() {
                 mine.forEach { o ->
                     if (bal[i] == 0L) return@forEach
@@ -296,18 +299,27 @@ fun loanSchedule(
                         bal[i] -= x
                         eachPre[i] += x
                         oncePaid[i] += OncePayment(o.date, Kop(x))
+                        if (o.date > payDate && o.effect == PrepayEffect.PAYMENT) latePaid = true
                     }
+                }
+            }
+            // Поздняя досрочка не переписывает платёж этого месяца (`B-336`): новый платёж
+            // считается в первом месяце с обычным платежом после неё.
+            fun markLate() {
+                if (latePaid) {
+                    if (bal[i] == 0L) pendingRecalc[i] = false else pendingRecalc[i] = true
                 }
             }
             // Открыт, но первый платёж позже: долг есть, процентов и платежа нет.
             val firstPay = l.firstPayMonth()
-            if (firstPay != null && ym < firstPay) { payOnce(); return@forEachIndexed }
+            if (firstPay != null && ym < firstPay) { payOnce(); markLate(); return@forEachIndexed }
             val closed = l.closedOn
             if (closed != null && ym > closed.ym) { bal[i] = 0L; return@forEachIndexed }
             if (closed != null && ym == closed.ym) closing += i
             // Закрыт рефинансированием раньше дня платежа: платежа и процентов нет, но досрочка в свою дату идёт.
             if (closed != null && ym == closed.ym && payDate > closed) { payOnce(); return@forEachIndexed }
             if (bal[i] == 0L) {
+                pendingRecalc[i] = false
                 // Освободившийся платёж идёт на досрочку (снежный ком). У аннуитета это платёж по договору,
                 // у дифференцированного последний уплаченный: одного платежа на весь срок у него нет.
                 if (closed == null) {
@@ -326,6 +338,7 @@ fun loanSchedule(
             if (pause != null) {
                 bal[i] += int.v
                 payOnce()
+                markLate()
                 eachSkipped[i] = pause
                 return@forEachIndexed
             }
@@ -344,17 +357,18 @@ fun loanSchedule(
                     }
                 }
                 bal[i] = 0L
+                pendingRecalc[i] = false
                 eachPre[i] += need
             } else {
                 // Режим «уменьшить платёж»: платёж пересчитывается так, чтобы кредит закрылся в прежний месяц.
                 // Остаток берётся после досрочек этого месяца: срок остаётся, а платёж становится меньше.
-                val recalc = mine.any { it.effect == PrepayEffect.PAYMENT }
+                val recalc = early.any { it.effect == PrepayEffect.PAYMENT }
                 val payNow = when {
                     // Дифференцированный: тело равными долями и проценты на остаток. Досрочка «уменьшать
                     // платёж» пересчитывает тело так, чтобы кредит закрылся в прежний месяц, и срок остаётся.
                     l.kind == PaymentKind.DIFFERENTIATED -> {
                         if (recalc) {
-                            val afterPrepay = maxOf(0L, bal[i] - mine.sumOf { minOf(want(it, bal[i]), bal[i]) })
+                            val afterPrepay = maxOf(0L, bal[i] - early.sumOf { minOf(want(it, bal[i]), bal[i]) })
                             val by = naturalEndOf(i)
                             body[i] = if (by == null || by < ym || afterPrepay == 0L) {
                                 body[i]
@@ -365,7 +379,7 @@ fun loanSchedule(
                         body[i] + int.v
                     }
                     recalc -> {
-                        val afterPrepay = maxOf(0L, bal[i] - mine.sumOf { minOf(want(it, bal[i]), bal[i]) })
+                        val afterPrepay = maxOf(0L, bal[i] - early.sumOf { minOf(want(it, bal[i]), bal[i]) })
                         val by = naturalEndOf(i)
                         val fresh = if (by == null || by < ym || afterPrepay == 0L) {
                             l.paymentAt(payDate).v
@@ -374,9 +388,23 @@ fun loanSchedule(
                         }
                         payOverride[i] = fresh
                         payOverrideFrom[i] = ym
+                        pendingRecalc[i] = false
                         fresh
                     }
                     else -> {
+                        // Досрочка была после дня платежа: платёж этого месяца не переписываем,
+                        // новый считаем здесь, в первом месяце с обычным платежом (`B-336`).
+                        if (pendingRecalc[i]) {
+                            pendingRecalc[i] = false
+                            val by = naturalEndOf(i)
+                            val fresh = if (by == null || by < ym || bal[i] == 0L) {
+                                l.paymentAt(payDate).v
+                            } else {
+                                paymentToCloseBy(l, Kop(bal[i]), ym, by, int).v
+                            }
+                            payOverride[i] = fresh
+                            payOverrideFrom[i] = ym
+                        }
                         // Новая запись условий после пересчёта главнее: банк назначил свой платёж,
                         // и план идёт по нему, а не по нашему пересчёту.
                         val since = payOverrideFrom[i]
@@ -395,6 +423,7 @@ fun loanSchedule(
                 lastPay[i] = pay
                 // Досрочки встают в свои даты и гасят то, что осталось после платежа.
                 payOnce()
+                markLate()
             }
         }
         // Кредит, закрытый рефинансированием в этот месяц и не раньше дня регулярной досрочки, ещё принимает
@@ -457,8 +486,14 @@ fun loanSchedule(
         // Пересчёт платежа (решение владельца 28.11, `B-44`): регулярная досрочка уменьшает платёж, а не срок.
         // Она встаёт после платежа месяца, поэтому новый платёж действует со следующего месяца, а срок
         // остаётся прежним: кредит закрывается в тот же месяц, что без досрочки.
-        if (prepay.effect == PrepayEffect.PAYMENT) {
+        val recalcPayment = prepay.effect == PrepayEffect.PAYMENT ||
+            loans.any { it.prepayEffect == PrepayEffect.PAYMENT }
+        if (recalcPayment) {
             loans.indices.forEach { i ->
+                // Своя схема у кредита сильнее общей (`B-362`): банк может уменьшать платёж
+                // по одному кредиту и сокращать срок по другому.
+                val effect = loans[i].prepayEffect ?: prepay.effect
+                if (effect != PrepayEffect.PAYMENT) return@forEach
                 if (regularPaid[i] <= 0L || bal[i] <= 0L) return@forEach
                 val by = naturalEndOf(i)
                 if (by == null || by <= ym) return@forEach

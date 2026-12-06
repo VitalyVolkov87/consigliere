@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -158,31 +159,62 @@ private fun ForecastLineChart(line: List<CapitalMonth>) {
     val hi = remember(values) { maxOf(0f, values.max()) }
     val span = remember(lo, hi) { (hi - lo).takeIf { it > 0f } ?: 1f }
     Column(Modifier.fillMaxWidth().testTag("goals-forecast-line")) {
-        Canvas(Modifier.fillMaxWidth().height(96.dp)) {
-            val w = size.width
-            val h = size.height
-            fun xAt(i: Int): Float = if (values.size == 1) 0f else w * i / (values.size - 1)
-            fun yAt(v: Float): Float = h - (v - lo) / span * h
-            val stroke = Path()
-            values.forEachIndexed { i, v ->
-                if (i == 0) stroke.moveTo(xAt(i), yAt(v)) else stroke.lineTo(xAt(i), yAt(v))
+        // Подпись вертикальной оси (`B-325`): единица денег и крайние числа, чтобы линия
+        // читалась без догадок. Годы стоят под графиком, ноль отмечен на оси.
+        KitText(
+            "капитал, ₽",
+            Modifier.testTag("goals-forecast-axis"),
+            color = Kit.Muted,
+            size = KitType.Small,
+        )
+        val zeroY = if (lo < 0f && hi > 0f) 96.dp * (1f - (0f - lo) / span) else null
+        Box(Modifier.fillMaxWidth().height(96.dp)) {
+            Canvas(Modifier.fillMaxWidth().padding(start = 44.dp).height(96.dp)) {
+                val w = size.width
+                val h = size.height
+                fun xAt(i: Int): Float = if (values.size == 1) 0f else w * i / (values.size - 1)
+                fun yAt(v: Float): Float = h - (v - lo) / span * h
+                val stroke = Path()
+                values.forEachIndexed { i, v ->
+                    if (i == 0) stroke.moveTo(xAt(i), yAt(v)) else stroke.lineTo(xAt(i), yAt(v))
+                }
+                val area = Path().apply {
+                    addPath(stroke)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(area, Kit.Green.copy(alpha = 0.12f))
+                // Ноль пунктиром: видно, когда капитал уходит в минус и возвращается.
+                if (lo < 0f && hi > 0f) {
+                    val zero = yAt(0f)
+                    drawLine(Kit.Line, Offset(0f, zero), Offset(w, zero), 1.dp.toPx(), StrokeCap.Round)
+                }
+                drawPath(
+                    stroke,
+                    Kit.Green,
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
             }
-            val area = Path().apply {
-                addPath(stroke)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
+            KitText(
+                axisMoney(Kop(hi.toLong())),
+                Modifier.align(Alignment.TopStart).testTag("goals-forecast-hi"),
+                color = Kit.Muted,
+                size = KitType.Small,
+            )
+            if (zeroY != null) {
+                KitText(
+                    "0",
+                    Modifier.align(Alignment.TopStart).offset(y = zeroY - 8.dp).testTag("goals-forecast-zero"),
+                    color = Kit.Muted,
+                    size = KitType.Small,
+                )
             }
-            drawPath(area, Kit.Green.copy(alpha = 0.12f))
-            // Ноль пунктиром: видно, когда капитал уходит в минус и возвращается.
-            if (lo < 0f && hi > 0f) {
-                val zero = yAt(0f)
-                drawLine(Kit.Line, Offset(0f, zero), Offset(w, zero), 1.dp.toPx(), StrokeCap.Round)
-            }
-            drawPath(
-                stroke,
-                Kit.Green,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            KitText(
+                axisMoney(Kop(lo.toLong())),
+                Modifier.align(Alignment.BottomStart).testTag("goals-forecast-lo"),
+                color = Kit.Muted,
+                size = KitType.Small,
             )
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -194,6 +226,17 @@ private fun ForecastLineChart(line: List<CapitalMonth>) {
                 align = androidx.compose.ui.text.style.TextAlign.End,
             )
         }
+    }
+}
+
+/** Короткое число для подписи оси: полные рубли не влезают в 44 dp. */
+private fun axisMoney(k: Kop): String {
+    val rub = k.v / 100
+    val abs = if (rub < 0) -rub else rub
+    return when {
+        abs >= 1_000_000 -> (rub / 100_000).toString() + " млн"
+        abs >= 10_000 -> (rub / 1_000).toString() + " тыс"
+        else -> rub.toString()
     }
 }
 

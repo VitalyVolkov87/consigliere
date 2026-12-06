@@ -52,7 +52,9 @@ import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.LoanTerms
 import com.wolfpaw.consigliere.core.model.OneOffKind
+import com.wolfpaw.consigliere.core.model.LoanView
 import com.wolfpaw.consigliere.core.model.PaymentKind
+import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -169,6 +171,16 @@ private fun LoanCard(loan: Loan, asOf: Date, accounts: List<Account>, onOpen: ()
         if (loan.mortgage) {
             KitLabel("ипотека: проценты дают вычет", Modifier.testTag("loan-mortgage-" + loan.id.v))
         }
+        if (loan.view != LoanView.CONSUMER && !(loan.view == LoanView.MORTGAGE && loan.mortgage)) {
+            KitLabel(loanViewLabel(loan.view), Modifier.testTag("loan-view-" + loan.id.v))
+        }
+        if (loan.prepayEffect != null) {
+            KitLabel(
+                "досрочка: " + prepayEffectLabel(loan.prepayEffect),
+                Modifier.testTag("loan-prepay-effect-" + loan.id.v),
+            )
+        }
+
         val skips = skipLine(loan.skipMonths)
         if (skips.isNotEmpty()) KitLabel(skips, Modifier.testTag("loan-skips-" + loan.id.v))
         val grace = graceLine(loan.graceFrom, loan.graceMonths)
@@ -223,6 +235,10 @@ private fun LoanForm(
     var balanceText by remember(key) { mutableStateOf(loan?.balance?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var rateText by remember(key) { mutableStateOf(loan?.let { bpText(it.rateBp) } ?: "") }
     var kind by remember(key) { mutableStateOf(loan?.kind ?: PaymentKind.ANNUITY) }
+    // Вид кредита это слово в списке и отчёте (`B-334`). На расчёт и вычет не влияет.
+    var view by remember(key) { mutableStateOf(loan?.view ?: LoanView.CONSUMER) }
+    // Своя схема досрочки у кредита (`B-362`): null значит общая настройка профиля.
+    var prepayEffect by remember(key) { mutableStateOf(loan?.prepayEffect) }
     // Ипотека даёт вычет по процентам (решение владельца 28.11, `B-41`). Отметка живёт на кредите:
     // название человек вправе выбрать любое, а догадываться по слову «ипотека» нельзя.
     var mortgage by remember(key) { mutableStateOf(loan?.mortgage ?: false) }
@@ -402,6 +418,8 @@ private fun LoanForm(
             graceFrom = old?.graceFrom,
             graceMonths = old?.graceMonths ?: 0,
             mortgage = mortgage,
+            view = view,
+            prepayEffect = prepayEffect,
         )
         val pay: Kop = if (kind == PaymentKind.DIFFERENTIATED) differentiatedPayment(built, state.asOf) else built.payment
         val changedMoney = if (kind == PaymentKind.DIFFERENTIATED) {
@@ -611,6 +629,18 @@ private fun LoanForm(
                 )
                 KitLabel(paymentKindHint(kind))
 
+                // Вид кредита это только слово в списке и отчёте (`B-334`): расчёт и вычет
+                // живут отдельно, поэтому вид и галочка ипотеки не связаны.
+                Text("Вид кредита", color = Kit.Muted, fontSize = KitType.Label.sp)
+                ChoiceChips(
+                    options = LoanView.values().toList(),
+                    selected = view,
+                    label = { loanViewLabel(it) },
+                    tag = { "loan-view-" + it.name.lowercase() },
+                    onPick = { view = it; error = null },
+                )
+                KitLabel("На расчёт не влияет: вид нужен для слов в списке и отчёте.")
+
                 // Ипотека: отметка нужна вычету по процентам, без неё он не считается.
                 Text("Ипотека", color = Kit.Muted, fontSize = KitType.Label.sp)
                 ChoiceChips(
@@ -627,6 +657,17 @@ private fun LoanForm(
                         "Отметьте, если проценты по кредиту дают налоговый вычет."
                     },
                 )
+
+                // Своя схема досрочки (`B-362`): своя сильнее общей из листа «Досрочка».
+                Text("Схема досрочки", color = Kit.Muted, fontSize = KitType.Label.sp)
+                ChoiceChips(
+                    options = listOf<PrepayEffect?>(null, PrepayEffect.TERM, PrepayEffect.PAYMENT),
+                    selected = prepayEffect,
+                    label = { prepayEffectLabel(it) },
+                    tag = { "loan-prepay-effect-" + (it?.name?.lowercase() ?: "common") },
+                    onPick = { prepayEffect = it; error = null },
+                )
+                KitLabel("«Как в настройке» значит общее правило из листа «Досрочка».")
 
                 if (kind == PaymentKind.DIFFERENTIATED) {
                     LoanField("Срок, сколько платежей осталось", termText, "loan-term") { termText = it }
@@ -1037,6 +1078,20 @@ private fun termLine(rate: Bp, payment: Kop, kind: PaymentKind): String =
 internal fun paymentKindLabel(kind: PaymentKind): String = when (kind) {
     PaymentKind.ANNUITY -> "Аннуитет"
     PaymentKind.DIFFERENTIATED -> "Дифференцированный"
+}
+
+/** Подпись вида кредита (`B-334`). */
+internal fun loanViewLabel(view: LoanView): String = when (view) {
+    LoanView.CONSUMER -> "Потребительский"
+    LoanView.MORTGAGE -> "Ипотека"
+    LoanView.PRIVATE -> "Частный заём"
+}
+
+/** Подпись схемы досрочки у кредита (`B-362`). */
+internal fun prepayEffectLabel(effect: PrepayEffect?): String = when (effect) {
+    null -> "Как в настройке"
+    PrepayEffect.TERM -> "Сокращать срок"
+    PrepayEffect.PAYMENT -> "Уменьшать платёж"
 }
 
 /** Что выбранный вид платежа значит словами: человек выбирает, а не угадывает по названию. */

@@ -16,8 +16,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.SavingsMode
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.rubText
+import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.ui.screens.money.parseRubText
+import com.wolfpaw.consigliere.ui.kit.rubRoundText
+import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.ui.kit.KitField
+import com.wolfpaw.consigliere.ui.kit.KitChipFlow
+import com.wolfpaw.consigliere.ui.kit.KitChip
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitCheck
@@ -85,6 +95,7 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Накопления", onClose) {
         KitLabel("Здесь всё, куда можно откладывать: счёт, вклад, акции, биткоин.")
+        SavingsGoalBlock(state)
 
         SavingsRow(
             tag = "savings-row-accounts",
@@ -128,6 +139,68 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
         }
 
         KitLabel("Вложения не входят в план месяцев: числа на главном от них не меняются.")
+    }
+}
+
+/**
+ * Цель накоплений в двух режимах (ответ владельца 05.12, `B-345`): «знаю сумму» система считает дату,
+ * «знаю дату» система считает сумму. Поля пишут профиль, считает движок.
+ */
+@Composable
+private fun SavingsGoalBlock(state: AppState) {
+    val profile = state.profile ?: return
+    val step = state.engine?.goalRoad?.step("savings")
+    var target by remember { mutableStateOf(profile.savingsTarget?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "") }
+    var until by remember { mutableStateOf(profile.savingsUntil?.let { it.m.toString().padStart(2, '0') + "." + it.y } ?: "") }
+    var problem by remember { mutableStateOf<String?>(null) }
+
+    KitCard(Modifier.testTag("savings-goal")) {
+        KitTitle("Цель накоплений")
+        KitChipFlow {
+            KitChip("Знаю сумму", profile.savingsMode == SavingsMode.SUM, tag = "savings-mode-sum") {
+                state.edit { p -> p.copy(savingsMode = SavingsMode.SUM) }
+            }
+            KitChip("Знаю дату", profile.savingsMode == SavingsMode.DATE, tag = "savings-mode-date") {
+                state.edit { p -> p.copy(savingsMode = SavingsMode.DATE) }
+            }
+        }
+        KitRow("уже на копилке", value = rubRoundText(step?.saved ?: Kop(0)) + " ₽")
+        if (profile.savingsMode == SavingsMode.SUM) {
+            KitField(
+                "Сколько нужно",
+                target,
+                { text -> target = text; problem = null },
+                unit = "₽",
+                numeric = true,
+                placeholder = "500 000",
+                tag = "savings-target",
+            )
+            KitLabel("Дату посчитаю по сумме на цели из стратегии.")
+        } else {
+            KitField(
+                "К какому месяцу",
+                until,
+                { text -> until = text; problem = null },
+                placeholder = "01.2029",
+                tag = "savings-until",
+            )
+            KitLabel("Сумму посчитаю к этому месяцу по сумме на цели из стратегии.")
+        }
+        problem?.let { KitLabel(it, Modifier.testTag("savings-goal-problem"), color = Kit.Danger) }
+        KitButton("Сохранить", Modifier.fillMaxWidth().testTag("savings-goal-save"), fullWidth = true) {
+            val sum = if (target.isBlank()) null else parseRubText(target)
+            if (target.isNotBlank() && (sum == null || target.contains('-'))) {
+                problem = "Сумма не разобрана: пишите 500 000 или 500000,50."
+                return@KitButton
+            }
+            val month = if (until.isBlank()) null else com.wolfpaw.consigliere.ui.screens.goals.parseMonthOf(until)
+            if (until.isNotBlank() && month == null) {
+                problem = "Месяц не разобран: пишите 01.2029."
+                return@KitButton
+            }
+            state.edit { p -> p.copy(savingsTarget = sum?.takeIf { it.v > 0L }, savingsUntil = month) }
+            problem = null
+        }
     }
 }
 

@@ -4,6 +4,15 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.*
+import com.wolfpaw.consigliere.core.goal.GoalMonthMoney
+import com.wolfpaw.consigliere.core.goal.GoalMove
+import com.wolfpaw.consigliere.core.goal.GoalPartNeed
+import com.wolfpaw.consigliere.core.goal.GoalRoad
+import com.wolfpaw.consigliere.core.goal.GoalStepKind
+import com.wolfpaw.consigliere.core.goal.GoalStepNeed
+import com.wolfpaw.consigliere.core.goal.goalRoad
+import com.wolfpaw.consigliere.core.goal.monthsWord
+import com.wolfpaw.consigliere.core.goal.savingsForecast
 import com.wolfpaw.consigliere.core.invest.PortfolioMoney
 import com.wolfpaw.consigliere.core.payroll.Income
 import com.wolfpaw.consigliere.core.payroll.PayrollBook
@@ -21,6 +30,7 @@ import com.wolfpaw.consigliere.core.debt.PrepayCompare
 import com.wolfpaw.consigliere.core.debt.comparePrepay
 import com.wolfpaw.consigliere.core.debt.withoutRegular
 import com.wolfpaw.consigliere.core.debt.loanSchedule
+import com.wolfpaw.consigliere.core.debt.plusMonths
 import com.wolfpaw.consigliere.core.plan.LevelChange
 import com.wolfpaw.consigliere.core.plan.PlanMonth
 import com.wolfpaw.consigliere.core.plan.ShortagePolicy
@@ -50,9 +60,6 @@ private fun Obligation.isMustPay(): Boolean =
     ref.startsWith("bill:") || ref.startsWith("loan:") ||
         ref.startsWith("card:") || ref.startsWith("card-cash:")
 
-/** Сколько месяцев жизни покрывает подушка: три, как в книге владельца (3.23). */
-const val CUSHION_MONTHS = 3
-
 /** Один месяц подушки: обязательные платежи ([MonthBudget.mustPay]) и жизнь месяца. */
 data class CushionMonth(val ym: YearMonth, val mustPay: Kop, val life: Kop) {
     val total: Kop get() = mustPay + life
@@ -64,8 +71,20 @@ data class CushionMonth(val ym: YearMonth, val mustPay: Kop, val life: Kop) {
  * [ownLife] это своё число жизни из профиля; null значит «жизнь из плана». Разбивка по месяцам
  * остаётся видна человеку: сумма считается сложением месяцев, а не умножением одного месяца.
  */
-data class Cushion(val months: List<CushionMonth>, val ownLife: Kop?) {
-    val need: Kop get() = Kop(months.sumOf { it.total.v })
+data class Cushion(
+    val months: List<CushionMonth>,
+    val ownLife: Kop?,
+    val ownSum: Kop? = null,
+    val monthsCount: Int = months.size,
+) {
+    /** Своя сумма задана и заменяет расчёт по сроку (ответ владельца 05.12, `B-337`). */
+    val custom: Boolean get() = ownSum != null && ownSum.v > 0L
+
+    /** Расчёт по сроку без своей суммы: виден рядом, чтобы человек сравнивал. */
+    val calculated: Kop get() = Kop(months.sumOf { it.total.v })
+
+    /** Сколько нужно: своя сумма сильнее расчёта по сроку. */
+    val need: Kop get() = if (custom) ownSum!! else calculated
 }
 
 /**
@@ -341,12 +360,15 @@ class Engine(
         profile.oneOffs.filter {
             it.date.ym == ym && it.kind != OneOffKind.INCOME && it.kind != OneOffKind.PREPAY && it.amount.v > 0L
         }.forEach { add(it.amount.v) }
-        goalObligations(ym).forEach { add(it.amount.v) }
+        goalObligations(ym, probe).forEach { add(it.amount.v) }
         topupObligations(ym).forEach { add(it.amount.v) }
     }.sum()
 
     /** График кредитов на весь горизонт: с досрочкой и с остатком месяца по политике. */
     val schedule: List<LoanMonth> by lazy { remainderPass.schedule }
+
+    /** График без досрочки: по нему видно, сколько платежа освободилось в каждом месяце. */
+    private val baseSchedule: List<LoanMonth> by lazy { loanSchedule(profile.loans, months, PrepayPlan()) }
 
     /**
      * Сравнение досрочки (B-50): сколько процентов она экономит и какой порядок долгов дешевле.
@@ -854,7 +876,9 @@ class Engine(
     }
 
     /** Обязательства месяца: платежи, кредиты, карта, досрочка, разовые траты, взносы в цели. */
-    fun obligations(ym: YearMonth): List<Obligation> = obligationsByMonth.getOrPut(ym) { computeObligations(ym) }
+    fun obligations(ym: YearMonth): List<Obligation> = obligationsByMonth.getOrPut(ym) {
+        computeObligations(ym, schedule, remainderPass.strategy?.goalsByMonth)
+    }
 
     private val obligationsByMonth = HashMap<YearMonth, List<Obligation>>()
 
@@ -862,7 +886,11 @@ class Engine(
      * Обязательства месяца по заданному графику кредитов. [sched] подставляется пробным расчётом:
      * политика нехватки считает месяц с полной досрочкой, чтобы понять, где жизни уже нет.
      */
-    private fun computeObligations(ym: YearMonth, sched: List<LoanMonth> = schedule): List<Obligation> {
+    private fun computeObligations(
+        ym: YearMonth,
+        sched: List<LoanMonth> = schedule,
+        strategyGoals: Map<YearMonth, List<Obligation>>? = null,
+    ): List<Obligation> {
         if (ym < profile.startMonth) return emptyList()
         return buildList {
             profile.bills.filter { it.active(ym) }.forEach { b ->
@@ -897,7 +925,7 @@ class Engine(
             addAll(sourceTaxes(ym))
             addAll(interestTaxObligations(ym))
             addAll(oneOffObligations(ym))
-            addAll(goalObligations(ym))
+            if (strategyGoals != null) addAll(strategyGoals[ym].orEmpty()) else addAll(goalObligations(ym, sched))
             addAll(topupObligations(ym))
         }.filter { it.date >= profile.startDate }
             // Факт обязательства всегда положительный: знак ставит только показ. Старые файлы могли
@@ -1476,16 +1504,70 @@ class Engine(
      * числа у кредита с платежом 12-го остатки разные, и оба совпадают с графиком. До открытия
      * и после закрытия долга нет.
      */
-    fun loanBalanceOn(id: LoanId, d: Date): Kop {
+    fun loanBalanceOn(id: LoanId, d: Date, sched: List<LoanMonth> = schedule): Kop {
         val loan = profile.loans.firstOrNull { it.id == id } ?: return Kop(0)
         if (loan.startsOn != null && d < loan.startsOn) return Kop(0)
         if (loan.closedOn != null && d >= loan.closedOn) return Kop(0)
         val at = if (d.d < loan.day) d.ym.prev() else d.ym
-        return schedule.lastOrNull { it.ym <= at }?.row(id)?.balance ?: loan.balance
+        return sched.lastOrNull { it.ym <= at }?.row(id)?.balance ?: loan.balance
     }
 
     /** Взносы в цели месяца: цель живёт до своего месяца включительно. */
-    private fun goalObligations(ym: YearMonth): List<Obligation> = profile.goals
+    /**
+     * Обязательства целей месяца.
+     *
+     * Без своей суммы на цели все цели получают свой взнос, как раньше. Со своей суммой
+     * (`goalsBudget`, дизайн v4, `B-340`) сумма делится по порядку целей: первая берёт свой
+     * взнос, следующая получает остаток, и больше суммы на цели за месяц не уходит.
+     * Это `B-360`: план больше не вычитает 90 000, когда человек задал 70 000.
+     */
+    private fun goalObligations(ym: YearMonth, sched: List<LoanMonth> = schedule): List<Obligation> {
+        val budget = profile.goalsBudget ?: return goalObligationsOld(ym)
+        val from = profile.goalsFrom ?: asOf.ym
+        if (ym < from) return goalObligationsOld(ym)
+        val order = profile.goalOrderOn()
+        val ordered = order.mapNotNull { key -> profile.goals.firstOrNull { "goal:" + it.id.v == key } }
+        val rest = profile.goals.filter { g -> ordered.none { it.id == g.id } }
+        var left = grownBudget(ym, sched).v
+        return buildList {
+            (ordered + rest).forEach { g ->
+                if (left <= 0L || ym > g.until) return@forEach
+                val amount = minOf(g.monthly.v, goalLeft(g, ym), left)
+                if (amount <= 0L) return@forEach
+                add(Obligation(ym.day(g.day), "Цель: " + g.name, Kop(amount), "goal:" + g.id, g.account))
+                left -= amount
+            }
+        }
+    }
+
+    /** Сумма на цели с приростом: своя сумма плюс freed или closed по режиму (`B-335`). */
+    private fun grownBudget(ym: YearMonth, sched: List<LoanMonth>): Kop {
+        val base = profile.goalsBudget ?: return Kop(0)
+        if (profile.growth == GoalGrowth.NONE) return base
+        val (freed, closed) = freedAndClosed(ym, sched)
+        val add = if (profile.growth == GoalGrowth.FREED) freed.v else closed.v
+        return Kop(base.v + add)
+    }
+
+    /** Освободившиеся и закрытые платежи месяца: базовый график минус действующий. */
+    private fun freedAndClosed(ym: YearMonth, sched: List<LoanMonth>): Pair<Kop, Kop> {
+        val base = baseSchedule.firstOrNull { it.ym == ym } ?: return Kop(0) to Kop(0)
+        val actual = sched.firstOrNull { it.ym == ym } ?: return Kop(0) to Kop(0)
+        var freed = 0L
+        var closed = 0L
+        profile.loans.forEach { l ->
+            val b = base.row(l.id)
+            val a = actual.row(l.id)
+            val bp = b?.pay?.v ?: 0L
+            val ap = a?.pay?.v ?: 0L
+            if (bp > ap) freed += bp - ap
+            if (b != null && a != null && b.balance.v > 0L && a.balance.v == 0L) closed += bp
+        }
+        return Kop(freed) to Kop(closed)
+    }
+
+    /** Прежние взносы целей: каждый получает свой месячный взнос. */
+    private fun goalObligationsOld(ym: YearMonth): List<Obligation> = profile.goals
         .filter { it.monthly.v > 0L && ym >= profile.startMonth && ym <= it.until }
         .mapNotNull { g ->
             val amount = if (g.target.v <= 0L) g.monthly else Kop(minOf(g.monthly.v, goalLeft(g, ym)))
@@ -1562,17 +1644,200 @@ class Engine(
     val cushion: Cushion by lazy {
         val own = profile.cushionLife?.takeIf { it.v > 0L }
         val today = asOf.ym
+        val count = profile.cushionMonths.coerceAtLeast(0)
         val months = plan
             .filter { it.ym >= today }
-            .take(CUSHION_MONTHS)
+            .take(count)
             .map { m -> CushionMonth(m.ym, m.mustPay, own ?: m.level) }
-        Cushion(months, own)
+        Cushion(months, own, profile.cushionOwn, count)
+    }
+
+    /**
+     * Дорога целей: куда идёт сумма на цели и когда закроется каждая ступень (дизайн v4, `B-358`).
+     *
+     * Числа доходов, обязательных и жизни берутся из плана месяцев, поэтому второго расчёта денег нет.
+     * Правило одно: сумма на цели идёт по порядку ступеней, остаток закрывшейся ступени достаётся
+     * следующей в том же месяце, на жизнь остаток не уходит.
+     *
+     * Порядок ступеней берётся из профиля ([goalOrderOn]); подушка и накопления стоят в нём всегда.
+     * Подушка считается как обязательные плюс жизнь за срок либо своей суммой. Накопления живут
+     * в двух режимах: знаю сумму или знаю дату.
+     */
+    val goalRoad: GoalRoad by lazy {
+        if (profile.goalsBudget != null) {
+            return@lazy strategyRoad(remainderPass, remainderPass.queueSchedule)
+        }
+        val from = profile.goalsFrom ?: asOf.ym
+        val months = plan.filter { it.ym >= from }
+            .map { m ->
+                val (freed, closed) = freedAndClosed(m.ym, schedule)
+                GoalMonthMoney(m.ym, m.incomeSum, m.mustPay, m.level, freed, closed)
+            }
+        if (months.isEmpty()) {
+            GoalRoad(emptyList(), emptyList())
+        } else {
+            // Деньги накопительных счетов: подушка занимает их первой, остальное это накопления.
+            // Так одно и то же не считается дважды, когда счёт у подушки и накоплений один.
+            val onAccounts = capital.lastOrNull { it.ym <= from }?.savings
+                ?: capital.firstOrNull()?.savings ?: Kop(0)
+            val cushionSaved = Kop(minOf(onAccounts.v, cushion.need.v).coerceAtLeast(0L))
+            val savingsSaved = Kop((onAccounts.v - cushionSaved.v).coerceAtLeast(0L))
+            val need: (String, YearMonth) -> GoalStepNeed? = { key, ym ->
+                goalStepNeedAt(key, ym, from, cushionSaved, savingsSaved)
+            }
+            goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth)
+        }
+    }
+
+    /** Базовая стратегия: вся сумма на цели одним обязательством, отдельной досрочки нет. */
+    private fun baseStrategy(): StrategyPlan? {
+        val budget = profile.goalsBudget ?: return null
+        val goals = months.associateWith { ym ->
+            listOf(Obligation(ym.day(1), "Цели", budget, "strategy:goals", null))
+        }
+        return StrategyPlan(emptyMap(), goals)
+    }
+
+    /** Накопления на начало стратегии: счета с галочкой, без плана и капитала. */
+    private fun savingsAtStart(from: YearMonth): Kop {
+        val day = from.day(1)
+        return Kop(
+            profile.accounts.filter { it.savings }.sumOf { a ->
+                rateFor(profile.rates, a.currency, day).rub(a.balance.v).v
+            },
+        )
+    }
+
+    /** Дорога от базового прохода: очередь и цели делят одну сумму, отдельной досрочки нет. */
+    private fun strategyRoad(base: RemainderPass, queueSchedule: List<LoanMonth>): GoalRoad {
+        val from = profile.goalsFrom ?: asOf.ym
+        val months = base.plan.filter { it.ym >= from }.map { m ->
+            val (freed, closed) = if (profile.growth == GoalGrowth.NONE) {
+                Kop(0) to Kop(0)
+            } else {
+                freedAndClosed(m.ym, base.schedule)
+            }
+            GoalMonthMoney(m.ym, m.incomeSum, m.mustPay, m.level, freed, closed)
+        }
+        if (months.isEmpty()) return GoalRoad(emptyList(), emptyList())
+        val onAccounts = savingsAtStart(from)
+        val count = profile.cushionMonths.coerceAtLeast(0)
+        val own = profile.cushionOwn?.takeIf { it.v > 0L }
+        val cushionNeed = own ?: Kop(
+            base.plan.filter { it.ym >= from && it.ym < from.plusMonths(count) }
+                .sumOf { it.mustPay.v + it.level.v },
+        )
+        val cushionSaved = Kop(minOf(onAccounts.v, cushionNeed.v).coerceAtLeast(0L))
+        val savingsSaved = Kop((onAccounts.v - cushionSaved.v).coerceAtLeast(0L))
+        val need: (String, YearMonth) -> GoalStepNeed? = { key, ym ->
+            goalStepNeedAt(key, ym, from, cushionSaved, savingsSaved, base.plan, queueSchedule)
+        }
+        return goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth)
+    }
+
+    /** Движение дороги становится обязательством плана: цель, подушка или накопления. */
+    private fun goalMoveObligation(move: GoalMove): Obligation {
+        val goal = profile.goals.firstOrNull { "goal:" + it.id.v == move.step }
+        val day = if (goal != null) goal.day else 1
+        val title = when {
+            move.step == "cushion" -> "Подушка"
+            move.step == "savings" -> "Накопления"
+            goal != null -> "Цель: " + goal.name
+            else -> move.title
+        }
+        return Obligation(move.ym.day(day), title, move.amount, move.step, goal?.account)
+    }
+
+    /** Сколько нужно ступени [key] в месяце [ym]: цена цели, остаток кредитов, подушка или накопления. */
+    private fun goalStepNeedAt(
+        key: String,
+        ym: YearMonth,
+        from: YearMonth,
+        cushionSaved: Kop,
+        savingsSaved: Kop,
+        planForNeed: List<MonthBudget> = plan,
+        schedForNeed: List<LoanMonth> = schedule,
+    ): GoalStepNeed? = when {
+        key == "cushion" -> {
+            val count = profile.cushionMonths.coerceAtLeast(0)
+            val own = profile.cushionOwn?.takeIf { it.v > 0L }
+            val need = own ?: Kop(
+                planForNeed.filter { it.ym >= ym && it.ym < ym.plusMonths(count) }
+                    .sumOf { it.mustPay.v + it.level.v },
+            )
+            val title = "Подушка на " + count + " " + monthsWord(count)
+            GoalStepNeed(
+                key = key,
+                kind = GoalStepKind.CUSHION,
+                title = title,
+                parts = listOf(GoalPartNeed(key, title, need, cushionSaved)),
+            )
+        }
+
+        key == "savings" -> {
+            val mode = profile.savingsMode
+            val target = profile.savingsTarget?.takeIf { it.v > 0L }
+            val until = profile.savingsUntil
+            val open = when (mode) {
+                SavingsMode.SUM -> target == null
+                SavingsMode.DATE -> until == null
+            }
+            val forecast = savingsForecast(
+                mode = mode,
+                saved = savingsSaved,
+                monthly = profile.goalsBudget ?: Kop(0),
+                from = from,
+                until = until,
+                target = target,
+            )
+            val need = when (mode) {
+                SavingsMode.SUM -> target ?: Kop(0)
+                SavingsMode.DATE -> forecast.atDate ?: savingsSaved
+            }
+            GoalStepNeed(
+                key = key,
+                kind = GoalStepKind.SAVINGS,
+                title = "Накопления",
+                parts = listOf(GoalPartNeed(key, "Накопления", need, savingsSaved)),
+                open = open,
+            )
+        }
+
+        key.startsWith("queue:") -> {
+            val queue = profile.loanQueues.firstOrNull { "queue:" + it.id == key } ?: return null
+            val parts = queue.loans.mapNotNull { id ->
+                val loan = profile.loans.firstOrNull { it.id == id } ?: return@mapNotNull null
+                if (loan.closedOn?.let { it <= from.last } == true) return@mapNotNull null
+                if (loan.startsOn?.let { it > from.last } == true) return@mapNotNull null
+                GoalPartNeed(id.v, loan.name, loanBalanceOn(id, from.last, schedForNeed), Kop(0))
+            }
+            if (parts.isEmpty()) null else GoalStepNeed(key, GoalStepKind.QUEUE, queue.name, parts)
+        }
+
+        key.startsWith("goal:") -> {
+            val goal = profile.goals.firstOrNull { "goal:" + it.id.v == key } ?: return null
+            GoalStepNeed(
+                key = key,
+                kind = GoalStepKind.GOAL,
+                title = goal.name,
+                parts = listOf(GoalPartNeed(key, goal.name, profile.goalNeed(goal), goal.savedTotal())),
+                monthly = goal.monthly.takeIf { it.v > 0L },
+            )
+        }
+
+        else -> null
     }
 
     /**
      * Один проход расчёта: график, переводы, сверка и план, плюс остаток месяца и просьба политики.
      * Проходов бывает несколько: политика тратит деньги, а деньги меняют следующий месяц.
      */
+    /** Движения стратегии: очередь идёт в график, цели, подушка и накопления в план. */
+    private data class StrategyPlan(
+        val queueByMonth: Map<YearMonth, Kop>,
+        val goalsByMonth: Map<YearMonth, List<Obligation>>,
+    )
+
     private data class RemainderPass(
         val free: Map<YearMonth, Kop>,
         val next: Map<YearMonth, Kop>,
@@ -1587,6 +1852,10 @@ class Engine(
         val passes: Int = 1,
         /** Сошлись ли суммы политики; false значит взят последний проход после предела. */
         val converged: Boolean = true,
+        /** Движения стратегии, по которым построены план и график. */
+        val strategy: StrategyPlan? = null,
+        /** Базовый график без стратегии: по нему очередь считает остаток долга. */
+        val queueSchedule: List<LoanMonth> = emptyList(),
     )
 
     /** Обязательства и переводы одного месяца: из них считается и план, и остаток. */
@@ -1620,6 +1889,26 @@ class Engine(
                 source == null -> RemainderReason.NO_SOURCE_ACCOUNT
                 else -> null
             }
+        }
+        if (profile.goalsBudget != null) {
+            val base = baseStrategy() ?: return@lazy pass(emptyMap(), null, null, reason)
+            val basePass = pass(emptyMap(), null, null, null, base)
+            val queueSchedule = basePass.schedule
+            var current = basePass
+            var strategy = StrategyPlan(emptyMap(), emptyMap())
+            var count = 1
+            while (count < MAX_REMAINDER_PASSES) {
+                val road = strategyRoad(current, queueSchedule)
+                val next = StrategyPlan(
+                    queueByMonth = road.queueByMonth(),
+                    goalsByMonth = road.goalsByMonth().mapValues { (_, moves) -> moves.map { goalMoveObligation(it) } },
+                )
+                if (next == strategy) break
+                strategy = next
+                current = pass(emptyMap(), null, null, null, strategy)
+                count++
+            }
+            return@lazy current.copy(passes = count, converged = true, queueSchedule = queueSchedule)
         }
         if (reason != null) return@lazy pass(emptyMap(), null, null, reason)
         var requested = emptyMap<YearMonth, Kop>()
@@ -1794,14 +2083,21 @@ class Engine(
         target: Account?,
         source: Account?,
         reason: RemainderReason?,
+        strategy: StrategyPlan? = null,
     ): RemainderPass {
         // Остаток как досрочка идёт в график только по политике PREPAY: в накопления он уходит переводом.
         val toDebt = if (profile.remainderPolicy == RemainderPolicy.PREPAY) requested else emptyMap()
-        val planUsed = effectivePrepay.copy(remainder = toDebt)
+        val planUsed = if (strategy != null) {
+            prepay.copy(monthly = Kop(0), remainder = strategy.queueByMonth, cap = emptyMap(), skip = emptySet())
+        } else {
+            effectivePrepay.copy(remainder = toDebt)
+        }
         val sched = loanSchedule(profile.loans, months, planUsed)
         // Обязательства месяцев не зависят от переводов, поэтому считаются до них: перевод
         // «покрыть нехватку» должен знать разрыв получателя, а не гадать.
-        val obligationsOfPlan = months.associateWith { ym -> computeObligations(ym, sched) }
+        val obligationsOfPlan = months.associateWith { ym ->
+            computeObligations(ym, sched, strategy?.goalsByMonth)
+        }
         val cover = coverTransfers(obligationsOfPlan)
         // Снежный ком выключен, а освободившиеся платежи идут в накопления (ответ владельца 05.12):
         // платёж закрытого кредита перекладывается на счёт накоплений, капитал не меняется.
@@ -1868,7 +2164,7 @@ class Engine(
             val take = if (flow.v > 0L && policy.appliesOn(ym, asOf, profile.prepayDay)) minOf(flow.v, room) else 0L
             next[ym] = Kop(take)
         }
-        return RemainderPass(free, next, sched, moves, rec, finalPlan, reason, planUsed)
+        return RemainderPass(free, next, sched, moves, rec, finalPlan, reason, planUsed, strategy = strategy)
     }
 
     /**

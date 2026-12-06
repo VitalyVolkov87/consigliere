@@ -77,28 +77,37 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Досрочка", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            KitTitle("Сколько отдавать")
-            ChoiceRow(
-                title = "Фиксированная сумма в месяц",
-                hint = "каждый месяц одна и та же досрочка",
-                selected = !rest,
-                tag = "prepay-mode-fixed",
-            ) { rest = false }
-            if (!rest) {
-                Field("Сумма в месяц, руб", amount, "prepay-amount", "Сумма досрочки") { amount = it; error = null }
-            }
-            ChoiceRow(
-                title = "Остаток месяца в досрочку",
-                hint = "сверх жизни и платежей, запас прошлых месяцев не трогаем",
-                selected = rest,
-                tag = "prepay-mode-rest",
-            ) { rest = true }
-            Field("С какого месяца, мм.гггг", fromText, "prepay-from", "Месяц начала досрочки") { fromText = it; error = null }
-            if (rest) {
-                // Остаток месяца это политика FIN-REMAINDER: она работает с текущего месяца, а поле
-                // «с какого месяца» задаёт только фиксированную сумму. Иначе человек думает, что
-                // настраивает начало остатка, и не находит его в плане.
-                KitLabel("Остаток месяца идёт в досрочку с текущего месяца; «С какого месяца» задаёт фиксированную сумму.")
+            val budget = profile.goalsBudget
+            if (budget == null) {
+                KitTitle("Сколько отдавать")
+                ChoiceRow(
+                    title = "Фиксированная сумма в месяц",
+                    hint = "каждый месяц одна и та же досрочка",
+                    selected = !rest,
+                    tag = "prepay-mode-fixed",
+                ) { rest = false }
+                if (!rest) {
+                    Field("Сумма в месяц, руб", amount, "prepay-amount", "Сумма досрочки") { amount = it; error = null }
+                }
+                ChoiceRow(
+                    title = "Остаток месяца в досрочку",
+                    hint = "сверх жизни и платежей, запас прошлых месяцев не трогаем",
+                    selected = rest,
+                    tag = "prepay-mode-rest",
+                ) { rest = true }
+                Field("С какого месяца, мм.гггг", fromText, "prepay-from", "Месяц начала досрочки") { fromText = it; error = null }
+                if (rest) {
+                    // Остаток месяца это политика FIN-REMAINDER: она работает с текущего месяца, а поле
+                    // «с какого месяца» задаёт только фиксированную сумму. Иначе человек думает, что
+                    // настраивает начало остатка, и не находит его в плане.
+                    KitLabel("Остаток месяца идёт в досрочку с текущего месяца; «С какого месяца» задаёт фиксированную сумму.")
+                }
+            } else {
+                KitTitle("Сколько отдавать")
+                KitLabel(
+                    "Сумма на досрочку приходит из стратегии «Цели»: " + rubText(budget) +
+                        " ₽ в месяц по порядку ступеней. Отдельное поле суммы здесь не нужно.",
+                )
             }
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }
             KitLabel("Общий день досрочки. У кредита можно задать свой день в его карточке.")

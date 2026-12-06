@@ -33,6 +33,11 @@ kotlin {
     }
 }
 
+// Отладочный макет «Целей»: исходники только у debug-компиляции Android, в выпуск не входят.
+kotlin.targets.getByName("android").compilations.configureEach {
+    if (name == "debug") defaultSourceSet.kotlin.srcDir("src/androidDebug/kotlin")
+}
+
 // TextRulesTest читает документы и код проекта, а не только свои исходники. Без этих входов
 // правка docs/ не перезапускала бы проверку длинных тире, и правило могло бы тихо разойтись.
 tasks.withType<Test>().configureEach {

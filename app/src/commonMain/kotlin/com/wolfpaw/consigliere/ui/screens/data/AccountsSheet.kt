@@ -1,10 +1,12 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
+import com.wolfpaw.consigliere.ui.kit.AccountMarkColors
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -227,6 +231,8 @@ internal fun AccountForm(
     val profile = state.profile ?: return
     val startKind = account?.kind ?: Account.Kind.ACCOUNT
     var name by remember { mutableStateOf(account?.name ?: "") }
+    var bank by remember { mutableStateOf(account?.bank ?: "") }
+    var colorIndex by remember { mutableStateOf(account?.colorIndex ?: 0) }
     var kind by remember { mutableStateOf(startKind) }
     var savings by remember { mutableStateOf(account?.savings ?: initialSavings) }
     var currency by remember { mutableStateOf(account?.currency ?: Currencies.rub.code) }
@@ -310,6 +316,8 @@ internal fun AccountForm(
         return Account(
             id = account?.id ?: AccountId("acc-" + title.lowercase().replace(' ', '-') + "-" + (0..999).random()),
             name = title,
+            bank = bank.trim(),
+            colorIndex = colorIndex,
             kind = kind,
             balance = bal,
             rateBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(savedRate) ?: Bp(0),
@@ -333,6 +341,9 @@ internal fun AccountForm(
     ExplainSheet(if (isNew) "Новый счёт" else "Счёт", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             Field("Название", name, "account-name") { name = it }
+            Field("Банк", bank, "account-bank") { bank = it }
+            AccountColorRow(colorIndex) { colorIndex = it }
+            KitLabel("Банк и цвет нужны только списку счетов: буква банка в кружке цвета. На расчёт не влияет.")
 
             Text("Вид счёта", color = Kit.Muted, fontSize = KitType.Label.sp)
             accountKinds.chunked(2).forEach { row ->
@@ -574,4 +585,52 @@ private fun KindChip(
         talk = "Вид счёта $text",
         onClick = onClick,
     )
+}
+
+/**
+ * Цвет метки счёта: восемь кружков и «нет» (`B-333`).
+ *
+ * В профиле хранится номер цвета, а сам цвет берётся из палитры: в тёмной и светлой теме
+ * метка остаётся читаемой. Номер 0 значит «метки нет».
+ */
+@Composable
+private fun AccountColorRow(selected: Int, onPick: (Int) -> Unit) {
+    Text("Цвет метки", color = Kit.Muted, fontSize = KitType.Label.sp)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "нет",
+            Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { onPick(0) }
+                .background(if (selected == 0) Kit.Selected else Kit.Surface)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .testTag("account-color-0")
+                .semantics { contentDescription = if (selected == 0) "Без цвета, выбрано" else "Без цвета" },
+            color = if (selected == 0) Kit.Accent else Kit.Muted,
+            fontSize = KitType.Label.sp,
+        )
+        AccountMarkColors.forEachIndexed { index, color ->
+            val number = index + 1
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(color)
+                    .clickable { onPick(number) }
+                    .testTag("account-color-" + number)
+                    .semantics {
+                        contentDescription = "Цвет " + number + if (selected == number) ", выбран" else ""
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected == number) {
+                    Text("✓", color = Kit.OnCobalt, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }

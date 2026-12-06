@@ -2,7 +2,6 @@ package com.wolfpaw.consigliere.ui.screens.goals
 
 import com.wolfpaw.consigliere.ui.kit.FontStep
 import com.wolfpaw.consigliere.core.model.GoalBlock as GoalSection
-import com.wolfpaw.consigliere.core.model.goalBlocksOn
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.fontStepOf
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
@@ -69,11 +68,11 @@ import com.wolfpaw.consigliere.core.debt.monthsBetween
 import com.wolfpaw.consigliere.core.debt.plusMonths
 import com.wolfpaw.consigliere.core.debt.prepayOrder
 import com.wolfpaw.consigliere.core.engine.CapitalMonth
-import com.wolfpaw.consigliere.core.engine.CUSHION_MONTHS
 import com.wolfpaw.consigliere.core.engine.CushionMonth
 import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.goalOrderOn
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Goal
@@ -153,10 +152,10 @@ fun GoalsScreen(state: AppState) {
     val lastClose = remember(debts) { closureOf(debts) }
     val cushion = remember(engine, debts, lastClose) { cushionOf(engine, profile, debts, lastClose, nowYm) }
     val cushionGoal = remember(profile.goals) { profile.goals.any { it.name.startsWith(CUSHION_NAME, ignoreCase = true) } }
-    // Включённые блоки «Целей» (решение владельца 02.12, `B-261`): null значит все, как было.
-    val blocks = profile.goalBlocksOn()
-    val road = remember(profile.goals, debts, lastClose, blocks, cushionGoal) {
-        roadItems(profile.goals, debts, lastClose, blocks, cushionGoal)
+    // Порядок ступеней (дизайн v4, `B-358`): подушка и накопления стоят в нём всегда,
+    // свои цели и очереди добавляются и удаляются человеком.
+    val road = remember(profile, debts, lastClose, cushionGoal) {
+        roadItems(profile, debts, lastClose, cushionGoal)
     }
 
     // Правка живёт здесь же: человек настраивает цель, счета и подушку на «Целях»,
@@ -166,8 +165,10 @@ fun GoalsScreen(state: AppState) {
     var cushionSheet by remember { mutableStateOf(false) }
     // Накопления это один лист: счета с галочкой и вложения рядом (слова владельца 04.12).
     var savingsSheet by remember { mutableStateOf(false) }
-    // Один лист на все галочки ленты: отдельные настройки блоков убраны (слова владельца 04.12).
-    var blocksSheet by remember { mutableStateOf(false) }
+    // Порядок ступеней и очереди кредитов: один лист на всё (дизайн v4, экран 3).
+    var orderSheet by remember { mutableStateOf(false) }
+    // Стратегия распределения: месяц начала, сумма на цели, что закрепить, досрочка (экран 2).
+    var strategySheet by remember { mutableStateOf(false) }
     // Настройка остатка месяца: досрочка, накопления, подушка и цели, фиксированная сумма или остаток.
     var remainderSheet by remember { mutableStateOf(false) }
 
@@ -187,27 +188,42 @@ fun GoalsScreen(state: AppState) {
         // и лента достижения целей с включёнными блоками.
         CapitalCard(capital, nowYm)
         ForecastCard(capital)
-        RemainderCard(profile) { remainderSheet = true }
+        // Распределение месяца: главное число «на цели», полоса «жизнь и цели», вход в стратегию.
+        DistributionCard(
+            state = state,
+            onStrategy = { strategySheet = true },
+            onRemainder = { remainderSheet = true },
+        )
 
         // Заголовок ленты одной строкой с входом в «Блоки»: галочки включения больше не спрятаны
         // внутри карточек, а собраны в одном листе (слова владельца 04.12). Заголовок стоит всегда,
         // даже когда лента пуста: иначе выключенные блоки было бы нечем вернуть.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel("Лента достижения целей", Modifier.weight(1f))
+            SectionLabel("Порядок целей", Modifier.weight(1f))
             KitTextButton(
-                "Блоки",
-                Modifier.testTag("goals-blocks"),
-                description = "Блоки на ленте: включить и выключить блоки",
-            ) { blocksSheet = true }
+                "Изменить",
+                Modifier.testTag("goals-order-open"),
+                description = "Порядок целей: поднять и опустить ступени, добавить очередь кредитов",
+            ) { orderSheet = true }
         }
         if (road.isEmpty()) {
             KitCard(Modifier.testTag("goals-road-empty")) {
-                KitLabel("На ленте пока ничего нет.")
-                KitLabel("Добавьте цель кнопкой ниже или включите блок в «Блоках».")
+                KitLabel("На дороге пока пусто.")
+                KitLabel("Добавьте цель кнопкой ниже: подушка и накопления встанут рядом.")
             }
         }
         // Отдельного заголовка «Свои цели» нет: он дублировал карточку «Своя цель» внизу.
         road.forEach { item ->
+            // Статус ступени перед карточкой: «сейчас», «в очереди» или «набрано».
+            StepStatusLine(
+                state = state,
+                key = when (item) {
+                    is RoadItem.GoalBlock -> "goal:" + item.goal.id.v
+                    is RoadItem.Debts -> profile.loanQueues.firstOrNull()?.let { "queue:" + it.id }
+                    RoadItem.Cushion -> "cushion"
+                    RoadItem.Savings -> "savings"
+                },
+            )
             when (item) {
                 is RoadItem.GoalBlock -> {
                     RoadRow(item.date, "goals-road-goal-" + item.goal.id.v) {
@@ -227,12 +243,18 @@ fun GoalsScreen(state: AppState) {
                         onRefinance = { refinance = it },
                     )
                 }
-                RoadItem.Cushion -> RoadRow(null, "goals-road-cushion") {
+                RoadItem.Cushion -> RoadRow(stepDate(state, "cushion"), "goals-road-cushion") {
                     // Слова владельца 04.12: подушку считает система, но человек может её поправить.
                     // Карточка ведёт в лист, где видно расчёт и поле своего минимума жизни.
-                    CushionLine(cushion = cushion, today = today, onOpen = { cushionSheet = true })
+                    CushionLine(
+                        cushion = cushion,
+                        today = today,
+                        close = stepDate(state, "cushion"),
+                        left = engine.goalRoad.step("cushion")?.left ?: Kop(0),
+                        onOpen = { cushionSheet = true },
+                    )
                 }
-                RoadItem.Savings -> RoadRow(null, "goals-road-savings") {
+                RoadItem.Savings -> RoadRow(stepDate(state, "savings"), "goals-road-savings") {
                     SavingsCard(
                         profile = profile,
                         capital = capital,
@@ -243,20 +265,17 @@ fun GoalsScreen(state: AppState) {
             }
         }
 
-        if (debts.isNotEmpty() && GoalSection.DEBTS in blocks) {
+        if (debts.isNotEmpty() && compare != null && hasPrepay(profile)) {
+            PrepayCompareCard(compare, profile.prepay)
             // С досрочкой и без неё (B-50): карточка только там, где сумма в месяц действительно задана.
             // Порядок долгов и стратегия живут в листе «Досрочка», а не на главном «Целей».
-            if (compare != null && hasPrepay(profile)) PrepayCompareCard(compare, profile.prepay)
         }
 
+        // «Добавить цель» стоит всегда, даже когда цели уже есть: прямое требование владельца.
+        AddGoalButton { openGoal(null) }
         TodoSection(hasGoals = profile.goals.isNotEmpty()) { kind ->
             when (kind) {
-                Todo.GOAL -> {
-                    // Цель, заведённая из «Можно добавить», должна сразу встать на ленту:
-                    // иначе она сохранилась бы в файл и пропала с глаз.
-                    if (GoalSection.GOALS !in blocks) setGoalBlock(state, GoalSection.GOALS, true)
-                    openGoal(null)
-                }
+                Todo.GOAL -> openGoal(null)
             }
         }
     }
@@ -272,7 +291,15 @@ fun GoalsScreen(state: AppState) {
     if (cushionSheet) com.wolfpaw.consigliere.ui.screens.data.CushionSheet(state) { cushionSheet = false }
     if (savingsSheet) com.wolfpaw.consigliere.ui.screens.data.SavingsSheet(state) { savingsSheet = false }
     if (remainderSheet) com.wolfpaw.consigliere.ui.screens.data.RemainderSheet(state) { remainderSheet = false }
-    if (blocksSheet) GoalBlocksSheet(state) { blocksSheet = false }
+    if (orderSheet) GoalOrderSheet(
+        state,
+        onClose = { orderSheet = false },
+        onAddGoal = {
+            orderSheet = false
+            openGoal(null)
+        },
+    )
+    if (strategySheet) StrategySheet(state) { strategySheet = false }
 }
 
 /** Профиля нет или плана нет: говорим об этом словами и даём один путь дальше. */
@@ -291,32 +318,6 @@ private fun GoalsEmpty(state: AppState) {
 // ---------------------------------------------------------------------------------------------
 // Верх: капитал
 // ---------------------------------------------------------------------------------------------
-
-/**
- * Настройка остатка месяца на главном «Целей»: куда идут свободные деньги и что держится ровным.
- *
- * Слова владельца 04.12: «настройку, которая определяет, откладывать на досрочное погашение
- * кредитов или на накопление или на подушку или на цель, фиксированную сумму или всё что осталось
- * за вычетом всех платежей и желаемой суммы на жизнь, можно на основной экран целей». Сам выбор
- * живёт в листе «Остаток месяца»: карточка открывает его, как остальные блоки.
- */
-@Composable
-private fun RemainderCard(profile: Profile, onOpen: () -> Unit) {
-    KitCard(
-        Modifier.testTag("goals-remainder"),
-        onClick = onOpen,
-        talk = "Остаток месяца, открыть настройку",
-    ) {
-        KitTitle("Остаток месяца")
-        KitRow("Куда", value = remainderPolicyLabel(profile.remainderPolicy))
-        if (profile.remainderPolicy == RemainderPolicy.NONE) {
-            KitLabel("Сначала выберите, куда откладывать: досрочка, накопления, подушка или цель.")
-        } else {
-            KitRow("Что фиксировано", value = fixedSideChip(profile.fixedSideNow))
-            KitLabel("Фиксированная сумма или всё, что осталось после платежей и суммы на жизнь.")
-        }
-    }
-}
 
 /**
  * «Капитал» 3.12: все деньги минус долги и подпись, с какого месяца план выходит в плюс.
@@ -907,16 +908,21 @@ private fun CardPaymentHistory(key: String, payments: CardPayments) {
 private fun CushionLine(
     cushion: Cushion,
     today: YearMonth,
+    close: YearMonth?,
+    left: Kop,
     onOpen: () -> Unit,
 ) {
     // Размер подушки считает движок по плану, но человек может его поправить: карточка открывает
     // лист с расчётом и полем своего минимума жизни (слова владельца 04.12).
+    val count = cushion.months.size
+    val monthsWord = com.wolfpaw.consigliere.core.goal.monthsWord(count)
+    val title = "Подушка на " + count + " " + monthsWord + " жизни"
     KitCard(
         Modifier.testTag("goals-cushion"),
         onClick = onOpen,
-        talk = "Подушка на " + CUSHION_MONTHS + " месяца жизни, открыть расчёт и поправить размер",
+        talk = title + ", открыть расчёт и поправить размер",
     ) {
-        BlockHead("Подушка на " + CUSHION_MONTHS + " месяца жизни", KitIcon.CASH, onOpen)
+        BlockHead(title, KitIcon.CASH, onOpen)
         if (cushion.need.v <= 0L) {
             KitLabel("Подушка сложится, когда в плане появятся платежи и жизнь.")
             return@KitCard
@@ -935,11 +941,11 @@ private fun CushionLine(
             description = "Полоса подушки: есть " + permilleText(cushion.have.v, cushion.need.v) + " от суммы",
         )
         Text(
-            cushionStartText(cushion, today),
+            cushionRoadText(cushion, close, left),
             Modifier
                 .fillMaxWidth()
                 .testTag("goals-cushion-start")
-                .semantics { contentDescription = cushionStartText(cushion, today) },
+                .semantics { contentDescription = cushionRoadText(cushion, close, left) },
             color = if (cushion.need.v <= cushion.have.v) Kit.Green else Kit.Muted,
             fontSize = KitType.Label.sp,
             lineHeight = 18.sp,
@@ -955,12 +961,19 @@ internal fun cushionMonthsLine(months: List<CushionMonth>): String =
         monthTitle(m.ym.m) + " " + m.ym.y + ": " + rubRoundText(m.total) + "\u00A0₽"
     }
 
-/** С какого месяца копить подушку: после кредитов, если долги есть. */
-private fun cushionStartText(cushion: Cushion, today: YearMonth): String = when {
-    cushion.have.v >= cushion.need.v -> "уже набрано: " + rubRoundText(cushion.have) + "\u00A0₽ на накопительных счетах"
-    cushion.startAt == null -> "начнём копить после закрытия долгов, месяц закрытия пока не посчитать"
-    cushion.startAt <= today -> "копить можно с " + monthFrom(today)
-    else -> "копить начнём в " + monthIn(cushion.startAt)
+/**
+ * Слова о подушке на дороге целей: статус и месяц закрытия берутся из дороги движка,
+ * а не считаются здесь заново. Даты после кредитов задаёт порядок ступеней.
+ */
+private fun cushionRoadText(cushion: Cushion, close: YearMonth?, left: Kop): String {
+    if (cushion.have.v >= cushion.need.v) {
+        return "уже набрано: " + rubRoundText(cushion.have) + " ₽ на накопительных счетах"
+    }
+    return if (close == null) {
+        "нужно ещё " + rubRoundText(left) + " ₽, месяц закрытия за горизонтом плана"
+    } else {
+        "нужно ещё " + rubRoundText(left) + " ₽, закроется в " + monthIn(close)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1025,7 +1038,7 @@ private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 
 /** Крупное число блока: капитал, сумма долгов, сумма подушки. */
 @Composable
-private fun BigMoney(value: String, tag: String, description: String, color: Color = Kit.Text) {
+internal fun BigMoney(value: String, tag: String, description: String, color: Color = Kit.Text) {
     Text(
         value,
         Modifier
@@ -1410,20 +1423,34 @@ internal sealed interface RoadItem {
  * с датой сортируются по ней, подушка и накопления стоят последними: у них нет даты закрытия.
  */
 internal fun roadItems(
-    goals: List<Goal>,
+    profile: Profile,
     debts: List<DebtLine>,
     lastClose: YearMonth?,
-    blocks: List<GoalSection> = GoalSection.entries.toList(),
     /** В профиле есть своя цель «Подушка»: системную подушку не дублируем (слова владельца 05.12). */
     cushionGoal: Boolean = false,
 ): List<RoadItem> {
-    val goalItems = if (GoalSection.GOALS in blocks) goals.map { RoadItem.GoalBlock(it, it.until) } else emptyList()
-    val debtItems = if (debts.isEmpty() || GoalSection.DEBTS !in blocks) emptyList() else listOf(RoadItem.Debts(lastClose))
-    val dated = (goalItems + debtItems)
-        .sortedWith(compareBy<RoadItem, YearMonth?>(nullsLast()) { it.date })
-    val out = dated.toMutableList()
-    if (GoalSection.CUSHION in blocks && !cushionGoal) out += RoadItem.Cushion
-    if (GoalSection.SAVINGS in blocks) out += RoadItem.Savings
+    val out = ArrayList<RoadItem>()
+    var debtsPlaced = false
+    for (key in profile.goalOrderOn()) {
+        when {
+            key.startsWith("queue:") -> if (debts.isNotEmpty() && !debtsPlaced) {
+                out += RoadItem.Debts(lastClose)
+                debtsPlaced = true
+            }
+
+            key == "cushion" -> if (!cushionGoal) out += RoadItem.Cushion
+
+            key == "savings" -> out += RoadItem.Savings
+
+            key.startsWith("goal:") -> {
+                val id = key.removePrefix("goal:")
+                profile.goals.firstOrNull { it.id.v == id }?.let { out += RoadItem.GoalBlock(it, it.until) }
+            }
+        }
+    }
+    // Кредиты без очереди в цели не входят, но их карточка остаётся первой на дороге:
+    // там остаток, месяц закрытия и досрочка, и прятать это от человека нельзя.
+    if (debts.isNotEmpty() && !debtsPlaced) out.add(0, RoadItem.Debts(lastClose))
     return out
 }
 
@@ -1432,7 +1459,7 @@ internal fun roadItems(
  * настроек карточки. Заголовок сам открывает настройки, поэтому отдельная кнопка не нужна.
  */
 @Composable
-private fun BlockHead(
+internal fun BlockHead(
     title: String,
     icon: KitIcon,
     onClick: (() -> Unit)? = null,
@@ -1471,13 +1498,66 @@ internal fun SavingsCard(
     onOpen: () -> Unit,
 ) {
     val point = capital.firstOrNull { it.ym == nowYm }
+    val total = point?.savings ?: Kop(0)
+    val monthly = profile.goalsBudget ?: Kop(0)
+    val target = profile.savingsTarget
+    val until = profile.savingsUntil
+    // Прогноз и риск: те же функции, что в листе и графике, второго расчёта нет (`B-361`).
+    val forecast = remember(profile, total, nowYm) {
+        com.wolfpaw.consigliere.core.goal.savingsForecast(
+            mode = profile.savingsMode,
+            saved = total,
+            monthly = monthly,
+            from = nowYm,
+            until = profile.savingsUntil,
+            target = profile.savingsTarget,
+        )
+    }
+    val risks = remember(profile) {
+        profile.portfolios.mapNotNull { p -> com.wolfpaw.consigliere.core.invest.lossChance(p, profile.tools) }
+    }
+    val riskAmount = Kop(risks.sumOf { it.amount.v })
+    val riskBp = risks.maxOfOrNull { it.chance.v } ?: 0
     KitCard(
         Modifier.testTag("goals-savings"),
         onClick = onOpen,
         talk = "Накопления: счета и вложения, открыть",
     ) {
         BlockHead(GoalSection.SAVINGS.title, KitIcon.BANK, onOpen)
-        KitRow("Всего накоплений", value = rubText(point?.savings ?: Kop(0)) + " ₽")
+        KitRow("Всего накоплений", value = rubText(total) + " ₽")
+        when {
+            profile.savingsMode == com.wolfpaw.consigliere.core.model.SavingsMode.SUM &&
+                target != null -> {
+                KitRow("Цель", value = rubText(target) + " ₽")
+                if (forecast.left.v > 0L) {
+                    KitLabel(
+                        "Осталось " + rubText(forecast.left) + " ₽. При " + rubText(monthly) +
+                            " ₽ в месяц" +
+                            (forecast.closeAt?.let { " цель закроется в " + monthGen(it) } ?: " без взноса") +
+                            ".",
+                    )
+                } else {
+                    KitLabel("Цель набрана.")
+                }
+            }
+            profile.savingsMode == com.wolfpaw.consigliere.core.model.SavingsMode.DATE &&
+                until != null -> {
+                KitRow(
+                    "К " + monthGen(until),
+                    value = forecast.atDate?.let { rubText(it) + " ₽" } ?: "нет данных",
+                )
+                KitLabel("Взнос " + rubText(monthly) + " ₽ в месяц.")
+            }
+            else -> KitLabel("Цели пока нет: откройте лист и выберите «знаю сумму» или «знаю дату».")
+        }
+        if (riskAmount.v > 0L) {
+            KitLabel(
+                "Риск полной потери: до " +
+                    com.wolfpaw.consigliere.ui.screens.money.bpText(
+                        com.wolfpaw.consigliere.core.model.Bp(riskBp),
+                    ) + "%, это " + rubText(riskAmount) + " ₽. Это ваша оценка, а не гарантия.",
+            )
+        }
         KitLabel("Счета с галочкой и вложения. Жизнь их не трогает: открываются одним листом.")
     }
 }

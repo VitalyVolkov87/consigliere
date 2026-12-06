@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -520,6 +523,35 @@ fun KitTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun KitLabel(text: String, modifier: Modifier = Modifier, color: Color = Kit.Muted) {
     Text(text, modifier = modifier, color = color, fontSize = KitType.Body.sp)
+}
+
+/**
+ * Полоса из двух частей: жизнь и цели внутри свободных денег месяца (дизайн v4, «Распределение»).
+ *
+ * Доли приходят уже числами денег, поэтому полоса не считает проценты: она только рисует
+ * соотношение. Третья часть это то, что осталось нераспределённым, и она видна подложкой.
+ * Геометрия задаётся здесь, чтобы экран не писал ни одного размера сам.
+ */
+@Composable
+fun KitSplitBar(
+    first: Long,
+    second: Long,
+    modifier: Modifier = Modifier,
+    talk: String = "",
+) {
+    val whole = maxOf(first + second, 1L)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(10.dp)
+            .clip(RoundedCornerShape(Kit.RadiusChip))
+            .then(if (talk.isNotEmpty()) Modifier.semantics { contentDescription = talk } else Modifier),
+    ) {
+        if (first > 0L) Box(Modifier.weight(first.toFloat() / whole).fillMaxHeight().background(Kit.SurfaceHigh))
+        if (second > 0L) Box(Modifier.weight(second.toFloat() / whole).fillMaxHeight().background(Kit.Accent))
+        val rest = whole - first - second
+        if (rest > 0L) Box(Modifier.weight(rest.toFloat() / whole).fillMaxHeight().background(Kit.SurfaceHigh))
+    }
 }
 
 /**

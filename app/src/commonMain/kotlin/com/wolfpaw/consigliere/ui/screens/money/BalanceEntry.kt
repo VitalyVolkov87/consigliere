@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.accountMarkColor
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
@@ -25,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
@@ -456,6 +460,34 @@ private fun DiffLine(text: String, estimate: Kop, tag: String) {
     }
 }
 
+/**
+ * Метка счёта в списке (`B-333`): буква банка в кружке цвета, если банк или цвет заданы.
+ * Без метки остаётся прежний значок вида: карта, кошелёк, вклад.
+ */
+@Composable
+private fun AccountMark(account: Account) {
+    val bank = account.bank.trim()
+    val color = accountMarkColor(account.colorIndex)
+    if (color == null && bank.isEmpty()) {
+        KitIconView(account.kind.icon, Kit.Muted, 18.dp)
+        return
+    }
+    Box(
+        Modifier.size(18.dp).clip(CircleShape).background(color ?: Kit.Muted),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bank.isNotEmpty()) {
+            Text(
+                bank.take(1).uppercase(),
+                color = Kit.OnCobalt,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @Composable
 private fun NameAndSub(row: BalanceRow, edited: Boolean, onFill: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -464,9 +496,9 @@ private fun NameAndSub(row: BalanceRow, edited: Boolean, onFill: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Значок вида счёта (решение владельца 03.12, `B-285`): карточку узнают по карте,
-            // кошельку или вкладу, а не только по подписи.
-            KitIconView(row.account.kind.icon, Kit.Muted, 18.dp)
+            // Значок счёта: если задан банк или цвет, буква банка в кружке цвета (`B-333`),
+            // иначе прежний значок вида (решение владельца 03.12, `B-285`).
+            AccountMark(row.account)
             Text(row.account.name, Modifier.weight(1f), color = Kit.Text, fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             if (edited) {
                 Text(
@@ -479,6 +511,16 @@ private fun NameAndSub(row: BalanceRow, edited: Boolean, onFill: () -> Unit) {
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             }
+        }
+        // Банк второй строкой, только если его нет в названии: «ВТБ · карта» не повторяем (`B-333`).
+        if (row.account.bank.isNotBlank() && !row.account.name.contains(row.account.bank, ignoreCase = true)) {
+            Text(
+                row.account.bank,
+                color = Kit.Muted,
+                fontSize = KitType.Small.sp,
+                maxLines = 1,
+                modifier = Modifier.testTag("account-bank-" + row.account.id.v),
+            )
         }
         // Нажатие на расчётное число подставляет его в поле: отдельного «Совпало» нет,
         // потому что остаток на счёте почти никогда не равен расчётному (замечание владельца 2.24).
