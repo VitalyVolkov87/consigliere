@@ -420,7 +420,13 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
         WizardField("Название", account.name, "wizard-account-name-$index") { v ->
             WizardDraftStore.change { d -> d.withAccount(index) { it.copy(name = v) } }
         }
-        WizardField("Остаток", account.balance, "wizard-account-balance-$index", numeric = true, suffix = "₽") { v ->
+        WizardField(
+            if (card) "Свои деньги (переплата)" else "Остаток",
+            account.balance,
+            "wizard-account-balance-$index",
+            numeric = true,
+            suffix = "₽",
+        ) { v ->
             WizardDraftStore.change { d -> d.withAccount(index) { it.copy(balance = moneyInput(v)) } }
         }
         // Проценты на остаток спрашиваются у дебетовых и накопительных счетов (решение 01.12, `B-92`):
@@ -453,7 +459,10 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
                     modifier = Modifier.weight(1f),
                 ) { v -> WizardDraftStore.change { d -> d.withAccount(index) { it.copy(debt = moneyInput(v)) } } }
             }
-            WizardNote("Остаток у карты это свои деньги. Долг входит в деньги на начало со знаком минус.")
+            WizardNote(
+                "У карты свои деньги это переплата сверх долга, обычно 0. " +
+                    "Свободный лимит считается как лимит минус долг и в свои деньги не входит.",
+            )
             if (parseKop(account.debt).v > parseKop(account.limit).v && parseKop(account.limit).v > 0L) {
                 WizardNote("Долг больше лимита: проверьте числа из приложения банка.", color = Kit.Warn)
             }
@@ -512,7 +521,7 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
             }
             WizardNote("Минимальный платёж входит в обязательства месяца, а проценты считаются по ставке после льготы.")
         }
-        val ready = account.name.isNotBlank() && account.balance.isNotBlank()
+        val ready = account.name.isNotBlank() && (card || account.balance.isNotBlank())
         KitButton(
             "Сохранить счёт",
             Modifier.testTag("wizard-account-save-" + index),

@@ -7,6 +7,7 @@ import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.fmtRub
 import com.wolfpaw.consigliere.core.rateFor
+import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Profile
 
@@ -128,14 +129,16 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
         // Деньги плана на день наблюдения уже с поправками, записанными этим вызовом выше.
         val money = planMoneyOn(months, obs.date, byMonth)
         val expected = estimatesOn(accounts, money, base)[obs.account] ?: 0L
-        // Остаток введён в валюте счёта: разница считается в рублях, как и деньги плана.
-        val observedOwn = obs.balance.v - obs.debt.v
+        // Свои деньги карты это переплата, долг живёт отдельно. Сверка долга не двигает кэш:
+        // деньги на карте не появились и не исчезли от того, что человек назвал долг заново.
+        val observedOwn = obs.balance.v
         val observed = rateFor(profile.rates, acc.currency, obs.date).rub(observedOwn).v
         val delta = observed - expected
         val since = seenOn[obs.account] ?: profile.startDate
         val choice = partFor(months, since, obs.date)
+        val card = acc.kind == Account.Kind.CREDIT_CARD
 
-        if (delta != 0L && choice.covered > 1) {
+        if (!card && delta != 0L && choice.covered > 1) {
             questions += ReconcileQuestion(
                 date = obs.date,
                 suggestedPart = choice.part.start,
@@ -156,14 +159,16 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
                 // В деньгах месяца разница целиком: после сверки они обязаны дойти до введённого остатка.
                 // Возврат в часть объясняет состав части и второй раз в деньги не попадает (FIN-UNKNOWN-SPEND).
                 val shortage = -(byPart[choice.part.start] ?: 0L).coerceAtMost(0L)
-                addByPart(byPart, choice.part.start, minOf(delta, shortage))
+                if (!card) addByPart(byPart, choice.part.start, minOf(delta, shortage))
                 addByMonth(byMonth, choice.part.start.ym, delta)
                 ReconcileEntry.Kind.INCOME
             }
             else -> {
                 // Недостача это трата «Без категории» этой части и минус в деньгах её месяца.
-                // Нулевая разница поправок не даёт, но остаётся в списке как факт сверки.
-                addByPart(byPart, choice.part.start, delta)
+                // У карты так бывает только переплата: уменьшилась переплата, но это не расход
+                // на жизнь. В расход части карта не входит, иначе правка своих денег выглядела
+                // как трата (ошибка владельца 07.12).
+                if (!card) addByPart(byPart, choice.part.start, delta)
                 addByMonth(byMonth, choice.part.start.ym, delta)
                 ReconcileEntry.Kind.SPEND
             }

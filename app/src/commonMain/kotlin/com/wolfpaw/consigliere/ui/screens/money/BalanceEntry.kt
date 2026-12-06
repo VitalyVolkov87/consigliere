@@ -128,7 +128,8 @@ internal fun balanceRows(
         account = acc,
         estimate = estimate,
         prefill = prefill,
-        ownPrefill = seen?.balance ?: ownEstimate,
+        // У карты свои деньги это переплата, а не расчётный остаток: по умолчанию 0.
+        ownPrefill = if (card) (seen?.balance ?: Kop(0)) else (seen?.balance ?: ownEstimate),
         estimateText = "по расчёту " + moneyText(estimate.v, acc.currency),
         checked = if (seen == null) "не проверен" else "сверено " + relDay(seen.date, on),
         extra = rowExtra(acc, est, limit),
@@ -147,7 +148,8 @@ internal fun rowExtra(
     val rouble = com.wolfpaw.consigliere.core.Currencies.code(acc.currency) ==
         com.wolfpaw.consigliere.core.Currencies.rub.code
     val limitText = if (acc.kind == Account.Kind.CREDIT_CARD && limit.v > 0L) {
-        "лимит " + moneyText(limit.v, acc.currency)
+        val free = Kop((limit.v - (est?.debt ?: Kop(0)).v).coerceAtLeast(0L))
+        "лимит " + moneyText(limit.v, acc.currency) + " · доступно " + moneyText(free.v, acc.currency)
     } else {
         ""
     }
@@ -396,11 +398,11 @@ internal fun BalanceCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Свои деньги", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
+                Text("Свои деньги (переплата)", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
                 AmountField(
                     value = draft[ownKey(acc.id)].orEmpty(),
                     onValueChange = onOwn,
-                    description = "Свои деньги на карте " + acc.name,
+                    description = "Свои деньги на карте, переплата сверх долга " + acc.name,
                     tag = "reconcile-own-" + acc.id.v,
                 )
             }

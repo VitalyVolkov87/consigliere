@@ -62,8 +62,6 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 @Composable
 fun PrepaySheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    var amount by remember { mutableStateOf(if (profile.prepay.v > 0L) rubText(profile.prepay) else "") }
-    var fromText by remember { mutableStateOf(monthText(profile.prepayFrom)) }
     var dayText by remember { mutableStateOf(profile.prepayDay.toString()) }
     // Остаток месяца в досрочку (ответ владельца 05.12): политика остатка PREPAY.
     var rest by remember { mutableStateOf(profile.remainderPolicy == com.wolfpaw.consigliere.core.model.RemainderPolicy.PREPAY) }
@@ -78,37 +76,27 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Досрочка", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            val budget = profile.goalsBudget
-            if (budget == null) {
-                KitTitle("Сколько отдавать")
-                ChoiceRow(
-                    title = "Фиксированная сумма в месяц",
-                    hint = "каждый месяц одна и та же досрочка",
-                    selected = !rest,
-                    tag = "prepay-mode-fixed",
-                ) { rest = false }
-                if (!rest) {
-                    Field("Сумма в месяц, руб", amount, "prepay-amount", "Сумма досрочки") { amount = it; error = null }
-                }
+            val budget = profile.goalMonthly
+            KitTitle("Сколько отдавать")
+            if (budget.v > 0L) {
+                KitLabel(
+                    "Досрочка приходит из стратегии «Цели»: " + rubText(budget) +
+                        " ₽ в месяц. Сумма задаётся в одном месте, в стратегии, и делится по порядку ступеней." +
+                        " Отдельное поле суммы здесь не нужно.",
+                )
+            } else {
+                KitLabel(
+                    "Сумма на цели пока не введена. Задайте её в стратегии «Цели»: досрочка это часть этой суммы, " +
+                        "а не отдельное поле.",
+                )
+            }
+            if (profile.goalsBudget == null) {
                 ChoiceRow(
                     title = "Остаток месяца в досрочку",
                     hint = "сверх жизни и платежей, запас прошлых месяцев не трогаем",
                     selected = rest,
                     tag = "prepay-mode-rest",
-                ) { rest = true }
-                Field("С какого месяца, мм.гггг", fromText, "prepay-from", "Месяц начала досрочки") { fromText = it; error = null }
-                if (rest) {
-                    // Остаток месяца это политика FIN-REMAINDER: она работает с текущего месяца, а поле
-                    // «с какого месяца» задаёт только фиксированную сумму. Иначе человек думает, что
-                    // настраивает начало остатка, и не находит его в плане.
-                    KitLabel("Остаток месяца идёт в досрочку с текущего месяца; «С какого месяца» задаёт фиксированную сумму.")
-                }
-            } else {
-                KitTitle("Сколько отдавать")
-                KitLabel(
-                    "Сумма на досрочку приходит из стратегии «Цели»: " + rubText(budget) +
-                        " ₽ в месяц по порядку ступеней. Отдельное поле суммы здесь не нужно.",
-                )
+                ) { rest = !rest }
             }
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }
             KitLabel("Общий день досрочки. У кредита можно задать свой день в его карточке.")
@@ -209,22 +197,15 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
             }
 
             KitButton("Сохранить", Modifier.fillMaxWidth().testTag("prepay-save"), fullWidth = true) {
-                val sum = if (amount.isBlank()) 0L else (parseRubText(amount)?.v ?: -1L)
                 val day = dayText.trim().toIntOrNull()
-                when {
-                    sum < 0L -> error = "Сумма не читается"
-                    day == null || day !in 1..31 -> error = "День месяца от 1 до 31"
-                    else -> {
-                        val from = parseMonth(fromText)
-                        if (fromText.isNotBlank() && from == null) {
-                            error = "Месяц в виде 02.2027"
-                        } else {
-                            state.edit { p ->
-                                p.copy(
-                                    // Режимы исключают друг друга: «после жизни» не складывается с суммой.
-                                    prepay = if (rest) Kop(0) else Kop(sum),
-                                    prepayFrom = from,
-                                    prepayDay = day,
+                if (day == null || day !in 1..31) {
+                    error = "День месяца от 1 до 31"
+                } else {
+                    state.edit { p ->
+                        p.copy(
+                            // Суммы здесь нет: она живёт в стратегии «Цели». Старое поле prepay
+                            // не трогаем, иначе можно потерять сумму у учебного профиля.
+                            prepayDay = day,
                                     snowball = freed == 0,
                                     freedToSavings = freed != 2,
                                     prepayEffect = effect,
@@ -240,15 +221,18 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                                         else -> p.remainderPolicy
                                     },
                                     fixedSide = if (rest) com.wolfpaw.consigliere.core.model.FixedSide.LIFE else p.fixedSide,
-                                )
-                            }
-                            onClose()
-                        }
+                        )
                     }
+                    onClose()
                 }
             }
 
             KitLabel("Досрочка уменьшает долг и не тратит жизнь. Порядок решает, кому уйдёт платёж закрытого кредита.")
+            // Сравнение с досрочкой и без неё живёт здесь, рядом с кредитами, а не на главном «Целей»:
+            // цели это не только кредиты (слова владельца 07.12).
+            state.engine?.prepayCompare?.takeIf { profile.loans.isNotEmpty() }?.let { compare ->
+                PrepayCompareCard(compare, profile.goalMonthly)
+            }
         }
     }
 }
@@ -286,7 +270,7 @@ private fun ChoiceRow(
  * хотя деньги в долг шли.
  */
 internal fun hasPrepay(profile: Profile): Boolean =
-    profile.prepay.v > 0L || profile.remainderPolicy == RemainderPolicy.PREPAY
+    profile.goalMonthly.v > 0L || profile.remainderPolicy == RemainderPolicy.PREPAY
 
 /** Вариант порядка долгов: ключ для профиля, надпись и объяснение, что он делает. */
 internal data class PrepayStrategyOption(val key: String, val title: String, val hint: String)

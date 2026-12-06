@@ -1393,6 +1393,53 @@ fun Profile.withCashAccount(): Profile {
 }
 
 /**
+ * Исправление двух ошибок ввода, которые нашёл владелец 07.12.
+ *
+ * 1. У кредитной карты свои деньги оказались равны свободному лимиту: человек ввёл доступный
+ *    остаток, а профиль записал его как переплату. Признак точный: `balance == limit - debt`
+ *    при долге больше нуля. Такая карта получает свои деньги 0, а деньги на начало уменьшаются
+ *    на ту же сумму, если они были суммой остатков счетов. Наблюдение с той же парой чисел
+ *    тоже теряет переплату: это не факт, а повтор ошибки.
+ *
+ * 2. Сумма на цели жила в двух полях: `goalsBudget` и `prepay`. Если стратегия ещё не задана,
+ *    прежняя сумма досрочки становится единственной суммой на цели. У учебного профиля (`demo`)
+ *    всё остаётся как было: его книга чисел не должна сдвинуться.
+ *
+ * Прошлое не пересчитывается: трогаем только текущий остаток карты и деньги на начало.
+ */
+fun Profile.repairedCardsAndGoals(): Profile {
+    if (demo) return this
+    var out = this
+    val wrong = accounts.filter { a ->
+        a.kind == Account.Kind.CREDIT_CARD && a.debt.v > 0L && a.balance.v > 0L &&
+            a.balance.v == a.limit.v - a.debt.v
+    }
+    if (wrong.isNotEmpty()) {
+        val ids = wrong.map { it.id }.toSet()
+        val sum = Kop(wrong.sumOf { it.balance.v })
+        val accounts = accounts.map { if (it.id in ids) it.copy(balance = Kop(0)) else it }
+        val observations = observations.map { o ->
+            val card = wrong.firstOrNull { it.id == o.account }
+            if (card != null && o.balance == card.balance && o.debt == card.debt) {
+                o.copy(balance = Kop(0))
+            } else {
+                o
+            }
+        }
+        val start = if (startMoney.v == this.accounts.sumOf { it.balance.v }) {
+            Kop(startMoney.v - sum.v)
+        } else {
+            startMoney
+        }
+        out = out.copy(accounts = accounts, observations = observations, startMoney = start)
+    }
+    if (out.goalsBudget == null && out.prepay.v > 0L) {
+        out = out.copy(goalsBudget = out.prepay)
+    }
+    return out
+}
+
+/**
  * Вид главного экрана. Вид один: карточка с двумя равными блоками (решение владельца 22.11).
  *
  * Второй вид, «Полоса», убран решением владельца 29.11 (`B-125`): переключатель в настройках
@@ -1859,6 +1906,12 @@ data class Profile(
 ) {
     /** Месяц точки отсчёта: план строится помесячно, а точка - с точностью до дня. */
     val startMonth: YearMonth get() = startDate.ym
+
+    /**
+     * Единственная сумма на цели в месяц. Своя сумма стратегии; у профилей, где стратегия ещё
+     * не задана, её заменяет прежняя сумма досрочки. Второго поля в интерфейсе нет.
+     */
+    val goalMonthly: Kop get() = goalsBudget ?: prepay
 
     /** Действующие границы периодов: только дни от 2 до 28, без повторов, по возрастанию. */
     val periodStarts: List<Int> get() = periodDaysOf(periodDays)

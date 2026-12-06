@@ -87,5 +87,6 @@ fun PrepayPlan.withoutRegular(): PrepayPlan = copy(
     from = null,
     skip = emptySet(),
     cap = emptyMap(),
+    // Очередь из стратегии это та же регулярная досрочка, только по месяцам. Без неё значит без неё.
     remainder = emptyMap(),
 )

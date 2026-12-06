@@ -54,12 +54,9 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.debt.CardMoney
-import com.wolfpaw.consigliere.core.debt.CardRow
 import com.wolfpaw.consigliere.core.debt.DebtRef
 import com.wolfpaw.consigliere.core.debt.LoanMonth
 import com.wolfpaw.consigliere.core.debt.PauseKind
-import com.wolfpaw.consigliere.core.debt.PrepayCompare
 import com.wolfpaw.consigliere.core.debt.PrepayPlan
 import com.wolfpaw.consigliere.core.debt.PrepayStrategy
 import com.wolfpaw.consigliere.core.debt.loanEndMonth
@@ -73,7 +70,6 @@ import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.goalOrderOn
-import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Goal
 import com.wolfpaw.consigliere.core.model.LoanId
@@ -146,8 +142,6 @@ fun GoalsScreen(state: AppState) {
     val capital = remember(engine) { engine.capital }
     // Остаток долга берётся на сегодня, а не на конец месяца: 5-го числа он еще старый, 20-го уже новый.
     val debts = remember(engine, state.asOf) { debtLines(engine, state.asOf) }
-    // Сравнение досрочки (B-50) считает движок один раз на профиль: без кредитов сравнивать нечего.
-    val compare = remember(engine) { if (profile.loans.isEmpty()) null else engine.prepayCompare }
     val month = plan.firstOrNull { it.ym == nowYm }
     val lastClose = remember(debts) { closureOf(debts) }
     val cushion = remember(engine, debts, lastClose) { cushionOf(engine, profile, debts, lastClose, nowYm) }
@@ -238,7 +232,6 @@ fun GoalsScreen(state: AppState) {
                         on = state.asOf,
                         schedule = engine.schedule,
                         engine = engine,
-                        compare = compare,
                         onOpen = { prepay = true },
                         onRefinance = { refinance = it },
                     )
@@ -263,12 +256,6 @@ fun GoalsScreen(state: AppState) {
                     )
                 }
             }
-        }
-
-        if (debts.isNotEmpty() && compare != null && hasPrepay(profile)) {
-            PrepayCompareCard(compare, profile.prepay)
-            // С досрочкой и без неё (B-50): карточка только там, где сумма в месяц действительно задана.
-            // Порядок долгов и стратегия живут в листе «Досрочка», а не на главном «Целей».
         }
 
         // «Добавить цель» стоит всегда, даже когда цели уже есть: прямое требование владельца.
@@ -527,7 +514,6 @@ private fun DebtsBlock(
     on: Date,
     schedule: List<LoanMonth>,
     engine: Engine,
-    compare: PrepayCompare?,
     onOpen: () -> Unit,
     onRefinance: (LoanId) -> Unit,
 ) {
@@ -558,8 +544,8 @@ private fun DebtsBlock(
         )
         Text(
             when {
-                profile.prepay.v > 0L ->
-                    "досрочно " + rubRoundText(profile.prepay) + "\u00A0₽ в месяц, " +
+                profile.goalMonthly.v > 0L ->
+                    "на цели " + rubRoundText(profile.goalMonthly) + "\u00A0₽ в месяц, из них досрочка по порядку, " +
                         prepayDayText(profile.prepayDay) + " · " + strategy.title
                 // Режим остатка месяца (FIN-REMAINDER): суммы в месяц нет, но досрочка есть.
                 // До волны 195 карточка в этом режиме писала «досрочки нет».
@@ -595,18 +581,6 @@ private fun DebtsBlock(
         }
         // Слова владельца 05.12: «зачем эти две непонятные зеленые полосы». Полоса сэкономленных
         // процентов убрана: числа досрочки стоят строкой, вторая полоса без подписи не нужна.
-        if (compare != null && compare.without.interest.v > 0L) {
-            val saved = Kop(compare.saving.v.coerceAtLeast(0L))
-            Text(
-                "проценты " + rubRoundText(compare.now.interest) + " ₽ вместо " +
-                    rubRoundText(compare.without.interest) + " ₽ · экономия " + rubRoundText(saved) +
-                    " ₽" + (compare.monthsEarlier?.let { ", закроются на " + it + " мес. раньше" } ?: ""),
-                Modifier.fillMaxWidth().testTag("goals-debts-interest-note"),
-                color = Kit.Muted,
-                fontSize = KitType.Label.sp,
-                lineHeight = 18.sp,
-            )
-        }
         if (gantt != null) DebtGanttChart(gantt)
         lines.forEachIndexed { index, line ->
             val open = openKey == line.key
@@ -798,20 +772,11 @@ private fun DebtDetail(
             value = if (line.payment.v > 0L) rubRoundText(line.payment) + "\u00A0₽ в месяц" else "по условиям карты",
         )
         KitRow("остаток на " + dayMonth(on), value = rubRoundText(line.debt) + "\u00A0₽")
-        if (line.limit != null) KitRow("лимит карты", value = rubRoundText(line.limit) + "\u00A0₽")
-        if (line.own.v != 0L) KitRow("Свои деньги на карте", value = rubRoundText(line.own) + "\u00A0₽")
-        if (line.limit != null) {
-            // Доступное к трате считается в одном месте: свободный лимит плюс свои деньги.
-            val money = CardMoney(debt = line.debt, own = line.own, limit = line.limit)
-            KitRow("доступно с карты", value = rubRoundText(money.available) + "\u00A0₽")
-            KitRow("из них кредит", value = rubRoundText(money.credit) + "\u00A0₽")
-        }
         KitRow(
             "закроется",
             value = line.closeAt?.let { monthTitle(it.m) + " " + it.y } ?: "не закрывается в горизонте",
         )
         val payments = line.loan?.let { id -> remember(schedule, id) { loanPayments(schedule, id) } }
-        val cardPayments = line.card?.let { id -> remember(engine, id) { cardHistory(engine.cardPayments(id)) } }
         if (line.loan != null) {
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KitButton("Рефинансировать", Modifier.testTag("goals-debt-refi-" + line.key)) {
@@ -821,7 +786,6 @@ private fun DebtDetail(
         }
         // История стоит после договора и кнопки: сначала числа договора, потом всё, что будет.
         if (payments != null && payments.lines.isNotEmpty()) PaymentHistory(line.key, payments)
-        if (cardPayments != null && cardPayments.lines.isNotEmpty()) CardPaymentHistory(line.key, cardPayments)
     }
 }
 
@@ -848,46 +812,6 @@ private fun PaymentHistory(key: String, payments: LoanPayments) {
                 value = payLineMoney(line.pause, line.payment),
                 tag = "goals-pay-" + key + "-" + line.ym.y + "-" + line.ym.m,
                 caption = payLineCaption(line.pause, line.interest, line.prepay, line.balance),
-            )
-        }
-    }
-}
-
-/**
- * История платежей по карте (B-66): итоги и строка на месяц, первый месяц сверху.
- *
- * Числа берутся из графика карты как есть, экран их только складывает по месяцам. Переплата стоит
- * отдельным итогом: это не платёж, а свои деньги на карте (решение 28.11, `B-01`), поэтому в «выплачено»
- * её нет. Проценты за наличные видны своим числом: человек видит, за что заплатил (решение 28.11, `B-02`).
- */
-@Composable
-private fun CardPaymentHistory(key: String, payments: CardPayments) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        KitTitle("История платежей")
-        KitRow("выплачено всего", value = rubText(payments.pay) + "\u00A0₽")
-        KitRow("из них проценты", value = rubText(payments.interest) + "\u00A0₽")
-        if (payments.cashInterest.v > 0L) {
-            KitRow("из них за наличные", value = rubText(payments.cashInterest) + "\u00A0₽")
-        }
-        if (payments.overpaid.v > 0L) {
-            KitRow("сверх долга, осталось на карте", value = rubText(payments.overpaid) + "\u00A0₽")
-        }
-        if (!payments.closed) {
-            KitLabel("Последняя строка долг не закрывает: в горизонте расчёта платежей не хватило.")
-        }
-        payments.lines.forEach { line ->
-            val cash = if (line.cashInterest.v > 0L) {
-                ", из них за наличные " + rubText(line.cashInterest) + "\u00A0₽"
-            } else {
-                ""
-            }
-            val over = if (line.overpaid.v > 0L) " · сверх долга " + rubText(line.overpaid) + "\u00A0₽" else ""
-            MoneyRow(
-                label = monthTitle(line.ym.m) + " " + line.ym.y,
-                value = if (line.payment.v > 0L) rubText(line.payment) + "\u00A0₽" else NO_VALUE,
-                tag = "goals-card-pay-" + key + "-" + line.ym.y + "-" + line.ym.m,
-                caption = "проценты " + rubText(line.interest) + "\u00A0₽" + cash +
-                    " · остаток " + rubText(line.balance) + "\u00A0₽" + over,
             )
         }
     }
@@ -1118,20 +1042,16 @@ internal data class DebtLine(
     val note: String,
     /** Ставка из условий: показывается в договоре и в подписи строки. */
     val rate: Bp = Bp(0),
-    /** Платёж по графику; у карты минимальный платёж этого месяца. */
+    /** Платёж по графику кредита. */
     val payment: Kop = Kop(0),
-    /** Лимит карты; у кредита null. */
-    val limit: Kop? = null,
-    /** Свои деньги на карте: остаток счёта плюс переплата погашений; у кредита ноль. */
-    val own: Kop = Kop(0),
-    /** Кредит, у которого есть рефинансирование; у карты null. */
+    /** Кредит, у которого есть рефинансирование. */
     val loan: LoanId? = null,
-    /** Карта, чей это долг: по ней берётся история платежей; у кредита null. */
-    val card: AccountId? = null,
 )
 
 /**
- * Долги профиля на выбранную дату [on]: кредиты из графика движка и карты с долгом. Месяц закрытия берёт
+ * Долги профиля на выбранную дату [on]: только кредиты из графика движка. Кредитная карта
+ * не ступень порядка: её минимальный платёж стоит в обязательствах месяца, а долг виден в «Данных»
+ * и в строке кредитного лимита на «Деньгах» (решение владельца 07.12).
  * `loanEndMonth` и график карт, место в очереди: `prepayOrder`, чтобы номера строк совпадали со стратегией.
  *
  * Остаток берётся на саму дату, а не на конец месяца ([Engine.loanBalanceOn] и [Engine.cardDebtOn]):
@@ -1176,43 +1096,13 @@ internal fun debtLines(engine: Engine, on: Date): List<DebtLine> {
         )
     }
 
-    val cards = profile.accounts
-        // Карта с переплатой тоже в списке: свои деньги на ней это не долг, но и не пропавшие деньги.
-        .filter { it.kind == Account.Kind.CREDIT_CARD && (it.debt.v > 0L || engine.cardOwnOn(it, on).v > 0L) }
-        .mapIndexed { index, card ->
-            val money = engine.cardMoneyOn(card, on)
-            val close = engine.plan.asSequence().map { it.ym }
-                .firstOrNull { ym -> ym >= first && engine.cardDebtOn(card, ym.last).v == 0L }
-            DebtLine(
-                key = "card-" + card.id.v,
-                name = card.name,
-                debt = money.debt,
-                from = engine.cardDebtOn(card, first.last),
-                closeAt = close,
-                rank = profile.loans.size + index,
-                note = rateText(card.card?.rateBp ?: Bp(0)) + " · долг карты" +
-                    if (money.own.v != 0L) " · свои " + rubRoundText(money.own) + "\u00A0₽" else "",
-                rate = card.card?.rateBp ?: Bp(0),
-                payment = cardPayment(engine, card.id),
-                limit = card.limit,
-                own = money.own,
-                card = card.id,
-            )
-        }
-
-    return (loans + cards)
-        .filter { it.debt.v > 0L || it.own.v > 0L || (it.from.v > 0L && it.closeAt != null && it.closeAt >= now) }
+    // Кредитная карта в порядок долгов не входит: это возобновляемый лимит, а не кредит с датой
+    // закрытия. Её минимальный платёж уже стоит в обязательствах месяца, а долг виден в «Данных»
+    // и в строке кредитного лимита на «Деньгах» (решение владельца 07.12).
+    return loans
+        .filter { it.debt.v > 0L || (it.from.v > 0L && it.closeAt != null && it.closeAt >= now) }
         .sortedWith(compareBy<DebtLine, YearMonth?>(nullsLast()) { it.closeAt }.thenBy { it.rank })
 }
-
-/**
- * Минимальный платёж карты: ближайшая строка «card:» в плане, а не только этот месяц.
- * У карты с льготным периодом первый платёж бывает позже точки отсчёта, и ноль врал бы.
- */
-private fun cardPayment(engine: Engine, id: com.wolfpaw.consigliere.core.model.AccountId): Kop =
-    engine.plan.asSequence()
-        .map { m -> engine.obligations(m.ym).firstOrNull { it.ref == "card:" + id.v }?.amount }
-        .firstOrNull { it != null && it.v > 0L } ?: Kop(0)
 
 // ---------------------------------------------------------------------------------------------
 // История платежей и Гант по кредитам
@@ -1260,61 +1150,6 @@ internal fun loanPayments(schedule: List<LoanMonth>, id: LoanId): LoanPayments {
         pay = Kop(lines.sumOf { it.payment.v } + lines.sumOf { it.prepay.v }),
         interest = Kop(lines.sumOf { it.interest.v }),
         prepay = Kop(lines.sumOf { it.prepay.v }),
-    )
-}
-
-/**
- * Одна строка истории карты: месяц, платёж за месяц, проценты в нём и сколько из них за наличные,
- * остаток долга на конец месяца и переплата, ставшая своими деньгами.
- */
-internal data class CardPayLine(
-    val ym: YearMonth,
-    val payment: Kop,
-    val interest: Kop,
-    val cashInterest: Kop,
-    val balance: Kop,
-    val overpaid: Kop,
-)
-
-/**
- * История платежей по карте и её итоги. [pay] это только платежи графика: переплата [overpaid] не платёж,
- * а свои деньги на карте (решение 28.11, `B-01`), поэтому в выплаченное она не входит.
- * [interest] и [cashInterest] связаны так же, как в строке графика: второе является частью первого.
- */
-internal data class CardPayments(
-    val lines: List<CardPayLine>,
-    val pay: Kop,
-    val interest: Kop,
-    val cashInterest: Kop,
-    val overpaid: Kop,
-) {
-    /** Последняя строка закрыла долг. У карты, которая не закрывается в горизонте, это false. */
-    val closed: Boolean get() = lines.lastOrNull()?.balance?.v == 0L
-}
-
-/**
- * История платежей по карте из строк её графика ([Engine.cardPayments]). Строки складываются по месяцам:
- * в один месяц могут попасть платёж дня минимума, платёж дня сверки и погашение сверх долга.
- * Остаток берётся с последней строки месяца: строки графика идут по времени.
- * Экран эти числа не пересчитывает.
- */
-internal fun cardHistory(rows: List<CardRow>): CardPayments {
-    val lines = rows.groupBy { it.date.ym }.map { (ym, month) ->
-        CardPayLine(
-            ym = ym,
-            payment = Kop(month.sumOf { it.payment.v }),
-            interest = Kop(month.sumOf { it.interest.v }),
-            cashInterest = Kop(month.sumOf { it.cashInterest.v }),
-            balance = month.last().debtAfter,
-            overpaid = Kop(month.sumOf { it.overpaid.v }),
-        )
-    }
-    return CardPayments(
-        lines = lines,
-        pay = Kop(lines.sumOf { it.payment.v }),
-        interest = Kop(lines.sumOf { it.interest.v }),
-        cashInterest = Kop(lines.sumOf { it.cashInterest.v }),
-        overpaid = Kop(lines.sumOf { it.overpaid.v }),
     )
 }
 

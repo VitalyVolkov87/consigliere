@@ -73,8 +73,12 @@ internal class Move(val date: Date, val delta: Long)
  */
 internal fun accountMoves(profile: Profile, months: List<MonthBudget>): Map<AccountId, List<Move>> {
     val out = LinkedHashMap<AccountId, MutableList<Move>>()
+    val byId = profile.accounts.associateBy { it.id }
     fun put(acc: AccountId?, date: Date, delta: Long) {
         if (acc == null || delta == 0L) return
+        // У кредитной карты свои деньги это переплата, а не кэш. Платёж по карте и перевод
+        // на карту меняют долг, а не переплату: в сверке карта не получает движений.
+        if (byId[acc]?.kind == Account.Kind.CREDIT_CARD) return
         out.getOrPut(acc) { ArrayList() } += Move(date, delta)
     }
     for (m in months) {
@@ -114,14 +118,17 @@ internal fun movedIn(moves: Map<AccountId, List<Move>>, acc: AccountId, since: D
  * не участвуют, у них свой котёл. Сумма оценок свободных счетов равна [money] точно.
  */
 internal fun estimatesOn(accounts: List<Account>, money: Long, base: Map<AccountId, Long>): Map<AccountId, Long> {
-    val free = accounts.filter { !it.savings }
+    // Свободные деньги делят только счета, которые их держат: без накоплений и без кредитной карты.
+    // У карты свои деньги это переплата, она стоит отдельно и долю не получает.
+    val free = accounts.filter { it.holdsFreeMoney }
     val freeBase = free.sumOf { base[it.id] ?: 0L }
-    val shares = spread(money - freeBase, free.map { base[it.id] ?: 0L })
+    val cardOwn = accounts.filter { it.kind == Account.Kind.CREDIT_CARD }.sumOf { base[it.id] ?: 0L }
+    val shares = spread(money - cardOwn - freeBase, free.map { base[it.id] ?: 0L })
     val out = LinkedHashMap<AccountId, Long>(accounts.size)
     var i = 0
     for (a in accounts) {
         val own = base[a.id] ?: 0L
-        out[a.id] = if (a.savings) own else own + shares[i++]
+        out[a.id] = if (a.holdsFreeMoney) own + shares[i++] else own
     }
     return out
 }
@@ -226,6 +233,8 @@ internal fun baseOn(
     moves: Map<AccountId, List<Move>>,
 ): Map<AccountId, Long> = accounts.associate { a ->
     val fx = rateFor(profile.rates, a.currency, on)
-    val own = known[a.id] ?: a.net.v
+    // У карты свои деньги это переплата, а не чистые деньги: долг живёт отдельно и не раздувает
+    // остатки соседних счетов. У остальных счетов долга нет, и balance и есть свои деньги.
+    val own = known[a.id] ?: a.balance.v
     a.id to fx.rub(own).v + movedIn(moves, a.id, seenOn[a.id] ?: profile.startDate, on)
 }

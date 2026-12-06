@@ -214,19 +214,27 @@ fun accountEstimates(
         }
     }
 
-    // Делим только свободные счета (без галочки накоплений). Защищённые и счета без курса остаются как есть.
+    // Делим только счета, которые держат свободные деньги: без галочки накоплений и без кредитной
+    // карты. У карты свои деньги это только переплата, она не получает долю чужих денег: иначе
+    // долг карты раздувал бы остатки соседних счетов. Защищённые и счета без курса остаются как есть.
     // free = null значит «показать как есть»: без подгонки под план, только наблюдения и привязки.
-    val freeIdx = accounts.indices.filter { !accounts[it].savings && !noRate[it] }
+    val freeIdx = accounts.indices.filter { accounts[it].holdsFreeMoney && !noRate[it] }
     val freeBase = freeIdx.sumOf { baseRub[it] }
+    // Переплата карт это свои деньги, они входят в сумму, но не в делёж свободных остатков.
+    val cardOwn = accounts.indices
+        .filter { accounts[it].kind == Account.Kind.CREDIT_CARD && !noRate[it] }
+        .sumOf { baseRub[it] }
     val weights = freeIdx.map { maxOf(0L, baseRub[it]) }
-    val shares = if (free == null) List(freeIdx.size) { 0L } else distribute(free.v - freeBase, weights)
+    val shares = if (free == null) List(freeIdx.size) { 0L } else distribute(free.v - cardOwn - freeBase, weights)
 
     var k = 0
     val rubByIndex = LongArray(accounts.size) { i ->
         when {
             noRate[i] -> 0L
             accounts[i].savings -> baseRub[i]
-            else -> baseRub[i] + shares[k++]
+            accounts[i].holdsFreeMoney -> baseRub[i] + shares[k++]
+            // Кредитная карта: только переплата, доли свободных денег у неё нет.
+            else -> baseRub[i]
         }
     }
 

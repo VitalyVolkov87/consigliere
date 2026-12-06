@@ -71,24 +71,31 @@ internal fun DistributionCard(
             return@KitCard
         }
         KitLabel(monthLower(month.ym.m) + " " + month.ym.y, Modifier.testTag("goals-distribution-month"))
-        KitLabel("На цели")
+        val fixed = state.profile?.goalsBudget
+        KitLabel(if (fixed != null) "На цели" else "Свободно после жизни")
         BigMoney(
-            value = rubRoundText(month.budget) + " ₽",
+            value = rubRoundText(month.budget) + " ₽",
             tag = "goals-distribution-budget",
-            description = "На цели " + rubRoundText(month.budget) + " рублей в месяц",
+            description = if (fixed != null) {
+                "На цели " + rubRoundText(month.budget) + " рублей в месяц"
+            } else {
+                "Свободно после жизни " + rubRoundText(month.budget) + " рублей в месяц, сумма на цели не введена"
+            },
         )
         KitSplitBar(
             first = month.life.v,
             second = month.budget.v,
             modifier = Modifier.testTag("goals-distribution-bar"),
-            talk = "жизнь " + rubRoundText(month.life) + " ₽, цели " + rubRoundText(month.budget) + " ₽",
+            talk = "жизнь " + rubRoundText(month.life) + " ₽, " +
+                (if (fixed != null) "цели " else "свободно ") + rubRoundText(month.budget) + " ₽",
         )
         KitLabel(
-            "жизнь " + rubRoundText(month.life) + " ₽ · цели " + rubRoundText(month.budget) + " ₽",
+            "жизнь " + rubRoundText(month.life) + " ₽ · " +
+                (if (fixed != null) "цели " else "свободно ") + rubRoundText(month.budget) + " ₽",
             Modifier.testTag("goals-distribution-bar-text"),
         )
         KitLabel(
-            "свободно " + rubRoundText(month.free) + " ₽ · " + startWords(state),
+            "до жизни " + rubRoundText(month.free) + " ₽ · " + startWords(state),
             Modifier.testTag("goals-distribution-free"),
         )
         KitButton(
@@ -127,7 +134,7 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
 
     var monthText by remember { mutableStateOf(profile.goalsFrom?.let { monthTextOf(it) } ?: "") }
     var budgetText by remember {
-        mutableStateOf(profile.goalsBudget?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
+        mutableStateOf(profile.goalMonthly.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
     }
     var dayText by remember { mutableStateOf(profile.prepayDay.toString()) }
     var side by remember {

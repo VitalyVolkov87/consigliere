@@ -18,6 +18,7 @@ import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.migrateBillsToSeries
+import com.wolfpaw.consigliere.core.model.repairedCardsAndGoals
 import com.wolfpaw.consigliere.core.model.withCashAccount
 import com.wolfpaw.consigliere.data.BackupInfo
 import com.wolfpaw.consigliere.data.LoadResult
@@ -583,7 +584,7 @@ class AppState(
     fun reload() {
         when (val r = store.load()) {
             is LoadResult.Ok -> {
-                val migrated = r.profile.migrateBillsToSeries()
+                val migrated = r.profile.migrateBillsToSeries().repairedCardsAndGoals()
                 // Счёт «Наличные» есть всегда (слова владельца 05.12, `B-314`). В памяти он появляется
                 // сразу, а на диск попадёт при первой правке: одно открытие файл не переписывает.
                 profile = migrated.withCashAccount()
@@ -679,7 +680,7 @@ class AppState(
 
     fun restoreBackup(name: String): String? = when (val r = store.restore(name)) {
         is LoadResult.Ok -> {
-            val migrated = r.profile.migrateBillsToSeries()
+            val migrated = r.profile.migrateBillsToSeries().repairedCardsAndGoals()
             profile = migrated.withCashAccount()
             cached = null
             saveError = null
@@ -838,7 +839,7 @@ class AppState(
             loadHypotheses: (String) -> Unit = {},
         ): AppState = when (val r = store.load()) {
             is LoadResult.Ok -> {
-                val migrated = r.profile.migrateBillsToSeries()
+                val migrated = r.profile.migrateBillsToSeries().repairedCardsAndGoals()
                 val state = AppState(
                     store, asOf, migrated.withCashAccount(), notice = r.notice, drafts = drafts, draftStamp = draftStamp,
                     saveHypotheses = saveHypotheses, loadHypotheses = loadHypotheses,
