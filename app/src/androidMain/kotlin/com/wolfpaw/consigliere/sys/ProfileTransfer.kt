@@ -13,6 +13,7 @@ import com.wolfpaw.consigliere.data.FileProfileStore
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.data.SchemaMismatchException
 import com.wolfpaw.consigliere.data.ProfileCodec
+import com.wolfpaw.consigliere.data.replaceProfileFromImport
 import com.wolfpaw.consigliere.data.ProfileFile
 import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.PickedStatement
@@ -247,12 +248,8 @@ object ProfileTransfer {
         } ?: return done("Не удалось прочитать файл")
         val incoming = ProfileCodec.decode(text)
         val s = store(context)
-        // Копия текущего состояния перед заменой: импорт не должен быть необратимым.
-        when (val current = s.load()) {
-            is LoadResult.Ok -> s.save(current.profile, "import")
-            else -> return done("Текущий профиль не читается: замена отменена")
-        }
-        val problem = s.save(incoming.profile, "import")
+        // Копия текущего состояния и замена: пустой профиль после удаления приложения не мешает.
+        val problem = replaceProfileFromImport(s, incoming.profile)
         done(if (problem == null) "Профиль заменён из файла" else "Не получилось записать: $problem")
         } catch (e: SchemaMismatchException) {
             done("Файл другой схемы: ${e.message}")
