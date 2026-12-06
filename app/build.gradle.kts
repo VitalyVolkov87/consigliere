@@ -72,6 +72,11 @@ android {
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
             }
+            // Все три схемы: v1 нужна старым установщикам, v2 и v3 современным.
+            // Без v1 часть телефонов отказывает в установке, хотя архив целый.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
     buildTypes {
