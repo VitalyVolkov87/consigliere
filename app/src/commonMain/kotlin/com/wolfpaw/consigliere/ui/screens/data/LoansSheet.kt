@@ -130,11 +130,11 @@ fun LoansSheet(state: AppState, onClose: () -> Unit) {
                         value = loanCount(profile.loans.size) + " · " + rubText(monthly) + "\u00A0₽ в месяц",
                     )
                 }
+                KitButton("Добавить кредит", Modifier.fillMaxWidth().testTag("loans-add"), fullWidth = true) { adding = true }
                 profile.loans.forEach { loan ->
                     LoanCard(loan, state.asOf, profile.accounts) { editing = loan.id.v }
                 }
             }
-            KitButton("Добавить кредит", Modifier.fillMaxWidth().testTag("loans-add"), fullWidth = true) { adding = true }
             KitLabel(
                 "Проценты считаются от остатка на начало месяца. Досрочки задаются разовыми операциями: " +
                     "с ними кредит закроется раньше.",
