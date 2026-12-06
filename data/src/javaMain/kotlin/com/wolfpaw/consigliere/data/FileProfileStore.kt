@@ -300,6 +300,24 @@ class FileProfileStore(
         return read(file, remember = false)
     }
 
+    override fun renameProfile(from: String, to: String): String? {
+        val a = safeName(from) ?: return "недопустимое имя профиля: $from"
+        val b = safeName(to) ?: return "недопустимое имя профиля: $to"
+        if (a == b) return null
+        val src = File(profilesDir, "$a.json")
+        val dst = File(profilesDir, "$b.json")
+        if (!src.isFile) return "профиль $a не найден"
+        if (dst.exists()) return "профиль $b уже есть"
+        return if (src.renameTo(dst)) null else "профиль $a не переименован"
+    }
+
+    override fun deleteProfile(name: String): String? {
+        val safe = safeName(name) ?: return "недопустимое имя профиля: $name"
+        val file = File(profilesDir, "$safe.json")
+        if (!file.isFile) return "профиль $safe не найден"
+        return if (file.delete()) null else "профиль $safe не удалён"
+    }
+
     /** Имя профиля без пути: буквы, цифры, пробел, дефис и подчёркивание. */
     private fun safeName(name: String): String? {
         val trimmed = name.trim()

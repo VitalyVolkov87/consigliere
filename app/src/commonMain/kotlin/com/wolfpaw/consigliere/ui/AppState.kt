@@ -97,10 +97,10 @@ class AppState(
     var tab: Tab by mutableStateOf(Tab.MONEY)
 
     /**
-     * Открытый раздел «Данных»: null значит человек видит список частей и настроек.
+     * Открытый раздел «Данных»: null значит настройки, первый экран раздела с 07.12.
      *
      * Живёт здесь, а не в экране, ради одного действия: повторное касание нижней вкладки «Данные»
-     * возвращает к полосе частей одним касанием (решение владельца 01.12, `B-225`).
+     * возвращает к первому экрану одним касанием (решение владельца 01.12, `B-225`).
      */
     internal var dataSection: Section? by mutableStateOf(null)
 
@@ -611,6 +611,27 @@ class AppState(
 
     /** Другие профили рядом с основным (`B-231`): имя файла и подпись. */
     fun profiles(): List<BackupInfo> = store.profiles()
+
+    /** Переименовать профиль в папке профилей. Основной файл не трогается. */
+    fun renameProfile(from: String, to: String): String? = store.renameProfile(from, to)
+
+    /** Удалить профиль из папки профилей. Основной файл не трогается. */
+    fun deleteProfile(name: String): String? = store.deleteProfile(name)
+
+    /**
+     * Переименовать профиль, который сейчас открыт. Если он уже сохранён отдельным файлом,
+     * файл переименовывается; если нет, меняется только имя рабочей базы.
+     */
+    fun renameCurrentProfile(name: String): String? {
+        val next = name.trim()
+        if (next.isEmpty()) return "Введите имя профиля"
+        if (next == profileName) return null
+        val problem = store.renameProfile(profileName, next)
+        val missing = problem != null && problem.startsWith("профиль " + profileName + " не найден")
+        if (problem != null && !missing) return problem
+        profileName = next
+        return null
+    }
 
     /** Сохранить текущий профиль отдельным файлом под именем [name]. null значит записано. */
     fun saveProfileAs(name: String): String? {

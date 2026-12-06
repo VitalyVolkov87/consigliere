@@ -30,6 +30,7 @@ import com.wolfpaw.consigliere.core.series.seriesEntries
 import com.wolfpaw.consigliere.core.series.seriesFirstVersion
 import com.wolfpaw.consigliere.core.series.seriesIds
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.Tab
 import com.wolfpaw.consigliere.ui.BackLevel
 import com.wolfpaw.consigliere.ui.NavLevelKind
 import com.wolfpaw.consigliere.ui.NestedScreen
@@ -60,37 +61,13 @@ import com.wolfpaw.consigliere.ui.screens.settings.SettingsSheet
  */
 @Composable
 fun DataScreen(state: AppState) {
-    val p = state.profile
-    // Открытый раздел живёт в состоянии приложения, а не в экране: повторное касание нижней
-    // вкладки «Данные» возвращает к полосе частей одним касанием (решение владельца 01.12, `B-225`).
-    val section = state.dataSection
-    fun openSection(next: Section?) { state.dataSection = next }
-
-    val opened = section
-    if (opened != null) {
-        val close = { openSection(null) }
-        NestedScreen { SectionView(state, opened, close, openPart = { openSection(it) }) }
-        return
+    // «Данные» открываются настройками: в них профили, учебный пример и остальные настройки.
+    // Отдельного корневого листа нет (слова владельца 07.12).
+    val opened = state.dataSection ?: Section.SETTINGS
+    val close: () -> Unit = {
+        if (opened == Section.SETTINGS) state.tab = Tab.MONEY else state.dataSection = Section.SETTINGS
     }
-
-    Column(Modifier.fillMaxSize()) {
-        // Полоса частей стоит первой и на корне, и в разделе: из раздела видно соседние.
-        // Поля у полосы свои, поэтому здесь их нет: иначе пять подписей получают двойной отступ
-        // и «Доходы» обрезаются. Просвет до первого блока даёт KitStrip, а не сама полоса (`B-214`).
-        KitStrip { DataJumpBar(current = null) { jump -> openSection(sectionOf(jump)) } }
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = Kit.ScreenPad, end = Kit.ScreenPad, bottom = Kit.ScreenPad),
-            verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
-        ) {
-            if (p == null) {
-                KitLabel("Профиль ещё не создан. Начните с мастера.")
-                return@Column
-            }
-            RootProfiles { openSection(Section.PROFILES) }
-            RootDemo(state)
-        }
-    }
+    NestedScreen { SectionView(state, opened, close, openPart = { state.dataSection = it }) }
 }
 
 /** Куда ведёт вкладка полосы: настройки это свой экран, остальные пять это части «Данных». */
@@ -102,7 +79,12 @@ private fun sectionOf(jump: DataJump): Section =
  * своя вкладка (решение владельца 03.12), и она подсвечена, пока экран открыт.
  */
 @Composable
-private fun DataSettingsScreen(state: AppState, onClose: () -> Unit, onSwitch: (DataJump) -> Unit) {
+private fun DataSettingsScreen(
+    state: AppState,
+    onClose: () -> Unit,
+    onSwitch: (DataJump) -> Unit,
+    onProfiles: () -> Unit,
+) {
     // Уровень «Назад» ставит сам лист настроек: второй такой же закрывал бы два уровня за раз.
     Column(Modifier.fillMaxSize()) {
         KitStrip {
@@ -110,7 +92,7 @@ private fun DataSettingsScreen(state: AppState, onClose: () -> Unit, onSwitch: (
                 if (picked == DataJump.SETTINGS) onClose() else onSwitch(picked)
             }
         }
-        Box(Modifier.weight(1f)) { SettingsSheet(state, onClose) }
+        Box(Modifier.weight(1f)) { SettingsSheet(state, onClose, onProfiles) }
     }
 }
 
@@ -124,7 +106,12 @@ private fun SectionView(
 ) {
     when (opened) {
         Section.ACCOUNTS -> AccountsSheet(state, close)
-        Section.SETTINGS -> DataSettingsScreen(state, close) { next -> openPart(sectionOf(next)) }
+        Section.SETTINGS -> DataSettingsScreen(
+            state = state,
+            onClose = close,
+            onSwitch = { next -> openPart(sectionOf(next)) },
+            onProfiles = { openPart(Section.PROFILES) },
+        )
         Section.LOANS -> LoansSheet(state, close)
         Section.GOALS -> GoalsSheet(state, close)
         Section.JOBS -> JobsSheet(state, close)
@@ -221,29 +208,6 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
     }
 }
 
-
-/**
- * Профили: переключение и новый с нуля (решение владельца 01.12, `B-226`, `B-231`).
- * Строка на корне «Данных» рядом с уведомлениями: это настройка, а не раздел денег.
- */
-@Composable
-private fun RootProfiles(open: () -> Unit) {
-    KitCard {
-        CardHead("Профили", open)
-        KitLabel("Второй профиль заводится с нуля мастером, прежний остаётся в списке и открывается одной кнопкой.")
-    }
-}
-
-@Composable
-private fun RootDemo(state: AppState) {
-    // В учебном режиме вход в пример не нужен: жёлтая полоса сверху и есть этот режим,
-    // а из неё есть выход (слова владельца 04.12).
-    if (state.demoMode) return
-    KitCard {
-        CardHead("Учебный пример") { state.openDemo() }
-        KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")
-    }
-}
 
 /** Доходы: работа, подработка, пенсия и всё, что вокруг выплат. */
 @Composable

@@ -61,7 +61,7 @@ import com.wolfpaw.consigliere.ui.screens.data.accountName
  * а копия текущего состояния остаётся в `.bak`. Экспорт файла появится вместе с выбором файла на Android.
  */
 @Composable
-fun SettingsSheet(state: AppState, onClose: () -> Unit) {
+fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit = {}) {
     // Свежая копия сверху: четыре показанные это четыре последние, а не четыре по алфавиту (`B-89`).
     val backups = remember {
         val all = state.backups()
@@ -81,6 +81,16 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Настройки", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            KitCard {
+                KitRow("Профили", value = "открыть", valueColor = Kit.Accent, onClick = onProfiles)
+                KitLabel("Рабочая база, второй профиль с нуля и переключение между ними.")
+            }
+            if (!state.demoMode) {
+                KitCard {
+                    KitRow("Учебный пример", value = "открыть", valueColor = Kit.Accent, onClick = { state.openDemo() })
+                    KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")
+                }
+            }
             KitCard {
                 KitTitle("Тема")
                 val theme = state.profile?.theme ?: ThemeKind.SYSTEM
