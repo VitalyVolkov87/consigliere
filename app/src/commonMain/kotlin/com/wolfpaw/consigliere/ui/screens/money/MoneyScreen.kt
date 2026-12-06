@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
@@ -822,13 +823,14 @@ internal fun spentOver(spent: Kop, budget: Kop): Boolean = budget.v > 0L && spen
 /** Полоса месяца: сегменты по частям, заливка израсходованного, отметка «Сегодня». */
 @Composable
 private fun MonthBar(now: MoneyView, onPick: (Int) -> Unit, selected: Int?) {
-    val totalDays = (now.ym.last.epochDay - now.ym.first.epochDay + 1).toFloat()
+    val scale = monthBarScale(now.parts) ?: return
+    val totalDays = scale.totalDays.toFloat()
     Column(
         Modifier.fillMaxWidth().testTag("now-month-bar").tourTarget("now-month-bar"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (now.today.ym == now.ym) {
-            val f = (now.today.epochDay - now.ym.first.epochDay + 1) / totalDays
+            val f = monthBarFraction(now.today, scale)
             // Подпись, затем отдельный промежуток, в котором точка стоит ровно по центру.
             BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 14.dp)) {
                 val w = maxWidth
@@ -865,11 +867,11 @@ private fun MonthBar(now: MoneyView, onPick: (Int) -> Unit, selected: Int?) {
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 14.dp)) {
             val w = maxWidth
             val marks = buildList {
-                add(now.ym.first.d to 0f)
+                add(scale.first.d to 0f)
                 now.parts.drop(1).forEach { p ->
-                    add(p.start.d to ((p.start.epochDay - now.ym.first.epochDay).toFloat() / totalDays))
+                    add(p.start.d to ((p.start.epochDay - scale.first.epochDay).toFloat() / totalDays))
                 }
-                add(now.ym.last.d to 1f)
+                add(scale.last.d to 1f)
             }
             // Подписи не наезжают друг на друга: при 320 dp и шрифте 2,0 «30» и «31» слипались
             // в «3031» (`B-232`). Идём с конца, чтобы последний день месяца остался виден.
@@ -1625,11 +1627,11 @@ private fun FlowDetails(
         color = Kit.Muted,
         fontSize = KitType.Small.sp,
     )
-    androidx.compose.foundation.text.BasicTextField(
+    KitTextInput(
         value = amountText,
         onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
-        singleLine = true,
         textStyle = androidx.compose.ui.text.TextStyle(color = Kit.Text, fontSize = 24.sp),
+        numeric = true,
         modifier = Modifier
             .fillMaxWidth()
             .kitInputBox()

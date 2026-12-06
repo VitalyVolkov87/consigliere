@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
@@ -115,21 +116,19 @@ fun BillEditSheet(state: AppState, bill: Bill, onClose: () -> Unit) {
                         .kitInputBox(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    BasicTextField(
+                    KitTextInput(
                         value = dayText,
                         onValueChange = { text ->
                             dayText = text.filter { ch -> ch.isDigit() }.take(2)
                             hint = null
                         },
-                        singleLine = true,
                         textStyle = TextStyle(
                             color = Kit.Text,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                         ),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                        cursorBrush = SolidColor(Kit.Accent),
+                        numeric = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("bill-edit-day")

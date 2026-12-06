@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.accountMarkColor
@@ -554,17 +555,16 @@ private fun AmountField(
     ),
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        BasicTextField(
+        KitTextInput(
             value = value,
             onValueChange = { text -> onValueChange(filterAmount(text)) },
-            singleLine = true,
             textStyle = TextStyle(
                 color = Kit.Text,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.End,
             ),
-            cursorBrush = SolidColor(Kit.Accent),
+            numeric = true,
             modifier = modifier
                 .testTag(tag)
                 .semantics { contentDescription = description },

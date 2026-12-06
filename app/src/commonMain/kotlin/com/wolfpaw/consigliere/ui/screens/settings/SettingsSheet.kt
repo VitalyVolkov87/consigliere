@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.settings
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.clickable
@@ -510,12 +511,11 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit) {
             var code by remember { mutableStateOf("") }
             var problem by remember { mutableStateOf<String?>(null) }
             KitLabel(if (mode == "on") "Придумайте код из четырёх цифр." else "Введите текущий код.")
-            androidx.compose.foundation.text.BasicTextField(
+            KitTextInput(
                 value = code,
                 onValueChange = { t -> code = t.filter { it.isDigit() }.take(4); problem = null },
-                singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(color = Kit.Text, fontSize = 24.sp),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(Kit.Accent),
+                numeric = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .kitInputBox()

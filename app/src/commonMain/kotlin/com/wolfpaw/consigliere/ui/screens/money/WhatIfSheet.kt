@@ -29,6 +29,7 @@ import com.wolfpaw.consigliere.core.engine.PlannedCheck
 import com.wolfpaw.consigliere.core.engine.PlannedKind
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Checks
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
@@ -285,16 +286,11 @@ private fun CheckField(
     number: Boolean = false,
     onChange: (String) -> Unit,
 ) {
-    BasicTextField(
+    KitTextInput(
         value = value,
         onValueChange = onChange,
-        singleLine = true,
         textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Body.sp),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text,
-            imeAction = ImeAction.Done,
-        ),
-        cursorBrush = SolidColor(Kit.Accent),
+        numeric = number,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = Kit.Touch)

@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.AccountMarkColors
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -514,12 +515,9 @@ private fun CheckToggle(label: String, checked: Boolean, tag: String, onCheckedC
 private fun Field(label: String, value: String, tag: String, onChange: (String) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
-        androidx.compose.foundation.text.BasicTextField(
+        KitTextInput(
             value = value,
             onValueChange = onChange,
-            singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(color = Kit.Text, fontSize = 16.sp),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(Kit.Accent),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Kit.Touch).kitInputBox()

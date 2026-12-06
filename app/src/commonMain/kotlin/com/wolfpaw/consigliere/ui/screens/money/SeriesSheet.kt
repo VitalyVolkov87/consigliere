@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -231,12 +232,10 @@ private fun SeriesField(value: String, onValueChange: (String) -> Unit, tag: Str
             .heightIn(min = Kit.Touch)
             .kitInputBox(),
     ) {
-        BasicTextField(
+        KitTextInput(
             value = value,
             onValueChange = onValueChange,
-            singleLine = true,
             textStyle = TextStyle(color = Kit.Text, fontSize = 18.sp),
-            cursorBrush = SolidColor(Kit.Accent),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(tag)

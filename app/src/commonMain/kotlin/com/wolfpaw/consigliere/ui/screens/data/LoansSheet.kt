@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
@@ -58,6 +59,7 @@ import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.KitTextButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitChip
 import com.wolfpaw.consigliere.ui.kit.KitChipFlow
@@ -825,7 +827,7 @@ private fun LoanForm(
                             lineHeight = 18.sp,
                         )
                     }
-                    KitButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add"), fullWidth = true) { addTerms() }
+                    KitTextButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add")) { addTerms() }
 
                     KitTitle("Отсрочка платежа")
                     KitLabel(skipMonthRule(old.monthlyPaymentAt(state.asOf)))
@@ -851,7 +853,7 @@ private fun LoanForm(
                         }
                     }
                     LoanField("Месяц отсрочки, например 03.2027", skipText, "loan-skip-month") { skipText = it }
-                    KitButton("Добавить месяц", Modifier.fillMaxWidth().testTag("loan-skip-add"), fullWidth = true) { addSkip() }
+                    KitTextButton("Добавить месяц", Modifier.fillMaxWidth().testTag("loan-skip-add")) { addSkip() }
                     skipMessage?.let {
                         Text(
                             it,
@@ -907,7 +909,7 @@ private fun LoanForm(
                         graceFromText = it
                     }
                     LoanField("Сколько месяцев", graceLenText, "loan-grace-months") { graceLenText = it }
-                    KitButton("Записать период", Modifier.fillMaxWidth().testTag("loan-grace-add"), fullWidth = true) { setGrace() }
+                    KitTextButton("Записать период", Modifier.fillMaxWidth().testTag("loan-grace-add")) { setGrace() }
                     graceMessage?.let {
                         Text(
                             it,
@@ -1112,12 +1114,9 @@ private fun LoanField(
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
-        androidx.compose.foundation.text.BasicTextField(
+        KitTextInput(
             value = value,
             onValueChange = onChange,
-            singleLine = true,
-            textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
-            cursorBrush = SolidColor(Kit.Accent),
             modifier = Modifier
                 .fillMaxWidth()
                 .kitInputBox()

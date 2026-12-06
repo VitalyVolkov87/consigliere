@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,12 +103,10 @@ fun MoneyField(
             Modifier.heightIn(min = Kit.Touch).kitInputBox(),
             contentAlignment = Alignment.CenterStart,
         ) {
-            BasicTextField(
+            KitTextInput(
                 value = value,
                 onValueChange = onValueChange,
-                singleLine = true,
                 textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Big.sp),
-                cursorBrush = SolidColor(Kit.Accent),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(tag)

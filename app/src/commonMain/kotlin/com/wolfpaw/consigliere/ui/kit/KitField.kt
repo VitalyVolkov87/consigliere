@@ -114,9 +114,10 @@ fun KitField(
             BasicTextField(
                 value = typed,
                 onValueChange = { next ->
-                    // Курсор всегда в конце: число набирают слева направо, а разделитель разрядов
-                    // приходит из форматирования уже после ввода.
-                    typed = TextFieldValue(next.text, TextRange(next.text.length))
+                    // В числах курсор идёт в конец: разделитель разрядов приходит из форматирования
+                    // уже после ввода. В названиях место курсора остаётся там, куда его поставил человек:
+                    // иначе букву нельзя вписать в середину слова, только стереть и набрать заново.
+                    typed = fieldValueAfter(next, numeric)
                     onValueChange(next.text)
                 },
                 singleLine = true,
@@ -137,3 +138,50 @@ fun KitField(
         }
     }
 }
+
+/**
+ * Поле ввода без подписи: рамка и вид приходят от модификатора, место курсора хранится вместе
+ * с текстом. Одна реализация на все формы, иначе в каждой появляется свой сброс курсора в конец.
+ */
+@Composable
+fun KitTextInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    textStyle: TextStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
+    singleLine: Boolean = true,
+    numeric: Boolean = false,
+    placeholder: String = "",
+) {
+    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    LaunchedEffect(value) {
+        if (typed.text != value) typed = TextFieldValue(value, TextRange(value.length))
+    }
+    Box {
+        if (typed.text.isEmpty() && placeholder.isNotEmpty()) {
+            Text(placeholder, color = Kit.Faint, fontSize = textStyle.fontSize)
+        }
+        BasicTextField(
+            value = typed,
+            onValueChange = { next ->
+                typed = fieldValueAfter(next, numeric)
+                onValueChange(next.text)
+            },
+            singleLine = singleLine,
+            textStyle = textStyle,
+            cursorBrush = SolidColor(Kit.Accent),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text,
+            ),
+            modifier = modifier,
+        )
+    }
+}
+
+/**
+ * Что делать с местом курсора после ввода. В текстовых полях оно остаётся там, где человек его
+ * поставил: иначе букву нельзя вписать в середину слова. В числовых курсор идёт в конец, потому
+ * что разделитель разрядов приходит из форматирования уже после ввода.
+ */
+internal fun fieldValueAfter(next: TextFieldValue, numeric: Boolean): TextFieldValue =
+    if (numeric) TextFieldValue(next.text, TextRange(next.text.length)) else next

@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -87,17 +89,16 @@ fun LockScreen() {
         Text("Консильери", color = Kit.Text, fontSize = 24.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         Text("Введите код из четырёх цифр", color = Kit.Muted, fontSize = KitType.Label.sp, modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
 
-        BasicTextField(
+        KitTextInput(
             value = code,
             onValueChange = { text ->
                 code = text.filter { it.isDigit() }.take(4)
                 error = null
             },
-            singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(
+            textStyle = TextStyle(
                 color = Kit.Text, fontSize = 28.sp, textAlign = TextAlign.Center,
             ),
-            cursorBrush = SolidColor(Kit.Accent),
+            numeric = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))

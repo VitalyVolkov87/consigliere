@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.data.SaveOutcome
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitScreen
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.KitType
@@ -1334,14 +1335,12 @@ private fun OpRepeatPicker(
     }
     if (period == RepeatPeriod.CUSTOM) {
         OpLabel("Каждые сколько дней")
-        BasicTextField(
+        KitTextInput(
             value = daysText,
             onValueChange = { text -> onDays(text.filter { it.isDigit() }.take(3)) },
-            Modifier.fillMaxWidth().heightIn(min = Kit.Touch).kitInputBox().testTag("op-repeat-days"),
+            modifier = Modifier.fillMaxWidth().heightIn(min = Kit.Touch).kitInputBox().testTag("op-repeat-days"),
             textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Emphasis.sp),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            cursorBrush = SolidColor(Kit.Accent),
+            numeric = true,
         )
     }
 }
@@ -1519,14 +1518,11 @@ private fun OpAmountField(
                 if (value.isEmpty()) {
                     Text("0", color = Kit.Faint, fontSize = sp.sp, fontWeight = FontWeight.Bold)
                 }
-                BasicTextField(
+                KitTextInput(
                     value = value,
                     onValueChange = onValueChange,
-                    singleLine = true,
                     textStyle = TextStyle(color = Kit.Text, fontSize = sp.sp, fontWeight = FontWeight.Bold),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                    cursorBrush = SolidColor(Kit.Accent),
+                    numeric = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("op-amount")
@@ -1552,12 +1548,9 @@ private fun OpAmountField(
 /** Название покупки (макет 2.10): одно поле, можно оставить пустым. */
 @Composable
 private fun OpNameField(value: String, onValueChange: (String) -> Unit) {
-    BasicTextField(
+    KitTextInput(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
-        cursorBrush = SolidColor(Kit.Accent),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = Kit.Touch).kitInputBox()

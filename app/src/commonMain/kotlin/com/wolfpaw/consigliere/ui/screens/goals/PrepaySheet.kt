@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.goals
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
@@ -333,26 +334,16 @@ private fun Field(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         KitText(label, color = Kit.Muted, size = KitType.Label)
-        BasicTextField(
+        KitTextInput(
             value = value,
             onValueChange = onChange,
-            singleLine = true,
             textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Emphasis.sp),
-            cursorBrush = SolidColor(Kit.Accent),
+            placeholder = placeholder,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Kit.Touch).kitInputBox()
                 .testTag(tag)
                 .semantics { contentDescription = description },
-            decorationBox = { inner ->
-                // Пустое поле видно по заглушке: иначе человек не знает, куда вводить минимум.
-                androidx.compose.foundation.layout.Box {
-                    if (value.isEmpty() && placeholder.isNotEmpty()) {
-                        KitText(placeholder, color = Kit.Faint, size = KitType.Emphasis)
-                    }
-                    inner()
-                }
-            },
         )
     }
 }

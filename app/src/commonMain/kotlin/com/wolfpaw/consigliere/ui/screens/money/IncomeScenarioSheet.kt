@@ -46,6 +46,7 @@ import com.wolfpaw.consigliere.ui.kit.KitCheck
 import com.wolfpaw.consigliere.ui.Checks
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.rubText
 
@@ -478,13 +479,10 @@ internal fun Field(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         KitText(label, color = Kit.Muted, size = KitType.Label)
-        BasicTextField(
+        KitTextInput(
             value = value,
             onValueChange = onChange,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
             textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Emphasis.sp),
-            cursorBrush = SolidColor(Kit.Accent),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Kit.Touch)

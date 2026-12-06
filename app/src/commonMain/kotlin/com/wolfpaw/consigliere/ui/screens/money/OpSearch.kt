@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -86,12 +87,9 @@ internal fun OpSearchSheet(state: AppState, onPick: (Op) -> Unit, onClose: () ->
 
     ExplainSheet("Поиск по записям", onClose) {
         Text("Что искать", color = Kit.Muted, fontSize = KitType.Label.sp, modifier = Modifier.padding(top = 4.dp))
-        BasicTextField(
+        KitTextInput(
             value = query,
             onValueChange = { query = it },
-            singleLine = true,
-            textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
-            cursorBrush = SolidColor(Kit.Accent),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Kit.Touch)

@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -106,7 +107,7 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
             KitCard {
                 KitTitle("Что вставить")
                 KitLabel("Дата;Сумма;Описание;Категория. Дата 15.11.2026 или 2026-11-15, расход со знаком минус.")
-                BasicTextField(
+                KitTextInput(
                     value = text,
                     onValueChange = {
                         text = it
@@ -114,8 +115,8 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                         message = null
                         fileError = null
                     },
+                    singleLine = false,
                     textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Body.sp),
-                    cursorBrush = SolidColor(Kit.Accent),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 120.dp)

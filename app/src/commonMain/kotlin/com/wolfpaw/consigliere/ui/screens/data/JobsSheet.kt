@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
@@ -1026,17 +1027,10 @@ private fun JobField(
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
-        BasicTextField(
+        KitTextInput(
             value = value,
             onValueChange = onChange,
-            singleLine = true,
-            textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
-            cursorBrush = SolidColor(Kit.Accent),
-            keyboardOptions = if (numeric) {
-                KeyboardOptions(keyboardType = KeyboardType.Decimal)
-            } else {
-                KeyboardOptions.Default
-            },
+            numeric = numeric,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = Kit.Touch).kitInputBox()

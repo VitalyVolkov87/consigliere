@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import androidx.compose.foundation.background
@@ -287,12 +288,9 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
             renaming?.let { target ->
                 KitCard {
                     KitTitle("Переименовать «" + target.name + "»")
-                    BasicTextField(
+                    KitTextInput(
                         value = renameText,
                         onValueChange = { text -> renameText = text; renameError = null },
-                        singleLine = true,
-                        textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
-                        cursorBrush = SolidColor(Kit.Accent),
                         modifier = Modifier
                             .fillMaxWidth()
                             .kitInputBox()
@@ -342,12 +340,9 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
 
             KitCard {
                 KitTitle("Своя категория")
-                BasicTextField(
+                KitTextInput(
                     value = name,
                     onValueChange = { name = it; error = null },
-                    singleLine = true,
-                    textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
-                    cursorBrush = SolidColor(Kit.Accent),
                     modifier = Modifier
                         .fillMaxWidth()
                         .kitInputBox()

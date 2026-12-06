@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
@@ -387,13 +388,11 @@ internal fun EditAmountField(value: String, onValueChange: (String) -> Unit, onC
                 if (value.isEmpty()) {
                     Text("0", color = Kit.Faint, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 }
-                BasicTextField(
+                KitTextInput(
                     value = value,
                     onValueChange = onValueChange,
-                    singleLine = true,
                     textStyle = TextStyle(color = Kit.Text, fontSize = 34.sp, fontWeight = FontWeight.Bold),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    cursorBrush = SolidColor(Kit.Accent),
+                    numeric = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(tag)
@@ -418,12 +417,9 @@ internal fun EditAmountField(value: String, onValueChange: (String) -> Unit, onC
 /** Название записи (макет 2.10): одно поле, можно оставить пустым. */
 @Composable
 internal fun EditNameField(value: String, onValueChange: (String) -> Unit, description: String, tag: String) {
-    BasicTextField(
+    KitTextInput(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(color = Kit.Text, fontSize = 16.sp),
-        cursorBrush = SolidColor(Kit.Accent),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = Kit.Touch).kitInputBox()
