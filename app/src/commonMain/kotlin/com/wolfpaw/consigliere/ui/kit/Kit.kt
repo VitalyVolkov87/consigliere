@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -313,6 +317,16 @@ object Kit {
     /** Область нажатия по спецификации § 12: меньше 48 dp не бывает. */
     val Touch = 48.dp
     val CompactButton = 36.dp
+
+    /**
+     * Высота ячейки быстрого выбора: две строки подписи 14 sp и поля по 8 dp.
+     *
+     * Число одно на все ряды выбора: пока высота шла от подписи, соседние кнопки в ряду
+     * были разной высоты, и ряд выглядел нарисованным на глаз (слова владельца 08.12).
+     * 56, а не 52: две строки по 18 sp и поля 16 dp дают 52 ровно, и на плотности 2,625
+     * вторая строка не влезала в пиксель, подпись обрезалась многоточием (снимок s4).
+     */
+    val ChipCell = 56.dp
     val CategoryTileMin = 72.dp
     val CategoryTileIcon = 20.dp
     val SelectionStroke = 2.dp
@@ -626,6 +640,10 @@ fun KitCard(
 /**
  * Строка: подпись слева, число справа, чтобы взгляд шёл по одной вертикали.
  *
+ * Нажимаемая строка получает стрелку справа. Это одна и та же стрелка, что у заголовка
+ * карточки: так человек видит, что строка ведёт дальше, и не ищет слово «открыть» цветом
+ * действия. Слова-ссылки вроде «открыть» и «сравнить» убраны (слова владельца 08.12).
+ *
  * При системном шрифте от 1,5 число встаёт под подписью на всю ширину: в половине строки оно
  * иначе обрезается (например «7 кредитов · 130 171 ₽ в месяц»). Ни подпись, ни число
  * не сжимаются в ноль.
@@ -644,9 +662,18 @@ fun KitRow(
      * ширины, и в двух колонках от названия остаётся одна буква в столбик (`w65-02`).
      */
     wide: Boolean = false,
+    /** Строка раскрывает список на месте: стрелка вниз или вверх вместо стрелки перехода. */
+    expanded: Boolean? = null,
+    /** Стрелка справа. По умолчанию у нажимаемой строки: без неё строка не выглядит входом. */
+    chevron: Boolean = onClick != null,
 ) {
     val stacked = wide || fontStepOf(androidx.compose.ui.platform.LocalDensity.current.fontScale).isBig
     val description = if (value == null) label else "$label: $value"
+    val arrow = when (expanded) {
+        true -> KitIcon.UP
+        false -> KitIcon.DOWN
+        null -> KitIcon.RIGHT
+    }
     val base = modifier
         .fillMaxWidth()
         .heightIn(min = Kit.Touch)
@@ -659,24 +686,30 @@ fun KitRow(
         )
         .padding(vertical = 6.dp)
     if (stacked) {
-        Column(base) {
-            KitLabel(label)
-            if (value != null) {
-                Text(value, color = valueColor, fontSize = KitType.Title.sp, fontWeight = FontWeight.Medium)
+        Row(base, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                KitLabel(label)
+                if (value != null) {
+                    Text(value, color = valueColor, fontSize = KitType.Title.sp, fontWeight = FontWeight.Medium)
+                }
             }
+            if (chevron) KitChevron(arrow)
         }
     } else {
         Row(
             base,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Просвет между подписью и числом хотя бы 8 dp: на 320 dp длинная подпись заполняла
-            // всю свою долю, и число прилипало к ней без пробела («ООО «Ромашка»50 000 ₽», `B-19`).
-            KitLabel(label, Modifier.weight(1f).padding(end = 8.dp))
+            // Подпись и число делят строку поровну: число больше не забирает ширину у подписи.
+            // До 08.12 число мерилось первым во всю ширину, и «Ипотека ВТБ» ломалась на «Ипот»
+            // и «ека» (снимок s16). Длинное число экран складывает в два этажа через `wide`.
+            // Просвет 8 dp держит их врозь на 320 dp (`B-19`).
+            KitLabel(label, Modifier.weight(0.5f))
             if (value != null) {
                 Text(
                     value,
+                    Modifier.weight(0.5f),
                     color = valueColor,
                     fontSize = KitType.Emphasis.sp,
                     fontWeight = FontWeight.Medium,
@@ -684,7 +717,74 @@ fun KitRow(
                     textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 )
             }
+            if (chevron) KitChevron(arrow)
         }
+    }
+}
+
+/**
+ * Стрелка перехода: один рисунок на строки, заголовки карточек и входы.
+ *
+ * До 08.12 заголовок карточки рисовал «›» текстом 20 sp, а строка не рисовала ничего:
+ * стрелки были разного размера и весили по-разному. Теперь рисунок один и размер один.
+ */
+@Composable
+fun KitChevron(icon: KitIcon = KitIcon.RIGHT, color: Color = Kit.Muted) {
+    KitIconView(icon, color, 16.dp)
+}
+
+/**
+ * Переключатель включено-выключено: одна форма на все экраны.
+ *
+ * До 08.12 в «Настройках» включённое состояние было словом «да» цветом действия, и оно читалось
+ * как ссылка, а в «Плане» уже стоял этот переключатель. Теперь вид один: рамка 40 на 22 dp,
+ * кружок 18 dp, выключенный серый, включённый на подложке действия.
+ */
+@Composable
+fun KitSwitch(on: Boolean, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .width(40.dp)
+            .height(22.dp)
+            .background(if (on) Kit.Accent else Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (on) Arrangement.End else Arrangement.Start,
+    ) {
+        Box(
+            Modifier
+                .padding(horizontal = 2.dp)
+                .width(18.dp)
+                .height(18.dp)
+                .background(if (on) Kit.Bg else Kit.Muted, RoundedCornerShape(Kit.RadiusSmall)),
+        )
+    }
+}
+
+/** Строка с переключателем: подпись слева, сам переключатель справа. */
+@Composable
+fun KitSwitchRow(
+    label: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    tag: String? = null,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = Kit.Touch)
+            .accessibleClick(
+                { onChange(!checked) },
+                label + if (checked) ", включено" else ", выключено",
+                role = Role.Switch,
+            )
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+            .padding(vertical = Kit.Space4),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
+    ) {
+        Text(label, Modifier.weight(1f), color = Kit.Text, fontSize = KitType.Emphasis.sp)
+        KitSwitch(checked)
     }
 }
 
@@ -815,12 +915,38 @@ internal fun stackActionPair(widthDp: Float, fontScale: Float): Boolean =
     widthDp < 264f || fontStepOf(fontScale) != FontStep.NORMAL
 
 /**
+ * Размер ячейки быстрого выбора. Задаёт [KitChipFlow]; вне ряда чип меряется по подписи.
+ */
+internal data class ChipCell(val width: Dp, val height: Dp?)
+
+/** Ячейка ряда быстрого выбора: одна на все чипы ряда. */
+internal val LocalChipCell = compositionLocalOf<ChipCell?> { null }
+
+/**
+ * Сколько столбцов у быстрого выбора.
+ *
+ * Два на телефоне, три на планшете; один, когда места совсем мало или шрифт крупный.
+ * Порог считается по ширине содержимого, а не экрана: на 360 dp внутри карточки остаётся
+ * 304 dp, и две доли по 148 dp ещё читаются. Уже 280 dp две подписи в ряд не влезают.
+ */
+internal fun chipColumns(widthDp: Float, fontScale: Float): Int = when {
+    fontStepOf(fontScale) != FontStep.NORMAL -> 1
+    widthDp < 280f -> 1
+    widthDp >= 600f -> 3
+    else -> 2
+}
+
+/**
  * Чип выбора: один вид на все разделы (`B-19`).
  *
  * До волны 38 чип рисовали на месте семь разных файлов: в одном он был 22 dp в высоту с текстом
  * без отступов, в другом 38, в третьем 48; по цвету тоже расходились. Здесь одна геометрия:
  * высота касания 48 dp из кита, отступы 12 на 8, радиус 12 dp. Нажатие и озвучивание идут
  * одним узлом через [accessibleClick], поэтому диктор читает чип, а не отдельный текст рядом.
+ *
+ * В ряду [KitChipFlow] чип получает ширину и высоту ячейки: все варианты одного ряда
+ * одного размера и стоят по сетке (слова владельца 08.12). Подпись тогда переносится на вторую
+ * строку: обрезать вариант многоточием значит спрятать его от человека.
  */
 @Composable
 fun KitChip(
@@ -832,8 +958,11 @@ fun KitChip(
     talk: String? = null,
     onClick: () -> Unit,
 ) {
+    val cell = LocalChipCell.current
     Box(
         modifier
+            .then(if (cell != null) Modifier.width(cell.width) else Modifier)
+            .then(if (cell?.height != null) Modifier.height(cell.height) else Modifier)
             .heightIn(min = Kit.Touch)
             .widthIn(min = Kit.Touch)
             .background(if (selected) Kit.Selected else Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall))
@@ -847,19 +976,22 @@ fun KitChip(
             color = if (selected) Kit.Accent else Kit.Text,
             fontSize = KitType.Body.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            // Обычный шрифт: чип одной строкой, длинное имя обрезается многоточием (`B-315`).
-            // Крупный шрифт переносит подпись, как раньше: слово целиком важнее высоты ряда.
-            maxLines = if (labelWraps(androidx.compose.ui.platform.LocalDensity.current.fontScale)) Int.MAX_VALUE else 1,
+            lineHeight = 18.sp,
+            textAlign = TextAlign.Center,
+            // В сетке подпись переносится на вторую строку, вне сетки живёт прежнее правило:
+            // одна строка с многоточием, полное имя читает диктор (`B-315`).
+            maxLines = if (cell != null) 2 else if (labelWraps(androidx.compose.ui.platform.LocalDensity.current.fontScale)) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 /**
- * Ряд чипов, который переносится строками.
+ * Сетка быстрого выбора: ряды равных ячеек, которые переносятся по ширине.
  *
- * На 320 dp и при крупном шрифте ряд в одну строку уезжал бы за край: человек видел половину
- * последнего чипа и не знал, что там ещё вариант (`B-19`). Новый чип переезжает на следующую строку.
+ * До 08.12 ряд шёл по ширине подписи: в одном ряду «Нет», «Освободившиеся платежи»
+ * и «После закрытия кредита» были тремя разными прямоугольниками, и сетки не было видно.
+ * Теперь ширина ячейки считается от ширины ряда и числа столбцов, высота у всех одна.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -867,12 +999,29 @@ fun KitChipFlow(
     modifier: Modifier = Modifier,
     content: @Composable FlowRowScope.() -> Unit,
 ) {
-    FlowRow(
-        modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        content = content,
-    )
+    val scale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val gap = Kit.Space8
+        val columns = chipColumns(maxWidth.value, scale)
+        // Считаем в точках экрана: две доли и просвет должны влезть в ширину без переноса
+        // из-за округления. В dp остаток мог превысить ширину на одну точку.
+        val cellPx = with(density) {
+            (((maxWidth - gap * (columns - 1)).toPx() / columns).toInt()).coerceAtLeast(1)
+        }
+        val cell = ChipCell(
+            width = with(density) { cellPx.toDp() },
+            height = if (columns == 1) null else Kit.ChipCell,
+        )
+        CompositionLocalProvider(LocalChipCell provides cell) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalArrangement = Arrangement.spacedBy(gap),
+                content = content,
+            )
+        }
+    }
 }
 
 /**

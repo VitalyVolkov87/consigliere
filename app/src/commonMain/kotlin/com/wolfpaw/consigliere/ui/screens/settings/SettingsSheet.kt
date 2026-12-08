@@ -44,6 +44,7 @@ import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitField
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.ui.kit.KitSwitchRow
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.themeTitle
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
@@ -73,12 +74,12 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
     ExplainSheet("Настройки", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
-                KitRow("Профили", value = "открыть", valueColor = Kit.Accent, onClick = onProfiles)
+                KitRow("Профили", onClick = onProfiles)
                 KitLabel("Рабочая база, второй профиль с нуля и переключение между ними.")
             }
             if (!state.demoMode) {
                 KitCard {
-                    KitRow("Учебный пример", value = "открыть", valueColor = Kit.Accent, onClick = { state.openDemo() })
+                    KitRow("Учебный пример", onClick = { state.openDemo() })
                     KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")
                 }
             }
@@ -139,15 +140,16 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
                     }
                 }
                 if (own) {
-                    KitRow(
-                        "Вернуть ставку версии",
-                        value = "сбросить",
-                        valueColor = Kit.Accent,
-                        onClick = {
-                            state.edit { p -> p.copy(keyRateBp = null) }
-                            note = "Работает ставка версии"
-                        },
-                    )
+                    KitButton(
+                        "Сбросить",
+                        Modifier.fillMaxWidth().testTag("key-rate-reset"),
+                        secondary = true,
+                        fullWidth = true,
+                        description = "Вернуть ставку версии",
+                    ) {
+                        state.edit { p -> p.copy(keyRateBp = null) }
+                        note = "Работает ставка версии"
+                    }
                 }
 
                 // Год берёт максимум по первым числам месяцев, поэтому сумма года может быть больше
@@ -259,15 +261,16 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
                     }
                 }
                 if (own) {
-                    KitRow(
-                        "Вернуть число версии",
-                        value = "сбросить",
-                        valueColor = Kit.Accent,
-                        onClick = {
-                            state.edit { p -> p.copy(inflationBp = null) }
-                            note = "Работает инфляция версии"
-                        },
-                    )
+                    KitButton(
+                        "Сбросить",
+                        Modifier.fillMaxWidth().testTag("inflation-reset"),
+                        secondary = true,
+                        fullWidth = true,
+                        description = "Вернуть число версии",
+                    ) {
+                        state.edit { p -> p.copy(inflationBp = null) }
+                        note = "Работает инфляция версии"
+                    }
                 }
             }
 
@@ -370,10 +373,10 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
                 KitTitle("Блокировка входа")
                 if (com.wolfpaw.consigliere.ui.AppLock.enabled) {
                     KitLabel("При запуске приложение спрашивает код из четырёх цифр.")
-                    KitRow("Выключить блокировку", value = "код", valueColor = Kit.Accent, onClick = { lockAsk = "off" })
+                    KitRow("Выключить блокировку", onClick = { lockAsk = "off" })
                 } else {
                     KitLabel("Код из четырёх цифр защитит суммы от чужого взгляда. Забытый код не восстановить.")
-                    KitRow("Включить блокировку", value = "задать", valueColor = Kit.Accent, onClick = { lockAsk = "on" })
+                    KitRow("Включить блокировку", onClick = { lockAsk = "on" })
                 }
             }
 
@@ -389,19 +392,17 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
                         "последний день периода. Суммы называются с копейками. " +
                         "Пока напоминания выключены, приложение молчит.",
                 )
-                KitRow(
+                KitSwitchRow(
                     "Напоминать",
-                    value = if (ReminderSettings.enabled) "да" else "нет",
-                    valueColor = Kit.Accent,
-                    onClick = { ReminderSettings.set(!ReminderSettings.enabled) },
-                )
+                    ReminderSettings.enabled,
+                    Modifier.testTag("reminders-enabled"),
+                ) { ReminderSettings.set(it) }
                 if (ReminderSettings.enabled) {
-                    KitRow(
+                    KitSwitchRow(
                         "Показывать суммы",
-                        value = if (ReminderSettings.showAmounts) "да" else "нет",
-                        valueColor = Kit.Accent,
-                        onClick = { ReminderSettings.setAmounts(!ReminderSettings.showAmounts) },
-                    )
+                        ReminderSettings.showAmounts,
+                        Modifier.testTag("reminders-amounts"),
+                    ) { ReminderSettings.setAmounts(it) }
                     KitLabel(
                         if (ReminderSettings.showAmounts) {
                             "Суммы видны и на экране блокировки."

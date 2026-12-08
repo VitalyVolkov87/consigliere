@@ -302,12 +302,13 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
             }
         }
         if (own != null) {
-            KitRow(
-                "Вернуть жизнь из плана",
-                value = "сбросить",
-                valueColor = Kit.Accent,
-                onClick = { state.edit { p -> p.copy(cushionLife = null) } },
-            )
+            KitButton(
+                "Сбросить",
+                Modifier.fillMaxWidth(),
+                secondary = true,
+                fullWidth = true,
+                description = "Вернуть жизнь из плана",
+            ) { state.edit { p -> p.copy(cushionLife = null) } }
         }
         if (free.v > 0L) {
             MoneyRow("свободно в месяц", rubText(free) + " ₽", tag = "cushion-free")

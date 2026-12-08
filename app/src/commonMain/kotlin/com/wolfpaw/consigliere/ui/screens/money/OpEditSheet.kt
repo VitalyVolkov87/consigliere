@@ -61,7 +61,7 @@ import com.wolfpaw.consigliere.ui.kit.KitActionPair
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconView
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.rubText
 import kotlin.math.abs
@@ -442,7 +442,7 @@ internal fun EditButton(
 ) {
     Box(modifier) {
         if (plain) {
-            KitTextButton(text, Modifier.fillMaxWidth().testTag(tag), color = Kit.Text, description = talk, onClick = onClick)
+            KitQuietButton(text, Modifier.fillMaxWidth().testTag(tag), color = Kit.Text, description = talk, onClick = onClick)
         } else {
             KitButton(
                 text,

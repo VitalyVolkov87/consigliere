@@ -144,8 +144,7 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
                 KitLabel("Курс для валюты, которой пока нет ни у одного счёта. После записи она появится в списке выше.")
                 KitRow(
                     "Выбрать из справочника",
-                    value = if (othersOpen) "свернуть" else "выбрать",
-                    valueColor = Kit.Accent,
+                    expanded = othersOpen,
                     modifier = Modifier.testTag("rate-other-open"),
                     onClick = { othersOpen = !othersOpen; other = null },
                 )

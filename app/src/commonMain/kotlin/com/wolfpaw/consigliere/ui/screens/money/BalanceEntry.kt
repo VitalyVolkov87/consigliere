@@ -59,7 +59,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.icon
 import com.wolfpaw.consigliere.ui.kit.KitLabel
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.fontStepOf
 
@@ -428,7 +428,7 @@ internal fun BalanceCard(
                     fontSize = KitType.Small.sp,
                     maxLines = 2,
                 )
-                KitTextButton(
+                KitQuietButton(
                     "Перевод",
                     Modifier.testTag("reconcile-transfer-" + acc.id.v),
                     description = "Настроить перевод на счёт " + acc.name,

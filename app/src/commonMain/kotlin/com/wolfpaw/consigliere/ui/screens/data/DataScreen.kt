@@ -2,7 +2,6 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -231,6 +230,7 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
                 j.name,
                 value = "${rubText(terms.salary)}\u00A0₽ · ${terms.advanceDay} и ${terms.salaryDay} числа",
                 onClick = { open(Section.Job(j.id.v)) },
+                wide = true,
             )
         }
         // Аренда и подработка живут здесь: это доходы в свой день, без табеля и отпускных.
@@ -245,7 +245,7 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
         // Пенсия это такой же доход в свой день, поэтому она живёт в этой же карточке: решение
         // владельца 29.11 (`B-116`), одна карточка вместо двух. Свои условия пенсии открывают лист.
         if (p.pensions.isEmpty()) {
-            KitRow("Пенсия", value = "добавить", valueColor = Kit.Accent, onClick = { open(Section.PENSIONS) })
+            KitRow("Пенсия", value = "нет", onClick = { open(Section.PENSIONS) })
         } else {
             p.pensions.forEach { pension ->
                 KitRow(
@@ -257,14 +257,13 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
             }
             KitLabel("Сумма берётся из выписки СФР, индексация это прогноз.")
         }
-        KitRow("Изменить доходы сверх работы", value = "открыть", valueColor = Kit.Accent, onClick = { open(Section.INCOMES) })
-        KitRow("История выплат", value = "открыть", valueColor = Kit.Accent, onClick = { open(Section.PAYMENTS) })
-        KitRow("Личный календарь", value = "открыть", valueColor = Kit.Accent, onClick = { open(Section.CALENDAR) })
+        KitRow("Доходы сверх работы", onClick = { open(Section.INCOMES) })
+        KitRow("История выплат", onClick = { open(Section.PAYMENTS) })
+        KitRow("Личный календарь", onClick = { open(Section.CALENDAR) })
         // Решение 24.11: месяц делится на периоды, по умолчанию датами выплат.
         KitRow(
             "Периоды месяца",
             value = if (p.periodStarts.isEmpty()) "по датам выплат" else p.periodStarts.joinToString(", ") + " числа",
-            valueColor = Kit.Accent,
             onClick = { open(Section.PERIODS) },
         )
     }
@@ -303,7 +302,6 @@ private fun LevelCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pro
         KitRow(
             "Остаток месяца",
             value = remainderPolicyLabel(p.remainderPolicy),
-            valueColor = Kit.Accent,
             onClick = { open(Section.REMAINDER) },
         )
         KitLabel(remainderHint(p.remainderPolicy, state.engine?.remainder?.reason, p.prepayDay))
@@ -338,6 +336,7 @@ private fun LoansCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pro
                 l.name,
                 value = "${rubText(l.monthlyPaymentAt(state.asOf))} ₽ в месяц · остаток ${rubText(left)} ₽",
                 onClick = { open(Section.Loan(l.id.v)) },
+                wide = true,
             )
         }
         p.accounts.filter { it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD }.forEach { c ->
@@ -347,9 +346,10 @@ private fun LoansCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pro
                 value = "долг " + rubText(money?.debt ?: c.debt) + " ₽, свободно " +
                     rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + " ₽",
                 onClick = { open(Section.Card(c.id.v)) },
+                wide = true,
             )
         }
-        KitRow("Рефинансировать кредит", value = "сравнить", valueColor = Kit.Accent, onClick = { open(Section.REFINANCE) })
+        KitRow("Рефинансировать кредит", onClick = { open(Section.REFINANCE) })
     }
 }
 
@@ -469,8 +469,8 @@ private fun InvestCard(p: com.wolfpaw.consigliere.core.model.Profile, open: (Sec
 private fun ReportsCard(open: (Section) -> Unit) {
     KitCard {
         KitTitle("Отчёты")
-        KitRow("Записано расходов за месяц", value = "открыть", valueColor = Kit.Accent, onClick = { open(Section.MONTH_REPORT) })
-        KitRow("Отчёт за год", value = "открыть", valueColor = Kit.Accent, onClick = { open(Section.REPORT) })
+        KitRow("Записано расходов за месяц", onClick = { open(Section.MONTH_REPORT) })
+        KitRow("Отчёт за год", onClick = { open(Section.REPORT) })
     }
 }
 
@@ -500,7 +500,7 @@ private fun CardHead(title: String, onOpen: () -> Unit) {
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         KitTitle(title)
-        Text("›", color = Kit.Accent, fontSize = 20.sp)
+        com.wolfpaw.consigliere.ui.kit.KitChevron()
     }
 }
 
@@ -524,71 +524,78 @@ internal fun jumpTalk(jump: DataJump, current: Boolean): String =
     jumpLabel(jump) + if (current) ", вы здесь" else ""
 
 /**
- * Полоса частей: на обычном шрифте и широком экране шесть вкладок делят ширину поровну.
- *
- * Решение владельца 04.12: «Влезают все шесть». На 411 dp и шрифте 1,0 каждой вкладке достаётся
- * около 61 dp, «Настройкам» при 10 sp нужно 51 dp подписи и 8 dp полей, поэтому ничего не уезжает
- * за край. Когда места не хватает (узкий экран или крупный шрифт), ряд листается вбок, как раньше.
- * Поля 12 dp совпадают с полями карточек: первая закладка стоит на одной оси с краем карточки.
- */
-@Composable
-private fun DataJumpBar(modifier: Modifier = Modifier, current: DataJump?, onJump: (DataJump) -> Unit) {
-    BoxWithConstraints(modifier.fillMaxWidth().background(Kit.Bg).padding(top = 4.dp)) {
-        val even = dataTabsEven(maxWidth.value.toInt(), androidx.compose.ui.platform.LocalDensity.current.fontScale)
-        if (even) {
-            androidx.compose.foundation.layout.Row(
-                Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                DataJump.entries.forEach { jump ->
-                    DataJumpTab(
-                        jump = jump,
-                        selected = jump == current,
-                        onJump = onJump,
-                        modifier = Modifier.weight(1f),
-                        labelSp = DATA_TAB_EVEN_SP,
-                        sidePad = 4.dp,
-                    )
-                }
-            }
-        } else {
-            androidx.compose.foundation.layout.Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Kit.ScreenPad)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                DataJump.entries.forEach { jump ->
-                    DataJumpTab(
-                        jump = jump,
-                        selected = jump == current,
-                        onJump = onJump,
-                        modifier = Modifier,
-                        labelSp = KitType.Label,
-                        sidePad = Kit.Space12,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
  * Ширина, при которой шесть разделов делят экран поровну.
  *
  * Вкладок шесть (решение владельца 03.12: у настроек своя вкладка), и подпись мельче: на 411 dp
  * каждой вкладке достаётся около 61 dp, «Настройкам» при 10 sp нужно 51 dp подписи и 8 dp полей.
- * На 360 dp достаётся 52 dp, и подпись перестаёт влезать: там полоса листается, как раньше.
+ * На 360 dp достаётся 52 dp, и подпись перестаёт влезать: там вкладки идут по три в ряд.
  */
 internal const val DATA_TABS_EVEN_DP = 400
 
 /** Кегль подписи вкладки, когда шесть разделов делят ширину. */
 internal const val DATA_TAB_EVEN_SP = 10f
 
-/** Поровну или вбок: ширина решает вместе с системным шрифтом. */
+/** Поровну в одну строку или сеткой: ширина решает вместе с системным шрифтом. */
 internal fun dataTabsEven(contentDp: Int, fontScale: Float): Boolean =
     contentDp >= DATA_TABS_EVEN_DP && fontStepOf(fontScale) == FontStep.NORMAL
+
+/**
+ * Сколько вкладок в ряду.
+ *
+ * Шесть в строку, когда все подписи влезают; иначе три, а на крупном шрифте две:
+ * подпись не режется и не уезжает за край, ряд не листается (слова владельца 08.12).
+ */
+internal fun dataTabColumns(contentDp: Int, fontScale: Float): Int = when {
+    dataTabsEven(contentDp, fontScale) -> 6
+    fontStepOf(fontScale) == FontStep.NORMAL -> 3
+    else -> 2
+}
+
+/**
+ * Полоса частей: шесть вкладок стоят ровной сеткой и не листаются.
+ *
+ * Решение владельца 04.12: «Влезают все шесть». На 411 dp и шрифте 1,0 каждой вкладке достаётся
+ * около 61 dp, «Настройкам» при 10 sp нужно 51 dp подписи и 8 dp полей, поэтому все шесть стоят
+ * одной строкой. Где места не хватает (360 dp и уже, крупный шрифт), вкладки идут сеткой
+ * три на два или два на три. Слова владельца 08.12: кнопки одного ряда одного размера и по сетке.
+ * Боковой прокрутки больше нет: шестая вкладка на 360 dp обрезалась краем экрана.
+ */
+@Composable
+private fun DataJumpBar(modifier: Modifier = Modifier, current: DataJump?, onJump: (DataJump) -> Unit) {
+    BoxWithConstraints(modifier.fillMaxWidth().background(Kit.Bg).padding(top = 4.dp)) {
+        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val even = dataTabsEven(maxWidth.value.toInt(), scale)
+        val columns = dataTabColumns(maxWidth.value.toInt(), scale)
+        val labelSp = if (even) DATA_TAB_EVEN_SP else KitType.Label
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            DataJump.entries.chunked(columns).forEach { row ->
+                androidx.compose.foundation.layout.Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    row.forEach { jump ->
+                        DataJumpTab(
+                            jump = jump,
+                            selected = jump == current,
+                            onJump = onJump,
+                            modifier = Modifier.weight(1f),
+                            labelSp = labelSp,
+                            sidePad = 4.dp,
+                        )
+                    }
+                    // Пустые ячейки последнего ряда держат ширину остальных вкладок: одна
+                    // вкладка не растягивается на всю строку и не выбивается из сетки.
+                    repeat(columns - row.size) {
+                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** Один раздел полосы: тот же вид, что у набора «Плана». */
 @Composable

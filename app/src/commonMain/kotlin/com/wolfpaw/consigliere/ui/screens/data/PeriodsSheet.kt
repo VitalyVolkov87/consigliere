@@ -140,24 +140,22 @@ fun PeriodsSheet(state: AppState, onClose: () -> Unit) {
 @Composable
 private fun MonthSwitch(month: YearMonth, onPrev: () -> Unit, onNext: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "‹",
-            Modifier.clickable(onClick = onPrev).padding(8.dp).testTag("periods-prev"),
-            color = Kit.Accent,
-            fontSize = 20.sp,
-        )
+        com.wolfpaw.consigliere.ui.kit.KitIconButton(
+            com.wolfpaw.consigliere.ui.kit.KitIcon.LEFT,
+            "Прошлый месяц",
+            Modifier.testTag("periods-prev"),
+        ) { onPrev() }
         Text(
             monthTitle(month.m) + " " + month.y,
             color = Kit.Text,
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
         )
-        Text(
-            "›",
-            Modifier.clickable(onClick = onNext).padding(8.dp).testTag("periods-next"),
-            color = Kit.Accent,
-            fontSize = 20.sp,
-        )
+        com.wolfpaw.consigliere.ui.kit.KitIconButton(
+            com.wolfpaw.consigliere.ui.kit.KitIcon.RIGHT,
+            "Следующий месяц",
+            Modifier.testTag("periods-next"),
+        ) { onNext() }
     }
 }
 

@@ -59,7 +59,7 @@ import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitChip
 import com.wolfpaw.consigliere.ui.kit.KitChipFlow
@@ -827,7 +827,7 @@ private fun LoanForm(
                             lineHeight = 18.sp,
                         )
                     }
-                    KitTextButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add")) { addTerms() }
+                    KitQuietButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add")) { addTerms() }
 
                     KitTitle("Отсрочка платежа")
                     KitLabel(skipMonthRule(old.monthlyPaymentAt(state.asOf)))
@@ -853,7 +853,7 @@ private fun LoanForm(
                         }
                     }
                     LoanField("Месяц отсрочки, например 03.2027", skipText, "loan-skip-month") { skipText = it }
-                    KitTextButton("Добавить месяц", Modifier.fillMaxWidth().testTag("loan-skip-add")) { addSkip() }
+                    KitQuietButton("Добавить месяц", Modifier.fillMaxWidth().testTag("loan-skip-add")) { addSkip() }
                     skipMessage?.let {
                         Text(
                             it,
@@ -909,7 +909,7 @@ private fun LoanForm(
                         graceFromText = it
                     }
                     LoanField("Сколько месяцев", graceLenText, "loan-grace-months") { graceLenText = it }
-                    KitTextButton("Записать период", Modifier.fillMaxWidth().testTag("loan-grace-add")) { setGrace() }
+                    KitQuietButton("Записать период", Modifier.fillMaxWidth().testTag("loan-grace-add")) { setGrace() }
                     graceMessage?.let {
                         Text(
                             it,

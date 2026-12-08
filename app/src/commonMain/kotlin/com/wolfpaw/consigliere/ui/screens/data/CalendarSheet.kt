@@ -67,19 +67,17 @@ fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "‹",
-                    Modifier.clickable { month = month.prev() }.padding(8.dp).testTag("calendar-prev"),
-                    color = Kit.Accent,
-                    fontSize = 20.sp,
-                )
+                com.wolfpaw.consigliere.ui.kit.KitIconButton(
+                    com.wolfpaw.consigliere.ui.kit.KitIcon.LEFT,
+                    "Прошлый месяц",
+                    Modifier.testTag("calendar-prev"),
+                ) { month = month.prev() }
                 Text(monthTitle(month.m) + " " + month.y, color = Kit.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "›",
-                    Modifier.clickable { month = month.next() }.padding(8.dp).testTag("calendar-next"),
-                    color = Kit.Accent,
-                    fontSize = 20.sp,
-                )
+                com.wolfpaw.consigliere.ui.kit.KitIconButton(
+                    com.wolfpaw.consigliere.ui.kit.KitIcon.RIGHT,
+                    "Следующий месяц",
+                    Modifier.testTag("calendar-next"),
+                ) { month = month.next() }
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {

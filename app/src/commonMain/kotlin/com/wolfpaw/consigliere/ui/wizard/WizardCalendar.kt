@@ -37,7 +37,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitText
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
@@ -74,7 +74,7 @@ internal fun WizardCalendarCard(draft: WizardDraft, asOf: Date, engine: Engine) 
                     size = KitType.Label,
                 )
             }
-            KitTextButton(
+            KitQuietButton(
                 if (open) "Свернуть" else "Открыть",
                 Modifier.testTag("wizard-calendar-toggle"),
             ) { open = !open }
@@ -262,7 +262,7 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
                         color = Kit.Text,
                         size = KitType.Label,
                     )
-                    KitTextButton("Убрать", Modifier.testTag("wizard-calendar-edit-remove-" + entry.index)) {
+                    KitQuietButton("Убрать", Modifier.testTag("wizard-calendar-edit-remove-" + entry.index)) {
                         WizardDraftStore.change { d ->
                             d.copy(calendarEdits = d.calendarEdits.filterIndexed { index, _ -> index != entry.index })
                         }
@@ -280,7 +280,7 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
         mine.forEach { entry ->
             Row(Modifier.fillMaxWidth().heightIn(min = Kit.Touch), verticalAlignment = Alignment.CenterVertically) {
                 KitText(entry.value.label(), Modifier.weight(1f), color = Kit.Text, size = KitType.Label)
-                KitTextButton("Убрать", Modifier.testTag("wizard-calendar-remove-" + entry.index)) {
+                KitQuietButton("Убрать", Modifier.testTag("wizard-calendar-remove-" + entry.index)) {
                     WizardDraftStore.change { d ->
                         d.copy(absences = d.absences.filterIndexed { index, _ -> index != entry.index })
                     }

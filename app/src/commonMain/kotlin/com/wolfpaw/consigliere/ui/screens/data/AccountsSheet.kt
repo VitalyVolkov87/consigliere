@@ -564,8 +564,7 @@ private fun CurrencyPick(current: String, startOpen: Boolean, tag: String, onPic
     Text("Валюта счёта", color = Kit.Muted, fontSize = KitType.Label.sp)
     KitRow(
         shown.code + " · " + shown.name + " · " + shown.sign,
-        value = if (expanded) "свернуть" else "изменить",
-        valueColor = Kit.Accent,
+        expanded = expanded,
         modifier = Modifier.testTag(tag),
         onClick = { expanded = !expanded },
     )

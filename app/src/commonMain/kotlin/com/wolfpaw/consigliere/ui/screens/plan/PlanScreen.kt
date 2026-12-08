@@ -55,6 +55,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitStrip
+import com.wolfpaw.consigliere.ui.kit.KitSwitch
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
@@ -408,24 +409,6 @@ internal fun planTurnsLandscape(full: Boolean, setId: String): Boolean = full &&
 
 /** Переключатель строки настройки: дорожка 40 на 22 dp и бегунок 18 dp, состояние видно по цвету. */
 @Composable
-private fun PlanSwitch(on: Boolean) {
-    Row(
-        Modifier
-            .size(width = 40.dp, height = 22.dp)
-            .background(if (on) Kit.Accent else Kit.SurfaceHigh, RoundedCornerShape(Kit.RadiusSmall)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (on) Arrangement.End else Arrangement.Start,
-    ) {
-        Box(
-            Modifier
-                .padding(horizontal = 2.dp)
-                .size(18.dp)
-                .background(if (on) Kit.Bg else Kit.Muted, RoundedCornerShape(Kit.RadiusSmall)),
-        )
-    }
-}
-
-@Composable
 private fun PlanEmpty(state: AppState) {
     Column(
         Modifier.fillMaxSize().padding(Kit.ScreenPad),
@@ -639,7 +622,7 @@ private fun PlanSettingsSheet(
                 size = KitType.Emphasis,
                 weight = if (showPast) FontWeight.SemiBold else FontWeight.Normal,
             )
-            PlanSwitch(showPast)
+            KitSwitch(showPast)
         }
         KitTitle("Горизонт")
         // На обычном шрифте пять чипов делят ширину поровну, слово стоит по центру ячейки.

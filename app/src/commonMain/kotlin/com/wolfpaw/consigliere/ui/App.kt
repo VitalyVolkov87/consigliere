@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitText
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.fontStepOf
 import com.wolfpaw.consigliere.ui.kit.KitIcon
@@ -199,7 +199,7 @@ private fun DemoStrip(state: AppState) {
                 maxLines = 2,
             )
         }
-        KitTextButton(
+        KitQuietButton(
             "Выйти",
             Modifier.testTag("demo-exit"),
             color = Kit.OnDemo,

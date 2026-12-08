@@ -34,7 +34,7 @@ import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitCheck
 import com.wolfpaw.consigliere.ui.kit.KitField
 import com.wolfpaw.consigliere.ui.kit.KitLabel
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.MoneyRow
@@ -82,7 +82,7 @@ fun GoalOrderSheet(
                         }
                     }
                     when {
-                        key.startsWith("goal:") -> KitTextButton(
+                        key.startsWith("goal:") -> KitQuietButton(
                             "Убрать из порядка",
                             Modifier.testTag("order-drop-" + index),
                             description = "Убрать «" + title + "»: цель останется в «Данных»",
@@ -92,7 +92,7 @@ fun GoalOrderSheet(
                             }
                         }
 
-                        key.startsWith("queue:") -> KitTextButton(
+                        key.startsWith("queue:") -> KitQuietButton(
                             "Кредиты очереди",
                             Modifier.testTag("order-queue-" + index),
                             description = "Выбрать кредиты очереди «" + title + "»",
@@ -223,7 +223,7 @@ private fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) {
                     if (loan.id in picked) {
                         val place = picked.indexOf(loan.id)
                         if (place > 0) {
-                            KitTextButton("Выше", Modifier.testTag("queue-loan-up-" + loan.id.v), description = "Поднять кредит в очереди") {
+                            KitQuietButton("Выше", Modifier.testTag("queue-loan-up-" + loan.id.v), description = "Поднять кредит в очереди") {
                                 picked = picked.toMutableList().also { it.remove(loan.id); it.add(place - 1, loan.id) }
                             }
                         }

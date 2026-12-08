@@ -85,7 +85,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitText
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.Months
 import com.wolfpaw.consigliere.ui.kit.rateText
@@ -194,7 +194,7 @@ fun GoalsScreen(state: AppState) {
         // даже когда лента пуста: иначе выключенные блоки было бы нечем вернуть.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Порядок целей", Modifier.weight(1f))
-            KitTextButton(
+            KitQuietButton(
                 "Изменить",
                 Modifier.testTag("goals-order-open"),
                 description = "Порядок целей: поднять и опустить ступени, добавить очередь кредитов",
@@ -602,9 +602,8 @@ private fun DebtsBlock(
         }
         if (lines.size > 1) {
             KitRow(
-                if (listOpen) "свернуть список" else "все кредиты",
-                value = if (listOpen) "свернуть" else "показать " + lines.size,
-                valueColor = Kit.Accent,
+                if (listOpen) "Свернуть список" else "Все кредиты",
+                expanded = listOpen,
                 onClick = { listOpen = !listOpen },
             )
         }

@@ -1029,19 +1029,25 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
         )
-        // Явная подпись входа: нажимается весь блок, но человек должен видеть, куда он ведёт, и стрелку.
-        Text(
-            "На счетах ›",
+        // Явная подпись входа: нажимается весь блок, но человек должен видеть, куда он ведёт.
+        // Слово цветом действия заменено строкой со стрелкой: это вход, а не ссылка в тексте.
+        androidx.compose.foundation.layout.Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 6.dp)
-                .heightIn(min = 32.dp)
+                .padding(start = 12.dp, end = 12.dp, top = 4.dp)
+                .heightIn(min = 40.dp)
                 .accessibleClick(onReconcile, "На счетах: свои деньги, кредитный лимит и накопления")
                 .testTag("now-accounts-open"),
-            color = Kit.Accent,
-            fontSize = KitType.Small.sp,
-            textAlign = TextAlign.End,
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "На счетах",
+                Modifier.weight(1f),
+                color = Kit.Text,
+                fontSize = KitType.Label.sp,
+            )
+            com.wolfpaw.consigliere.ui.kit.KitChevron()
+        }
         if (missing.isNotEmpty()) {
             Text(
                 "Валютные счета ждут курс: " + missing.joinToString(", ") { foreignAmount(it) } +

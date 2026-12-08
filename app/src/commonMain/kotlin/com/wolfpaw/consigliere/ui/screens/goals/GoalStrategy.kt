@@ -107,8 +107,6 @@ internal fun DistributionCard(
         )
         KitRow(
             "Что делать с освободившимися деньгами",
-            value = "настроить",
-            valueColor = Kit.Accent,
             onClick = onRemainder,
         )
     }

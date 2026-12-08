@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.kit
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,27 +95,38 @@ fun KitIconSquare(
 }
 
 /**
- * Тихая текстовая кнопка: «Блоки», «Выйти» и другие действия без подложки.
+ * Тихая кнопка: действие с рамкой, но без заливки.
  *
- * Один тип на всё приложение: высота касания 48 dp, кегль [KitType.Emphasis], полужирный,
- * цвет задаёт экран. Раньше такие действия были каждый своего размера.
+ * Слова владельца 08.12: кнопки-ссылки ему не нравятся. До волны 217 это был текст цветом
+ * действия без формы, и от ссылки его отличала только окраска. Теперь это кнопка: рамка 1 dp,
+ * радиус кита, касание 48 dp, кегль [KitType.Emphasis], отступы 12 на 8. Цвет подписи задаёт
+ * экран, рамка всегда тихая.
  */
 @Composable
-fun KitTextButton(
+fun KitQuietButton(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = Kit.Accent,
     description: String = text,
     onClick: () -> Unit,
 ) {
-    Box(
+    Row(
         modifier
             .heightIn(min = Kit.Touch)
+            .border(1.dp, Kit.Line, RoundedCornerShape(Kit.RadiusSmall))
             .accessibleClick(onClick, description)
-            .padding(horizontal = Kit.Space8),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = Kit.Space12, vertical = Kit.Space8),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
-        Text(text, color = color, fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text,
+            color = color,
+            fontSize = KitType.Emphasis.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 

@@ -51,19 +51,17 @@ fun ReportSheet(state: AppState, onClose: () -> Unit) {
     ExplainSheet("Отчёт за год", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "‹",
-                    Modifier.clickable { year -= 1 }.padding(8.dp).testTag("report-prev"),
-                    color = Kit.Accent,
-                    fontSize = 20.sp,
-                )
+                com.wolfpaw.consigliere.ui.kit.KitIconButton(
+                    com.wolfpaw.consigliere.ui.kit.KitIcon.LEFT,
+                    "Прошлый год",
+                    Modifier.testTag("report-prev"),
+                ) { year -= 1 }
                 Text(year.toString(), color = Kit.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "›",
-                    Modifier.clickable { year += 1 }.padding(8.dp).testTag("report-next"),
-                    color = Kit.Accent,
-                    fontSize = 20.sp,
-                )
+                com.wolfpaw.consigliere.ui.kit.KitIconButton(
+                    com.wolfpaw.consigliere.ui.kit.KitIcon.RIGHT,
+                    "Следующий год",
+                    Modifier.testTag("report-next"),
+                ) { year += 1 }
             }
 
             val months = engine.plan.filter { it.ym.y == year }

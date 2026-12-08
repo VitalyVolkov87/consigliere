@@ -24,7 +24,7 @@ import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
-import com.wolfpaw.consigliere.ui.kit.KitTextButton
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
@@ -77,7 +77,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     KitLabel(current, Modifier.weight(1f).testTag("profile-current-name"))
                     KitLabel("открыт", color = Kit.Muted)
                 }
-                KitTextButton(
+                KitQuietButton(
                     "Редактировать",
                     Modifier.testTag("profile-current-rename-open"),
                 ) {
@@ -103,7 +103,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                             hint = problem
                         }
                     }
-                    KitTextButton("Отмена", Modifier.fillMaxWidth().testTag("profile-current-rename-cancel")) {
+                    KitQuietButton("Отмена", Modifier.fillMaxWidth().testTag("profile-current-rename-cancel")) {
                         editing = null
                     }
                 }
@@ -133,11 +133,11 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KitTextButton("Редактировать", Modifier.testTag("profile-rename-" + nameOf)) {
+                        KitQuietButton("Редактировать", Modifier.testTag("profile-rename-" + nameOf)) {
                             editing = nameOf
                             editText = nameOf
                         }
-                        KitTextButton(
+                        KitQuietButton(
                             "Удалить",
                             Modifier.testTag("profile-delete-" + nameOf),
                             color = Kit.Danger,
@@ -164,7 +164,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                                 hint = problem
                             }
                         }
-                        KitTextButton("Отмена", Modifier.fillMaxWidth().testTag("profile-rename-cancel-" + nameOf)) {
+                        KitQuietButton("Отмена", Modifier.fillMaxWidth().testTag("profile-rename-cancel-" + nameOf)) {
                             editing = null
                         }
                     }
@@ -204,8 +204,6 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                 KitRow(
                     "Загрузить из файла",
                     Modifier.testTag("profile-import"),
-                    value = "выбрать",
-                    valueColor = Kit.Accent,
                     onClick = {
                         val run = FileTransfer.import
                         if (run == null) hint = "Загрузка недоступна на этом устройстве" else {
@@ -217,8 +215,6 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                 KitRow(
                     "Сохранить в файл",
                     Modifier.testTag("profile-export"),
-                    value = "сохранить",
-                    valueColor = Kit.Accent,
                     onClick = {
                         val run = FileTransfer.export
                         if (run == null) hint = "Сохранение недоступно на этом устройстве" else {
@@ -261,16 +257,13 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     shown.forEach { b ->
                         KitRow(
                             b.name,
-                            value = "восстановить",
-                            valueColor = Kit.Accent,
                             onClick = { restoring = b.name },
                         )
                     }
                     if (backups.size > shown.size || allBackups) {
                         KitRow(
                             if (allBackups) "Свернуть список" else "Показать все копии (${backups.size})",
-                            value = if (allBackups) "свернуть" else "открыть",
-                            valueColor = Kit.Accent,
+                            expanded = allBackups,
                             onClick = { allBackups = !allBackups },
                         )
                     }
