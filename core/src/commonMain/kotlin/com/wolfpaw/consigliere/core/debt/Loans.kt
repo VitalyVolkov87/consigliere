@@ -190,6 +190,11 @@ data class LoanMonth(
     val policy: Kop = Kop(0),
     /** Платежи закрытых кредитов месяца: при выключенном снежном коме идут в накопления. */
     val freed: Kop = Kop(0),
+    /**
+     * Деньги очереди, которые банк не принял в этом месяце: меньше его минимума.
+     * Они ждут тот же кредит, а не уходят другому, и экран говорит об этом словами.
+     */
+    val queueLeft: Map<LoanId, Kop> = emptyMap(),
 ) {
     val payments: Kop get() = Kop(rows.sumOf { it.pay.v })
     val prepay: Kop get() = Kop(rows.sumOf { it.prepay.v })
@@ -495,7 +500,9 @@ fun loanSchedule(
             bal[i] -= x
             eachPre[i] += x
             prepaidHere[i] += x
-            if (queued > x) queueCarry[id] = queued - x else queueCarry.remove(id)
+            // Кредит закрылся: ждать больше нечего, недобранное остаётся на счёте.
+            if (bal[i] == 0L) queueCarry.remove(id)
+            else if (queued > x) queueCarry[id] = queued - x else queueCarry.remove(id)
         }
         val leftRegular = distribute(budget, true)
         // Остаток бюджета не теряется: он копится до следующего месяца. В пропущенном месяце накопление
@@ -563,6 +570,7 @@ fun loanSchedule(
             },
             Kop(policyApplied),
             Kop(freed),
+            queueLeft = queueCarry.mapValues { (_, v) -> Kop(v) },
         )
     }
 }

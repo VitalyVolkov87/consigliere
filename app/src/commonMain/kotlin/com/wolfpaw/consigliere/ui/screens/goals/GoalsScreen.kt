@@ -800,6 +800,16 @@ private fun DebtDetail(
             value = if (line.payment.v > 0L) rubRoundText(line.payment) + "\u00A0₽ в месяц" else "по условиям карты",
         )
         KitRow("остаток на " + dayMonth(on), value = rubRoundText(line.debt) + "\u00A0₽")
+        // Банк не принял часть суммы: деньги ждут этот кредит, а не уходят другому.
+        val waiting = line.loan?.let { id -> schedule.firstOrNull { it.ym == on.ym }?.queueLeft?.get(id) } ?: Kop(0)
+        if (waiting.v > 0L) {
+            KitRow(
+                "ждёт банка",
+                Modifier.testTag("goals-debt-wait-" + line.key),
+                value = rubRoundText(waiting) + "\u00A0₽",
+            )
+            KitLabel("Меньше своего минимума банк частичную досрочку не принимает: эта сумма ждёт тот же кредит в следующем месяце.")
+        }
         KitRow(
             "закроется",
             value = line.closeAt?.let { monthTitle(it.m) + " " + it.y } ?: "не закрывается в горизонте",
