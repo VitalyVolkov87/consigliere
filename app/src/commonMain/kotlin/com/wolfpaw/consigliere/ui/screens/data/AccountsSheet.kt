@@ -462,6 +462,18 @@ internal fun AccountForm(
                 Text(it, Modifier.fillMaxWidth().testTag("account-error"), color = Kit.Danger, fontSize = KitType.Label.sp, lineHeight = 18.sp)
             }
 
+            if (!isNew) {
+                // Сверка открывается из карточки этого счёта, а не только с главного.
+                KitButton(
+                    "Сверить остаток",
+                    Modifier.fillMaxWidth().testTag("account-reconcile"),
+                    secondary = true,
+                    fullWidth = true,
+                ) {
+                    onClose()
+                    state.reconcileOpen = true
+                }
+            }
             KitButton(if (isNew) "Добавить" else "Сохранить", Modifier.fillMaxWidth().testTag("account-save"), fullWidth = true) {
                 val cardKind = kind == Account.Kind.CREDIT_CARD || kind == Account.Kind.DEBIT_CARD
                 if (cardKind && parseCashbackDay(cashbackDay) == null) {

@@ -363,13 +363,18 @@ private fun AccountsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.
             p.accounts.forEach { a ->
                 val card = a.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD
                 val money = if (card) state.engine?.cardMoneyOn(a, state.asOf) else null
+                // Дата сверки у каждого счёта своя: по ней видно, какому остатку верить.
+                val seen = p.observationsOf(a.id).lastOrNull()?.date
+                val amount = when {
+                    money != null -> "долг " + rubText(money.debt) + " " + a.currency
+                    else -> rubText(a.balance) + " " + a.currency
+                }
                 KitRow(
                     a.name,
-                    value = when {
-                        money != null -> "долг " + rubText(money.debt) + " " + a.currency
-                        else -> rubText(a.balance) + " " + a.currency
-                    },
+                    value = amount + " · " + (seen?.let { "сверен " + com.wolfpaw.consigliere.ui.screens.money.dateText(it) }
+                        ?: "не сверялся"),
                     onClick = { open(if (card) Section.Card(a.id.v) else Section.Account(a.id.v)) },
+                    wide = true,
                 )
             }
         }
