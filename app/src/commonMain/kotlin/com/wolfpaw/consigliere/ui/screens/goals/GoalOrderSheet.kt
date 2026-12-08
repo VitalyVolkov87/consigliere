@@ -174,7 +174,7 @@ internal fun stepTalkOf(state: AppState, key: String): String {
         com.wolfpaw.consigliere.core.goal.GoalStatus.QUEUED -> "в очереди"
         com.wolfpaw.consigliere.core.goal.GoalStatus.DONE -> "набрано"
     }
-    val left = step?.let { com.wolfpaw.consigliere.ui.kit.rubRoundText(it.left) + " ₽" } ?: "без расчёта"
+    val left = step?.let { com.wolfpaw.consigliere.ui.kit.rubRoundText(it.left) + "\u00A0₽" } ?: "без расчёта"
     return status + ", осталось " + left
 }
 

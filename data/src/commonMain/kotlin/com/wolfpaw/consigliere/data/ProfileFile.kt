@@ -21,6 +21,16 @@ data class ProfileFile(
     val appVersion: String = "",
     val savedAt: String = "",
     /**
+     * Постоянный номер профиля: переживает перезапуск, переименование и переключение.
+     * Пустая строка значит файл схемы 50: номер рождается при первой записи.
+     */
+    val profileId: String = "",
+    /**
+     * Подпись профиля. Основной файл всегда называется `profile.json`, поэтому имя человека
+     * хранится здесь, а не в имени файла. Пустая строка читается как «Основной».
+     */
+    val profileName: String = "",
+    /**
      * Имя журнала записей рядом с профилем. Пусто значит «записи лежат внутри [profile]»: так выглядят
      * файлы прежних схем, дневные копии и выгрузка для переноса. Непустое имя это обещание, что рядом
      * лежит файл с записями: если его нет, чтение отказывает, а не показывает пустую историю.
@@ -33,7 +43,11 @@ data class ProfileFile(
 class SchemaMismatchException(val found: Int, val known: Int) :
     Exception(
         "Файл профиля схемы $found, приложение читает $known. " +
-            "Совместимости со старым файлом нет: начните профиль заново.",
+            (if (found > known) {
+                "Более новый файл не открывается, чтобы не потерять незнакомые поля."
+            } else {
+                "Совместимости со старой схемой нет: начните профиль заново."
+            }),
     )
 
 /** Откуда взят профиль: из основного файла, из резервной копии или из восстановления. */
@@ -55,6 +69,10 @@ sealed interface LoadResult {
          * в основной файл: подменять основной файл копией без согласия нельзя.
          */
         val backupName: String? = null,
+        /** Постоянный номер профиля из файла; пустой у файлов схемы 50 до первой записи. */
+        val profileId: String = "",
+        /** Подпись профиля из файла; пустая у файлов схемы 50 до первой записи. */
+        val profileName: String = "",
     ) : LoadResult
     object Empty : LoadResult
     /**
@@ -137,11 +155,24 @@ interface ProfileStore {
      * Другие профили рядом с основным (решение владельца 01.12, `B-226`, `B-231`): имя и время.
      * По умолчанию их нет: в памяти хранилище держит один профиль.
      */
-    fun profiles(): List<BackupInfo> = emptyList()
+    fun profiles(): List<ProfileEntry> = emptyList()
 
-    /** Сохранить профиль отдельным файлом под именем [name]. */
-    fun saveAs(name: String, profile: Profile, savedAt: String = ""): String? =
+    /**
+     * Сохранить профиль отдельным файлом под именем [name].
+     * [replace] значит «человек подтвердил замену уже существующего профиля»: без него
+     * одноимённый файл не трогается и возвращается причина.
+     */
+    fun saveAs(name: String, profile: Profile, savedAt: String = "", replace: Boolean = false): String? =
         "другие профили не поддерживаются"
+
+    /**
+     * Присвоить номер и подпись открытому профилю: следующая запись ляжет в файл с ними.
+     * Нужно при открытии другого профиля: его имя и номер едут вместе с его данными.
+     */
+    fun adopt(profileId: String, profileName: String) = Unit
+
+    /** Номер открытого профиля после чтения или записи. Пустой значит ещё не рождён. */
+    fun currentProfileId(): String = ""
 
     /** Прочитать профиль по имени, ничего не записывая. */
     fun peekProfile(name: String): LoadResult = LoadResult.Failed("другие профили не поддерживаются")
@@ -155,6 +186,14 @@ interface ProfileStore {
 
 /** Резервная копия: имя файла и подпись для человека. */
 data class BackupInfo(val name: String, val savedAt: String)
+
+/** Профиль рядом с основным: постоянный номер, подпись, время записи и имя файла в папке профилей. */
+data class ProfileEntry(
+    val id: String,
+    val name: String,
+    val savedAt: String,
+    val fileName: String,
+)
 
 /**
  * Разметка файла. Незнакомое поле - ошибка чтения, а не тишина: иначе опечатка в имени поля незаметно теряет данные.
@@ -176,9 +215,14 @@ object ProfileCodec {
      * а также вид кредита: потребительский, ипотека, частный заём (`B-333`, `B-334`).
      * Схема 50 добавила прирост суммы на цели: нет, освободившиеся платежи, после закрытия
      * кредита (`B-335`).
-     * Совместимости с прежними схемами нет: владелец заполняет профиль заново.
+     * Схема 51 добавила постоянный номер и подпись профиля: после перезапуска открыт тот же
+     * профиль, а не безымянный «Основной». Файлы схемы 50 читаются: номер и подпись родятся
+     * при первой записи, деньги и поля профиля не меняются.
      */
-    const val SCHEMA = 50
+    const val SCHEMA = 51
+
+    /** Прошлая схема читается без потерь: новые поля имеют значения по умолчанию. */
+    const val SCHEMA_BEFORE = 50
 
     private val json = Json {
         prettyPrint = true
@@ -196,7 +240,9 @@ object ProfileCodec {
      */
     fun decode(text: String): ProfileFile {
         val version = schemaVersionOf(text)
-        if (version != null && version != SCHEMA) throw SchemaMismatchException(version, SCHEMA)
+        if (version != null && version != SCHEMA && version != SCHEMA_BEFORE) {
+            throw SchemaMismatchException(version, SCHEMA)
+        }
         return json.decodeFromString(ProfileFile.serializer(), text)
     }
 }

@@ -99,8 +99,10 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
  * бесконечные ограничения по высоте и падение.
  */
 @Composable
-fun JobsSheet(state: AppState, onClose: () -> Unit) {
-    var editing by remember { mutableStateOf<Job?>(null) }
+fun JobsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
+    var editing by remember {
+        mutableStateOf(openId?.let { id -> state.profile?.jobs?.firstOrNull { it.id.v == id } })
+    }
     var adding by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val profile = state.profile ?: return

@@ -72,24 +72,51 @@ fun ReportSheet(state: AppState, onClose: () -> Unit) {
                 return@ExplainSheet
             }
 
-            var totalIncome = 0L
-            var totalObligations = 0L
-            var totalLife = 0L
-            var totalBig = 0L
-            months.forEach { m ->
-                totalIncome += m.incomeSum.v
-                totalObligations += m.obligationSum.v
-                totalLife += m.level.v
-                // Крупные траты и досрочки уже входят в обязательства месяца: отдельно только показываем.
-                totalBig += bigOf(engine, m.ym)
+            // Факт и план разведены: до сегодняшнего месяца это записанное и прожитое,
+            // после него прогноз. Сумма двух частей равна прежнему итогу года.
+            fun totals(list: List<com.wolfpaw.consigliere.core.engine.MonthBudget>): List<Kop> {
+                var income = 0L
+                var obligations = 0L
+                var life = 0L
+                var big = 0L
+                list.forEach { m ->
+                    income += m.incomeSum.v
+                    obligations += m.obligationSum.v
+                    life += m.level.v
+                    // Крупные траты и досрочки уже входят в обязательства месяца: отдельно только показываем.
+                    big += bigOf(engine, m.ym)
+                }
+                return listOf(Kop(income), Kop(obligations), Kop(big), Kop(life))
             }
+
+            val factMonths = months.filter { it.ym <= state.asOf.ym }
+            val planMonths = months.filter { it.ym > state.asOf.ym }
+            val fact = totals(factMonths)
+            val plan = totals(planMonths)
 
             KitCard {
                 KitTitle("Итог за " + year)
-                Line("Доходы", money(Kop(totalIncome)), "report-income")
-                Line("Обязательные платежи и кредиты", money(Kop(totalObligations)), "report-obligations")
-                Line("Крупные траты и досрочки", money(Kop(totalBig)), "report-big")
-                Line("Жизнь", money(Kop(totalLife)), "report-life")
+                if (factMonths.isNotEmpty()) {
+                    KitLabel(
+                        "Факт: месяцы с начала года по " + monthTitle(state.asOf.m) + " " + state.asOf.y,
+                        Modifier.testTag("report-fact-period"),
+                    )
+                    Line("Доходы", money(fact[0]), "report-fact-income")
+                    Line("Обязательные платежи и кредиты", money(fact[1]), "report-fact-obligations")
+                    Line("Крупные траты и досрочки", money(fact[2]), "report-fact-big")
+                    Line("Жизнь", money(fact[3]), "report-fact-life")
+                }
+                if (planMonths.isNotEmpty()) {
+                    KitLabel(
+                        "План: с " + monthTitle(planMonths.first().ym.m) + " " + planMonths.first().ym.y +
+                            " по " + monthTitle(planMonths.last().ym.m) + " " + planMonths.last().ym.y,
+                        Modifier.testTag("report-plan-period"),
+                    )
+                    Line("Доходы", money(plan[0]), "report-plan-income")
+                    Line("Обязательные платежи и кредиты", money(plan[1]), "report-plan-obligations")
+                    Line("Крупные траты и досрочки", money(plan[2]), "report-plan-big")
+                    Line("Жизнь", money(plan[3]), "report-plan-life")
+                }
             }
 
             KitCard {
@@ -97,7 +124,11 @@ fun ReportSheet(state: AppState, onClose: () -> Unit) {
                 months.forEach { m ->
                     // Месяц и его строки на разных строках: на узком экране они иначе слипаются.
                     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("report-month-" + m.ym.m)) {
-                        Text(monthTitle(m.ym.m), color = Kit.Muted, fontSize = KitType.Small.sp)
+                        Text(
+                            (if (m.ym <= state.asOf.ym) "факт · " else "план · ") + monthTitle(m.ym.m),
+                            color = Kit.Muted,
+                            fontSize = KitType.Small.sp,
+                        )
                         Text(
                             "пришло " + rubText(m.incomeSum) + ", ушло " + rubText(Kop(m.obligationSum.v + m.level.v)) +
                                 ", остаток " + rubText(m.moneyEnd),

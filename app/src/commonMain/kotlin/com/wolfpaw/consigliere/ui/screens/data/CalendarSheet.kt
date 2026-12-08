@@ -48,11 +48,24 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
     val profile = state.profile ?: return
     val engine = state.engine ?: return
-    val job = profile.jobs.firstOrNull { it.id == jobId } ?: profile.jobs.firstOrNull()
+    // Работу выбирает человек, а не первая из списка: календарь у каждой работы свой.
+    var picked by remember { mutableStateOf(jobId ?: profile.jobs.firstOrNull()?.id) }
+    val job = profile.jobs.firstOrNull { it.id == picked } ?: profile.jobs.firstOrNull()
     var month by remember { mutableStateOf(state.asOf.ym) }
 
     ExplainSheet("Личный календарь", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (profile.jobs.size > 1) {
+                com.wolfpaw.consigliere.ui.kit.KitChipFlow(Modifier.testTag("calendar-job-pick")) {
+                    profile.jobs.forEach { j ->
+                        com.wolfpaw.consigliere.ui.kit.KitChip(
+                            j.name,
+                            selected = j.id == job?.id,
+                            tag = "calendar-job-" + j.id.v,
+                        ) { picked = j.id }
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "‹",

@@ -53,9 +53,9 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
  * а повышения задаются своей датой.
  */
 @Composable
-fun IncomesSheet(state: AppState, onClose: () -> Unit) {
+fun IncomesSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
     val profile = state.profile ?: return
-    var editing by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<String?>(openId) }
     var adding by remember { mutableStateOf(false) }
 
     if (adding || editing != null) {

@@ -42,7 +42,7 @@ internal fun setAsideColor(k: Kop) = if (k.v < 0L) Kit.Danger else Kit.Green
 internal fun SetAsideLine(plan: List<MonthBudget>, ym: YearMonth, onOpen: () -> Unit) {
     val view = remember(plan, ym) { setAsideView(plan, ym) } ?: return
     KitRow(
-        "Доход, нужно, отложено",
+        "Отложено и почему",
         Modifier.testTag("money-set-aside"),
         value = setAsideSigned(view.month.setAside) + " \u203A",
         valueColor = setAsideColor(view.month.setAside),
@@ -60,7 +60,7 @@ internal fun SetAsideLine(plan: List<MonthBudget>, ym: YearMonth, onOpen: () -> 
 @Composable
 internal fun SetAsideSheet(plan: List<MonthBudget>, ym: YearMonth, onClose: () -> Unit) {
     val view = remember(plan, ym) { setAsideView(plan, ym) } ?: return
-    ExplainSheet("Доход, нужно, отложено", onClose = onClose) {
+    ExplainSheet("Отложено и почему", onClose = onClose) {
         MonthSetAsideCard(view)
         KitTitle("По месяцам")
         KitLabel("Ближайшие двенадцать месяцев плана. Плюс откладываем, минус берём из запаса.")

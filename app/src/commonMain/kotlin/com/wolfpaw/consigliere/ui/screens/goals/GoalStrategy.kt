@@ -74,7 +74,7 @@ internal fun DistributionCard(
         val fixed = state.profile?.goalsBudget
         KitLabel(if (fixed != null) "На цели" else "Свободно после жизни")
         BigMoney(
-            value = rubRoundText(month.budget) + " ₽",
+            value = rubRoundText(month.budget) + "\u00A0₽",
             tag = "goals-distribution-budget",
             description = if (fixed != null) {
                 "На цели " + rubRoundText(month.budget) + " рублей в месяц"
@@ -82,28 +82,29 @@ internal fun DistributionCard(
                 "Свободно после жизни " + rubRoundText(month.budget) + " рублей в месяц, сумма на цели не введена"
             },
         )
-        KitSplitBar(
-            first = month.life.v,
-            second = month.budget.v,
-            modifier = Modifier.testTag("goals-distribution-bar"),
-            talk = "жизнь " + rubRoundText(month.life) + " ₽, " +
-                (if (fixed != null) "цели " else "свободно ") + rubRoundText(month.budget) + " ₽",
-        )
-        KitLabel(
-            "жизнь " + rubRoundText(month.life) + " ₽ · " +
-                (if (fixed != null) "цели " else "свободно ") + rubRoundText(month.budget) + " ₽",
-            Modifier.testTag("goals-distribution-bar-text"),
-        )
-        KitLabel(
-            "до жизни " + rubRoundText(month.free) + " ₽ · " + startWords(state),
-            Modifier.testTag("goals-distribution-free"),
-        )
+        // Действие стоит у самой суммы: не нужно прокручивать полосу и подписи, чтобы её настроить.
         KitButton(
             "Настроить стратегию",
             Modifier.fillMaxWidth().testTag("goals-strategy-open"),
             secondary = true,
             fullWidth = true,
         ) { onStrategy() }
+        KitSplitBar(
+            first = month.life.v,
+            second = month.budget.v,
+            modifier = Modifier.testTag("goals-distribution-bar"),
+            talk = "жизнь " + rubRoundText(month.life) + " ₽, " +
+                (if (fixed != null) "цели " else "свободно ") + rubRoundText(month.budget) + "\u00A0₽",
+        )
+        KitLabel(
+            "жизнь " + rubRoundText(month.life) + " ₽ · " +
+                (if (fixed != null) "цели " else "свободно ") + rubRoundText(month.budget) + "\u00A0₽",
+            Modifier.testTag("goals-distribution-bar-text"),
+        )
+        KitLabel(
+            "до жизни " + rubRoundText(month.free) + " ₽ · " + startWords(state),
+            Modifier.testTag("goals-distribution-free"),
+        )
         KitRow(
             "Что делать с освободившимися деньгами",
             value = "настроить",

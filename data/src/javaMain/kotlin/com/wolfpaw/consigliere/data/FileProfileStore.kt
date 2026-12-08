@@ -75,6 +75,20 @@ class FileProfileStore(
      */
     private var bakNeedsRefresh: Boolean = false
 
+    /**
+     * Номер и подпись открытого профиля. Едут в каждом файле вместе с данными, поэтому
+     * после перезапуска открыт тот же профиль, а не безымянный «Основной».
+     */
+    private var identityId: String = ""
+    private var identityName: String = MAIN_PROFILE
+
+    override fun adopt(profileId: String, profileName: String) {
+        identityId = profileId
+        if (profileName.isNotBlank()) identityName = profileName
+    }
+
+    override fun currentProfileId(): String = identityId
+
     override fun load(): LoadResult {
         if (!dir.exists()) return LoadResult.Empty
         if (!dir.isDirectory) return LoadResult.Failed("папка данных не папка: ${dir.path}")
@@ -89,6 +103,8 @@ class FileProfileStore(
                     // Копия прошлой сессии могла отстать: первая запись этой сессии её обновит.
                     bakNeedsRefresh = true
                     bakSelfContained = null
+                    identityId = r.profileId.ifBlank { newId() }
+                    identityName = r.profileName.ifBlank { MAIN_PROFILE }
                     return r
                 }
                 is LoadResult.Failed -> {
@@ -102,7 +118,11 @@ class FileProfileStore(
         }
         if (bak.isFile) {
             when (val r = read(bak, remember = true)) {
-                is LoadResult.Ok -> return r.copy(source = ProfileSource.BACKUP, backupName = BAK_NAME)
+                is LoadResult.Ok -> {
+                    identityId = r.profileId.ifBlank { identityId.ifBlank { newId() } }
+                    if (r.profileName.isNotBlank()) identityName = r.profileName
+                    return r.copy(source = ProfileSource.BACKUP, backupName = BAK_NAME)
+                }
                 is LoadResult.Failed -> {
                     if (r.newerVersion != null) return r
                     tried += r.reason
@@ -119,6 +139,8 @@ class FileProfileStore(
                     // Копия самодостаточна и записи в ней внутри профиля: журнала для неё нет.
                     journalOps = null
                     journalNeedsRewrite = false
+                    identityId = r.profileId.ifBlank { identityId.ifBlank { newId() } }
+                    if (r.profileName.isNotBlank()) identityName = r.profileName
                     return r.copy(source = ProfileSource.BACKUP, backupName = name)
                 }
                 is LoadResult.Failed -> {
@@ -167,12 +189,15 @@ class FileProfileStore(
         val before = journalOps ?: journalOpsOnDisk()
         writeJournal(profile.ops, before)?.let { return SaveOutcome.Failed(it) }
 
+        val id = identityId.ifBlank { newId().also { identityId = it } }
         val text = try {
             ProfileCodec.encode(
                 ProfileFile(
                     profile = profile.copy(ops = emptyList()),
                     appVersion = appVersion,
                     savedAt = stamp,
+                    profileId = id,
+                    profileName = identityName,
                     opsJournal = OPS_NAME,
                 ),
             )
@@ -229,7 +254,13 @@ class FileProfileStore(
         val stamp = savedAt.ifBlank { now() }
         val text = try {
             ProfileCodec.encode(
-                ProfileFile(profile = profile, appVersion = appVersion, savedAt = stamp),
+                ProfileFile(
+                    profile = profile,
+                    appVersion = appVersion,
+                    savedAt = stamp,
+                    profileId = identityId,
+                    profileName = identityName,
+                ),
             )
         } catch (e: Exception) {
             return "профиль не удалось превратить в текст: ${e.message ?: "ошибка кодирования"}"
@@ -266,31 +297,78 @@ class FileProfileStore(
     /** Папка других профилей: полные файлы профиля, по одному на профиль. */
     private val profilesDir: File get() = File(dir, PROFILES_DIR)
 
-    override fun profiles(): List<BackupInfo> {
+    override fun profiles(): List<ProfileEntry> {
         val folder = profilesDir
         if (!folder.isDirectory) return emptyList()
         return folder.listFiles { f -> f.isFile && f.name.endsWith(".json") }
-            ?.map { f -> BackupInfo(f.name, f.nameWithoutExtension) }
-            ?.sortedBy { it.savedAt }
+            ?.mapNotNull { f ->
+                // Номер и подпись живут в файле: имя файла остаётся ключом папки, а не всей правдой о профиле.
+                val text = try {
+                    f.readText(StandardCharsets.UTF_8)
+                } catch (e: IOException) {
+                    return@mapNotNull null
+                }
+                val file = try {
+                    ProfileCodec.decode(text)
+                } catch (e: Exception) {
+                    return@mapNotNull null
+                }
+                ProfileEntry(
+                    id = file.profileId,
+                    name = file.profileName.ifBlank { f.nameWithoutExtension },
+                    savedAt = file.savedAt,
+                    fileName = f.nameWithoutExtension,
+                )
+            }
+            ?.sortedBy { it.name }
             ?: emptyList()
     }
 
-    override fun saveAs(name: String, profile: Profile, savedAt: String): String? {
+    override fun saveAs(name: String, profile: Profile, savedAt: String, replace: Boolean): String? {
         // Имя приходит из интерфейса: выход за папку профилей запрещён.
         val safe = safeName(name) ?: return "недопустимое имя профиля: $name"
         val folder = profilesDir
         if (!folder.isDirectory && !folder.mkdirs()) return "нет папки профилей: ${folder.path}"
         val file = File(folder, "$safe.json")
-        // Записи лежат в самом файле профиля: у отдельного профиля свой журнал не ведётся.
-        val text = ProfileCodec.encode(
-            ProfileFile(profile = profile, appVersion = appVersion, savedAt = savedAt.ifBlank { now() }),
-        )
-        return try {
-            file.writeText(text)
-            null
-        } catch (e: Exception) {
-            "профиль $safe не записан: ${e.message}"
+        // Чужой профиль не затирается молча: одноимённое имя это выбор другого имени
+        // или явное подтверждение замены.
+        if (file.exists() && !replace) {
+            return "профиль «$safe» уже есть: выберите другое имя или подтвердите замену"
         }
+        // Файл более новой схемы не перезаписывается даже с подтверждением: старый APK потерял бы поля.
+        newerVersionOf(file)?.let { return it }
+        // Копия получает свой номер: это отдельный профиль, а не второе имя текущего.
+        val text = try {
+            ProfileCodec.encode(
+                ProfileFile(
+                    profile = profile,
+                    appVersion = appVersion,
+                    savedAt = savedAt.ifBlank { now() },
+                    profileId = newId(),
+                    profileName = safe,
+                ),
+            )
+        } catch (e: Exception) {
+            return "профиль $safe не превращается в текст: ${e.message ?: "ошибка кодирования"}"
+        }
+        val temp = File(folder, file.name + ".tmp")
+        writeSynced(temp, text.toByteArray(StandardCharsets.UTF_8))?.let {
+            return "профиль $safe не записан: $it"
+        }
+        // Проверка чтением: на диск должно лечь то же, что мы собрали, а не половина.
+        val landed = try {
+            temp.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            temp.delete()
+            return "профиль $safe не читается после записи: ${e.message ?: "ошибка чтения"}"
+        }
+        verification(landed)?.let {
+            temp.delete()
+            return "профиль $safe не читается после записи: $it"
+        }
+        // Атомарная замена: до неё старый файл цел, после неё цел новый.
+        moveAtomically(temp, file)?.let { return "профиль $safe не записан: $it" }
+        return null
     }
 
     override fun peekProfile(name: String): LoadResult {
@@ -308,7 +386,26 @@ class FileProfileStore(
         val dst = File(profilesDir, "$b.json")
         if (!src.isFile) return "профиль $a не найден"
         if (dst.exists()) return "профиль $b уже есть"
-        return if (src.renameTo(dst)) null else "профиль $a не переименован"
+        if (!src.renameTo(dst)) return "профиль $a не переименован"
+        // Подпись хранится в самом файле: без перезаписи список показал бы старое имя.
+        val renamed = try {
+            val decoded = ProfileCodec.decode(dst.readText(StandardCharsets.UTF_8))
+            val text = ProfileCodec.encode(decoded.copy(profileName = b))
+            val temp = File(profilesDir, dst.name + ".tmp")
+            writeSynced(temp, text.toByteArray(StandardCharsets.UTF_8))?.let { return "профиль переименован, но подпись не записана: $it" }
+            moveAtomically(temp, dst)?.let { return "профиль переименован, но подпись не записана: $it" }
+            null
+        } catch (e: Exception) {
+            "профиль переименован, но подпись не записана: ${e.message ?: "ошибка разбора"}"
+        }
+        renamed?.let { return it }
+        // Сценарии и проверки живут в папке профиля: переименование без переноса теряло бы их.
+        val oldFolder = File(dir, hypothesesFolder(a))
+        val newFolder = File(dir, hypothesesFolder(b))
+        if (oldFolder.isDirectory && !newFolder.exists() && !oldFolder.renameTo(newFolder)) {
+            return "профиль $a переименован, но сценарии не перенесены"
+        }
+        return null
     }
 
     override fun deleteProfile(name: String): String? {
@@ -368,7 +465,17 @@ class FileProfileStore(
                 journalOps = if (upgraded.opsJournal.isBlank()) null else journal.profile.ops
                 journalNeedsRewrite = journal.needsRewrite
             }
-            LoadResult.Ok(journal.profile, ProfileSource.MAIN, journal.notice)
+            LoadResult.Ok(
+                profile = journal.profile,
+                source = ProfileSource.MAIN,
+                notice = journal.notice,
+                profileId = upgraded.profileId,
+                profileName = upgraded.profileName.ifBlank {
+                    // Старый файл имени не хранил: основной так и зовётся, копия тоже
+                    // принадлежит основному профилю, а не дате своей копии.
+                    MAIN_PROFILE
+                },
+            )
         } catch (e: SchemaMismatchException) {
             LoadResult.Failed(e.message ?: "файл другой схемы", e.found)
         } catch (e: JournalMissingException) {
@@ -523,7 +630,13 @@ class FileProfileStore(
 
     /** Полный текст профиля с записями: так пишется дневная копия, чтобы её можно было вернуть одну. */
     private fun fullText(profile: Profile, stamp: String): String = ProfileCodec.encode(
-        ProfileFile(profile = profile, appVersion = appVersion, savedAt = stamp),
+        ProfileFile(
+            profile = profile,
+            appVersion = appVersion,
+            savedAt = stamp,
+            profileId = identityId,
+            profileName = identityName,
+        ),
     )
 
     /** Читается ли текст обратно. null означает, что всё в порядке. */
@@ -547,15 +660,23 @@ class FileProfileStore(
      */
     private fun newerVersionOnDisk(): String? {
         for (file in listOf(main, bak)) {
-            if (!file.isFile) continue
-            // Версия стоит первым полем: читать шестимегабайтную копию целиком ради одного числа нельзя.
-            val head = headOf(file) ?: continue
-            // Голова не разобралась (чужая разметка): тогда читаем целиком, чтобы не пропустить новую схему.
-            val version = schemaVersionOf(head) ?: schemaVersionOf(file.readText(StandardCharsets.UTF_8)) ?: continue
-            if (version > ProfileCodec.SCHEMA) return newerText(version)
+            newerVersionOf(file)?.let { return it }
         }
         return null
     }
+
+    /** Версия конкретного файла выше известной: его нельзя перезаписывать. null значит можно. */
+    private fun newerVersionOf(file: File): String? {
+        if (!file.isFile) return null
+        // Версия стоит первым полем: читать шестимегабайтную копию целиком ради одного числа нельзя.
+        val head = headOf(file) ?: return null
+        // Голова не разобралась (чужая разметка): тогда читаем целиком, чтобы не пропустить новую схему.
+        val version = schemaVersionOf(head) ?: schemaVersionOf(file.readText(StandardCharsets.UTF_8)) ?: return null
+        return if (version > ProfileCodec.SCHEMA) newerText(version) else null
+    }
+
+    /** Постоянный номер профиля: случайный, без повторов и без привязки к имени файла. */
+    private fun newId(): String = java.util.UUID.randomUUID().toString()
 
     /** Начало файла без полного чтения: для версии схемы и признака ссылки на журнал. */
     private fun headOf(file: File, bytes: Int = 2_048): String? = try {

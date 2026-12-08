@@ -167,6 +167,20 @@ data class GoalRoad(
         if (amount > 0L) m.ym to Kop(amount) else null
     }.toMap()
 
+    /**
+     * Очередь по кредитам: месяц, идентификатор кредита и сумма. Состав очереди важнее стратегии:
+     * 70 000 из очереди A идут A, даже если «сначала дорогие» поставили первым B.
+     *
+     * Порядок внутри месяца это порядок частей ступени, то есть порядок кредитов в очереди.
+     */
+    fun queueAssignments(): Map<YearMonth, Map<String, Kop>> = months.mapNotNull { m ->
+        val byPart = LinkedHashMap<String, Long>()
+        m.moves.filter { it.step.startsWith("queue:") }.forEach { move ->
+            byPart[move.part] = (byPart[move.part] ?: 0L) + move.amount.v
+        }
+        if (byPart.isEmpty()) null else m.ym to byPart.mapValues { (_, v) -> Kop(v) }
+    }.toMap()
+
     /** Движения целей, подушки и накоплений: они идут в план обязательствами. */
     fun goalsByMonth(): Map<YearMonth, List<GoalMove>> = months.associate { m ->
         m.ym to m.moves.filterNot { it.step.startsWith("queue:") }

@@ -132,7 +132,9 @@ fun AccountsListSheet(
     ExplainSheet("На счетах", onClose) {
         // Сводка A (решение владельца 03.12, `B-285`): одна строка с итогом, подробности по нажатию.
         // Пока подробности закрыты, первым числом стоит то, чем можно расплатиться сегодня.
-        var summaryOpen by remember { mutableStateOf(false) }
+        // Три суммы видны сразу: свои деньги, кредитный лимит и накопления это разные величины,
+        // и человек не должен угадывать, что они спрятаны за строкой итога.
+        var summaryOpen by remember { mutableStateOf(true) }
         KitCard {
             Row(
                 Modifier

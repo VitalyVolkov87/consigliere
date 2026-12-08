@@ -1393,50 +1393,58 @@ fun Profile.withCashAccount(): Profile {
 }
 
 /**
- * Исправление двух ошибок ввода, которые нашёл владелец 07.12.
+ * Исправление ошибки ввода, которую нашёл владелец 07.12: сумма на цели жила в двух полях.
  *
- * 1. У кредитной карты свои деньги оказались равны свободному лимиту: человек ввёл доступный
- *    остаток, а профиль записал его как переплату. Признак точный: `balance == limit - debt`
- *    при долге больше нуля. Такая карта получает свои деньги 0, а деньги на начало уменьшаются
- *    на ту же сумму, если они были суммой остатков счетов. Наблюдение с той же парой чисел
- *    тоже теряет переплату: это не факт, а повтор ошибки.
- *
- * 2. Сумма на цели жила в двух полях: `goalsBudget` и `prepay`. Если стратегия ещё не задана,
- *    прежняя сумма досрочки становится единственной суммой на цели. У учебного профиля (`demo`)
- *    всё остаётся как было: его книга чисел не должна сдвинуться.
- *
- * Прошлое не пересчитывается: трогаем только текущий остаток карты и деньги на начало.
+ * Раньше здесь же молча обнулялись «свои деньги» карты, если `balance == limit - debt`.
+ * Это правило не отличает ошибку ввода от настоящей переплаты: лимит 100 000, долг 60 000
+ * и свои 40 000 дают то же равенство. Поэтому автопочинка убрана: профиль загружается как есть,
+ * подозрение показывается человеку ([cardOwnSuspects]), а исправление делает он сам
+ * ([withCardOwnZero]). Прошлое не переписывается: старые наблюдения остаются, новое добавляется.
  */
 fun Profile.repairedCardsAndGoals(): Profile {
     if (demo) return this
-    var out = this
-    val wrong = accounts.filter { a ->
+    if (goalsBudget == null && prepay.v > 0L) return copy(goalsBudget = prepay)
+    return this
+}
+
+/**
+ * Карты, у которых «свои деньги» совпали со свободным лимитом. Это может быть ошибка ввода
+ * (человек записал доступный остаток как переплату), а может быть настоящая переплата.
+ * Поэтому список только для показа: решение принимает человек, а не загрузка файла.
+ */
+fun Profile.cardOwnSuspects(): List<AccountId> = if (demo) {
+    emptyList()
+} else {
+    accounts.filter { a ->
         a.kind == Account.Kind.CREDIT_CARD && a.debt.v > 0L && a.balance.v > 0L &&
             a.balance.v == a.limit.v - a.debt.v
+    }.map { it.id }
+}
+
+/**
+ * Подтверждённое исправление: свои деньги карты [id] обнуляются, на дату [on] появляется новое
+ * наблюдение с нулём. Старые наблюдения не переписываются: история сверок остаётся как была.
+ * Деньги на начало уменьшаются на ту же сумму, только если они были суммой остатков счетов.
+ */
+fun Profile.withCardOwnZero(id: AccountId, on: Date, observationId: ObservationId): Profile {
+    val card = accounts.firstOrNull { it.id == id && it.kind == Account.Kind.CREDIT_CARD } ?: return this
+    if (card.balance.v == 0L) return this
+    val sum = card.balance
+    val nextAccounts = accounts.map { if (it.id == id) it.copy(balance = Kop(0)) else it }
+    val nextObservations = observations + Observation(
+        id = observationId,
+        account = id,
+        date = on,
+        balance = Kop(0),
+        debt = card.debt,
+        recordedAt = on,
+    )
+    val nextStart = if (startMoney.v == accounts.sumOf { it.balance.v }) {
+        Kop(startMoney.v - sum.v)
+    } else {
+        startMoney
     }
-    if (wrong.isNotEmpty()) {
-        val ids = wrong.map { it.id }.toSet()
-        val sum = Kop(wrong.sumOf { it.balance.v })
-        val accounts = accounts.map { if (it.id in ids) it.copy(balance = Kop(0)) else it }
-        val observations = observations.map { o ->
-            val card = wrong.firstOrNull { it.id == o.account }
-            if (card != null && o.balance == card.balance && o.debt == card.debt) {
-                o.copy(balance = Kop(0))
-            } else {
-                o
-            }
-        }
-        val start = if (startMoney.v == this.accounts.sumOf { it.balance.v }) {
-            Kop(startMoney.v - sum.v)
-        } else {
-            startMoney
-        }
-        out = out.copy(accounts = accounts, observations = observations, startMoney = start)
-    }
-    if (out.goalsBudget == null && out.prepay.v > 0L) {
-        out = out.copy(goalsBudget = out.prepay)
-    }
-    return out
+    return copy(accounts = nextAccounts, observations = nextObservations, startMoney = nextStart)
 }
 
 /**

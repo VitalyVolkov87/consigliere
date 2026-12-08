@@ -151,6 +151,40 @@ internal fun ForecastCard(capital: List<CapitalMonth>) {
  * Линия капитала: заполнение под ней и две подписи года по краям. Масштаб по своим числам,
  * ноль входит в шкалу, если капитал уходит в минус.
  */
+/**
+ * Единица оси выбирается одна на весь график по самому крупному числу: если в миллионах,
+ * то обе подписи в миллионах, а не «148 тыс» рядом с «−5,5 млн». Раньше рубли делились
+ * на 100 000 и подписывались «млн», из-за чего 5,46 млн превращались в 54 млн.
+ */
+internal data class AxisScale(val unit: String)
+
+/** Единица шкалы по крайним числам в копейках: миллионы, тысячи или рубли. */
+internal fun axisScale(loKop: Long, hiKop: Long): AxisScale {
+    val peak = maxOf(kotlin.math.abs(loKop), kotlin.math.abs(hiKop))
+    return when {
+        peak >= 100_000_000L -> AxisScale("млн ₽")
+        peak >= 1_000_000L -> AxisScale("тыс ₽")
+        else -> AxisScale("₽")
+    }
+}
+
+/** Подпись числа в выбранной единице: без лишних нулей и с денежным минусом. */
+internal fun axisLabel(kop: Long, scale: AxisScale): String {
+    val sign = if (kop < 0L) "−" else ""
+    val abs = kotlin.math.abs(kop)
+    return when (scale.unit) {
+        // 1 млн ₽ это 100 000 000 копеек; десятая доля это 10 000 000 копеек.
+        "млн ₽" -> {
+            val whole = abs / 100_000_000L
+            val tenth = (abs % 100_000_000L) / 10_000_000L
+            sign + whole + (if (tenth > 0L) "," + tenth else "")
+        }
+        // 1 тыс ₽ это 100 000 копеек.
+        "тыс ₽" -> sign + (abs / 100_000L)
+        else -> sign + (abs / 100L)
+    }
+}
+
 @Composable
 private fun ForecastLineChart(line: List<CapitalMonth>) {
     if (line.size < 2) return
@@ -158,18 +192,31 @@ private fun ForecastLineChart(line: List<CapitalMonth>) {
     val lo = remember(values) { minOf(0f, values.min()) }
     val hi = remember(values) { maxOf(0f, values.max()) }
     val span = remember(lo, hi) { (hi - lo).takeIf { it > 0f } ?: 1f }
+    val scale = remember(lo, hi) { axisScale(lo.toLong(), hi.toLong()) }
+    val fontScale = LocalDensity.current.fontScale
+    val labelSize = cappedTextSp(KitType.Small, fontScale, 10f)
+    // Строка подписи растёт вместе с шрифтом: колонка и высота считаются от неё, а не от 44 dp.
+    val labelH = 16.dp * fontScale
+    val chartH = maxOf(96.dp, labelH * 3)
     Column(Modifier.fillMaxWidth().testTag("goals-forecast-line")) {
         // Подпись вертикальной оси (`B-325`): единица денег и крайние числа, чтобы линия
         // читалась без догадок. Годы стоят под графиком, ноль отмечен на оси.
         KitText(
-            "капитал, ₽",
+            "капитал, " + scale.unit,
             Modifier.testTag("goals-forecast-axis"),
             color = Kit.Muted,
-            size = KitType.Small,
+            size = labelSize,
         )
-        val zeroY = if (lo < 0f && hi > 0f) 96.dp * (1f - (0f - lo) / span) else null
-        Box(Modifier.fillMaxWidth().height(96.dp)) {
-            Canvas(Modifier.fillMaxWidth().padding(start = 44.dp).height(96.dp)) {
+        // Ноль у самой верхней или нижней подписи не рисуем: две подписи в одной строке не читаются.
+        val zeroRaw = if (lo < 0f && hi > 0f) chartH * (1f - (0f - lo) / span) else null
+        val zeroY = zeroRaw?.let { raw ->
+            val shifted = raw - labelH / 2
+            shifted.coerceIn(0.dp, chartH - labelH)
+        }
+        val zeroVisible = zeroY != null &&
+            zeroY > labelH + 2.dp && zeroY < chartH - labelH - 2.dp
+        Box(Modifier.fillMaxWidth().height(chartH)) {
+            Canvas(Modifier.fillMaxWidth().padding(start = 56.dp).height(chartH)) {
                 val w = size.width
                 val h = size.height
                 fun xAt(i: Int): Float = if (values.size == 1) 0f else w * i / (values.size - 1)
@@ -184,7 +231,9 @@ private fun ForecastLineChart(line: List<CapitalMonth>) {
                     lineTo(0f, h)
                     close()
                 }
-                drawPath(area, Kit.Green.copy(alpha = 0.12f))
+                // Цвет линии по знаку конца: полностью отрицательный прогноз не бывает зелёным.
+                val lineColor = if (values.last() >= 0f) Kit.Green else Kit.Danger
+                drawPath(area, lineColor.copy(alpha = 0.12f))
                 // Ноль пунктиром: видно, когда капитал уходит в минус и возвращается.
                 if (lo < 0f && hi > 0f) {
                     val zero = yAt(0f)
@@ -192,51 +241,40 @@ private fun ForecastLineChart(line: List<CapitalMonth>) {
                 }
                 drawPath(
                     stroke,
-                    Kit.Green,
+                    lineColor,
                     style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
             KitText(
-                axisMoney(Kop(hi.toLong())),
+                axisLabel(hi.toLong(), scale),
                 Modifier.align(Alignment.TopStart).testTag("goals-forecast-hi"),
                 color = Kit.Muted,
-                size = KitType.Small,
+                size = labelSize,
             )
-            if (zeroY != null) {
+            if (zeroVisible && zeroY != null) {
                 KitText(
                     "0",
-                    Modifier.align(Alignment.TopStart).offset(y = zeroY - 8.dp).testTag("goals-forecast-zero"),
+                    Modifier.align(Alignment.TopStart).offset(y = zeroY).testTag("goals-forecast-zero"),
                     color = Kit.Muted,
-                    size = KitType.Small,
+                    size = labelSize,
                 )
             }
             KitText(
-                axisMoney(Kop(lo.toLong())),
+                axisLabel(lo.toLong(), scale),
                 Modifier.align(Alignment.BottomStart).testTag("goals-forecast-lo"),
                 color = Kit.Muted,
-                size = KitType.Small,
+                size = labelSize,
             )
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            KitText(line.first().ym.y.toString(), Modifier.weight(1f), color = Kit.Muted, size = KitType.Small)
+            KitText(line.first().ym.y.toString(), Modifier.weight(1f), color = Kit.Muted, size = labelSize)
             KitText(
                 line.last().ym.y.toString(),
                 color = Kit.Muted,
-                size = KitType.Small,
+                size = labelSize,
                 align = androidx.compose.ui.text.style.TextAlign.End,
             )
         }
-    }
-}
-
-/** Короткое число для подписи оси: полные рубли не влезают в 44 dp. */
-private fun axisMoney(k: Kop): String {
-    val rub = k.v / 100
-    val abs = if (rub < 0) -rub else rub
-    return when {
-        abs >= 1_000_000 -> (rub / 100_000).toString() + " млн"
-        abs >= 10_000 -> (rub / 1_000).toString() + " тыс"
-        else -> rub.toString()
     }
 }
 

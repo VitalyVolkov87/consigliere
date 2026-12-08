@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.data.BackupPolicy
 import com.wolfpaw.consigliere.data.LoadResult
+import com.wolfpaw.consigliere.data.ProfileEntry
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -45,11 +46,13 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var hint by remember { mutableStateOf<String?>(null) }
     // Все профили кроме текущего: текущий показан первой строкой с пометкой «открыт».
-    var others by remember { mutableStateOf(state.profiles().map { it.savedAt }.filter { it != current }) }
+    var others by remember { mutableStateOf(state.profiles().filter { it.name != current }) }
     // Редактирование имени: текущего профиля или копии из списка.
     var editing by remember { mutableStateOf<String?>(null) }
     var editText by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<String?>(null) }
+    // Имя профиля, который уже есть: замена только после явного подтверждения.
+    var replacing by remember { mutableStateOf<String?>(null) }
     // Резервные копии и восстановление.
     var backups by remember {
         val all = state.backups()
@@ -59,7 +62,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
     var restoring by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
-        others = state.profiles().map { it.savedAt }.filter { it != state.profileName }
+        others = state.profiles().filter { it.name != state.profileName }
         val all = state.backups()
         backups = BackupPolicy.freshFirst(all.map { it.name }).mapNotNull { n -> all.firstOrNull { it.name == n } }
     }
@@ -105,12 +108,17 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     }
                 }
 
-                others.forEach { nameOf ->
+                others.forEach { entry ->
+                    val nameOf = entry.name
                     Row(
                         Modifier.fillMaxWidth().padding(top = 8.dp).testTag("profile-" + nameOf),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        KitLabel(nameOf, Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            KitLabel(nameOf)
+                            // Дата записи словами: по ней видно, какая база свежее.
+                            KitLabel("записан " + entry.savedAt.take(10), color = Kit.Muted)
+                        }
                         KitButton(
                             "Открыть",
                             Modifier.testTag("profile-open-" + nameOf),
@@ -118,10 +126,9 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                             small = true,
                             description = "Открыть профиль " + nameOf,
                         ) {
-                            state.saveProfileAs(state.profileName)
-                            when (state.openProfile(nameOf)) {
+                            when (val problem = state.openProfile(nameOf)) {
                                 null -> onClose()
-                                else -> hint = "Профиль не открылся"
+                                else -> hint = problem
                             }
                         }
                     }
@@ -176,12 +183,15 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     secondary = true,
                     fullWidth = true,
                 ) {
-                    val problem = state.saveProfileAs(name.trim())
+                    val target = name.trim()
+                    val problem = state.saveProfileAs(target)
                     if (problem == null) {
-                        val saved = name.trim()
-                        hint = "Профиль «" + saved + "» сохранён"
+                        hint = "Профиль «" + target + "» сохранён"
                         name = ""
                         reload()
+                    } else if (problem.contains("уже есть")) {
+                        // Одноимённый профиль не затирается: человек выбирает другое имя или подтверждает замену.
+                        replacing = target
                     } else {
                         hint = problem
                     }
@@ -228,10 +238,16 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     danger = true,
                     fullWidth = true,
                 ) {
-                    state.saveProfileAs(state.profileName)
-                    onClose()
-                    // Новый профиль начинается с чистого черновика, а не продолжает прежний (`B-226`).
-                    state.startFresh()
+                    // Текущий остаётся копией в списке. Отказ записи останавливает создание:
+                    // иначе мастер затёр бы несохранённую базу.
+                    val problem = state.saveProfileAs(state.profileName, replace = true)
+                    if (problem != null) {
+                        hint = problem
+                    } else {
+                        onClose()
+                        // Новый профиль начинается с чистого черновика, а не продолжает прежний (`B-226`).
+                        state.startFresh()
+                    }
                 }
             }
 
@@ -271,6 +287,29 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
 
             hint?.let { KitLabel(it, Modifier.testTag("profile-hint")) }
         }
+    }
+
+    replacing?.let { target ->
+        KitConfirm(
+            tag = "profile-replace-dialog",
+            title = "Заменить профиль «" + target + "»?",
+            sub = "Профиль с этим именем уже есть. Новое содержимое заменит его целиком. Старый файл останется в резервных копиях.",
+            confirmTag = "profile-replace-confirm",
+            cancelTag = "profile-replace-cancel",
+            confirmText = "Заменить",
+            onCancel = { replacing = null },
+            onConfirm = {
+                val problem = state.saveProfileAs(target, replace = true)
+                replacing = null
+                if (problem == null) {
+                    hint = "Профиль «" + target + "» заменён"
+                    name = ""
+                    reload()
+                } else {
+                    hint = problem
+                }
+            },
+        )
     }
 
     deleting?.let { victim ->

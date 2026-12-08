@@ -53,9 +53,9 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
  * Всё считается в ядре: лист только собирает числа в [Pension] и сохраняет профиль через [AppState.edit].
  */
 @Composable
-fun PensionsSheet(state: AppState, onClose: () -> Unit) {
+fun PensionsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
     val profile = state.profile ?: return
-    var editing by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<String?>(openId) }
     var adding by remember { mutableStateOf(false) }
 
     if (adding || editing != null) {

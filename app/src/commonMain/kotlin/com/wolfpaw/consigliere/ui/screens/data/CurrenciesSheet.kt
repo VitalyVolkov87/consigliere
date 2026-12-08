@@ -34,9 +34,11 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.MoneyField
 import com.wolfpaw.consigliere.ui.screens.money.dateText
@@ -59,6 +61,8 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
     // Валюта справочника, которой пока нет ни у одного счёта: курс для неё вводят здесь же.
     var other by remember { mutableStateOf<String?>(null) }
     var othersOpen by remember { mutableStateOf(false) }
+    // Последний курс используемой валюты: удаление меняет рублёвые итоги, спрашиваем подтверждение.
+    var removing by remember { mutableStateOf<Pair<String, Rate>?>(null) }
     val needed = rateCurrencies(profile)
     val others = Currencies.all.map { it.code }.filter { it != Currencies.rub.code && it !in needed }
 
@@ -87,6 +91,14 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
                     },
                     color = if (rate.missing) Kit.Warn else Kit.Muted,
                 )
+                // Связанные счета: видно, какие суммы зависят от этого курса.
+                val used = profile.accounts.filter { Currencies.code(it.currency) == code }
+                if (used.isNotEmpty()) {
+                    KitLabel("Счета в этой валюте: " + used.joinToString(", ") { it.name })
+                    used.forEach { a ->
+                        KitRow(a.name, value = rubText(a.balance) + " " + code)
+                    }
+                }
                 history(profile.rates, code).forEach { r ->
                     KitRow(
                         dateText(r.on),
@@ -98,7 +110,15 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
                         Modifier
                             .heightIn(min = com.wolfpaw.consigliere.ui.kit.Kit.Touch)
                             .accessibleClick(
-                                onClick = { state.edit { p -> p.copy(rates = p.rates.filterNot { it == r }) } },
+                                onClick = {
+                                    val used = profile.accounts.filter { Currencies.code(it.currency) == code }
+                                    val last = history(profile.rates, code).size == 1
+                                    if (last && used.isNotEmpty()) {
+                                        removing = code to r
+                                    } else {
+                                        state.edit { p -> p.copy(rates = p.rates.filterNot { it == r }) }
+                                    }
+                                },
                                 description = "Убрать курс " + code + " от " + dateText(r.on),
                             )
                             .testTag("rate-remove-" + code.lowercase() + "-" + r.on),
@@ -152,6 +172,24 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
                 }
             }
         }
+    }
+
+    removing?.let { (code, rate) ->
+        val used = profile.accounts.filter { Currencies.code(it.currency) == code }
+        KitConfirm(
+            tag = "rate-remove-dialog",
+            title = "Убрать последний курс " + code + "?",
+            sub = "Счета " + used.joinToString(", ") { it.name } +
+                " перестанут считаться в рублях: их суммы выпадут из итогов, пока не появится новый курс.",
+            confirmTag = "rate-remove-confirm",
+            cancelTag = "rate-remove-cancel",
+            confirmText = "Убрать",
+            onCancel = { removing = null },
+            onConfirm = {
+                state.edit { p -> p.copy(rates = p.rates.filterNot { it == rate }) }
+                removing = null
+            },
+        )
     }
 }
 

@@ -97,7 +97,8 @@ fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
             val row = openRow
             if (row == null) {
                 KitCard {
-                    KitTitle("Итого за " + monthTitle(ym.m))
+                    KitTitle("Факт: итого за " + monthTitle(ym.m))
+                    KitLabel("Только записанные траты месяца, без плана и будущих дат.")
                     KitRow("Записано расходов", value = rubText(report.total) + "\u00A0₽", valueColor = Kit.Text)
                     KitLabel(
                         "Траты " + rubText(report.spent) + "\u00A0₽, возвраты " + rubText(report.refunded) + "\u00A0₽.",

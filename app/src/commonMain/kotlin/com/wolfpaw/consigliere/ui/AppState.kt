@@ -23,6 +23,7 @@ import com.wolfpaw.consigliere.core.model.withCashAccount
 import com.wolfpaw.consigliere.data.BackupInfo
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.data.MAIN_PROFILE
+import com.wolfpaw.consigliere.data.ProfileEntry
 import com.wolfpaw.consigliere.data.ProfileStore
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.data.draft.DraftSlot
@@ -70,6 +71,13 @@ class AppState(
 
     /** Имя рабочей базы: видно на экране «Данные», записи идут в неё (`B-271`, ответ 2Б). */
     var profileName: String by mutableStateOf(MAIN_PROFILE)
+        private set
+
+    /**
+     * Постоянный номер рабочей базы. Едет вместе с данными в файле, поэтому переименование
+     * меняет подпись, а не принадлежность сценариев и проверок.
+     */
+    var profileId: String by mutableStateOf("")
         private set
 
     /** Ошибка записи. Показывается, а не глотается: успех не объявляется раньше записи. */
@@ -588,6 +596,7 @@ class AppState(
                 // Счёт «Наличные» есть всегда (слова владельца 05.12, `B-314`). В памяти он появляется
                 // сразу, а на диск попадёт при первой правке: одно открытие файл не переписывает.
                 profile = migrated.withCashAccount()
+                profileId = store.currentProfileId()
                 cached = null
                 saveError = null
                 loadError = null
@@ -611,7 +620,7 @@ class AppState(
     fun backups(): List<BackupInfo> = store.backups()
 
     /** Другие профили рядом с основным (`B-231`): имя файла и подпись. */
-    fun profiles(): List<BackupInfo> = store.profiles()
+    fun profiles(): List<ProfileEntry> = store.profiles()
 
     /** Переименовать профиль в папке профилей. Основной файл не трогается. */
     fun renameProfile(from: String, to: String): String? = store.renameProfile(from, to)
@@ -631,14 +640,27 @@ class AppState(
         val missing = problem != null && problem.startsWith("профиль " + profileName + " не найден")
         if (problem != null && !missing) return problem
         profileName = next
-        return null
+        // Имя хранится в самом файле: после перезапуска открыт тот же профиль, а не «Основной».
+        store.adopt(profileId, next)
+        profile?.let { persist(it) }?.let { outcome ->
+            if (outcome is SaveOutcome.Failed) {
+                saveError = outcome.message
+                return outcome.message
+            }
+            applySaveMessage(outcome)
+        }
+        profileId = store.currentProfileId()
+        return problem
     }
 
-    /** Сохранить текущий профиль отдельным файлом под именем [name]. null значит записано. */
-    fun saveProfileAs(name: String): String? {
+    /**
+     * Сохранить текущий профиль отдельным файлом под именем [name]. null значит записано.
+     * [replace] приходит только после явного подтверждения замены одноимённого профиля.
+     */
+    fun saveProfileAs(name: String, replace: Boolean = false): String? {
         val p = profile ?: return "профиля нет"
         if (name.isBlank()) return "Введите имя профиля"
-        return store.saveAs(name, p, asOf.toString())
+        return store.saveAs(name, p, asOf.toString(), replace)
     }
 
     /**
@@ -646,20 +668,34 @@ class AppState(
      * Возвращает null при успехе, иначе причину.
      */
     fun openProfile(name: String): String? {
-        // Гипотезы текущей базы сохраняются, гипотезы выбранной читаются: у профиля свои
-        // сценарии и проверки (ответ владельца 2Б, `B-271`).
-        saveHypotheses(profileName)
+        // Сначала сохраняем текущий профиль в его файл. Отказ записи останавливает переключение:
+        // иначе несохранённые данные остались бы в памяти, а открытым стал бы другой профиль.
+        val current = profile
+        if (current != null) {
+            val problem = store.saveAs(profileName, current, asOf.toString(), replace = true)
+            if (problem != null) {
+                saveError = problem
+                return problem
+            }
+        }
         val loaded = when (val r = store.peekProfile(name)) {
-            is LoadResult.Ok -> r.profile
+            is LoadResult.Ok -> r
             is LoadResult.Failed -> return r.reason
             else -> return "профиль $name пуст"
         }
-        when (val outcome = store.saveOutcome(loaded, asOf.toString())) {
+        // Гипотезы текущей базы сохраняются, гипотезы выбранной читаются: у профиля свои
+        // сценарии и проверки (ответ владельца 2Б, `B-271`).
+        saveHypotheses(profileName)
+        // Номер и подпись едут с данными: следующий файл основного профиля будет уже этим профилем.
+        val id = loaded.profileId.ifBlank { profileId }
+        store.adopt(id, name)
+        when (val outcome = store.saveOutcome(loaded.profile, asOf.toString())) {
             is SaveOutcome.Failed -> return outcome.message
             // Замечание о копии не отказ: профиль записан, и память должна перечитаться с диска.
             else -> applySaveMessage(outcome)
         }
         profileName = name
+        profileId = store.currentProfileId().ifBlank { id }
         loadHypotheses(name)
         reload()
         return null
@@ -703,6 +739,8 @@ class AppState(
      * не создаёт: профиль собирается из того же черновика целиком, с теми же номерами счетов.
      */
     fun openAfterWizard(p: Profile): String? {
+        // Новый профиль это новая база: номер прежнего ему не достаётся.
+        store.adopt("", MAIN_PROFILE)
         val outcome = persist(p)
         if (outcome is SaveOutcome.Failed) {
             saveError = outcome.message
@@ -715,6 +753,8 @@ class AppState(
         cached = null
         applySaveMessage(outcome)
         profileName = MAIN_PROFILE
+        profileId = store.currentProfileId()
+        store.adopt(profileId, MAIN_PROFILE)
         dropHypotheses()
         saveHypotheses(MAIN_PROFILE)
         wizardOpen = false
@@ -751,6 +791,8 @@ class AppState(
         // иначе первая же запись нового профиля посчитается по чужой гипотезе.
         saveHypotheses(profileName)
         profileName = MAIN_PROFILE
+        profileId = ""
+        store.adopt("", MAIN_PROFILE)
         dropHypotheses()
         profile = null
         cached = null
@@ -843,7 +885,14 @@ class AppState(
                 val state = AppState(
                     store, asOf, migrated.withCashAccount(), notice = r.notice, drafts = drafts, draftStamp = draftStamp,
                     saveHypotheses = saveHypotheses, loadHypotheses = loadHypotheses,
-                ).also { it.backupSource = r.backupName }
+                ).also {
+                    it.backupSource = r.backupName
+                    // Подпись и номер приехали из файла: после перезапуска открыт тот же профиль.
+                    it.profileName = r.profileName.ifBlank { MAIN_PROFILE }
+                    it.profileId = r.profileId.ifBlank { store.currentProfileId() }
+                    // Гипотезы читаются для открытого профиля: у B свой набор, а не корневой.
+                    loadHypotheses(it.profileName)
+                }
                 if (migrated != r.profile) state.update(migrated)
                 state
             }

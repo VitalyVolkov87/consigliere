@@ -88,8 +88,9 @@ private fun DataSettingsScreen(
     // Уровень «Назад» ставит сам лист настроек: второй такой же закрывал бы два уровня за раз.
     Column(Modifier.fillMaxSize()) {
         KitStrip {
+            // Касание активного раздела оставляет экран на месте: выход только «Назад».
             DataJumpBar(current = DataJump.SETTINGS) { picked ->
-                if (picked == DataJump.SETTINGS) onClose() else onSwitch(picked)
+                if (picked != DataJump.SETTINGS) onSwitch(picked)
             }
         }
         Box(Modifier.weight(1f)) { SettingsSheet(state, onClose, onProfiles) }
@@ -136,6 +137,12 @@ private fun SectionView(
             onClose = close,
             onSwitch = { next -> openPart(sectionOf(next)) },
         )
+        is Section.Job -> JobsSheet(state, close, openId = opened.id)
+        is Section.Income -> IncomesSheet(state, close, openId = opened.id)
+        is Section.Pension -> PensionsSheet(state, close, openId = opened.id)
+        is Section.Loan -> LoansSheet(state, close, openId = opened.id)
+        is Section.Account -> AccountsSheet(state, close, openId = opened.id)
+        is Section.Card -> CardSheet(state, opened.id, close)
         is Section.Series -> com.wolfpaw.consigliere.ui.screens.money.SeriesSheet(
             state,
             com.wolfpaw.consigliere.core.model.SeriesId(opened.id),
@@ -168,8 +175,9 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
     }
     Column(Modifier.fillMaxSize()) {
         KitStrip {
+            // Касание активного раздела оставляет экран на месте: выход только «Назад».
             DataJumpBar(current = jump) { picked ->
-                if (picked == jump) onClose() else onSwitch(picked)
+                if (picked != jump) onSwitch(picked)
             }
         }
         Column(
@@ -188,10 +196,8 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
                     WithholdsCard(p) { open(it) }
                     SeriesCard(state, p) { open(it) }
                 }
-                DataJump.DEBTS -> {
-                    LoansCard(state, p) { open(it) }
-                    GoalsCard(p) { open(it) }
-                }
+                // Настройка целей живёт в «Целях», а не в «Долгах»: у каждого раздела своя работа.
+                DataJump.DEBTS -> LoansCard(state, p) { open(it) }
                 DataJump.ACCOUNTS -> {
                     AccountsCard(state, p) { open(it) }
                     InvestCard(p) { open(it) }
@@ -218,14 +224,21 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
             KitLabel("нет · работа, подработка, пенсия")
         }
         p.jobs.forEach { j ->
-            KitRow(j.name, value = "${rubText(j.terms.last().salary)}\u00A0₽ · ${j.terms.last().advanceDay} и ${j.terms.last().salaryDay} числа")
+            // Условия на сегодня, а не последняя редакция: будущая индексация не должна
+            // показывать зарплату, которой ещё нет.
+            val terms = j.termsAt(state.asOf)
+            KitRow(
+                j.name,
+                value = "${rubText(terms.salary)}\u00A0₽ · ${terms.advanceDay} и ${terms.salaryDay} числа",
+                onClick = { open(Section.Job(j.id.v)) },
+            )
         }
         // Аренда и подработка живут здесь: это доходы в свой день, без табеля и отпускных.
         p.incomes.forEach { s ->
             KitRow(
                 s.name.ifBlank { s.kind.label },
                 value = incomeRowText(s),
-                onClick = { open(Section.INCOMES) },
+                onClick = { open(Section.Income(s.id.v)) },
                 wide = true,
             )
         }
@@ -238,7 +251,7 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
                 KitRow(
                     pensionTitle(pension),
                     value = pensionRowText(pension, state.asOf),
-                    onClick = { open(Section.PENSIONS) },
+                    onClick = { open(Section.Pension(pension.id.v)) },
                 )
                 if (pension.indexations.isNotEmpty()) KitLabel(indexationsText(pension.indexations))
             }
@@ -319,20 +332,24 @@ private fun LoansCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pro
         if (p.loans.isEmpty() && p.accounts.none { it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD }) {
             KitLabel("нет")
         }
-        p.loans.forEach { l -> KitRow(l.name, value = "${rubText(l.monthlyPaymentAt(state.asOf))}\u00A0₽ в месяц") }
+        p.loans.forEach { l ->
+            val left = state.engine?.loanBalanceOn(l.id, state.asOf) ?: l.balance
+            KitRow(
+                l.name,
+                value = "${rubText(l.monthlyPaymentAt(state.asOf))} ₽ в месяц · остаток ${rubText(left)} ₽",
+                onClick = { open(Section.Loan(l.id.v)) },
+            )
+        }
         p.accounts.filter { it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD }.forEach { c ->
-            KitRow(c.name, value = "долг ${rubText(c.debt)}\u00A0₽ из ${rubText(c.limit)}\u00A0₽")
+            val money = state.engine?.cardMoneyOn(c, state.asOf)
+            KitRow(
+                c.name,
+                value = "долг " + rubText(money?.debt ?: c.debt) + " ₽, свободно " +
+                    rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + " ₽",
+                onClick = { open(Section.Card(c.id.v)) },
+            )
         }
         KitRow("Рефинансировать кредит", value = "сравнить", valueColor = Kit.Accent, onClick = { open(Section.REFINANCE) })
-    }
-}
-
-@Composable
-private fun GoalsCard(p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
-    KitCard {
-        CardHead("Цели") { open(Section.GOALS) }
-        if (p.goals.isEmpty()) KitLabel("нет. Цель это сумма, которую вы копите по частям.")
-        p.goals.forEach { g -> KitRow(g.name, value = "${rubText(g.monthly)}\u00A0₽ в месяц") }
     }
 }
 
@@ -343,7 +360,18 @@ private fun AccountsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.
         if (p.accounts.isEmpty()) {
             KitLabel("нет")
         } else {
-            KitRow(count(p.accounts.size, "счёт", "счёта", "счетов"))
+            p.accounts.forEach { a ->
+                val card = a.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD
+                val money = if (card) state.engine?.cardMoneyOn(a, state.asOf) else null
+                KitRow(
+                    a.name,
+                    value = when {
+                        money != null -> "долг " + rubText(money.debt) + " " + a.currency
+                        else -> rubText(a.balance) + " " + a.currency
+                    },
+                    onClick = { open(if (card) Section.Card(a.id.v) else Section.Account(a.id.v)) },
+                )
+            }
         }
         // Счёт в чужой валюте без курса: рубли по нему не считаются, и человек должен это видеть здесь.
         val withoutRate = accountsWithoutRate(p, state.asOf)
@@ -368,6 +396,14 @@ private fun CurrenciesCard(state: AppState, p: com.wolfpaw.consigliere.core.mode
             needed.forEach { code ->
                 val currency = com.wolfpaw.consigliere.core.Currencies.of(code)
                 KitRow(currency.code + " · " + currency.name, value = rateLine(p, code, state.asOf))
+                // Связанные счета: человек видит, какие суммы зависят от этого курса, и открывает счёт.
+                p.accounts.filter { it.currency == code }.forEach { a ->
+                    KitRow(
+                        "  " + a.name,
+                        value = rubText(a.balance) + " " + code,
+                        onClick = { open(Section.Account(a.id.v)) },
+                    )
+                }
             }
         }
     }
@@ -608,9 +644,19 @@ internal sealed interface Section {
     /** Одна из пяти главных частей: свой экран со своими карточками. */
     data class Part(val jump: DataJump) : Section
 
-    /** Серия повторов и портфель открываются с выбранной строки. */
+    /**
+     * Строка списка открывает выбранную запись по номеру, а не раздел целиком: касание работы,
+     * дохода, цели, кредита, счёта или карты ведёт в свою форму. Одинаковые на вид строки
+     * реагируют одинаково.
+     */
     data class Series(val id: String) : Section
     data class Portfolio(val id: String) : Section
+    data class Job(val id: String) : Section
+    data class Income(val id: String) : Section
+    data class Pension(val id: String) : Section
+    data class Loan(val id: String) : Section
+    data class Account(val id: String) : Section
+    data class Card(val id: String) : Section
 }
 
 /** Русское число с существительным: 1 счёт, 2 счёта, 5 счетов. */

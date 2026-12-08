@@ -391,6 +391,18 @@ class Engine(
         loanSchedule(profile.loans, months, plan).map { m -> Kop(m.rows.sumOf { it.balance.v }) }
     }
 
+    /**
+     * Порядок долгов, которым график отдаёт досрочку. Тот же вызов, что внутри [loanSchedule]:
+     * экран не вычисляет свой порядок и не расходится с деньгами.
+     */
+    val prepayQueue: List<com.wolfpaw.consigliere.core.debt.DebtRef> by lazy {
+        com.wolfpaw.consigliere.core.debt.prepayOrder(profile.loans, prepay, emptyList(), months.firstOrNull())
+    }
+
+    /** Сколько досрочки по графику ушло кредиту [id] в месяце [ym]. Ноль значит не досталось. */
+    fun prepayOf(ym: YearMonth, id: LoanId): Kop =
+        schedule.firstOrNull { it.ym == ym }?.prepayOf(id) ?: Kop(0)
+
     val prepayCompare: PrepayCompare by lazy {
         var count = months.size
         var result = compareAt(count)
@@ -1523,6 +1535,8 @@ class Engine(
      */
     private fun goalObligations(ym: YearMonth, sched: List<LoanMonth> = schedule): List<Obligation> {
         val budget = profile.goalsBudget ?: return goalObligationsOld(ym)
+        // Ноль значит «на цели ничего не распределяем», а не «включи старые взносы целей».
+        if (budget.v <= 0L) return emptyList()
         val from = profile.goalsFrom ?: asOf.ym
         if (ym < from) return goalObligationsOld(ym)
         val order = profile.goalOrderOn()
@@ -1664,7 +1678,7 @@ class Engine(
      * в двух режимах: знаю сумму или знаю дату.
      */
     val goalRoad: GoalRoad by lazy {
-        if (profile.goalsBudget != null) {
+        if ((profile.goalsBudget?.v ?: 0L) > 0L) {
             return@lazy strategyRoad(remainderPass, remainderPass.queueSchedule)
         }
         val from = profile.goalsFrom ?: asOf.ym
@@ -1691,7 +1705,7 @@ class Engine(
 
     /** Базовая стратегия: вся сумма на цели одним обязательством, отдельной досрочки нет. */
     private fun baseStrategy(): StrategyPlan? {
-        val budget = profile.goalsBudget ?: return null
+        val budget = profile.goalsBudget?.takeIf { it.v > 0L } ?: return null
         val goals = months.associateWith { ym ->
             listOf(Obligation(ym.day(1), "Цели", budget, "strategy:goals", null))
         }
@@ -1836,6 +1850,8 @@ class Engine(
     private data class StrategyPlan(
         val queueByMonth: Map<YearMonth, Kop>,
         val goalsByMonth: Map<YearMonth, List<Obligation>>,
+        /** Очередь по конкретным кредитам: график читает адресата, а не только сумму месяца. */
+        val queueByDebt: Map<YearMonth, Map<LoanId, Kop>> = emptyMap(),
     )
 
     private data class RemainderPass(
@@ -1890,7 +1906,7 @@ class Engine(
                 else -> null
             }
         }
-        if (profile.goalsBudget != null) {
+        if ((profile.goalsBudget?.v ?: 0L) > 0L) {
             val base = baseStrategy() ?: return@lazy pass(emptyMap(), null, null, reason)
             val basePass = pass(emptyMap(), null, null, null, base)
             val queueSchedule = basePass.schedule
@@ -1902,6 +1918,9 @@ class Engine(
                 val next = StrategyPlan(
                     queueByMonth = road.queueByMonth(),
                     goalsByMonth = road.goalsByMonth().mapValues { (_, moves) -> moves.map { goalMoveObligation(it) } },
+                    queueByDebt = road.queueAssignments().mapValues { (_, byPart) ->
+                        byPart.mapKeys { (id, _) -> LoanId(id) }
+                    },
                 )
                 if (next == strategy) break
                 strategy = next
@@ -2023,16 +2042,16 @@ class Engine(
          */
         fun lowest(id: AccountId, from: Date, to: Date, extra: List<TransferMove>): Long? {
             val start = startOf(id, from) ?: return null
-            var balance = start.first
+            var balance = start.money
             var low = 0L
             var inside = false
             val events = ArrayList<Event>()
             flows[id].orEmpty().forEach { e ->
-                if (e.date > start.second && e.date <= to) events += e
+                if (afterAnchor(e.date, start) && e.date <= to) events += e
             }
             extra.forEach { t ->
                 val delta = t.balanceMove(id)
-                if (delta.v != 0L && t.date > start.second && t.date <= to) events += Event(t.date, delta.v)
+                if (delta.v != 0L && afterAnchor(t.date, start) && t.date <= to) events += Event(t.date, delta.v)
             }
             events.sortWith(compareBy({ it.date }, { -it.delta }))
             events.forEach { e ->
@@ -2052,30 +2071,42 @@ class Engine(
         /** Свободный остаток счёта к концу дня [day] с учётом уже назначенных переводов. */
         fun freeOn(id: AccountId, day: Date, extra: List<TransferMove>): Long? {
             val start = startOf(id, day) ?: return null
-            var balance = start.first
+            var balance = start.money
             flows[id].orEmpty().forEach { e ->
-                if (e.date > start.second && e.date <= day) balance += e.delta
+                if (afterAnchor(e.date, start) && e.date <= day) balance += e.delta
             }
             extra.forEach { t ->
                 val delta = t.balanceMove(id)
-                if (delta.v != 0L && t.date > start.second && t.date <= day) balance += delta.v
+                if (delta.v != 0L && afterAnchor(t.date, start) && t.date <= day) balance += delta.v
             }
             return balance
         }
 
         /**
-         * Остаток на начало дня [from]: последнее наблюдение не позже дня, а без него деньги счёта.
-         * Второе число это день наблюдения, чтобы движения самого дня не посчитать дважды.
+         * Движение этой даты уже в опорном остатке или ещё впереди.
+         *
+         * Сверка это остаток на конец дня: её движения того же дня уже посчитаны, второй раз их
+         * не берём. Стартовые деньги счёта это начало дня: платёж и перевод этого дня ещё впереди,
+         * поэтому первый день месяца работает как все остальные. Раньше первый день терялся.
          */
-        private fun startOf(id: AccountId, from: Date): Pair<Long, Date>? {
+        private fun afterAnchor(date: Date, start: Anchor): Boolean =
+            date > start.date || (start.includesDay && date == start.date)
+
+        /**
+         * Остаток на начало дня [from]: последнее наблюдение не позже дня, а без него деньги счёта.
+         * [includesDay] говорит, входит ли движение дня опоры в остаток: у сверки да, у стартовых денег нет.
+         */
+        private fun startOf(id: AccountId, from: Date): Anchor? {
             val account = accounts[id] ?: return null
             val obs = profile.observationsOf(id).lastOrNull { it.date <= from }
             val anchor = obs?.date ?: profile.startDate
             val money = obs?.balance ?: account.balance
             val fx = rateFor(profile.rates, account.currency, anchor)
             if (fx.missing) return null
-            return fx.rub(money.v).v to anchor
+            return Anchor(fx.rub(money.v).v, anchor, includesDay = obs == null)
         }
+
+        private data class Anchor(val money: Long, val date: Date, val includesDay: Boolean)
     }
 
     private fun pass(
@@ -2088,7 +2119,14 @@ class Engine(
         // Остаток как досрочка идёт в график только по политике PREPAY: в накопления он уходит переводом.
         val toDebt = if (profile.remainderPolicy == RemainderPolicy.PREPAY) requested else emptyMap()
         val planUsed = if (strategy != null) {
-            prepay.copy(monthly = Kop(0), remainder = strategy.queueByMonth, cap = emptyMap(), skip = emptySet())
+            prepay.copy(
+                monthly = Kop(0),
+                // Сумма очереди идёт адресно: общий остаток выключен, иначе она утечёт постороннему.
+                remainder = emptyMap(),
+                assigned = strategy.queueByDebt,
+                cap = emptyMap(),
+                skip = emptySet(),
+            )
         } else {
             effectivePrepay.copy(remainder = toDebt)
         }

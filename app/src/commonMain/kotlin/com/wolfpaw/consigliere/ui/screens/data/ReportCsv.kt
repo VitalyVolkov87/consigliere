@@ -7,10 +7,10 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 
 /**
- * Выгрузка отчёта в CSV: месяц, доход, обязательства, крупные траты, жизнь, остаток, затем итог
- * и суммы по категориям. Разделитель точка с запятой, копейки через запятую: так файл открывается
- * в русском Excel без настроек. Записи человека идут отдельной таблицей, чтобы суммы отчёта
- * не смешивались с журналом.
+ * Выгрузка отчёта в CSV: месяц, вид (факт или план), доход, обязательства, крупные траты, жизнь,
+ * остаток, затем итоги по факту и плану и суммы по категориям. Разделитель точка с запятой,
+ * копейки через запятую: так файл открывается в русском Excel без настроек. Записи человека
+ * идут отдельной таблицей, чтобы суммы отчёта не смешивались с журналом.
  */
 object ReportCsv {
     fun text(state: AppState, year: Int): String {
@@ -19,28 +19,46 @@ object ReportCsv {
         val months = engine.plan.filter { it.ym.y == year }
         val out = StringBuilder()
         out.append("Отчёт за ").append(year).append('\n')
-        out.append("Месяц;Доход;Обязательства;Крупные;Жизнь;Остаток\n")
-        var income = 0L
-        var obligations = 0L
-        var big = 0L
-        var life = 0L
+        out.append("Месяц;Вид;Доход;Обязательства;Крупные;Жизнь;Остаток\n")
+        var factIncome = 0L
+        var factObligations = 0L
+        var factBig = 0L
+        var factLife = 0L
+        var planIncome = 0L
+        var planObligations = 0L
+        var planBig = 0L
+        var planLife = 0L
         months.forEach { m ->
             val monthBig = bigOf(engine, m.ym)
-            income += m.incomeSum.v
-            obligations += m.obligationSum.v
-            big += monthBig
-            life += m.level.v
+            // Вид месяца тот же, что на экране: до сегодняшнего дня записанное, после прогноз.
+            val fact = m.ym <= state.asOf.ym
+            if (fact) {
+                factIncome += m.incomeSum.v
+                factObligations += m.obligationSum.v
+                factBig += monthBig
+                factLife += m.level.v
+            } else {
+                planIncome += m.incomeSum.v
+                planObligations += m.obligationSum.v
+                planBig += monthBig
+                planLife += m.level.v
+            }
             out.append(monthTitle(m.ym.m)).append(';')
+                .append(if (fact) "факт" else "план").append(';')
                 .append(money(Kop(m.incomeSum.v))).append(';')
                 .append(money(Kop(m.obligationSum.v))).append(';')
                 .append(money(Kop(monthBig))).append(';')
                 .append(money(Kop(m.level.v))).append(';')
                 .append(money(Kop(m.moneyEnd.v))).append('\n')
         }
-        out.append("Итого;").append(money(Kop(income))).append(';')
-            .append(money(Kop(obligations))).append(';')
-            .append(money(Kop(big))).append(';')
-            .append(money(Kop(life))).append(';').append('\n')
+        out.append("Итого факт;факт;").append(money(Kop(factIncome))).append(';')
+            .append(money(Kop(factObligations))).append(';')
+            .append(money(Kop(factBig))).append(';')
+            .append(money(Kop(factLife))).append(';').append('\n')
+        out.append("Итого план;план;").append(money(Kop(planIncome))).append(';')
+            .append(money(Kop(planObligations))).append(';')
+            .append(money(Kop(planBig))).append(';')
+            .append(money(Kop(planLife))).append(';').append('\n')
         val ops = profile.ops.filter { it.date.y == year && it.kind.name == "SPEND" }
         // Запись в чужой валюте входит в отчёт рублёвым эквивалентом по снимку курса, а не по сегодняшнему.
         if (ops.isNotEmpty()) {

@@ -81,8 +81,9 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
  * с него можно только перевести деньги. Поэтому удаление счёта с привязками запрещено и объяснено словами.
  */
 @Composable
-fun AccountsSheet(state: AppState, onClose: () -> Unit) {
-    var editing by remember { mutableStateOf<String?>(null) }
+fun AccountsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
+    // Открытие с выбранного счёта: строка списка и карточка карты ведут в ту же форму.
+    var editing by remember { mutableStateOf<String?>(openId) }
     var adding by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     // Отказ удаления показывается прямо в форме: список в этот момент закрыт.

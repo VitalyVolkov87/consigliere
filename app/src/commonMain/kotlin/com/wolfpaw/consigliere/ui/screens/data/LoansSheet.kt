@@ -89,9 +89,9 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
  * в никуда, а деньги в плане поменялись бы молча. Правило то же, что у счёта: сначала привязки.
  */
 @Composable
-fun LoansSheet(state: AppState, onClose: () -> Unit) {
+fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
     val profile = state.profile ?: return
-    var editing by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<String?>(openId) }
     var adding by remember { mutableStateOf(false) }
 
     if (adding || editing != null) {

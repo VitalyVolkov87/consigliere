@@ -519,6 +519,8 @@ private fun DebtsBlock(
 ) {
     // Раскрыт один договор за раз: дорога не превращается в портянку из всех кредитов сразу.
     var openKey by remember { mutableStateOf<String?>(null) }
+    // Список кредитов свёрнут по умолчанию: первая строка очереди видна всегда, остальные по запросу.
+    var listOpen by remember { mutableStateOf(false) }
     val total = Kop(lines.sumOf { it.debt.v })
     val start = Kop(lines.sumOf { it.from.v })
     val strategy = strategyOf(profile.strategy)
@@ -582,11 +584,14 @@ private fun DebtsBlock(
         // Слова владельца 05.12: «зачем эти две непонятные зеленые полосы». Полоса сэкономленных
         // процентов убрана: числа досрочки стоят строкой, вторая полоса без подписи не нужна.
         if (gantt != null) DebtGanttChart(gantt)
-        lines.forEachIndexed { index, line ->
+        // Две задачи разведены: очередь отвечает «кому и сколько», прогноз «когда закроется».
+        KitLabel("Очередь досрочки: кому и сколько уйдёт в этом месяце.")
+        val shown = if (listOpen) lines else lines.take(1)
+        shown.forEachIndexed { index, line ->
             val open = openKey == line.key
             MoneyRow(
                 label = (index + 1).toString() + " · " + line.name,
-                value = line.closeAt?.let { (if (open) "свернуть" else "→ " + shortYm(it)) } ?: NO_VALUE,
+                value = if (line.monthly.v > 0L) rubRoundText(line.monthly) + " ₽" else NO_VALUE,
                 tag = "goals-debt-" + line.key,
                 caption = line.note,
                 onClick = { openKey = if (open) null else line.key },
@@ -594,6 +599,29 @@ private fun DebtsBlock(
             if (open) {
                 DebtDetail(line, on, schedule, engine, onRefinance = onRefinance)
             }
+        }
+        if (lines.size > 1) {
+            KitRow(
+                if (listOpen) "свернуть список" else "все кредиты",
+                value = if (listOpen) "свернуть" else "показать " + lines.size,
+                valueColor = Kit.Accent,
+                onClick = { listOpen = !listOpen },
+            )
+        }
+        KitLabel("Прогноз закрытия: даты по графику, от ближней к дальней.")
+        lines.filter { it.closeAt != null }.sortedBy { it.closeAt }.forEach { line ->
+            MoneyRow(
+                label = line.name,
+                value = shortYm(line.closeAt!!),
+                tag = "goals-close-" + line.key,
+            )
+        }
+        lines.filter { it.closeAt == null }.forEach { line ->
+            MoneyRow(
+                label = line.name,
+                value = "за горизонтом",
+                tag = "goals-close-late-" + line.key,
+            )
         }
         MoneyRow(
             label = "последнее закрытие",
@@ -1046,6 +1074,8 @@ internal data class DebtLine(
     val payment: Kop = Kop(0),
     /** Кредит, у которого есть рефинансирование. */
     val loan: LoanId? = null,
+    /** Сколько досрочки график отдаёт этому кредиту в текущем месяце. Ноль значит не досталось. */
+    val monthly: Kop = Kop(0),
 )
 
 /**
@@ -1064,15 +1094,8 @@ internal fun debtLines(engine: Engine, on: Date): List<DebtLine> {
     val now = on.ym
     val first = engine.plan.firstOrNull()?.ym ?: now
     val schedule = engine.schedule
-    val queue = prepayOrder(
-        loans = profile.loans,
-        plan = PrepayPlan(
-            monthly = profile.prepay,
-            from = profile.prepayFrom,
-            strategy = PrepayStrategy.parse(profile.strategy),
-        ),
-        anchor = now,
-    )
+    // Тот же порядок и те же назначения, что у графика: своего порядка экран не считает.
+    val queue = engine.prepayQueue
     val rank = HashMap<LoanId, Int>()
     queue.forEachIndexed { index, ref -> if (ref is DebtRef.OfLoan) rank[ref.id] = index }
 
@@ -1093,15 +1116,18 @@ internal fun debtLines(engine: Engine, on: Date): List<DebtLine> {
             rate = loan.rateBp,
             payment = loan.monthlyPaymentAt(on),
             loan = loan.id,
+            monthly = engine.prepayOf(now, loan.id),
         )
     }
 
     // Кредитная карта в порядок долгов не входит: это возобновляемый лимит, а не кредит с датой
     // закрытия. Её минимальный платёж уже стоит в обязательствах месяца, а долг виден в «Данных»
     // и в строке кредитного лимита на «Деньгах» (решение владельца 07.12).
+    // Порядок строк это очередь досрочки, а не дата закрытия: задачи «кому деньги» и «когда закроется»
+    // разведены, дата живёт в отдельном прогнозе.
     return loans
         .filter { it.debt.v > 0L || (it.from.v > 0L && it.closeAt != null && it.closeAt >= now) }
-        .sortedWith(compareBy<DebtLine, YearMonth?>(nullsLast()) { it.closeAt }.thenBy { it.rank })
+        .sortedBy { it.rank }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1359,11 +1385,11 @@ internal fun SavingsCard(
         talk = "Накопления: счета и вложения, открыть",
     ) {
         BlockHead(GoalSection.SAVINGS.title, KitIcon.BANK, onOpen)
-        KitRow("Всего накоплений", value = rubText(total) + " ₽")
+        KitRow("Всего накоплений", value = rubText(total) + "\u00A0₽")
         when {
             profile.savingsMode == com.wolfpaw.consigliere.core.model.SavingsMode.SUM &&
                 target != null -> {
-                KitRow("Цель", value = rubText(target) + " ₽")
+                KitRow("Цель", value = rubText(target) + "\u00A0₽")
                 if (forecast.left.v > 0L) {
                     KitLabel(
                         "Осталось " + rubText(forecast.left) + " ₽. При " + rubText(monthly) +
@@ -1379,7 +1405,7 @@ internal fun SavingsCard(
                 until != null -> {
                 KitRow(
                     "К " + monthGen(until),
-                    value = forecast.atDate?.let { rubText(it) + " ₽" } ?: "нет данных",
+                    value = forecast.atDate?.let { rubText(it) + "\u00A0₽" } ?: "нет данных",
                 )
                 KitLabel("Взнос " + rubText(monthly) + " ₽ в месяц.")
             }

@@ -270,6 +270,9 @@ fun loanSchedule(
     // часть меньше минимума банк не принимает, но и не теряет: она переходит на следующий месяц и вносится,
     // когда вместе с новой месячной суммой дошла до минимума. Это необранная часть плана, а не новые деньги.
     var carry = 0L
+    // Недобранное до банковского минимума по деньгам очереди: ждёт своего кредита, а не уходит
+    // следующему по общему порядку стратегии. Иначе сумма чужой очереди достаётся постороннему долгу.
+    val queueCarry = HashMap<LoanId, Long>()
     return months.map { ym ->
         var pays = 0L
         var freed = 0L
@@ -474,6 +477,25 @@ fun loanSchedule(
                 }
             }
             return left
+        }
+        // Сумма стратегии «Цели»: адресат назван очередью, а не общим порядком.
+        // Банковский минимум тот же: меньшая частичная досрочка не платится и ждёт своего кредита.
+        prepay.assigned[ym].orEmpty().forEach { (id, amount) ->
+            val i = ids.indexOf(id)
+            if (i < 0) return@forEach
+            if (loans[i].firstPayMonth()?.let { ym < it } == true) return@forEach
+            val queued = amount.v + (queueCarry[id] ?: 0L)
+            if (queued <= 0L) return@forEach
+            val x = minOf(queued, bal[i])
+            val minimum = loans[i].prepayMinimum.v
+            if (x <= 0L || (x < minimum && x < bal[i])) {
+                queueCarry[id] = queued
+                return@forEach
+            }
+            bal[i] -= x
+            eachPre[i] += x
+            prepaidHere[i] += x
+            if (queued > x) queueCarry[id] = queued - x else queueCarry.remove(id)
         }
         val leftRegular = distribute(budget, true)
         // Остаток бюджета не теряется: он копится до следующего месяца. В пропущенном месяце накопление

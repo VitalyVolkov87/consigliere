@@ -95,12 +95,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Сценарии и проверки создаются до чтения профиля: при старте нужно сразу прочитать
+        // гипотезы того профиля, который открыт, а не корневые файлы основного.
+        val dataDir = File(filesDir, DATA_DIR)
+        checkStore = CheckStore(dataDir)
+        scenarioStore = ScenarioStore(dataDir)
         state = AppState.fromStore(
-            store = FileProfileStore(File(filesDir, DATA_DIR)),
+            store = FileProfileStore(dataDir),
             asOf = Date(LocalDate.now().year, LocalDate.now().monthValue, LocalDate.now().dayOfMonth),
             // Черновик мастера лежит отдельными файлами рядом с профилем: ошибка его записи
             // не трогает финансовые данные (требование 61).
-            drafts = FileDraftStore(File(filesDir, DATA_DIR)),
+            drafts = FileDraftStore(dataDir),
             draftStamp = { LocalDateTime.now().format(STAMP_FORMAT) },
             // У именованного профиля свои сценарии и проверки (ответ владельца 2Б, `B-271`).
             saveHypotheses = { name ->
@@ -158,12 +163,10 @@ class MainActivity : ComponentActivity() {
         // Предложения записи из уведомлений банков и СМС: отдельный файл рядом с профилем,
         // потому что предложение это не данные человека и потерять его не страшно (B-47).
         // Заданные проверки «что будет, если»: отдельный файл рядом с профилем (ответ владельца 3.3).
-        checkStore = CheckStore(File(filesDir, DATA_DIR))
-        checkStore.load().let { Checks.bind(it.items, it.enabled) }
+        // Сами списки уже прочитаны для открытого профиля в `AppState.fromStore`: корневой файл
+        // здесь читать нельзя, иначе гипотезы профиля B подменялись бы гипотезами основного.
         Checks.bindSave { items, enabled -> checkStore.save(CheckList(items, enabled)) }
         // Сценарии дохода: свой маленький файл рядом с профилем (решение владельца 01.12, `B-210`).
-        scenarioStore = ScenarioStore(File(filesDir, DATA_DIR))
-        scenarioStore.load().let { Scenarios.bind(it.items, it.active) }
         Scenarios.bindSave { items, active -> scenarioStore.save(ScenarioList(items, active)) }
         BalanceWidget.refresh(this)
         // Альбом просит только полная таблица плана (решение владельца 02.12, пункт 11):

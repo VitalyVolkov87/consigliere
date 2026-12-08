@@ -235,7 +235,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         // Сколько строк стоит до ленты: по этому числу прокрутка находит новую запись.
         val feedHeaderItems = (if (showBlank) 1 else 0) +
             (if (state.backupSource != null) 1 else 0) +
-            1 + (if (activeScenario != null) 1 else 0) + blocks.size
+            2 + (if (activeScenario != null) 1 else 0) + blocks.size
     // Только что созданная запись: полоса отмены гаснет сама через шесть секунд.
     // Пока полоса стоит, лента получает нижний отступ на её высоту и прокручивается к самой записи,
     // а не в конец месяца: человек видит, что именно попало в ленту (слова владельца 04.12).
@@ -280,6 +280,15 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     onPickMonth = { pickPart(null) },
                     onExplain = { explain = it },
                 )
+            }
+            // Единственная запись стоит сразу под бюджетом: её видно на первом кадре, не листая ленту.
+            item {
+                KitButton(
+                    "Операция",
+                    Modifier.fillMaxWidth().testTag("money-operation"),
+                    icon = KitIcon.PLUS,
+                    fullWidth = true,
+                ) { openOperation() }
             }
             // Включённый сценарий дохода виден сверху (решение владельца 01.12, `B-210`):
             // числа на экране считаются под него, и человек должен знать, почему они не такие.
@@ -327,7 +336,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     )
                     MoneyBlock.TIPS -> TipsCard(tips)
                     MoneyBlock.LEVEL -> LevelOffer(state, now)
-                    MoneyBlock.FEED -> FeedHead(now, sel, onAdd = { openOperation() }, onSearch = { searchOpen = true })
+                    MoneyBlock.FEED -> FeedHead(now, sel, onSearch = { searchOpen = true })
                 }
             }
             items(feed) { line ->
@@ -652,7 +661,12 @@ private fun LifeColumns(
     val monthCell: @Composable (Modifier) -> Unit = { m ->
         MoneyColumn(
             modifier = m,
-            title = titleCase(monthTitle(now.ym.m)) + " · весь месяц",
+            // Название говорит назначение числа, а не месяц: «до конца месяца» это и есть лимит.
+            title = if (now.isPast) {
+                "Итог " + titleCase(monthTitle(now.ym.m))
+            } else {
+                "На жизнь до конца " + com.wolfpaw.consigliere.ui.screens.money.monthTitleGenitive(now.ym.m)
+            },
             left = now.monthLeft,
             spent = now.spentMonth,
             budget = now.monthLife,
@@ -670,7 +684,11 @@ private fun LifeColumns(
     val partCell: @Composable (Modifier) -> Unit = { m ->
         MoneyColumn(
             modifier = m,
-            title = dayRange(part.start, part.end) + " · " + partState(now, shownPart),
+            title = if (now.closed(shownPart)) {
+                "Итог " + dayRange(part.start, part.end)
+            } else {
+                "На жизнь до " + dayMonth(part.end)
+            },
             left = now.left(shownPart),
             spent = now.spent(shownPart),
             budget = part.allotted,
@@ -1011,6 +1029,19 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
         )
+        // Явная подпись входа: нажимается весь блок, но человек должен видеть, куда он ведёт, и стрелку.
+        Text(
+            "На счетах ›",
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 6.dp)
+                .heightIn(min = 32.dp)
+                .accessibleClick(onReconcile, "На счетах: свои деньги, кредитный лимит и накопления")
+                .testTag("now-accounts-open"),
+            color = Kit.Accent,
+            fontSize = KitType.Small.sp,
+            textAlign = TextAlign.End,
+        )
         if (missing.isNotEmpty()) {
             Text(
                 "Валютные счета ждут курс: " + missing.joinToString(", ") { foreignAmount(it) } +
@@ -1212,7 +1243,7 @@ private fun TipsCard(tips: List<String>) {
 }
 
 @Composable
-private fun FeedHead(now: MoneyView, sel: Int?, onAdd: () -> Unit, onSearch: () -> Unit) {
+private fun FeedHead(now: MoneyView, sel: Int?, onSearch: () -> Unit) {
     val title = if (sel != null && sel in now.parts.indices) {
         dayRange(now.parts[sel].start, now.parts[sel].end) + " по дням"
     } else {
@@ -1242,7 +1273,6 @@ private fun FeedHead(now: MoneyView, sel: Int?, onAdd: () -> Unit, onSearch: () 
                 ) {
                     KitIconView(KitIcon.SEARCH, Kit.Muted, 20.dp)
                 }
-                KitButton("Операция", small = true, icon = KitIcon.PLUS, onClick = onAdd)
             }
         }
         return
@@ -1265,7 +1295,6 @@ private fun FeedHead(now: MoneyView, sel: Int?, onAdd: () -> Unit, onSearch: () 
         ) {
             KitIconView(KitIcon.SEARCH, Kit.Muted, 20.dp)
         }
-        KitButton("Операция", small = true, icon = KitIcon.PLUS, onClick = onAdd)
     }
 }
 

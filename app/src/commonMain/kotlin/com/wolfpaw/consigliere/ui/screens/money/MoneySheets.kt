@@ -286,6 +286,8 @@ fun OpSheet(
      */
     startFrom: AccountId? = null,
     startTo: AccountId? = null,
+    /** Карта, выбранная в её карточке: «Погасить» открывает именно её, а не первую кредитку. */
+    startCard: AccountId? = null,
     startAmount: Kop? = null,
     startDay: Date? = null,
     onSaved: (Op) -> Unit = {},
@@ -319,7 +321,9 @@ fun OpSheet(
             startTo ?: profile.accounts.firstOrNull { it.savings }?.id ?: defaultSpendAccount(profile),
         )
     }
-    var card by remember { mutableStateOf(profile.accounts.firstOrNull { it.kind == Account.Kind.CREDIT_CARD }?.id) }
+    var card by remember {
+        mutableStateOf(startCard ?: profile.accounts.firstOrNull { it.kind == Account.Kind.CREDIT_CARD }?.id)
+    }
     var cashTo by remember { mutableStateOf<AccountId?>(profile.accounts.firstOrNull { it.kind == Account.Kind.CASH }?.id) }
     var loan by remember { mutableStateOf(profile.loans.firstOrNull()?.id) }
     var effect by remember { mutableStateOf(PrepayEffect.TERM) }

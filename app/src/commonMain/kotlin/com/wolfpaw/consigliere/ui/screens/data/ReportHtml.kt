@@ -31,12 +31,12 @@ internal fun annualReportHtml(profile: Profile, plan: List<MonthBudget>, year: I
     )
     html.append("<h1>Консильери. Отчёт за ").append(year).append(" год</h1>")
     html.append("<p>Старт: ").append(fullDate(profile.startDate)).append("</p>")
-    html.append("<p>Составлен ").append(fullDate(asOf)).append("</p>")
+    html.append("<p>Составлен ").append(fullDate(asOf)).append(". Месяцы до этой даты это факт, после неё прогноз.</p>")
 
     if (months.isEmpty()) {
         html.append("<p>За этот год плана нет.</p>")
     } else {
-        html.append("<h2>Месяцы</h2><table><tr><th>Месяц</th><th>Начало</th><th>Доходы</th>")
+        html.append("<h2>Месяцы</h2><table><tr><th>Месяц</th><th>Вид</th><th>Начало</th><th>Доходы</th>")
         html.append("<th>Обязательства</th><th>Жизнь</th><th>Конец</th></tr>")
         var start = 0L
         var income = 0L
@@ -50,6 +50,7 @@ internal fun annualReportHtml(profile: Profile, plan: List<MonthBudget>, year: I
             life += m.level.v
             end += m.moneyEnd.v
             html.append("<tr><td>").append(cap(monthTitle(m.ym.m))).append(" ").append(m.ym.y).append("</td>")
+            html.append("<td>").append(if (m.ym <= asOf.ym) "факт" else "план").append("</td>")
             html.append(moneyCell(m.moneyStart)).append(moneyCell(m.incomeSum))
             html.append(moneyCell(m.obligationSum)).append(moneyCell(m.level)).append(moneyCell(m.moneyEnd))
             html.append("</tr>")
