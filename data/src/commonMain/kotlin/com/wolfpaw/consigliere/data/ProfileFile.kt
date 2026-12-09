@@ -233,6 +233,16 @@ object ProfileCodec {
     /** Прошлая схема читается без потерь: новые поля имеют значения по умолчанию. */
     const val SCHEMA_BEFORE = 54
 
+    /**
+     * Самая старая схема, которую эта версия читает. Схемы 51-54 отличаются от текущей только
+     * добавленными полями со значениями по умолчанию, удалённых или переименованных полей после
+     * 51 нет, поэтому такой файл разбирается без миграций и числа не меняются.
+     *
+     * Граница держится в одном месте, а не двумя номерами: волна 226 подняла схему до 55,
+     * и файл владельца со схемой 52 перестал открываться. Такого больше не будет.
+     */
+    const val SCHEMA_MIN = 51
+
     private val json = Json {
         prettyPrint = true
         encodeDefaults = true
@@ -249,7 +259,7 @@ object ProfileCodec {
      */
     fun decode(text: String): ProfileFile {
         val version = schemaVersionOf(text)
-        if (version != null && version != SCHEMA && version != SCHEMA_BEFORE) {
+        if (version != null && version !in SCHEMA_MIN..SCHEMA) {
             throw SchemaMismatchException(version, SCHEMA)
         }
         return json.decodeFromString(ProfileFile.serializer(), text)
