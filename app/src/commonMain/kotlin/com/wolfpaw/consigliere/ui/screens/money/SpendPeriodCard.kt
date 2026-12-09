@@ -82,7 +82,7 @@ internal fun SpendPeriodCard(data: SpendCardData, now: MoneyView) {
 
     KitCard(Modifier.testTag("money-spend-card")) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            KitTitle("Куда ушёл период")
+            KitTitle("Категории трат")
             Text(dayRange(from, to), color = Kit.Muted, fontSize = KitType.Label.sp, maxLines = 1)
         }
         KitRowText("Всего трат", rubText(report.total) + "\u00A0₽")

@@ -26,6 +26,7 @@ import com.wolfpaw.consigliere.core.debt.cashAccrualFrom
 import com.wolfpaw.consigliere.core.debt.cashInterestOf
 import com.wolfpaw.consigliere.core.debt.PrepayPlan
 import com.wolfpaw.consigliere.core.debt.PrepayStrategy
+import com.wolfpaw.consigliere.core.debt.queueOrder
 import com.wolfpaw.consigliere.core.debt.PrepayCompare
 import com.wolfpaw.consigliere.core.debt.comparePrepay
 import com.wolfpaw.consigliere.core.debt.withoutRegular
@@ -137,10 +138,16 @@ private class CashTail(val date: Date, val amount: Long, val kind: CashMoveKind)
 data class OwnGain(val date: Date, val amount: Kop)
 
 /** Часть месяца между выплатами и её деньги на жизнь. */
-data class MonthPart(val start: Date, val end: Date, val allotted: Kop) {
+data class MonthPart(val start: Date, val end: Date, val allotted: Kop, val openedBy: PartOpener? = null) {
     val days: Int get() = (end.epochDay - start.epochDay + 1).toInt()
     fun contains(d: Date): Boolean = d >= start && d <= end
 }
+
+/**
+ * Чем открыта часть месяца. Слова владельца 09.12 (`B-395`): период называется по выплате,
+ * «до зарплаты» или «до аванса», а не по дате. Признак ставит движок: он один знает книгу выплат.
+ */
+enum class PartOpener { SALARY, ADVANCE }
 
 /** Месяц плана: доходы, обязательства, остаток, ёмкость и уровень, части месяца. */
 data class MonthBudget(
@@ -196,6 +203,16 @@ data class MonthBudget(
     val level: Kop get() = plan.life
     val moneyStart: Kop get() = plan.moneyStart
     val moneyEnd: Kop get() = plan.moneyEnd
+
+    /**
+     * Свободные деньги месяца: доходы минус обязательные платежи ([mustPay]).
+     *
+     * Тот же счёт, по которому делит дорога целей ([com.wolfpaw.consigliere.core.goal.GoalMonthMoney.free]):
+     * одно число на карточку «Деньги месяца», на лист стратегии и на дорогу. Взносы в цели сюда
+     * не входят: они и есть распределение этих денег, а не платёж. Минус не прячется: он означает,
+     * что обязательные больше доходов, и человек видит нехватку числом, а не пустым местом.
+     */
+    val free: Kop get() = Kop(incomeSum.v - mustPay.v)
 
     /** Обязательства не покрываются даже при нулевой жизни: это нехватка, а не отрицательная жизнь. */
     val short: Boolean get() = plan.short
@@ -486,6 +503,24 @@ class Engine(
             months,
             profile.startDate,
             accountMoves,
+        )
+    }
+
+    /**
+     * Сколько денег счёта вложено и сколько осталось свободным (решение владельца 09.12, `B-406`).
+     *
+     * [invested] это сумма вложений со счётом [id] в валюте счёта, [free] это остаток счёта минус
+     * вложенное. Вложения не прибавляются к деньгам: капитал и свободные деньги считают счёт один раз.
+     * [short] значит «вложено больше, чем лежит на счёте»: остаток мог быть не сверен, поэтому это
+     * подсказка словами, а не запрет.
+     */
+    fun investedOn(id: AccountId, on: Date = asOf): InvestedOnAccount {
+        val invested = Kop(profile.tools.filter { it.account == id }.sumOf { it.value.v })
+        val money = accountEstimatesOn(on).firstOrNull { it.account == id }?.balance ?: Kop(0)
+        return InvestedOnAccount(
+            invested = invested,
+            free = Kop(money.v - invested.v),
+            short = invested.v > money.v,
         )
     }
 
@@ -1699,7 +1734,7 @@ class Engine(
             val need: (String, YearMonth) -> GoalStepNeed? = { key, ym ->
                 goalStepNeedAt(key, ym, from, cushionSaved, savingsSaved)
             }
-            goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth)
+            goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth, goalCutsByMonth(months.map { it.ym }))
         }
     }
 
@@ -1746,7 +1781,7 @@ class Engine(
         val need: (String, YearMonth) -> GoalStepNeed? = { key, ym ->
             goalStepNeedAt(key, ym, from, cushionSaved, savingsSaved, base.plan, queueSchedule)
         }
-        return goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth)
+        return goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth, goalCutsByMonth(months.map { it.ym }))
     }
 
     /** Движение дороги становится обязательством плана: цель, подушка или накопления. */
@@ -1819,13 +1854,26 @@ class Engine(
 
         key.startsWith("queue:") -> {
             val queue = profile.loanQueues.firstOrNull { "queue:" + it.id == key } ?: return null
-            val parts = queue.loans.mapNotNull { id ->
+            // Порядок внутри группы задаёт сама группа: состав или своя стратегия (`B-403`).
+            // Деньги всё равно уходят только её кредитам: адресат берётся из этой же ступени.
+            val parts = queueOrder(queue, profile.loans).mapNotNull { id ->
                 val loan = profile.loans.firstOrNull { it.id == id } ?: return@mapNotNull null
                 if (loan.closedOn?.let { it <= from.last } == true) return@mapNotNull null
                 if (loan.startsOn?.let { it > from.last } == true) return@mapNotNull null
                 GoalPartNeed(id.v, loan.name, loanBalanceOn(id, from.last, schedForNeed), Kop(0))
             }
-            if (parts.isEmpty()) null else GoalStepNeed(key, GoalStepKind.QUEUE, queue.name, parts)
+            if (parts.isEmpty()) {
+                null
+            } else {
+                GoalStepNeed(
+                    key = key,
+                    kind = GoalStepKind.QUEUE,
+                    title = queue.name,
+                    parts = parts,
+                    // Своя сумма группы режет её, остаток месяца уходит следующей ступени.
+                    monthly = queue.monthly?.takeIf { it.v > 0L },
+                )
+            }
         }
 
         key.startsWith("goal:") -> {
@@ -2373,8 +2421,9 @@ class Engine(
             splitKop(Kop((life.v - frozenSum).coerceAtLeast(0L)), openWeights)
         }
         var k = 0
+        val openers = paydayOpeners(ym)
         val result = bounds.mapIndexed { i, (s, e) ->
-            MonthPart(s, e, frozen[s]?.allotted ?: openMoney[k++])
+            MonthPart(s, e, frozen[s]?.allotted ?: openMoney[k++], openers[s])
         }
         return if (withCarry) applyCarry(result, corrections) else result
     }
@@ -2389,6 +2438,23 @@ class Engine(
         // и разовые доходы периода не дробят: они приходят в уже наступившую часть.
         book.payments(job, ym).filter { it.title.startsWith("Аванс") || it.title.startsWith("Зарплата") }.map { it.date }
     }.sorted()
+
+    /**
+     * Чем открывается день: зарплатой или авансом. Нужно для подписи периода на главном
+     * (`B-395`): часть, которая кончается за день до зарплаты, называется «до зарплаты».
+     */
+    private fun paydayOpeners(ym: YearMonth): Map<Date, PartOpener> {
+        val out = HashMap<Date, PartOpener>()
+        profile.jobs.forEach { job ->
+            book.payments(job, ym).forEach { p ->
+                when {
+                    p.title.startsWith("Зарплата") -> out[p.date] = PartOpener.SALARY
+                    p.title.startsWith("Аванс") -> out[p.date] = PartOpener.ADVANCE
+                }
+            }
+        }
+        return out
+    }
 
     /**
      * Свободные деньги на дату: свои счета и наличные минус долг карт, без защищённых счетов.
@@ -2573,6 +2639,45 @@ class Engine(
      * Месяц глазами экрана «Деньги»: карточка, лента по дням, деньги на счетах.
      * [view] - какой месяц смотреть (по умолчанию тот, где сегодня); [today] - «сегодня» экрана.
      */
+    /**
+     * Поправки суммы на цели по месяцам плана: в месяце действует запись своего месяца
+     * или последняя запись раньше него (`Profile.goalCutOn`).
+     */
+    private fun goalCutsByMonth(months: List<YearMonth>): Map<YearMonth, Kop> {
+        if (profile.goalCuts.isEmpty()) return emptyMap()
+        return months.mapNotNull { ym ->
+            val cut = profile.goalCutOn(ym)
+            if (cut.v > 0L) ym to cut else null
+        }.toMap()
+    }
+
+    /**
+     * Сколько урезать сумму на цели с месяца [ym], чтобы жизнь [level] встала в расчёт.
+     *
+     * Урезание досрочки поднимает расчёт не на свою величину: часть освободившихся денег уходит
+     * в проценты банку, потому что долг закрывается позже. Поэтому сумма подбирается двумя
+     * замерами плана, а не берётся равной разрыву. Ноль значит «урезать нечего».
+     */
+    fun goalCutToClose(ym: YearMonth, level: Kop): Kop {
+        val monthly = profile.goalMonthly.v
+        if (monthly <= 0L) return Kop(0)
+        val start = money(ym).month.capacity.v
+        val need = level.v - start
+        if (need <= 0L) return Kop(0)
+        val first = minOf(monthly, need)
+        val capFirst = capacityWithGoalCut(ym, first)
+        if (capFirst >= level.v) return Kop(first)
+        val gain = (capFirst - start).coerceAtLeast(1L)
+        val estimate = ((need.toDouble() / gain.toDouble()) * first.toDouble() * 1.1).toLong()
+        val cut = estimate.coerceIn(0L, monthly)
+        if (capacityWithGoalCut(ym, cut) >= level.v) return Kop(cut)
+        return Kop(monthly)
+    }
+
+    /** Ёмкость месяца при сумме на цели, урезанной с [ym]: пробный план на копии профиля. */
+    private fun capacityWithGoalCut(ym: YearMonth, cut: Long): Long =
+        Engine(profile.withGoalCut(ym, Kop(cut)), cal, asOf).money(ym).month.capacity.v
+
     fun money(view: YearMonth? = null, today: Date = asOf): MoneyView {
         val ym = view ?: today.ym
         val mb = plan.firstOrNull { it.ym == ym } ?: plan.last()

@@ -123,38 +123,40 @@ internal class KitPalette(
 object Kit {
     /**
      * Тёмный вид новой палитры (решение владельца 03.12, `B-285`): оттенки из `tokens.json`,
-     * раздел `new.dark`. Фон `#10191A`, карточка `#192526`, подложка выше `#213031`.
+     * раздел `new.dark`. Слова владельца 09.12 (`B-398`): фон отдавал зелёным и был неприятен,
+     * поэтому фон и подложки стали нейтральным графитом, а зелёный остался только смысловым:
+     * «можно тратить», полоса в норме, панель текущего периода.
      */
     internal val Dark = KitPalette(
         isDark = true,
-        bg = Color(0xFF10191A),
-        surface = Color(0xFF192526),
-        surfaceHigh = Color(0xFF213031),
-        text = Color(0xFFEBF4EF),
-        muted = Color(0xFFAFC1B9),
+        bg = Color(0xFF0E1114),
+        surface = Color(0xFF161A1F),
+        surfaceHigh = Color(0xFF1F242B),
+        text = Color(0xFFECF0F5),
+        muted = Color(0xFFA8B3C1),
         accent = Color(0xFFB5C6FF),
         warn = Color(0xFFFFCA8B),
         danger = Color(0xFFFFA9B7),
         cobalt = Color(0xFF2A4FC2),
         onCobalt = Color(0xFFFFFFFF),
-        line = Color(0xFF344747),
-        selected = Color(0xFF253755),
-        soft = Color(0xFFC9D2E3),
-        faint = Color(0xFF93AAA1),
-        green = Color(0xFF92DEC0),
+        line = Color(0xFF333A44),
+        selected = Color(0xFF23324E),
+        soft = Color(0xFFC7D1DE),
+        faint = Color(0xFF96A1B0),
+        green = Color(0xFF8CE0BD),
         violet = Color(0xFFC6AFFF),
-        greenSurface = Color(0xFF254A40),
-        periodBg = Color(0xFF1B3533),
-        periodText = Color(0xFFF3FBF6),
-        periodMuted = Color(0xFFBDD1C6),
-        periodLine = Color(0xFF42615B),
-        onPeriodGood = Color(0xFFB6EFD3),
+        greenSurface = Color(0xFF213A32),
+        periodBg = Color(0xFF10362A),
+        periodText = Color(0xFFF2FBF6),
+        periodMuted = Color(0xFFBCD6C9),
+        periodLine = Color(0xFF2E5748),
+        onPeriodGood = Color(0xFF8FEBC2),
         currentPeriodDanger = Color(0xFFFFB1BE),
-        tipsBg = Color(0xFF14261C),
+        tipsBg = Color(0xFF12241C),
         tipsText = Color(0xFFBDE8CF),
-        errorBg = Color(0xFF40252D),
-        greenDeep = Color(0xFF2E7D5B),
-        dangerDeep = Color(0xFFC94A50),
+        errorBg = Color(0xFF3B2228),
+        greenDeep = Color(0xFF23835C),
+        dangerDeep = Color(0xFFC4444B),
         scrim = Color.Black.copy(alpha = 0.72f),
         demoBg = Color(0xFFFFD45C),
         onDemo = Color(0xFF2B2100),
@@ -162,33 +164,33 @@ object Kit {
 
     /**
      * Светлый вид новой палитры: фон `#F2F4F7` (решение владельца 03.12), карточка белая,
-     * подложка выше `#E9EDE5`. Текст и значки затемнены до контраста не ниже 4,5 на всех трёх
-     * подложках: светло-зелёный оттенок новой палитры на белом не читался бы.
+     * подложка выше нейтральная `#E9EDF2`: зелёный сдвиг подложек убран 09.12 (`B-398`).
+     * Текст и значки затемнены до контраста не ниже 4,5 на всех трёх подложках.
      */
     internal val Light = KitPalette(
         isDark = false,
         bg = Color(0xFFF2F4F7),
         surface = Color(0xFFFFFFFF),
-        surfaceHigh = Color(0xFFE9EDE5),
+        surfaceHigh = Color(0xFFE9EDF2),
         text = Color(0xFF172521),
-        muted = Color(0xFF4B5C53),
+        muted = Color(0xFF4C5866),
         accent = Color(0xFF2446AC),
         warn = Color(0xFF824400),
         danger = Color(0xFFA82035),
         cobalt = Color(0xFF2A4FC2),
         onCobalt = Color(0xFFFFFFFF),
-        line = Color(0xFFD7DFD6),
+        line = Color(0xFFD9DEE6),
         selected = Color(0xFFE4EBFF),
         soft = Color(0xFF2C3644),
-        faint = Color(0xFF5A6A62),
+        faint = Color(0xFF5C6773),
         green = Color(0xFF096745),
         violet = Color(0xFF7250B2),
         greenSurface = Color(0xFFCFE9DA),
-        periodBg = Color(0xFF142A29),
-        periodText = Color(0xFFF3FBF6),
-        periodMuted = Color(0xFFBDD1C6),
-        periodLine = Color(0xFF42615B),
-        onPeriodGood = Color(0xFFB6EFD3),
+        periodBg = Color(0xFF10362A),
+        periodText = Color(0xFFF2FBF6),
+        periodMuted = Color(0xFFBCD6C9),
+        periodLine = Color(0xFF2E5748),
+        onPeriodGood = Color(0xFF8FEBC2),
         currentPeriodDanger = Color(0xFFFFB1BE),
         tipsBg = Color(0xFFE4F3EA),
         tipsText = Color(0xFF14532D),
@@ -540,35 +542,6 @@ fun KitLabel(text: String, modifier: Modifier = Modifier, color: Color = Kit.Mut
 }
 
 /**
- * Полоса из двух частей: жизнь и цели внутри свободных денег месяца (дизайн v4, «Распределение»).
- *
- * Доли приходят уже числами денег, поэтому полоса не считает проценты: она только рисует
- * соотношение. Третья часть это то, что осталось нераспределённым, и она видна подложкой.
- * Геометрия задаётся здесь, чтобы экран не писал ни одного размера сам.
- */
-@Composable
-fun KitSplitBar(
-    first: Long,
-    second: Long,
-    modifier: Modifier = Modifier,
-    talk: String = "",
-) {
-    val whole = maxOf(first + second, 1L)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(10.dp)
-            .clip(RoundedCornerShape(Kit.RadiusChip))
-            .then(if (talk.isNotEmpty()) Modifier.semantics { contentDescription = talk } else Modifier),
-    ) {
-        if (first > 0L) Box(Modifier.weight(first.toFloat() / whole).fillMaxHeight().background(Kit.SurfaceHigh))
-        if (second > 0L) Box(Modifier.weight(second.toFloat() / whole).fillMaxHeight().background(Kit.Accent))
-        val rest = whole - first - second
-        if (rest > 0L) Box(Modifier.weight(rest.toFloat() / whole).fillMaxHeight().background(Kit.SurfaceHigh))
-    }
-}
-
-/**
  * Рубли с копейками, если они не нулевые. Округление только при показе (FIN-MONEY).
  * Знак берётся от всей суммы: −0,01 ₽ это минус одна копейка, а не плюс одна,
  * иначе январь в книге владельца показывался бы прибылью.
@@ -622,6 +595,11 @@ fun KitCard(
     talk: String? = null,
     /** Как раскладывать содержимое по высоте. Нужно карточкам с заданной высотой. */
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
+    /**
+     * Свой цвет подложки у плашек: совет, предупреждение, справка (слова владельца 09.12,
+     * `B-400`). null значит обычная карточка.
+     */
+    tint: Color? = null,
     content: @Composable () -> Unit,
 ) {
     val press = when {
@@ -631,7 +609,7 @@ fun KitCard(
     }
     val base = modifier
         .fillMaxWidth()
-        .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
+        .background(tint ?: Kit.Surface, RoundedCornerShape(Kit.Radius))
         .then(press)
         .padding(16.dp)
     Column(base, verticalArrangement = verticalArrangement) { content() }

@@ -264,3 +264,11 @@ fun accountEstimates(
         )
     }
 }
+
+/**
+ * Вложения на одном счёте (решение владельца 09.12, `B-406`).
+ *
+ * [invested] это сумма вложений, [free] это остаток счёта минус вложенное, в валюте счёта.
+ * [short] значит «вложено больше, чем лежит на счёте»: это подсказка, а не запрет.
+ */
+data class InvestedOnAccount(val invested: Kop, val free: Kop, val short: Boolean)

@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.Engine
-import com.wolfpaw.consigliere.core.engine.withChecks
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.imports.ImportOutcome
@@ -56,10 +55,6 @@ class AppState(
      * времени нет, поэтому по умолчанию в файл пишется дата, с которой работает приложение.
      */
     private val draftStamp: () -> String = { asOf.toString() },
-    /** Сохранить сценарии и проверки профиля [name] перед переключением (`B-271`). */
-    private val saveHypotheses: (String) -> Unit = {},
-    /** Прочитать сценарии и проверки профиля [name] после переключения (`B-271`). */
-    private val loadHypotheses: (String) -> Unit = {},
 ) {
     init {
         // Черновик читается до первого экрана: иначе кнопка «Продолжить» не знает про сохранённый шаг.
@@ -176,74 +171,6 @@ class AppState(
     /** Открыт лист сверки остатков. */
     var reconcileOpen: Boolean by mutableStateOf(false)
 
-    /**
-     * Лист «Сценарии» открыт с «Плана» (решение владельца 01.12, `B-212`).
-     *
-     * Один вход на весь инструмент: проверки покупок и сценарии дохода живут в одном листе,
-     * а не двумя входами на разных вкладках.
-     */
-    var scenariosOpen: Boolean by mutableStateOf(false)
-        private set
-
-    fun openScenarios() {
-        scenariosOpen = true
-        tab = Tab.PLAN
-    }
-
-    fun closeScenarios() {
-        scenariosOpen = false
-    }
-
-    /**
-     * Проверка покупки просится из листа «Сценарии»: лист записи откроется на вкладке «Деньги».
-     * Тот же путь, что у «плюса» на виджете: просьба одноразовая и снимается, как только лист открыт.
-     */
-    var checkRequest: Boolean by mutableStateOf(false)
-        private set
-
-    fun requestCheck() {
-        scenariosOpen = false
-        checkRequest = true
-        tab = Tab.MONEY
-    }
-
-    fun checkTaken() {
-        checkRequest = false
-    }
-
-    /** Сценарий дохода открыт: из листа «Сценарии» или из проверки покупки. */
-    var scenarioOpen: Boolean by mutableStateOf(false)
-        private set
-
-    fun openScenario() {
-        scenarioOpen = true
-    }
-
-    fun closeScenario() {
-        scenarioOpen = false
-    }
-
-    /**
-     * Перенос проверки в настоящий план: она становится обычной разовой тратой профиля и уходит
-     * из списка. Одна операция, посчитанная один раз.
-     *
-     * Живёт здесь, а не на экране, потому что проверки теперь открываются с «Плана» (решение
-     * владельца 01.12, `B-212`), а лист записи остался на «Деньгах».
-     */
-    fun transferCheck(check: com.wolfpaw.consigliere.core.engine.PlannedCheck) {
-        edit { p ->
-            p.copy(
-                oneOffs = p.oneOffs + com.wolfpaw.consigliere.core.model.OneOff(
-                    id = com.wolfpaw.consigliere.core.model.OneOffId("plan-" + check.id + "-" + p.oneOffs.size),
-                    date = check.date,
-                    amount = check.amount,
-                    kind = com.wolfpaw.consigliere.core.model.OneOffKind.SPEND,
-                    title = check.title,
-                ),
-            )
-        }
-        Checks.remove(check.id)
-    }
 
     /**
      * Знакомство показывается один раз, пока профиля нет: обещание, объяснение и выбор
@@ -270,12 +197,6 @@ class AppState(
         private set
 
     private var cached: Engine? = null
-
-    /** Счётчик сценариев, при котором посчитан кэш: включили другой, и числа пересчитаны. */
-    private var cachedScenarios: Int = -1
-
-    /** Номер правки проверок, под который посчитан кэш движка. */
-    private var cachedChecks: Int = -1
 
     /** Последний выданный номер наблюдения: сверка готовит строки до записи и не должна повторять номер. */
     private var observationSeq: Int = 0
@@ -312,30 +233,9 @@ class AppState(
     /** Профиль, который был до примера: возвращаем его при выходе. */
     private var beforeDemo: Profile? = null
 
-    /**
-     * Единственный расчёт приложения. Заданные проверки «что будет, если» входят в него, пока
-     * переключатель на главном включён (`B-206`): профиль от этого не меняется, считается копия.
-     * Счётчик [Checks.version] держит кэш честным: переключили, и числа пересчитаны.
-     */
+    /** Единственный расчёт приложения: считается по профилю и больше ни от чего не зависит. */
     val engine: Engine?
-        get() = profile?.let { p ->
-            if (cached != null && cachedChecks == Checks.version && cachedScenarios == Scenarios.version) {
-                cached
-            } else {
-                // Включённый сценарий дохода меняет доход и все месяцы (решение владельца 01.12, `B-210`).
-                // Профиль от этого не меняется: считается копия теми же правилами.
-                val base = p.withChecks(Checks.active())
-                val underScenario = Scenarios.active()?.let { saved ->
-                    com.wolfpaw.consigliere.core.engine.scenarioProfile(base, saved.toScenario())
-                } ?: base
-                Engine(underScenario, asOf = asOf).also {
-                    cached = it
-                    cachedChecks = Checks.version
-                    cachedScenarios = Scenarios.version
-                }
-            }
-        }
-
+        get() = profile?.let { p -> cached ?: Engine(p, asOf = asOf).also { cached = it } }
     val plan: List<MonthBudget> get() = engine?.plan.orEmpty()
 
     /** Месяц, внутри которого находится «сегодня»: его и показывает экран «Деньги». */
@@ -481,8 +381,6 @@ class AppState(
         monthShift = 0
         moneyPart = null
         moneyPastOpen = false
-        scenarioOpen = false
-        scenariosOpen = false
         // Учебный проход пишет свой черновик: свой ввод человека пример не подменяет.
         WizardDraftStore.bind(drafts, DraftSlot.DEMO, draftStamp)
     }
@@ -683,9 +581,6 @@ class AppState(
             is LoadResult.Failed -> return r.reason
             else -> return "профиль $name пуст"
         }
-        // Гипотезы текущей базы сохраняются, гипотезы выбранной читаются: у профиля свои
-        // сценарии и проверки (ответ владельца 2Б, `B-271`).
-        saveHypotheses(profileName)
         // Номер и подпись едут с данными: следующий файл основного профиля будет уже этим профилем.
         val id = loaded.profileId.ifBlank { profileId }
         store.adopt(id, name)
@@ -696,15 +591,8 @@ class AppState(
         }
         profileName = name
         profileId = store.currentProfileId().ifBlank { id }
-        loadHypotheses(name)
         reload()
         return null
-    }
-
-    /** Гипотезы не переходят на другую копию: сценарий выключается, проверки перестают считаться. */
-    private fun dropHypotheses() {
-        Scenarios.activate(null)
-        Checks.disable()
     }
 
     /**
@@ -746,17 +634,12 @@ class AppState(
             saveError = outcome.message
             return outcome.message
         }
-        // Гипотезы прежней базы сохраняются, новая начинается с пустыми: чужой сценарий
-        // не должен считать новый профиль (`B-271`).
-        saveHypotheses(profileName)
         profile = p
         cached = null
         applySaveMessage(outcome)
         profileName = MAIN_PROFILE
         profileId = store.currentProfileId()
         store.adopt(profileId, MAIN_PROFILE)
-        dropHypotheses()
-        saveHypotheses(MAIN_PROFILE)
         wizardOpen = false
         // Профиль появился: знакомство больше не показывается, видны обычные вкладки.
         introOpen = false
@@ -787,13 +670,9 @@ class AppState(
 
     /** «Начать заново» на экране ошибки чтения: профиля нет, мастер начинается с первого шага. */
     fun startFresh() {
-        // Профиля нет, а сценарий и проверки живут на уровне приложения: их надо выключить,
-        // иначе первая же запись нового профиля посчитается по чужой гипотезе.
-        saveHypotheses(profileName)
         profileName = MAIN_PROFILE
         profileId = ""
         store.adopt("", MAIN_PROFILE)
-        dropHypotheses()
         profile = null
         cached = null
         loadError = null
@@ -877,21 +756,16 @@ class AppState(
             asOf: Date,
             drafts: DraftStore = MemoryDraftStore(),
             draftStamp: () -> String = { asOf.toString() },
-            saveHypotheses: (String) -> Unit = {},
-            loadHypotheses: (String) -> Unit = {},
         ): AppState = when (val r = store.load()) {
             is LoadResult.Ok -> {
                 val migrated = r.profile.migrateBillsToSeries().repairedCardsAndGoals()
                 val state = AppState(
                     store, asOf, migrated.withCashAccount(), notice = r.notice, drafts = drafts, draftStamp = draftStamp,
-                    saveHypotheses = saveHypotheses, loadHypotheses = loadHypotheses,
                 ).also {
                     it.backupSource = r.backupName
                     // Подпись и номер приехали из файла: после перезапуска открыт тот же профиль.
                     it.profileName = r.profileName.ifBlank { MAIN_PROFILE }
                     it.profileId = r.profileId.ifBlank { store.currentProfileId() }
-                    // Гипотезы читаются для открытого профиля: у B свой набор, а не корневой.
-                    loadHypotheses(it.profileName)
                 }
                 if (migrated != r.profile) state.update(migrated)
                 state
@@ -899,12 +773,10 @@ class AppState(
             is LoadResult.Empty ->
                 AppState(
                     store, asOf, null, drafts = drafts, draftStamp = draftStamp,
-                    saveHypotheses = saveHypotheses, loadHypotheses = loadHypotheses,
                 )
             is LoadResult.Failed ->
                 AppState(
                     store, asOf, null, loadError = r.reason, drafts = drafts, draftStamp = draftStamp,
-                    saveHypotheses = saveHypotheses, loadHypotheses = loadHypotheses,
                 )
         }
     }

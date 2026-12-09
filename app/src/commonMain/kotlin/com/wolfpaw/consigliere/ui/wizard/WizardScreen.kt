@@ -328,7 +328,20 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
     // Счёт можно сохранить и поправить позже: кнопка подтверждает, что остаток учтён в деньгах на начало.
     var savedAccount by remember { mutableStateOf<Int?>(null) }
     draft.accounts.forEachIndexed { i, account ->
-        AccountCard(i, account, saved = savedAccount == i, onSaved = { savedAccount = i })
+        AccountCard(
+            i,
+            account,
+            saved = savedAccount == i,
+            onSaved = {
+                savedAccount = i
+                // Слова владельца 09.12 (`B-397`): остаток подтверждённого счёта сам входит
+                // в общую сумму денег на счетах, ждать ручной правки поля не нужно.
+                val freeSum = accountsMoney(draft.accounts)
+                if (freeSum.v > 0L) {
+                    WizardDraftStore.change { d -> d.copy(money = moneyInput(rubText(freeSum))) }
+                }
+            },
+        )
     }
     KitButton(
         "Добавить счёт",
@@ -343,7 +356,7 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
     val money = draft.summary(asOf)
     // Суммы по счетам и в верхнем поле должны сходиться. Если человек ввёл счета на 70, а сверху 100,
     // приложение говорит, что 30 не разложены, и предлагает добавить счёт или наличные (слова владельца 04.12).
-    val freeSum = Kop(draft.accounts.filter { !it.savings }.sumOf { parseKop(it.balance).v })
+    val freeSum = accountsMoney(draft.accounts)
     val typed = parseKop(draft.money)
     val balancesEntered = draft.accounts.any { !it.savings && parseKop(it.balance).v != 0L }
     if (balancesEntered) {

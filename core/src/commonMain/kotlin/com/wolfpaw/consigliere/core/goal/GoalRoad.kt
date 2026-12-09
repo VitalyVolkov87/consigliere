@@ -206,6 +206,11 @@ fun goalRoad(
     need: (String, YearMonth) -> GoalStepNeed?,
     fixedBudget: Kop? = null,
     growth: GoalGrowth = GoalGrowth.NONE,
+    /**
+     * Месяцы, где владелец забрал часть суммы на цели в жизнь (кнопка «Взять из досрочки»,
+     * `B-399`). Поправка уменьшает бюджет своего месяца и не трогает соседние.
+     */
+    cuts: Map<YearMonth, Kop> = emptyMap(),
 ): GoalRoad {
     val paid = HashMap<String, Long>()
     val closedParts = HashMap<String, YearMonth>()
@@ -224,7 +229,7 @@ fun goalRoad(
     }
 
     for (m in months) {
-        val budget = m.budget(fixedBudget, growth)
+        val budget = Kop((m.budget(fixedBudget, growth).v - (cuts[m.ym]?.v ?: 0L)).coerceAtLeast(0L))
         var left = budget.v
         val moves = ArrayList<GoalMove>()
         if (left > 0L) {

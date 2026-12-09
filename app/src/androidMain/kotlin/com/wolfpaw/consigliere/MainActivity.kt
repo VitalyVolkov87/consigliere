@@ -9,13 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.data.FileProfileStore
-import com.wolfpaw.consigliere.data.CheckList
-import com.wolfpaw.consigliere.data.CheckStore
-import com.wolfpaw.consigliere.data.ScenarioList
-import com.wolfpaw.consigliere.data.ScenarioStore
 import com.wolfpaw.consigliere.data.draft.FileDraftStore
 import com.wolfpaw.consigliere.ui.FileTransfer
-import com.wolfpaw.consigliere.ui.Scenarios
 import com.wolfpaw.consigliere.sys.AppLockStore
 import com.wolfpaw.consigliere.sys.BalanceWidget
 import com.wolfpaw.consigliere.sys.ProfileTransfer
@@ -23,7 +18,6 @@ import com.wolfpaw.consigliere.sys.registerProfileTransfer
 import com.wolfpaw.consigliere.sys.Reminders
 import com.wolfpaw.consigliere.ui.AppLock
 import com.wolfpaw.consigliere.ui.AppState
-import com.wolfpaw.consigliere.ui.Checks
 import com.wolfpaw.consigliere.ui.ReminderSettings
 import com.wolfpaw.consigliere.ui.widget.StartAction
 import com.wolfpaw.consigliere.ui.widget.WidgetStart
@@ -42,8 +36,6 @@ class MainActivity : ComponentActivity() {
     /** Когда приложение ушло с экрана: ноль значит «не уходило». */
     private var leftAt = 0L
 
-    private lateinit var checkStore: CheckStore
-    private lateinit var scenarioStore: ScenarioStore
 
     /** Состояние экрана: нужно и в `onNewIntent`, когда приложение уже открыто. */
     private lateinit var state: AppState
@@ -95,11 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Сценарии и проверки создаются до чтения профиля: при старте нужно сразу прочитать
-        // гипотезы того профиля, который открыт, а не корневые файлы основного.
         val dataDir = File(filesDir, DATA_DIR)
-        checkStore = CheckStore(dataDir)
-        scenarioStore = ScenarioStore(dataDir)
         state = AppState.fromStore(
             store = FileProfileStore(dataDir),
             asOf = Date(LocalDate.now().year, LocalDate.now().monthValue, LocalDate.now().dayOfMonth),
@@ -107,15 +95,7 @@ class MainActivity : ComponentActivity() {
             // не трогает финансовые данные (требование 61).
             drafts = FileDraftStore(dataDir),
             draftStamp = { LocalDateTime.now().format(STAMP_FORMAT) },
-            // У именованного профиля свои сценарии и проверки (ответ владельца 2Б, `B-271`).
-            saveHypotheses = { name ->
-                scenarioStore.save(name, ScenarioList(Scenarios.items, Scenarios.activeId))
-                checkStore.save(name, CheckList(Checks.items, Checks.enabled))
-            },
-            loadHypotheses = { name ->
-                scenarioStore.load(name).let { Scenarios.bind(it.items, it.active) }
-                checkStore.load(name).let { Checks.bind(it.items, it.enabled) }
-            },
+
         )
         // Что просил виджет: запись траты открывается сразу после запуска (B-48).
         takeStartRequest(intent)
@@ -162,12 +142,7 @@ class MainActivity : ComponentActivity() {
         }
         // Предложения записи из уведомлений банков и СМС: отдельный файл рядом с профилем,
         // потому что предложение это не данные человека и потерять его не страшно (B-47).
-        // Заданные проверки «что будет, если»: отдельный файл рядом с профилем (ответ владельца 3.3).
-        // Сами списки уже прочитаны для открытого профиля в `AppState.fromStore`: корневой файл
-        // здесь читать нельзя, иначе гипотезы профиля B подменялись бы гипотезами основного.
-        Checks.bindSave { items, enabled -> checkStore.save(CheckList(items, enabled)) }
-        // Сценарии дохода: свой маленький файл рядом с профилем (решение владельца 01.12, `B-210`).
-        Scenarios.bindSave { items, active -> scenarioStore.save(ScenarioList(items, active)) }
+
         BalanceWidget.refresh(this)
         // Альбом просит только полная таблица плана (решение владельца 02.12, пункт 11):
         // в манифесте стоит портрет, а это единственное место, где вид меняется.

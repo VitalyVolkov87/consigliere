@@ -26,6 +26,8 @@ import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.MortgageDeduction
 import com.wolfpaw.consigliere.core.model.cashAccountId
 import com.wolfpaw.consigliere.ui.kit.rubText
+import com.wolfpaw.consigliere.ui.screens.data.remainderHint
+import com.wolfpaw.consigliere.ui.screens.data.remainderPolicyLabel
 import com.wolfpaw.consigliere.ui.screens.data.deductionBasisLine
 import com.wolfpaw.consigliere.ui.screens.data.deductionEmptyLine
 import com.wolfpaw.consigliere.ui.screens.data.deductionForecastLine
@@ -61,7 +63,13 @@ import com.wolfpaw.consigliere.ui.screens.data.accountName
  * а копия текущего состояния остаётся в `.bak`. Экспорт файла появится вместе с выбором файла на Android.
  */
 @Composable
-fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit = {}) {
+fun SettingsSheet(
+    state: AppState,
+    onClose: () -> Unit,
+    onProfiles: () -> Unit = {},
+    onLevel: () -> Unit = {},
+    onRemainder: () -> Unit = {},
+) {
     var note by remember { mutableStateOf<String?>(null) }
     var lockAsk by remember { mutableStateOf<String?>(null) }
     // Форма «ставка с даты»: день, новое число и своё сообщение об ошибке.
@@ -83,6 +91,10 @@ fun SettingsSheet(state: AppState, onClose: () -> Unit, onProfiles: () -> Unit =
                     KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")
                 }
             }
+            // Свободные траты живут в настройках: в «Обязательствах» им не место, а второе место
+            // у одного числа заводить нельзя (слова владельца 09.12, `B-415`). Закрепление решает
+            // карточка «Деньги месяца» на «Целях».
+            LevelCard(state, onLevel, onRemainder)
             KitCard {
                 KitTitle("Тема")
                 val theme = state.profile?.theme ?: ThemeKind.SYSTEM
@@ -538,4 +550,46 @@ private fun count(n: Int, one: String, few: String, many: String): String {
     return "$n $word"
 }
 
-/** Сколько копий: 1 копия, 2 копии, 5 копий. */
+/**
+ * Свободные траты месяца: сумма, которая держится, её история и судьба остатка.
+ *
+ * Сюда карточка переехала из «Доходов» (слова владельца 09.12, `B-415`): доход это то, что приходит,
+ * а сумма свободных трат это настройка денег. Закрепление живёт в карточке «Деньги месяца» на «Целях»,
+ * потому что там же видно, сколько свободно в месяце.
+ */
+@Composable
+private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> Unit) {
+    val p = state.profile ?: return
+    KitCard {
+        KitTitle("Свободные траты")
+        val month = state.engine?.plan?.firstOrNull { it.ym == state.asOf.ym }
+        if (month != null) {
+            KitRow(
+                "Свободные траты в этом месяце",
+                Modifier.testTag("settings-level-now"),
+                value = rubText(month.level) + " ₽",
+                onClick = onLevel,
+            )
+            KitRow("По расчёту выходит", value = rubText(month.capacity) + " ₽")
+        }
+        if (p.levelTerms.isEmpty()) {
+            KitLabel("Пока считаем по расчёту. Впишите сумму, и она будет держаться.")
+        } else {
+            p.levelHistory.reversed().forEach { term ->
+                KitRow(
+                    "с " + term.from.d.toString().padStart(2, '0') + "." +
+                        term.from.m.toString().padStart(2, '0') + "." + term.from.y,
+                    value = rubText(term.desired) + " ₽",
+                )
+            }
+        }
+        KitRow(
+            "Остаток месяца",
+            Modifier.testTag("settings-remainder"),
+            value = remainderPolicyLabel(p.remainderPolicy),
+            onClick = onRemainder,
+        )
+        KitLabel(remainderHint(p.remainderPolicy, state.engine?.remainder?.reason, p.prepayDay))
+        KitLabel("Что закреплено, свободные траты или сумма на цели, решает карточка «Деньги месяца» в «Целях».")
+    }
+}

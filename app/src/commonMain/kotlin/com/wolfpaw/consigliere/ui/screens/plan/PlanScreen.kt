@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.PLAN_HORIZON_DEFAULT_MONTHS
 import com.wolfpaw.consigliere.ui.AppState
-import com.wolfpaw.consigliere.ui.Checks
 import com.wolfpaw.consigliere.ui.Tab
 import com.wolfpaw.consigliere.ui.tour.tourTarget
 import androidx.compose.ui.semantics.contentDescription
@@ -62,8 +61,6 @@ import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.behindSheet
 import com.wolfpaw.consigliere.ui.kit.fontStepOf
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
-import com.wolfpaw.consigliere.ui.screens.money.IncomeScenarioSheet
-import com.wolfpaw.consigliere.ui.screens.money.WhatIfSheet
 /**
  * План: диаграмма набора и длинная таблица по месяцам (требование 45).
  *
@@ -97,7 +94,6 @@ fun PlanScreen(state: AppState) {
     // Один лист настроек плана вместо двух: поля набора и порядок наборов (03.12, `B-285`).
     var settingsOpen by remember { mutableStateOf(false) }
     // Сравнение двух сценариев: отдельный слой поверх плана.
-    var compareOpen by remember { mutableStateOf(false) }
     var full by remember { mutableStateOf(false) }
     var openKey by remember { mutableStateOf<String?>(null) }
     val capital = remember(engine) { engine.capital.associateBy { it.ym } }
@@ -176,7 +172,7 @@ fun PlanScreen(state: AppState) {
     // под кнопку: наборы идут прокручиваемым рядом, квадрат настроек стоит справа в том же ряду.
     // Лист поверх плана закрывает фон для диктора (решение 01.12, `B-194`): иначе обход
     // доступности читает строки таблицы, которых человек под листом не видит.
-    val sheetOpen = state.scenariosOpen || state.scenarioOpen || settingsOpen || full || compareOpen
+    val sheetOpen = settingsOpen || full
     Column(Modifier.fillMaxSize().behindSheet(sheetOpen)) {
         KitStrip {
             // Столбец обязателен: KitStrip это Box, и два ребёнка легли бы друг на друга.
@@ -235,21 +231,11 @@ fun PlanScreen(state: AppState) {
                                     selectedPart = null
                                     openKey = monthKey(ym)
                                 },
-                                modifier = Modifier.weight(0.6f).tourTarget("plan-chart"),
+                                modifier = Modifier.fillMaxWidth().tourTarget("plan-chart"),
                                 monthState = selectedState,
                                 debtWithout = debtWithout,
                                 debtNote = debtNote,
                             )
-                            Box(Modifier.weight(0.4f)) {
-                                PlanScenarioBlock(
-                                    hasJob = profile.jobs.isNotEmpty(),
-                                    checks = Checks.items.size,
-                                    checksEnabled = Checks.enabled,
-                                    onOpen = { state.openScenarios() },
-                                    onToggle = { Checks.toggle() },
-                                    onSetup = { state.tab = Tab.DATA },
-                                )
-                            }
                         }
                     } else {
                         PlanChart(
@@ -269,16 +255,6 @@ fun PlanScreen(state: AppState) {
                             monthState = selectedState,
                             debtWithout = debtWithout,
                             debtNote = debtNote,
-                        )
-                        // Вход сценария дохода блоком, а не строкой-ссылкой (решение владельца, `B-123`).
-                        // Без работы блок ведёт в «Данные»: сценарий считается по работе.
-                        PlanScenarioBlock(
-                            hasJob = profile.jobs.isNotEmpty(),
-                            checks = Checks.items.size,
-                            checksEnabled = Checks.enabled,
-                            onOpen = { state.openScenarios() },
-                            onToggle = { Checks.toggle() },
-                            onSetup = { state.tab = Tab.DATA },
                         )
                     }
                 }
@@ -308,18 +284,6 @@ fun PlanScreen(state: AppState) {
         }
     }
 
-    // Один инструмент: проверки покупок и сценарии дохода в одном листе, вход только здесь
-    // (решение владельца 01.12, `B-212`).
-    if (state.scenariosOpen) WhatIfSheet(
-        state = state,
-        onCheck = { state.requestCheck() },
-        onScenario = { state.openScenario() },
-        onTransfer = { check -> state.transferCheck(check) },
-        onClose = { state.closeScenarios() },
-        onCompare = { state.closeScenarios(); compareOpen = true },
-    )
-    if (state.scenarioOpen) IncomeScenarioSheet(state) { state.closeScenario() }
-
     if (settingsOpen) {
         PlanSettingsSheet(
             order = order,
@@ -333,10 +297,6 @@ fun PlanScreen(state: AppState) {
             onPast = { showPast = it },
             onClose = { settingsOpen = false },
         )
-    }
-
-    if (compareOpen) {
-        ScenarioCompareSheet(state) { compareOpen = false }
     }
 
 }

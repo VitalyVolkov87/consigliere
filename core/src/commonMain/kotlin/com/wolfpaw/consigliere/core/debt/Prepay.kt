@@ -7,6 +7,7 @@ import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.LoanQueue
 import com.wolfpaw.consigliere.core.model.PrepayEffect
 
 /**
@@ -168,6 +169,27 @@ interface QueueDebt {
 
     /** Досрочка [x] месяца [ym] отдана этому долгу: возвращает внесённое, остаток бюджета идёт следующему. */
     fun repay(ym: YearMonth, x: Kop): Kop
+}
+
+/**
+ * Порядок кредитов внутри группы (решение владельца 09.12, `B-403`).
+ *
+ * null и незнакомое значение значат порядок состава: кредиты гасятся так, как записаны в группу.
+ * Своя стратегия меняет только порядок внутри группы; за её состав деньги не уходят ни при какой
+ * стратегии. Кредит, которого нет в профиле, из порядка выпадает: группа не обещает чужих денег.
+ */
+fun queueOrder(queue: LoanQueue, loans: List<Loan>): List<LoanId> {
+    val own = loans.filter { it.id in queue.loans }
+    val strategy = when (queue.strategy) {
+        "rate" -> PrepayStrategy.RATE
+        "small" -> PrepayStrategy.SMALL
+        "free" -> PrepayStrategy.FREE
+        // Порядок состава и всё незнакомое: как записано, так и гасится.
+        else -> return queue.loans.filter { id -> own.any { it.id == id } }
+    }
+    return prepayOrder(own, PrepayPlan(strategy = strategy))
+        .mapNotNull { (it as? DebtRef.OfLoan)?.id }
+        .filter { it in queue.loans }
 }
 
 /**

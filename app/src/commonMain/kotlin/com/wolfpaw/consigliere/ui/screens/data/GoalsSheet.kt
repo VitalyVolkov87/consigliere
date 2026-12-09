@@ -44,6 +44,9 @@ import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCheck
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.KitIcon
+import com.wolfpaw.consigliere.ui.kit.KitIconButton
+import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitChip
 import com.wolfpaw.consigliere.ui.kit.KitChipFlow
 import com.wolfpaw.consigliere.ui.kit.KitField
@@ -80,9 +83,15 @@ import com.wolfpaw.consigliere.ui.screens.goals.goalPricesLine
  * Лист не прокручивается сам: ExplainSheet прокручивает своё содержимое.
  */
 @Composable
-fun GoalsSheet(state: AppState, onClose: () -> Unit, openGoal: Goal? = null) {
+fun GoalsSheet(
+    state: AppState,
+    onClose: () -> Unit,
+    openGoal: Goal? = null,
+    /** Вход «Добавить цель» открывает форму сразу, а не список целей с подушкой (`B-404`). */
+    addNew: Boolean = false,
+) {
     val profile = state.profile ?: return
-    var adding by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(addNew) }
     // С ленты карточка цели открывает сразу свою форму: одним касанием, а не списком (04.12).
     var editing by remember(openGoal) { mutableStateOf<Goal?>(openGoal) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -221,14 +230,24 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
         if (showTitle) KitTitle("Подушка на " + profile.cushionMonths + " месяцев жизни")
         KitLabel("Деньги на случай потери дохода: счета, кредиты и карты плюс жизнь без новых поступлений.")
         KitLabel("Срок подушки", Modifier.testTag("cushion-months-label"))
-        KitChipFlow {
-            listOf(2, 3, 6, 7, 12).forEach { n ->
-                KitChip(
-                    n.toString() + " мес",
-                    profile.cushionMonths == n,
-                    tag = "cushion-months-" + n,
-                    talk = "Срок подушки " + n + " месяцев",
-                ) { state.edit { p -> p.copy(cushionMonths = n) } }
+        // Слова владельца 09.12: случайные 2, 3, 6, 7, 12 убраны. Срок выбирается шагом,
+        // от 1 до 24 месяцев: любое число, а не набор.
+        Row(
+            Modifier.fillMaxWidth().testTag("cushion-months-stepper"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KitIconButton(KitIcon.LEFT, "На месяц меньше", Modifier.testTag("cushion-months-minus")) {
+                state.edit { p -> p.copy(cushionMonths = (p.cushionMonths - 1).coerceAtLeast(1)) }
+            }
+            KitText(
+                monthsWord(profile.cushionMonths),
+                Modifier.weight(1f),
+                color = Kit.Text,
+                size = KitType.Emphasis,
+                align = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            KitIconButton(KitIcon.RIGHT, "На месяц больше", Modifier.testTag("cushion-months-plus")) {
+                state.edit { p -> p.copy(cushionMonths = (p.cushionMonths + 1).coerceAtMost(24)) }
             }
         }
         // Своя сумма заменяет расчёт: поле видно только тогда, когда галочка стоит.

@@ -29,8 +29,7 @@ import com.wolfpaw.consigliere.ui.kit.rubText
  * Рядом с «Назад» стояло слово «Записать», и шапка читалась как две команды: «Записать» и «Записать».
  * Заголовок называет, что за лист, а команда записи остаётся одна, в нижней панели.
  */
-internal fun recordSheetTitle(type: OpType): String =
-    if (type == OpType.CHECK) "Что будет, если" else "Новая запись"
+internal fun recordSheetTitle(type: OpType): String = "Новая запись"
 
 internal fun opEditTitle(kind: OpKind): String = when (kind) {
     OpKind.SPEND -> "Правка траты"

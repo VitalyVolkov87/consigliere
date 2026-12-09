@@ -72,14 +72,14 @@ fun PortfolioScreen(state: AppState, id: String, onClose: () -> Unit) {
                 lineHeight = 20.sp,
             )
         } else {
-            OutcomeBig("худший год", rubText(outcomes.worst) + "\u00A0₽", "portfolio-worst", Kit.Danger)
+            OutcomeBig("пессимистичный год", rubText(outcomes.worst) + "\u00A0₽", "portfolio-worst", Kit.Danger)
             OutcomeBig(
-                "обычный год",
+                "базовый год",
                 outcomes.normal?.let { rubText(it) + "\u00A0₽" } ?: "не считается",
                 "portfolio-normal",
                 Kit.Text,
             )
-            OutcomeBig("лучший год", rubText(outcomes.best) + "\u00A0₽", "portfolio-best", Kit.Green)
+            OutcomeBig("оптимистичный год", rubText(outcomes.best) + "\u00A0₽", "portfolio-best", Kit.Green)
             OutcomeBig(
                 "после инфляции",
                 outcomes.afterInflation?.let { rubText(it) + "\u00A0₽" } ?: "не считается",
@@ -88,8 +88,8 @@ fun PortfolioScreen(state: AppState, id: String, onClose: () -> Unit) {
             )
             if (outcomes.normal == null) {
                 KitLabel(
-                    "Обычный год посчитается, когда доходность будет у всех частей состава: " +
-                        "худший и лучший считаются уже сейчас.",
+                    "Базовый год посчитается, когда доходность будет у всех частей состава: " +
+                        "пессимистичный и оптимистичный считаются уже сейчас.",
                     color = Kit.Warn,
                 )
             }
@@ -118,7 +118,7 @@ fun PortfolioScreen(state: AppState, id: String, onClose: () -> Unit) {
                 KitRow(
                     tool?.name ?: "инструмент убран",
                     value = percentText(share.shareBp.v) + " · " +
-                        (tool?.normalBp?.let { "обычная " + yieldText(it) } ?: "обычная не вписана"),
+                        (tool?.normalBp?.let { "базовая " + yieldText(it) } ?: "базовая не вписана"),
                 )
             }
             KitLabel("Инфляция в расчёте: " + percentText(portfolio.inflationBp.v) + " в год.")

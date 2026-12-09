@@ -32,25 +32,67 @@ internal fun percentText(bp: Int): String {
 internal fun yieldText(bp: YieldBp): String = percentText(bp.v)
 
 /**
- * Строка инструмента в списке: вид, обычная доходность и худший год.
- * Незаполненная обычная доходность называется словами, а не нулём: ноль это тоже доходность.
+ * Строка инструмента в списке: вид, где лежат деньги и сколько, базовая доходность.
+ * Незаполненная базовая доходность называется словами, а не нулём: ноль это тоже доходность.
  */
-internal fun toolRowText(tool: InvestmentTool): String {
-    val normal = tool.normalBp?.let { yieldText(it) } ?: "обычная не вписана"
-    return tool.kind.label + " · " + normal + " · худший " + yieldText(tool.worstBp)
+internal fun toolRowText(tool: InvestmentTool, accounts: List<com.wolfpaw.consigliere.core.model.Account> = emptyList()): String {
+    val normal = tool.normalBp?.let { "базовая " + yieldText(it) } ?: "базовая не вписана"
+    // Вложение это часть денег счёта (`B-406`): сначала где лежат деньги, потом доходность.
+    val place = when (val id = tool.account) {
+        null -> "без счёта"
+        else -> {
+            val account = accounts.firstOrNull { it.id == id }
+            val currency = account?.currency ?: tool.currency
+            val money = rubText(tool.value) + " " + if (currency == "RUB") "₽" else currency
+            if (account == null) money + " на удалённом счёте" else money + " на счёте " + account.name
+        }
+    }
+    // Прибыль это факт сделки, а не деньги: в сумму и в капитал она не входит (`B-417`).
+    val profit = tool.profit?.let { p ->
+        " · " + (if (p.v >= 0L) "прибыль " else "убыток ") +
+            rubText(if (p.v >= 0L) p else com.wolfpaw.consigliere.core.Kop(-p.v)) + " ₽"
+    }.orEmpty()
+    return tool.kind.label + " · " + place + profit + " · " + normal
 }
 
 /**
- * Строка портфеля в списке: сколько вложено и сколько будет через год в обычный год.
- * Если обычный исход не считается, так и сказано: прочерк читался бы как ноль.
+ * Количество единиц словами: 10 000 это «10», а 15 это «0,015». Тысячные доли, чтобы дробная
+ * монета не теряла копейку: количество живёт целым числом (`InvestmentTool.quantityMilli`).
+ */
+internal fun unitsText(milli: Long): String {
+    val whole = milli / 1000
+    val part = milli % 1000
+    if (part == 0L) return whole.toString()
+    return whole.toString() + "," + part.toString().padStart(3, '0').trimEnd('0')
+}
+
+/**
+ * Разбор количества из поля: «10» это 10 000, «0,015» это 15, пусто это ноль.
+ * null значит «не разобрано»: больше одного разделителя или больше трёх знаков после запятой.
+ */
+internal fun parseUnits(text: String): Long? {
+    // Пробелы и буквы в поле количества не значат ничего; разделитель один, знаков после него до трёх.
+    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }.replace(',', '.')
+    if (cleaned.isEmpty()) return 0L
+    if (cleaned.count { it == '.' } > 1) return null
+    val parts = cleaned.split('.')
+    val whole = if (parts[0].isEmpty()) 0L else parts[0].toLongOrNull() ?: return null
+    val frac = if (parts.size == 2) parts[1] else ""
+    if (frac.length > 3 || frac.any { !it.isDigit() }) return null
+    return whole * 1000 + frac.padEnd(3, '0').toLong()
+}
+
+/**
+ * Строка портфеля в списке: сколько вложено и сколько будет через год в базовом году.
+ * Если базовый исход не считается, так и сказано: прочерк читался бы как ноль.
  */
 internal fun portfolioRowText(portfolio: Portfolio, tools: List<InvestmentTool>): String {
     val outcomes = portfolioOutcomes(portfolio, tools)
     val normal = outcomes?.normal
     val ending = when {
         outcomes == null -> "состав неполный"
-        normal == null -> "обычный не считается"
-        else -> "обычно " + rubText(normal) + "\u00A0₽"
+        normal == null -> "базовый не считается"
+        else -> "в базовом году " + rubText(normal) + "\u00A0₽"
     }
     return rubText(portfolio.amount) + "\u00A0₽ · " + ending
 }

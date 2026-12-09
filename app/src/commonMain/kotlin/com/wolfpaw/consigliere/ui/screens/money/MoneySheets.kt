@@ -292,7 +292,6 @@ fun OpSheet(
     startDay: Date? = null,
     onSaved: (Op) -> Unit = {},
     /** Вход в сценарий дохода: он тоже считает копию профиля и ничего не пишет (`B-58`). */
-    onScenario: (() -> Unit)? = null,
     /**
      * Клавиатура открыта в поле суммы. Вкладки внизу на это время уступают место листу:
      * на низком экране вместе с ними поле и «Записать» не помещаются (`B-186`).
@@ -330,7 +329,6 @@ fun OpSheet(
     var day by remember { mutableStateOf(startDay ?: asOf) }
     var calendarOpen by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
-    var preview by remember { mutableStateOf<com.wolfpaw.consigliere.core.engine.WhatIf?>(null) }
     var repeatPeriod by remember { mutableStateOf(RepeatPeriod.NONE) }
     // Как считается сумма повторяющегося перевода: одна и та же или по разрыву получателя.
     var repeatMode by remember { mutableStateOf(com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED) }
@@ -368,7 +366,7 @@ fun OpSheet(
     }
     // Валюта записи это валюта счёта: проверка покупки и досрочка живут в плане и считаются в рублях.
     val currency = when (type) {
-        OpType.PREPAY, OpType.CHECK -> Currencies.rub.code
+        OpType.PREPAY -> Currencies.rub.code
         // Снятие идёт в валюте карты: наличные выдают в ней же, и долг живёт в ней.
         OpType.CASH -> cardTarget?.currency ?: Currencies.rub.code
         else -> profile.accounts.firstOrNull { it.id == account }?.currency ?: Currencies.rub.code
@@ -477,8 +475,6 @@ fun OpSheet(
                             hint = "Выберите карту: снимать не с чего"
                         } else if (type == OpType.TRANSFER && transfer == null) {
                             hint = "Перевод между разными валютами без курса не записывается: сначала добавьте курс"
-                        } else if (type == OpType.CHECK) {
-                            sum?.let { preview = com.wolfpaw.consigliere.core.engine.whatIf(profile, it, day) }
                         } else {
                             // Запись, которую только что создали: экран предложит её отменить.
                             val saveSum = sum ?: Kop(0)
@@ -606,7 +602,6 @@ fun OpSheet(
                                         ),
                                     )
                                 }
-                                OpType.CHECK -> Unit
                                 OpType.CASH -> record(
                                     Op(
                                         id = nextOpId(profile),
@@ -736,41 +731,6 @@ fun OpSheet(
                     KitIconView(KitIcon.CLOCK, Kit.Accent, 16.dp)
                     Text(repeatLabel(lastSame), color = Kit.Accent, fontSize = KitType.Label.sp, maxLines = 2)
                 }
-            }
-
-            // Проверка покупки: тот же движок считает план дважды и ничего не записывает.
-            if (type != OpType.CHECK) {
-                Text(
-                    "Проверить покупку до записи",
-                    Modifier
-                        .heightIn(min = Kit.Touch)
-                        .accessibleClick({ chooseType(OpType.CHECK) }, "Проверить покупку до записи"),
-                    color = Kit.Accent,
-                    fontSize = KitType.Label.sp,
-                )
-            } else {
-                Text(
-                    "Вернуться к записи",
-                    Modifier
-                        .heightIn(min = Kit.Touch)
-                        .accessibleClick({ chooseType(OpType.SPEND); preview = null }, "Вернуться к записи"),
-                    color = Kit.Accent,
-                    fontSize = KitType.Label.sp,
-                )
-            }
-            // Сценарий дохода живёт рядом с проверкой покупки: это тоже расчёт на копии профиля,
-            // который ничего не записывает (решение владельца 28.11 по `B-58`).
-            val openScenario = onScenario
-            if (openScenario != null && type == OpType.CHECK) {
-                Text(
-                    "Сценарий дохода",
-                    Modifier
-                        .heightIn(min = Kit.Touch)
-                        .accessibleClick(openScenario, "Сценарий дохода")
-                        .testTag("op-scenario"),
-                    color = Kit.Accent,
-                    fontSize = KitType.Label.sp,
-                )
             }
 
             when (type) {
@@ -918,7 +878,6 @@ fun OpSheet(
                         }
                     }
                 }
-                OpType.CHECK -> Unit
                 OpType.PREPAY -> {
                     OpLabel("Какой кредит")
                     val loans = profile.loans
@@ -1046,33 +1005,9 @@ fun OpSheet(
                         "Больше долга записать можно: излишек останется своими деньгами на карте."
                     OpType.CASH -> "Снятие это не доход: деньги заняты у банка. Долг карты вырастет на сумму и комиссию."
                     OpType.PREPAY -> "Досрочка уменьшает долг и не тратит жизнь. Она изменит график с этой даты."
-                    OpType.CHECK -> "Проверка ничего не записывает. Она считает план дважды и показывает разницу."
                 },
             )
 
-            preview?.let { r ->
-                if (!r.inPlan) {
-                    OpNote("Дата за горизонтом плана: сравнивать нечего.")
-                } else {
-                    OpInfo(
-                        "На жизнь в " + monthTitle(r.month.m) + ": " + rubText(r.lifeBefore) + "\u00A0₽ станет " +
-                            rubText(r.lifeAfter) + "\u00A0₽.",
-                    )
-                    OpInfo(
-                        "Остаток части на " + dateLabel(r.date) + ": " + rubText(r.partBefore) + "\u00A0₽ станет " +
-                            rubText(r.partAfter) + "\u00A0₽.",
-                    )
-                    OpInfo(
-                        "Деньги на конец месяца: " + rubText(r.endBefore) + "\u00A0₽ станет " + rubText(r.endAfter) + "\u00A0₽.",
-                    )
-                    if (!r.enoughOwn) {
-                        OpInfo("Своих денег не хватает на " + rubText(r.missing) + "\u00A0₽.")
-                    }
-                    if (r.becomesTight) {
-                        OpInfo("Месяц станет узким: денег на конец не останется.")
-                    }
-                }
-            }
         }
 
         if (calendarOpen) {
@@ -1098,11 +1033,10 @@ enum class OpType(val title: String, val icon: KitIcon) {
     CARD_PAY("Погасить", KitIcon.CARD_CREDIT),
     PREPAY("Досрочка", KitIcon.CLOCK),
     CASH("Снятие", KitIcon.CASH),
-    CHECK("Проверить", KitIcon.SEARCH),
     ;
 
     companion object {
-        /** Шесть видов записи в плитках. Проверка покупки это ссылка, а не седьмая плитка. */
+        /** Шесть видов записи в плитках. */
         val writeKinds: List<OpType> = listOf(SPEND, INCOME, TRANSFER, CARD_PAY, PREPAY, CASH)
     }
 }
@@ -1903,14 +1837,14 @@ private fun dayDescription(day: Date, chosen: Boolean, today: Boolean, marked: B
 }
 
 /** Одна короткая команда: сумма живёт отдельной строкой над кнопкой (`B-85`, `B-161`). */
-internal fun opSaveLabel(type: OpType): String = if (type == OpType.CHECK) "Проверить" else "Записать"
+internal fun opSaveLabel(type: OpType): String = "Записать"
 
 /**
  * Сумма над кнопкой записи: ровно то число, которое уйдёт в профиль, с копейками.
  * Проверка покупки ничего не записывает, поэтому суммы у неё нет.
  */
 internal fun opSaveAmount(type: OpType, sum: Long?, currency: String): String? =
-    if (type == OpType.CHECK || sum == null) null else "Сумма записи · " + moneyText(sum, currency)
+    if (sum == null) null else "Сумма записи · " + moneyText(sum, currency)
 
 /** Свободный идентификатор записи: не повторяет уже занятые. */
 internal fun nextOpId(profile: Profile): OpId {

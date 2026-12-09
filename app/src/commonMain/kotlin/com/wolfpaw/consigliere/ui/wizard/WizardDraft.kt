@@ -179,6 +179,15 @@ object WizardDraftStore {
 // Правки черновика: одна строка списка меняется по номеру, остальные остаются как были
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Деньги на начало по остаткам счетов: накопления не входят, с них только переводы.
+ *
+ * Слова владельца 09.12 (`B-397`): подтверждённый остаток нового счёта сам попадает
+ * в общую сумму денег на счетах, отдельной ручной правки поля не нужно.
+ */
+fun accountsMoney(accounts: List<DraftAccount>): Kop =
+    Kop(accounts.filter { !it.savings }.sumOf { parseKop(it.balance).v })
+
 fun WizardDraft.withAccount(index: Int, block: (DraftAccount) -> DraftAccount): WizardDraft =
     copy(accounts = accounts.mapIndexed { i, a -> if (i == index) block(a) else a })
 

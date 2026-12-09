@@ -1,0 +1,250 @@
+package com.wolfpaw.consigliere.ui.screens.goals
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.engine.MonthBudget
+import com.wolfpaw.consigliere.core.model.AllocSide
+import com.wolfpaw.consigliere.core.model.FixedSide
+import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.KitChip
+import com.wolfpaw.consigliere.ui.kit.KitChipFlow
+import com.wolfpaw.consigliere.ui.kit.KitField
+import com.wolfpaw.consigliere.ui.kit.KitIcon
+import com.wolfpaw.consigliere.ui.kit.KitIconButton
+import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.ui.kit.KitText
+import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.rubText
+import com.wolfpaw.consigliere.ui.screens.money.monthTitle
+import com.wolfpaw.consigliere.ui.screens.money.parseRubText
+
+/**
+ * Какое из двух чисел свободных денег закреплено в карточке «Деньги месяца» (решение владельца
+ * 09.12, `B-412`).
+ *
+ * Слово «закрепить» здесь значит одно: одно число держится, второе получает остаток. В профиле
+ * за это отвечает [Profile.fixedSide]: LIFE значит «держатся свободные траты», PREPAY значит
+ * «держится сумма на цели». То же поле читает движок, поэтому карточка не заводит второй настройки.
+ */
+internal enum class PinnedSide(val title: String) {
+    SPEND("Свободные траты"),
+    GOALS("Цели"),
+}
+
+/**
+ * Что стоит в закреплённом поле: сумма на цели из профиля или свободные траты месяца.
+ *
+ * [planned] это сумма на цели, которую план даёт в этом месяце. Она нужна, когда своя сумма
+ * ещё не записана: тогда человек видит, сколько цели получают сейчас, и может это закрепить.
+ * [monthLevel] это расчёт свободных трат месяца: без записи уровня поле показывает его.
+ */
+internal fun pinnedValueOf(
+    profile: Profile,
+    side: PinnedSide,
+    ym: YearMonth,
+    monthLevel: Kop,
+    planned: Kop?,
+): Kop = when (side) {
+    // Своя сумма на цели одна на весь план; без неё показываем то, что даёт расчёт месяца.
+    PinnedSide.GOALS -> profile.goalsBudget ?: planned ?: profile.goalMonthly
+    // Свободные траты живут историей по датам: у месяца своя запись, без записи идёт расчёт.
+    PinnedSide.SPEND -> profile.levelOn(ym) ?: monthLevel
+}
+
+/** Что человек видит во втором поле: свободно минус закреплённое. Минус не прячется. */
+internal fun floatingLeft(free: Kop, pinned: Kop): Kop = Kop(free.v - pinned.v)
+
+/** Какой стороной профиль закреплён сейчас. */
+internal fun pinnedSideOf(profile: Profile): PinnedSide =
+    if (profile.fixedSideNow == FixedSide.PREPAY) PinnedSide.GOALS else PinnedSide.SPEND
+
+/**
+ * Отказ словами, если сумму закрепить нельзя. null значит «можно».
+ *
+ * Правило владельца: закрепить больше свободных денег месяца нельзя. Отказ называется числом,
+ * чтобы человек видел, сколько свободно, и в профиль при отказе не пишется ничего.
+ */
+internal fun pinRefusal(amount: Kop, free: Kop): String? = when {
+    amount.v < 0L -> "Сумма не может быть отрицательной."
+    amount.v > free.v -> "Больше свободных денег месяца нельзя: свободно " + rubText(free) + "\u00A0₽."
+    else -> null
+}
+
+/**
+ * Профиль с закреплённой суммой. Пишутся ровно те поля, которые читает движок:
+ * для целей это [Profile.goalsBudget], для свободных трат запись уровня с первого дня месяца.
+ *
+ * [AllocSide] пишется следом за тем же решением: поле осталось в файле прошлых сборок, и держать
+ * в нём противоположный ответ нельзя. Функция чистая, поэтому правило проверяется тестом без экрана.
+ */
+internal fun pinnedProfile(profile: Profile, side: PinnedSide, ym: YearMonth, amount: Kop): Profile =
+    when (side) {
+        PinnedSide.GOALS -> profile.copy(
+            goalsBudget = amount,
+            fixedSide = FixedSide.PREPAY,
+            allocSide = AllocSide.GOALS,
+        )
+
+        PinnedSide.SPEND -> profile.withLevel(ym.first, amount).copy(
+            fixedSide = FixedSide.LIFE,
+            allocSide = AllocSide.LIFE,
+        )
+    }
+
+/**
+ * Шаг месяца внутри плана: назад не раньше текущего месяца, вперёд не позже конца плана.
+ *
+ * В прошлое карточка не шагает: там уже всё случилось, и правка задним числом переписала бы
+ * прошлое. Смотреть вперёд можно на весь горизонт.
+ */
+internal fun stepMonth(plan: List<YearMonth>, now: YearMonth, selected: YearMonth, delta: Int): YearMonth {
+    if (plan.isEmpty()) return selected
+    val from = plan.indexOfFirst { it >= now }.let { if (it < 0) plan.lastIndex else it }
+    val at = plan.indexOf(selected).let { if (it < 0) from else it }
+    return plan[(at + delta).coerceIn(from, plan.lastIndex.coerceAtLeast(from))]
+}
+
+/** Название месяца для подписи остатка: «декабрь 2026». */
+internal fun monthWords(ym: YearMonth): String = monthTitle(ym.m).lowercase() + " " + ym.y
+
+/**
+ * Карточка «Деньги месяца»: доходы, обязательные, свободно и два поля из этих свободных денег.
+ *
+ * Числа приходят из плана месяцев ([MonthBudget]): доходы, обязательные платежи и свободные деньги
+ * (`MonthBudget.free`). Экран ничего не пересчитывает, он складывает готовые числа в подписи.
+ * Закреплённое поле пишет в профиль, второе это остаток и потому не поле ввода.
+ */
+@Composable
+internal fun MonthMoneyCard(
+    state: AppState,
+    nowYm: YearMonth,
+    onStrategy: () -> Unit,
+    onRemainder: () -> Unit,
+) {
+    val engine = state.engine ?: return
+    val profile = state.profile ?: return
+    val plan = engine.plan
+    if (plan.isEmpty()) return
+
+    var selected by remember(nowYm) { mutableStateOf(nowYm) }
+    val month = plan.firstOrNull { it.ym == selected } ?: plan.first { it.ym == nowYm }
+    var side by remember(profile.fixedSideNow) { mutableStateOf(pinnedSideOf(profile)) }
+    val planned = engine.goalRoad.month(month.ym)?.budget
+    val pinned = pinnedValueOf(profile, side, month.ym, month.level, planned)
+    var typed by remember(side, month.ym, pinned.v) { mutableStateOf(rubText(pinned)) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf(false) }
+    val left = floatingLeft(month.free, pinned)
+    val words = monthWords(month.ym)
+    val first = plan.first { it.ym >= nowYm }.ym
+    val last = plan.last().ym
+
+    KitCard(Modifier.testTag("goals-month-money")) {
+        BlockHead("Деньги месяца", KitIcon.CASH)
+
+        // Месяц выбирается шагами: текст «03.2027» человек разбирал с ошибками (слова владельца 09.12).
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            KitIconButton(
+                KitIcon.LEFT,
+                "Прошлый месяц",
+                Modifier.testTag("goals-month-prev"),
+                enabled = month.ym > first,
+            ) { selected = stepMonth(plan.map { it.ym }, nowYm, month.ym, -1) }
+            KitText(
+                words,
+                Modifier.weight(1f).testTag("goals-month-title"),
+                size = KitType.Title,
+                align = TextAlign.Center,
+            )
+            KitIconButton(
+                KitIcon.RIGHT,
+                "Следующий месяц",
+                Modifier.testTag("goals-month-next"),
+                enabled = month.ym < last,
+            ) { selected = stepMonth(plan.map { it.ym }, nowYm, month.ym, 1) }
+        }
+
+        KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(month.incomeSum) + "\u00A0₽")
+        KitRow("Обязательные", Modifier.testTag("goals-month-must"), value = rubText(month.mustPay) + "\u00A0₽")
+        KitRow("Свободно", Modifier.testTag("goals-month-free"), value = rubText(month.free) + "\u00A0₽")
+        KitLabel("Свободно это доходы минус обязательные. Взносы в цели сюда не входят: это и есть распределение.")
+
+        KitLabel("Закреплено одно число, второе меняется по месяцам.", color = Kit.Text)
+        KitChipFlow(Modifier.testTag("goals-pin-side")) {
+            PinnedSide.entries.forEach { entry ->
+                KitChip(
+                    entry.title,
+                    selected = side == entry,
+                    tag = "goals-pin-" + entry.name.lowercase(),
+                ) { side = entry; problem = null; saved = false }
+            }
+        }
+        KitField(
+            "Закреплено: " + side.title.lowercase(),
+            typed,
+            { text -> typed = text; problem = null; saved = false },
+            unit = "₽",
+            numeric = true,
+            tag = "goals-pin-field",
+        )
+        KitLabel("Закреплённое число держится, пока вы его не измените. Остаток пересчитывается для каждого месяца.")
+        KitRow(
+            if (side == PinnedSide.GOALS) "На свободные траты" else "На цели",
+            Modifier.testTag("goals-month-left"),
+            value = rubText(left) + "\u00A0₽",
+        )
+        KitLabel(
+            "остаток на " + words + ", меняется по месяцам",
+            Modifier.testTag("goals-month-left-words"),
+        )
+
+        problem?.let { KitLabel(it, Modifier.fillMaxWidth().testTag("goals-pin-problem"), color = Kit.Danger) }
+        if (saved && problem == null) {
+            KitLabel("Закреплено: " + side.title.lowercase() + " " + rubText(pinned) + "\u00A0₽", color = Kit.Accent)
+        }
+        KitButton(
+            "Закрепить сумму",
+            Modifier.fillMaxWidth().testTag("goals-pin-save"),
+            fullWidth = true,
+        ) {
+            val amount = parseRubText(typed)
+            val refuse = if (amount == null) {
+                "Сумма не разобрана: пишите 30 000 или 30000,50."
+            } else {
+                pinRefusal(amount, month.free)
+            }
+            if (amount == null || refuse != null) {
+                problem = refuse
+                saved = false
+                return@KitButton
+            }
+            state.edit { p -> pinnedProfile(p, side, month.ym, amount) }
+            problem = null
+            saved = true
+        }
+
+        KitButton(
+            "Настроить стратегию",
+            Modifier.fillMaxWidth().testTag("goals-strategy-open"),
+            secondary = true,
+            fullWidth = true,
+        ) { onStrategy() }
+        KitRow("Что делать с освободившимися деньгами", onClick = onRemainder)
+    }
+}

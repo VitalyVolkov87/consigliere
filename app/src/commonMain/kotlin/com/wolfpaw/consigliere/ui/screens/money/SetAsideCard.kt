@@ -73,7 +73,9 @@ internal fun SetAsideSheet(plan: List<MonthBudget>, ym: YearMonth, onClose: () -
 @Composable
 internal fun MonthSetAsideCard(view: SetAsideView) {
     val m = view.month
-    KitCard(Modifier.testTag("set-aside-card")) {
+    // Слова владельца 09.12 (`B-400`): у плашки, которая объясняет, почему в этом месяце
+    // откладываем, свой цвет справки, а не общая карточка.
+    KitCard(Modifier.testTag("set-aside-card"), tint = Kit.Accent.copy(alpha = 0.10f)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             KitTitle(setAsideTitle(m))
             KitRow("Доход", value = rubAmount(m.income))

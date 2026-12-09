@@ -23,7 +23,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.debt.monthlyPaymentAt
-import com.wolfpaw.consigliere.core.model.FixedSide
 import com.wolfpaw.consigliere.core.series.activeVersion
 import com.wolfpaw.consigliere.core.series.seriesEntries
 import com.wolfpaw.consigliere.core.series.seriesFirstVersion
@@ -37,8 +36,6 @@ import com.wolfpaw.consigliere.ui.categories.ALL_CATEGORIES
 import com.wolfpaw.consigliere.ui.kit.FontStep
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
-import com.wolfpaw.consigliere.ui.kit.KitChip
-import com.wolfpaw.consigliere.ui.kit.KitChipFlow
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitStrip
@@ -83,6 +80,7 @@ private fun DataSettingsScreen(
     onClose: () -> Unit,
     onSwitch: (DataJump) -> Unit,
     onProfiles: () -> Unit,
+    onOpen: (Section) -> Unit,
 ) {
     // Уровень «Назад» ставит сам лист настроек: второй такой же закрывал бы два уровня за раз.
     Column(Modifier.fillMaxSize()) {
@@ -92,7 +90,15 @@ private fun DataSettingsScreen(
                 if (picked != DataJump.SETTINGS) onSwitch(picked)
             }
         }
-        Box(Modifier.weight(1f)) { SettingsSheet(state, onClose, onProfiles) }
+        Box(Modifier.weight(1f)) {
+            SettingsSheet(
+                state = state,
+                onClose = onClose,
+                onProfiles = onProfiles,
+                onLevel = { onOpen(Section.LEVEL) },
+                onRemainder = { onOpen(Section.REMAINDER) },
+            )
+        }
     }
 }
 
@@ -111,6 +117,7 @@ private fun SectionView(
             onClose = close,
             onSwitch = { next -> openPart(sectionOf(next)) },
             onProfiles = { openPart(Section.PROFILES) },
+            onOpen = { openPart(it) },
         )
         Section.LOANS -> LoansSheet(state, close)
         Section.GOALS -> GoalsSheet(state, close)
@@ -189,14 +196,16 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
                 return@Column
             }
             when (jump) {
-                DataJump.INCOME -> {
-                    IncomeCard(state, p) { open(it) }
-                    LevelCard(state, p) { open(it) }
-                    WithholdsCard(p) { open(it) }
+                // «Доходы» это только деньги, которые приходят: работы, разовые, пенсии, проценты.
+                // Уровень, удержания и постоянные расходы отсюда ушли (слова владельца 09.12, `B-415`).
+                DataJump.INCOME -> IncomeCard(state, p) { open(it) }
+                // «Обязательства» это всё, что надо платить каждый месяц: постоянные расходы,
+                // удержания, кредиты и карты.
+                DataJump.DEBTS -> {
                     SeriesCard(state, p) { open(it) }
+                    WithholdsCard(p) { open(it) }
+                    LoansCard(state, p) { open(it) }
                 }
-                // Настройка целей живёт в «Целях», а не в «Долгах»: у каждого раздела своя работа.
-                DataJump.DEBTS -> LoansCard(state, p) { open(it) }
                 DataJump.ACCOUNTS -> {
                     AccountsCard(state, p) { open(it) }
                     InvestCard(p) { open(it) }
@@ -269,45 +278,6 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
     }
 }
 
-/** Сколько на жизнь: что фиксировано при дележе и остаток месяца. */
-@Composable
-private fun LevelCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
-    KitCard {
-        CardHead("Сколько на жизнь") { open(Section.LEVEL) }
-        val month = state.engine?.plan?.firstOrNull { it.ym == state.asOf.ym }
-        // Что фиксировано при дележе денег (решение владельца 29.11, `B-117`): жизнь или досрочка.
-        KitLabel("Что держим фиксированным")
-        KitChipFlow(Modifier.testTag("data-fixed-side")) {
-            FixedSide.entries.forEach { side ->
-                KitChip(
-                    fixedSideChip(side),
-                    selected = p.fixedSideNow == side,
-                    tag = "fixed-" + side.name.lowercase(),
-                ) { state.edit { it.withFixedSide(side) } }
-            }
-        }
-        KitLabel(fixedSideHint(p.fixedSideNow, month?.let { p.levelOn(it.ym) }))
-        if (month != null) {
-            KitRow("На жизнь в этом месяце", value = rubText(month.level) + "\u00A0₽")
-            KitRow("По расчёту выходит", value = rubText(month.capacity) + "\u00A0₽")
-        }
-        if (p.levelTerms.isEmpty()) {
-            KitLabel("Пока считаем по расчёту. Впишите сумму, и она будет держаться.")
-        } else {
-            p.levelHistory.reversed().forEach { term ->
-                KitRow("с " + term.from.d.toString().padStart(2, '0') + "." + term.from.m.toString().padStart(2, '0') + "." + term.from.y, value = rubText(term.desired) + "\u00A0₽")
-            }
-        }
-        // Решение владельца 25.11: остаток месяца уходит в досрочку или в накопления, а не лежит без дела.
-        KitRow(
-            "Остаток месяца",
-            value = remainderPolicyLabel(p.remainderPolicy),
-            onClick = { open(Section.REMAINDER) },
-        )
-        KitLabel(remainderHint(p.remainderPolicy, state.engine?.remainder?.reason, p.prepayDay))
-    }
-}
-
 @Composable
 private fun WithholdsCard(p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
     KitCard {
@@ -369,10 +339,14 @@ private fun AccountsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.
                     money != null -> "долг " + rubText(money.debt) + " " + a.currency
                     else -> rubText(a.balance) + " " + a.currency
                 }
+                // Сколько из денег счёта вложено: вложение это часть остатка (B-406).
+                val invested = state.engine?.investedOn(a.id)?.invested ?: com.wolfpaw.consigliere.core.Kop(0)
+                val investedWords = if (invested.v > 0L) " · из них вложено " + rubText(invested) else ""
                 KitRow(
                     a.name,
-                    value = amount + " · " + (seen?.let { "сверен " + com.wolfpaw.consigliere.ui.screens.money.dateText(it) }
-                        ?: "не сверялся"),
+                    value = amount + investedWords + " · " +
+                        (seen?.let { "сверен " + com.wolfpaw.consigliere.ui.screens.money.dateText(it) }
+                            ?: "не сверялся"),
                     onClick = { open(if (card) Section.Card(a.id.v) else Section.Account(a.id.v)) },
                     wide = true,
                 )
@@ -417,7 +391,7 @@ private fun CurrenciesCard(state: AppState, p: com.wolfpaw.consigliere.core.mode
 @Composable
 private fun SeriesCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
     KitCard {
-        KitTitle("Серии повторов")
+        KitTitle("Постоянные расходы")
         val ids = p.seriesIds()
         if (ids.isEmpty()) {
             KitLabel("нет · траты и доходы по расписанию")
@@ -453,7 +427,7 @@ private fun InvestCard(p: com.wolfpaw.consigliere.core.model.Profile, open: (Sec
         if (p.tools.isEmpty() && p.portfolios.isEmpty()) {
             KitLabel("нет · инструменты и портфели: банк, рынок, крипта, опцион")
         } else {
-            p.tools.forEach { tool -> KitRow(tool.name, value = toolRowText(tool)) }
+            p.tools.forEach { tool -> KitRow(tool.name, value = toolRowText(tool, p.accounts), wide = true) }
             p.portfolios.forEach { portfolio ->
                 KitRow(
                     portfolio.name,
@@ -507,7 +481,7 @@ private fun CardHead(title: String, onOpen: () -> Unit) {
 /** Пять частей «Данных»: каждая открывает свой экран. */
 internal enum class DataJump(val title: String) {
     INCOME("Доходы"),
-    DEBTS("Долги"),
+    DEBTS("Обязательства"),
     ACCOUNTS("Счета"),
     CURRENCIES("Валюты"),
     REPORTS("Отчёты"),
@@ -526,14 +500,21 @@ internal fun jumpTalk(jump: DataJump, current: Boolean): String =
 /**
  * Ширина, при которой шесть разделов делят экран поровну.
  *
- * Вкладок шесть (решение владельца 03.12: у настроек своя вкладка), и подпись мельче: на 411 dp
- * каждой вкладке достаётся около 61 dp, «Настройкам» при 10 sp нужно 51 dp подписи и 8 dp полей.
- * На 360 dp достаётся 52 dp, и подпись перестаёт влезать: там вкладки идут по три в ряд.
+ * Вкладки называют своё содержимое (слова владельца 09.12, `B-415`), и самое длинное название это
+ * «Обязательства»: 13 знаков при 10 sp занимают около 63 dp подписи и 8 dp полей, то есть 72 dp
+ * на вкладку. Шесть таких вкладок с пятью просветами по 6 dp и полями экрана требуют 494 dp.
+ * Телефон (320-411 dp) в один ряд их не берёт: там вкладки идут сеткой три на два.
+ * В ряд их видит планшет, где ширина позволяет.
  */
-internal const val DATA_TABS_EVEN_DP = 400
+internal const val DATA_TABS_EVEN_DP = 494
 
-/** Кегль подписи вкладки, когда шесть разделов делят ширину. */
-internal const val DATA_TAB_EVEN_SP = 10f
+/**
+ * Кегль подписи вкладки: один и тот же в ряду и в сетке.
+ *
+ * Раньше в сетке стоял кегль 13 sp, и длинное название в узкой ячейке на 320 dp обрезалось.
+ * Мелкая подпись одинакова везде, зато ни одно название не режется.
+ */
+internal const val DATA_TAB_SP = 10f
 
 /** Поровну в одну строку или сеткой: ширина решает вместе с системным шрифтом. */
 internal fun dataTabsEven(contentDp: Int, fontScale: Float): Boolean =
@@ -564,9 +545,8 @@ internal fun dataTabColumns(contentDp: Int, fontScale: Float): Int = when {
 private fun DataJumpBar(modifier: Modifier = Modifier, current: DataJump?, onJump: (DataJump) -> Unit) {
     BoxWithConstraints(modifier.fillMaxWidth().background(Kit.Bg).padding(top = 4.dp)) {
         val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-        val even = dataTabsEven(maxWidth.value.toInt(), scale)
         val columns = dataTabColumns(maxWidth.value.toInt(), scale)
-        val labelSp = if (even) DATA_TAB_EVEN_SP else KitType.Label
+        val labelSp = DATA_TAB_SP
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad),
             verticalArrangement = Arrangement.spacedBy(6.dp),

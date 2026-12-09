@@ -69,7 +69,7 @@ private fun ToolsContent(state: AppState, onTool: (String) -> Unit, title: Boole
         KitEmpty("Пока пусто. Акции, биткоин, вклад или валюта: добавьте и задайте свою доходность.")
     } else {
         profile.tools.forEach { tool ->
-            KitRow(tool.name, value = toolRowText(tool), onClick = { onTool(tool.id.v) })
+            KitRow(tool.name, value = toolRowText(tool, profile.accounts), wide = true, onClick = { onTool(tool.id.v) })
         }
     }
     EditButton("Добавить вложение", "tool-add", Modifier.fillMaxWidth()) { onTool("") }
@@ -94,7 +94,7 @@ private fun PortfoliosContent(
     val profile = state.profile ?: return
     if (title) KitTitle("Портфели")
     if (profile.portfolios.isEmpty()) {
-        KitEmpty("Пока пусто. Портфель это несколько вложений с долями: из них видно худший, обычный и лучший год.")
+        KitEmpty("Пока пусто. Портфель это несколько вложений с долями: из них видно пессимистичный, базовый и оптимистичный год.")
     } else {
         profile.portfolios.forEach { portfolio ->
             KitRow(
@@ -106,8 +106,8 @@ private fun PortfoliosContent(
     }
     EditButton("Добавить портфель", "portfolio-add", Modifier.fillMaxWidth()) { onPortfolioEdit("") }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        EditNote("Худший год это не среднее: в кризис падает всё сразу, поэтому исходы считаются по границам.")
-        EditNote("Обычный год считается, когда у всех частей состава есть доходность: выдумывать её нельзя.")
+        EditNote("Пессимистичный год это не среднее: в кризис падает всё сразу, поэтому исходы считаются по границам.")
+        EditNote("Базовый год считается, когда у всех частей состава есть доходность: выдумывать её нельзя.")
     }
 }
 

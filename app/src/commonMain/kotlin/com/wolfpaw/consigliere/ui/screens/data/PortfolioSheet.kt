@@ -110,7 +110,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
             KitLabel("Сначала добавьте вложение: портфель это доли вложений.")
             EditButton("Понятно", "portfolio-no-tools", Modifier.fillMaxWidth()) { onClose() }
         } else {
-            KitLabel("Сумма и доли на дату. Обычный год считается по доходности, которую вы задали инструментам.")
+            KitLabel("Сумма и доли на дату. Базовый год считается по доходности, которую вы задали вложениям.")
 
             KitCard {
                 KitTitle("Портфель")
@@ -133,7 +133,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
                     color = Kit.Accent,
                     fontSize = KitType.Emphasis.sp,
                 )
-                EditNote("Инфляция это ваше ожидание. На неё уменьшается обычный исход, чтобы видеть сегодняшние деньги.")
+                EditNote("Инфляция это ваше ожидание. На неё уменьшается базовый исход, чтобы видеть сегодняшние деньги.")
             }
 
             KitCard {

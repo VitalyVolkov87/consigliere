@@ -48,9 +48,9 @@ fun LevelSheet(state: AppState, onClose: () -> Unit) {
     var calendarOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    ExplainSheet("Сколько на жизнь", onClose) {
+    ExplainSheet("Свободные траты", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MoneyRow("сейчас на жизнь", rubText(month?.level ?: Kop(0)) + "\u00A0₽", tag = "level-now")
+            MoneyRow("сейчас свободных трат", rubText(month?.level ?: Kop(0)) + "\u00A0₽", tag = "level-now")
             MoneyRow("по расчёту выходит", rubText(month?.capacity ?: Kop(0)) + "\u00A0₽", tag = "level-capacity")
             KitLabel("Сумма берётся как есть: рост дохода её не поднимает, понизить её может только человек.")
 
