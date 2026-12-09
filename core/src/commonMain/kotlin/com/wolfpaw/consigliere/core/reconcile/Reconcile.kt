@@ -134,7 +134,9 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
         val observedOwn = obs.balance.v
         val observed = rateFor(profile.rates, acc.currency, obs.date).rub(observedOwn).v
         val delta = observed - expected
-        val since = seenOn[obs.account] ?: profile.startDate
+        // Без прошлой сверки отсчёт начинается с самого дня наблюдения: иначе первая сверка через
+        // полгода получала «где прошло больше дней» и уезжала в январь, а деньги месяца оставались.
+        val since = seenOn[obs.account] ?: obs.date
         val choice = partFor(months, since, obs.date)
         val card = acc.kind == Account.Kind.CREDIT_CARD
 

@@ -37,6 +37,7 @@ import com.wolfpaw.consigliere.core.plan.PlanMonth
 import com.wolfpaw.consigliere.core.plan.ShortagePolicy
 import com.wolfpaw.consigliere.core.plan.planMonths
 import com.wolfpaw.consigliere.core.reconcile.ReconcileResult
+import com.wolfpaw.consigliere.core.reconcile.planMoneyOn
 import com.wolfpaw.consigliere.core.reconcile.reconcile
 import com.wolfpaw.consigliere.core.report.PeriodSpend
 import com.wolfpaw.consigliere.core.report.SpendCompare
@@ -2458,9 +2459,35 @@ class Engine(
 
     /**
      * Свободные деньги на дату: свои счета и наличные минус долг карт, без защищённых счетов.
-     * Считаются по плану: стартовые деньги плюс доходы минус обязательства минус жизнь.
+     *
+     * Пока сверки не было, это прогноз по плану: стартовые деньги плюс доходы минус обязательства
+     * минус жизнь. После сверки это факт из последних наблюдений плюс движение плана от дня
+     * наблюдения до [d]. Поправка сверки в факте уже есть, поэтому её из движения вычитаем, иначе
+     * один и тот же перерасход считался бы дважды.
      */
     fun freeMoneyOn(d: Date): Kop {
+        val last = profile.observations.filter { it.date <= d }.maxByOrNull { it.date }
+        if (last != null) {
+            // Факт на день последней сверки: остатки наблюдений и привязанные движения, без раздачи плана.
+            val fact = accountEstimatesOn(last.date, allocateToPlan = false)
+                .filter { !it.protectedMoney && !it.rateMissing }
+                .sumOf { it.rub.v }
+            // Движение плана от дня сверки до d без поправок сверки: поправки уже в факте.
+            val monthAtD = plan.lastOrNull { it.ym <= d.ym } ?: plan.lastOrNull() ?: return Kop(fact)
+            val monthAtLast = plan.firstOrNull { it.ym == last.date.ym } ?: monthAtD
+            // moneyOn в конце месяца отдаёт moneyEnd, где поправка месяца уже сидит. Поправки
+            // прошлых месяцев сидят в начале каждого следующего месяца. Убираем их, чтобы
+            // движение плана было только доходами, обязательствами и жизнью.
+            fun withoutCorrections(m: MonthBudget, date: Date): Long {
+                val before = reconciliation.moneyDeltaByMonth
+                    .filterKeys { it < m.ym }
+                    .values.sumOf { it.v }
+                val own = if (date >= m.ym.last) reconciliation.moneyDelta(m.ym).v else 0L
+                return m.moneyOn(date).v - before - own
+            }
+            val planMove = withoutCorrections(monthAtD, d) - withoutCorrections(monthAtLast, last.date)
+            return Kop(fact + planMove)
+        }
         val month = plan.lastOrNull { it.ym <= d.ym } ?: return profile.startMoney
         if (d.ym > plan.last().ym) return plan.last().moneyEnd
         // В последний день месяца moneyOn отдаёт moneyEnd, где поправка сверки уже есть.
