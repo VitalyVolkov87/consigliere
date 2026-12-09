@@ -246,6 +246,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         val feedHeaderItems = (if (showBlank) 1 else 0) +
             (if (state.backupSource != null) 1 else 0) +
             2 + blocks.size
+    // Шаг «Лента записей» сначала прокручивает список к заголовку ленты: без этого подсветка
+    // хватала низ экрана, где стоят «Категории трат» и предупреждения (слова владельца 10.12).
+    LaunchedEffect(state.tourStep) {
+        if (state.tourStep == 4) {
+            state.moneyList.animateScrollToItem((feedHeaderItems - 1).coerceAtLeast(0))
+        }
+    }
     // Только что созданная запись: полоса отмены гаснет сама через шесть секунд.
     // Пока полоса стоит, лента получает нижний отступ на её высоту и прокручивается к самой записи,
     // а не в конец месяца: человек видит, что именно попало в ленту (слова владельца 04.12).
@@ -295,7 +302,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             item {
                 KitButton(
                     "Операция",
-                    Modifier.fillMaxWidth().testTag("money-operation"),
+                    Modifier.fillMaxWidth().testTag("money-operation").tourTarget("money-operation"),
                     icon = KitIcon.PLUS,
                     fullWidth = true,
                 ) { openOperation() }
@@ -858,20 +865,20 @@ private fun MonthBar(now: MoneyView, onPick: (Int) -> Unit, selected: Int?) {
             }
         }
         Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            // Дни до начала первой части остаются пустыми: профиль, начатый 6-го, не сдвигает
+            // полосу влево, а показывает весь месяц и пустое место до старта (слова владельца 10.12).
+            if (scale.leadDays > 0) Spacer(Modifier.weight(scale.leadDays.toFloat()))
             now.parts.forEachIndexed { i, p ->
-                val weight = (p.end.epochDay - p.start.epochDay + 1) / totalDays
-                Segment(now, i, p, weight, selected == i) { onPick(i) }
+                val weight = (p.end.epochDay - p.start.epochDay + 1).toFloat()
+                Segment(now, i, p, weight / totalDays, selected == i) { onPick(i) }
             }
+            if (scale.trailDays > 0) Spacer(Modifier.weight(scale.trailDays.toFloat()))
         }
         // Подписи дат ставятся точно под границами отрезков, а не растягиваются по всей ширине.
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 14.dp)) {
             val w = maxWidth
-            val marks = buildList {
-                add(scale.first.d to 0f)
-                now.parts.drop(1).forEach { p ->
-                    add(p.start.d to ((p.start.epochDay - scale.first.epochDay).toFloat() / totalDays))
-                }
-                add(scale.last.d to 1f)
+            val marks = scale.marks.map { day ->
+                day to ((day - scale.first.d).toFloat() / totalDays)
             }
             // Подписи не наезжают друг на друга: при 320 dp и шрифте 2,0 «30» и «31» слипались
             // в «3031» (`B-232`). Идём с конца, чтобы последний день месяца остался виден.

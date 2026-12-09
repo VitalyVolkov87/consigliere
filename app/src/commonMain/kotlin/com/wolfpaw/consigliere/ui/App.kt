@@ -90,6 +90,9 @@ fun App(state: AppState) {
                     onStart = { state.openWizard() },
                     hasDraft = state.hasDraft,
                     onContinue = { state.openWizard() },
+                    // Готовый файл профиля можно открыть сразу: мастер для этого не нужен
+                    // (слова владельца 10.12). На платформе без выбора файла кнопки не будет.
+                    onImport = FileTransfer.import,
                 )
                 state.wizardOpen -> WizardScreen(
                     state,

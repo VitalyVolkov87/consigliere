@@ -34,7 +34,7 @@ import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconView
-import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
@@ -193,17 +193,38 @@ internal fun WarnPage(
                     "Настройте перевод с другого счёта, и приложение учтёт его в плане: проверка нехватки " +
                     "станет точной.",
             )
-            // Каждый счёт со своим месячным платежом: видно, о каких деньгах речь.
-            card.parts.forEach { (name, monthly) ->
-                KitRow(name, value = rubText(monthly) + " ₽ в месяц")
+            // Каждый счёт со своим месячным платежом и своей кнопкой: перевод настраивается
+            // по одному счёту, и список говорит, на какие именно (слова владельца 10.12).
+            card.parts.forEach { (short, monthly) ->
+                Row(
+                    Modifier.fillMaxWidth().testTag("warn-transfer-row-" + short.account.v),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        KitText(short.name, size = KitType.Body, weight = FontWeight.Medium)
+                        KitText(
+                            if (monthly.v > 0L) rubText(monthly) + " ₽ в месяц"
+                            else "не хватает " + rubText(short.missing) + " ₽ к " + shortDay(short.date),
+                            color = Kit.Muted,
+                            size = KitType.Label,
+                        )
+                    }
+                    KitQuietButton(
+                        "Перевод",
+                        Modifier.testTag("warn-transfer-setup-" + short.account.v),
+                        description = "Настроить перевод на счёт " + short.name,
+                    ) {
+                        // Сумма перевода та же, что стоит в строке: месячный платёж счёта.
+                        // Нехватка это разовое покрытие минуса, а человек настраивает регулярный перевод.
+                        onTransfer(if (monthly.v > 0L) short.copy(missing = monthly) else short)
+                    }
+                }
             }
-            // Действие это перевод, а не привязка дохода (слова владельца 05.12, `B-313`): на карту
-            // можно не получать доход и всё равно вносить на неё платежи переводами.
-            KitButton(
-                "Настроить перевод",
-                Modifier.fillMaxWidth().testTag("warn-transfer-setup"),
-                fullWidth = true,
-            ) { card.shorts.firstOrNull()?.let(onTransfer) }
+            KitLabel(
+                if (card.parts.size == 1) "Откроется новая запись с готовым переводом: счёт, сумма и дата."
+                else "У каждого счёта своя кнопка: откроется новая запись с готовым переводом.",
+            )
         }
         is WarnCard.SetAside -> ExplainSheet("Отложенное в минусе", onClose) {
             KitLabel(

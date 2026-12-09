@@ -85,16 +85,14 @@ internal val TOUR_STEPS: List<TourStep> = listOf(
         text = "Полоса делит месяц на части и показывает, сколько в каждой осталось. Нажмите на часть, чтобы открыть её дни.",
     ),
     TourStep(
-        key = "money-feed-head",
+        key = "money-operation",
         title = "Новая запись",
         text = "«Операция» записывает трату. Обязательно только число, остальное можно оставить пустым.",
     ),
     TourStep(
-        key = "money-feed",
+        key = "money-feed-head",
         title = "Лента записей",
         text = "Каждая строка это трата или доход. Нажмите на строку, чтобы поправить сумму, категорию или счёт.",
-        capHeightDp = 170,
-        capFromBottom = true,
     ),
     TourStep(
         key = "plan-chart",

@@ -81,12 +81,12 @@ import com.wolfpaw.consigliere.ui.kit.fontStepOf
 /** Одна строка ввода: счёт, чем приложение его оценивает и что подставлено в поле. */
 internal data class BalanceRow(
     val account: Account,
-    /** Оценка приложения: остаток своих денег, а у карты долг. */
+    /** Оценка приложения: остаток своих денег, а у карты доступный остаток (лимит минус долг). */
     val estimate: Kop,
     /** Что подставлено в поле: последний известный остаток, а если его нет, то оценка. */
     val prefill: Kop,
-    /** Остаток своих денег у карты: он живёт рядом с долгом. */
-    val ownPrefill: Kop,
+    /** Лимит карты; у остальных счетов ноль. Доступный остаток считается от него. */
+    val limit: Kop,
     /** «по расчёту 10 000 ₽»: нажатие подставляет число в поле. */
     val estimateText: String,
     /** «сверено 15 ноября» или «не проверен». */
@@ -97,12 +97,13 @@ internal data class BalanceRow(
 
 /**
  * Группы ввода по порядку макета: свои деньги, накопления, кредитные карты. Накопления решает галочка
- * счёта, а не вид; у кредитной карты спрашивают долг, поэтому её группа отдельная и главнее галочки.
+ * счёта, а не вид; у кредитной карты спрашивают доступный остаток, поэтому её группа отдельная
+ * и главнее галочки (слова владельца 10.12).
  */
-internal val groupTitles = listOf("СВОИ ДЕНЬГИ", "НАКОПЛЕНИЯ", "КРЕДИТНЫЕ КАРТЫ · ДОЛГ")
+internal val groupTitles = listOf("СВОИ ДЕНЬГИ", "НАКОПЛЕНИЯ", "КРЕДИТНЫЕ КАРТЫ · ДОСТУПНО")
 
 internal fun groupOf(acc: Account): String = when {
-    acc.kind == Account.Kind.CREDIT_CARD -> "КРЕДИТНЫЕ КАРТЫ · ДОЛГ"
+    acc.kind == Account.Kind.CREDIT_CARD -> "КРЕДИТНЫЕ КАРТЫ · ДОСТУПНО"
     acc.savings -> "НАКОПЛЕНИЯ"
     else -> "СВОИ ДЕНЬГИ"
 }
@@ -115,21 +116,24 @@ internal fun balanceRows(
     val seen = lastObservation(profile, acc.id, on)
     val card = acc.kind == Account.Kind.CREDIT_CARD
     val est = estimates[acc.id]
-    val estimate = est?.let { if (card) it.debt else it.balance }
-        ?: if (card) acc.debt else acc.balance
+    val limit = est?.limit ?: acc.limit
+    // У карты спрашивают не долг, а доступный остаток: лимит минус долг (слова владельца 10.12).
+    // Переплата сверх лимита входит в доступный остаток и даёт значение больше лимита.
+    val estimate = if (card) {
+        Kop(limit.v - (est?.debt ?: acc.debt).v)
+    } else {
+        est?.balance ?: acc.balance
+    }
     val prefill = when {
         seen == null -> estimate
-        card -> seen.debt
+        card -> Kop(seen.balance.v + limit.v - seen.debt.v)
         else -> seen.balance
     }
-    val ownEstimate = est?.balance ?: acc.balance
-    val limit = est?.limit ?: Kop(0)
     BalanceRow(
         account = acc,
         estimate = estimate,
         prefill = prefill,
-        // У карты свои деньги это переплата, а не расчётный остаток: по умолчанию 0.
-        ownPrefill = if (card) (seen?.balance ?: Kop(0)) else (seen?.balance ?: ownEstimate),
+        limit = limit,
         estimateText = "по расчёту " + moneyText(estimate.v, acc.currency),
         checked = if (seen == null) "не проверен" else "сверено " + relDay(seen.date, on),
         extra = rowExtra(acc, est, limit),
@@ -170,15 +174,10 @@ private fun lastObservation(profile: Profile, id: AccountId, on: Date): Observat
 
 internal fun draftOf(rows: List<BalanceRow>): MutableMap<String, String> =
     mutableStateMapOf<String, String>().apply {
-        rows.forEach { row ->
-            put(amountKey(row.account.id), rubText(row.prefill))
-            if (row.account.kind == Account.Kind.CREDIT_CARD) put(ownKey(row.account.id), rubText(row.ownPrefill))
-        }
+        rows.forEach { row -> put(amountKey(row.account.id), rubText(row.prefill)) }
     }
 
 internal fun amountKey(id: AccountId): String = id.v + "/amount"
-
-internal fun ownKey(id: AccountId): String = id.v + "/own"
 
 /**
  * Сумма из поля. Пустое поле это «счёт не проверен», а ноль, введённый руками, подтверждает нулевой
@@ -226,8 +225,9 @@ internal const val NOTHING_TO_SAVE: String = "Ни одного остатка �
  * Остатки, которые человек ввёл: по одному наблюдению на тронутый счёт.
  *
  * Пустое поле значит «счёт не проверен» и наблюдения не даёт, а ноль, введённый руками,
- * подтверждает нулевой остаток. У карты два числа: долг и свои деньги; что не введено,
- * остаётся как в профиле. Считает одна функция на два листа, второго пути записи нет.
+ * подтверждает нулевой остаток. У карты вводят доступный остаток, и из него собираются оба
+ * поля наблюдения: долг это лимит минус доступное, переплата это доступное минус лимит
+ * (слова владельца 10.12). Считает одна функция на два листа, второго пути записи нет.
  */
 internal fun observationsOf(
     rows: List<BalanceRow>,
@@ -239,14 +239,16 @@ internal fun observationsOf(
     if (touched[row.account.id.v] != true) return@mapNotNull null
     val acc = row.account
     val main = amountOf(draft[amountKey(acc.id)].orEmpty())
-    val own = amountOf(draft[ownKey(acc.id)].orEmpty())
     if (acc.kind == Account.Kind.CREDIT_CARD) {
+        val available = main ?: row.prefill
+        val debt = Kop((row.limit.v - available.v).coerceAtLeast(0L))
+        val own = Kop((available.v - row.limit.v).coerceAtLeast(0L))
         Observation(
             id = newId(),
             account = acc.id,
             date = on,
-            balance = own ?: acc.balance,
-            debt = main ?: acc.debt,
+            balance = own,
+            debt = debt,
             recordedAt = on,
         )
     } else {
@@ -286,16 +288,9 @@ internal fun BalanceCards(
                         onEdit(amountKey(row.account.id), text)
                         onTouch(row.account.id)
                     },
-                    onOwn = { text ->
-                        onEdit(ownKey(row.account.id), text)
-                        onTouch(row.account.id)
-                    },
                     onMatch = {
                         // «Совпало» это не пустое поле: остаток равен тому, что мы думали, и его надо записать.
                         onEdit(amountKey(row.account.id), rubText(row.prefill))
-                        if (row.account.kind == Account.Kind.CREDIT_CARD) {
-                            onEdit(ownKey(row.account.id), rubText(row.ownPrefill))
-                        }
                         onTouch(row.account.id)
                     },
                     monthlyWithoutIncome = hintOf(row.account.id),
@@ -350,7 +345,6 @@ internal fun BalanceCard(
     draft: Map<String, String>,
     edited: Boolean,
     onMain: (String) -> Unit,
-    onOwn: (String) -> Unit,
     onMatch: () -> Unit,
     /** Месячные платежи счёта без дохода и переводов: тогда под числом стоит причина и действие. */
     monthlyWithoutIncome: Kop? = null,
@@ -360,7 +354,7 @@ internal fun BalanceCard(
     val isCard = acc.kind == Account.Kind.CREDIT_CARD
     val stacked = fontStepOf(LocalDensity.current.fontScale).isBig
     val mainTag = "reconcile-amount-" + acc.id.v
-    val mainDescription = if (isCard) "Долг по карте " + acc.name else "Фактический остаток счёта " + acc.name
+    val mainDescription = if (isCard) "Доступный остаток карты " + acc.name else "Фактический остаток счёта " + acc.name
     Column(
         Modifier
             .fillMaxWidth()
@@ -390,21 +384,6 @@ internal fun BalanceCard(
             ) {
                 Column(Modifier.weight(1f)) { NameAndSub(row, edited, onMatch) }
                 AmountField(draft[amountKey(acc.id)].orEmpty(), onMain, mainDescription, mainTag)
-            }
-        }
-        if (isCard) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Свои деньги (переплата)", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
-                AmountField(
-                    value = draft[ownKey(acc.id)].orEmpty(),
-                    onValueChange = onOwn,
-                    description = "Свои деньги на карте, переплата сверх долга " + acc.name,
-                    tag = "reconcile-own-" + acc.id.v,
-                )
             }
         }
         DiffLine(
@@ -835,8 +814,10 @@ internal data class BalanceEntry(
     val isCard: Boolean,
     /** Править и удалять можно только последний ввод по счёту: прошлое не пересчитывается. */
     val editable: Boolean,
-    /** Главное число: у карты долг, а если долга нет, то переплата. */
+    /** Главное число сверки: у карты доступный остаток, у остальных остаток своих денег. */
     val shown: Kop,
+    /** Лимит карты: без него не пересчитать доступный остаток при правке. */
+    val limit: Kop = Kop(0),
 )
 
 internal data class BalanceMonth(val ym: YearMonth, val entries: List<BalanceEntry>)
@@ -870,7 +851,12 @@ internal fun balanceHistory(observations: List<Observation>, accounts: List<Acco
                         currency = acc?.currency ?: "RUB",
                         isCard = acc?.kind == Account.Kind.CREDIT_CARD,
                         editable = lastOfAccount[o.account] == o.id,
-                        shown = if (o.debt.v > 0L) o.debt else o.balance,
+                        shown = if (acc?.kind == Account.Kind.CREDIT_CARD) {
+                            Kop((acc.limit.v - o.debt.v + o.balance.v))
+                        } else {
+                            o.balance
+                        },
+                        limit = acc?.limit ?: Kop(0),
                     )
                 },
             )
@@ -881,11 +867,20 @@ internal fun balanceHistory(observations: List<Observation>, accounts: List<Acco
 }
 
 /**
- * Что записать в наблюдение, если человек поправил показанное число. У карты главное число это долг,
- * у остальных счетов остаток своих денег. Второе число карты правка не трогает.
+ * Что записать в наблюдение, если человек поправил показанное число.
+ *
+ * У карты главное число это доступный остаток: из него собираются долг (лимит минус доступное)
+ * и переплата (доступное минус лимит). У остальных счетов это остаток своих денег.
  */
-internal fun editedObservation(observation: Observation, isCard: Boolean, shown: Kop): Observation =
-    if (isCard) observation.copy(debt = shown) else observation.copy(balance = shown)
+internal fun editedObservation(observation: Observation, isCard: Boolean, shown: Kop, limit: Kop = Kop(0)): Observation =
+    if (isCard) {
+        observation.copy(
+            debt = Kop((limit.v - shown.v).coerceAtLeast(0L)),
+            balance = Kop((shown.v - limit.v).coerceAtLeast(0L)),
+        )
+    } else {
+        observation.copy(balance = shown)
+    }
 
 /** Разница введённого и расчётного: null значит «поле пустое, счёт не проверен». */
 internal fun balanceDiff(text: String, estimate: Kop): Kop? {
@@ -941,7 +936,7 @@ internal fun HistoryBody(state: AppState, profile: Profile, onEnter: () -> Unit)
                                 hint = "Сумма не разобрана: пишите 12 000 или 12000,50."
                             } else {
                                 state.replaceObservation(
-                                    editedObservation(entry.observation, entry.isCard, fresh),
+                                    editedObservation(entry.observation, entry.isCard, fresh, entry.limit),
                                 )
                                 editing = null
                             }
@@ -1014,7 +1009,7 @@ private fun HistoryRow(
             }
         }
         Text(
-            dateLabel(o.date) + " " + o.date.y + if (entry.isCard) " · долг" else " · остаток",
+            dateLabel(o.date) + " " + o.date.y + if (entry.isCard) " · доступно" else " · остаток",
             color = Kit.Muted,
             fontSize = KitType.Small.sp,
         )

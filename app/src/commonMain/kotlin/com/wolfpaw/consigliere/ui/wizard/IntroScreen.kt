@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.kit.BrandMark
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
@@ -48,6 +49,7 @@ import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconView
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 
@@ -78,6 +80,8 @@ fun IntroScreen(
     onStart: () -> Unit,
     hasDraft: Boolean = false,
     onContinue: () -> Unit = onStart,
+    /** Загрузка готового профиля из файла до мастера; null значит платформа не умеет выбирать файл. */
+    onImport: (() -> Unit)? = null,
 ) {
     var page by remember { mutableStateOf(0) }
     val copyScroll = rememberScrollState()
@@ -164,7 +168,7 @@ fun IntroScreen(
                                 IntroPicture(page)
                             }
 
-                            IntroBlock.ACTIONS -> IntroFooter(page, hasDraft, { page = it }, go)
+                            IntroBlock.ACTIONS -> IntroFooter(page, hasDraft, { page = it }, go, onImport = onImport)
                         }
                     }
                 }
@@ -215,7 +219,7 @@ fun IntroScreen(
 
             // Действия стоят внизу экрана, а не сразу под текстом: на большом экране между ними
             // была пустая полоса в половину экрана. На низком экране они в общем потоке.
-            if (!oneScroll) IntroFooter(page, hasDraft, { page = it }, go, withDots = false)
+            if (!oneScroll) IntroFooter(page, hasDraft, { page = it }, go, withDots = false, onImport = onImport)
         }
     }
 }
@@ -497,6 +501,8 @@ private fun IntroFooter(
     onPage: (Int) -> Unit,
     onPrimary: (IntroGo) -> Unit,
     withDots: Boolean = true,
+    /** Загрузка готового профиля до мастера: человеку с файлом не нужно проходить знакомство заново. */
+    onImport: (() -> Unit)? = null,
 ) {
     val actions = introActions(page, hasDraft)
     Column(
@@ -541,6 +547,16 @@ private fun IntroFooter(
                         ) { onPrimary(action.go) }
                     }
                 }
+            }
+        }
+        if (onImport != null) {
+            KitQuietButton(
+                "У меня уже есть файл профиля",
+                Modifier.fillMaxWidth().testTag("intro-import"),
+                description = "Загрузить готовый профиль из файла, не проходя мастер",
+            ) { onImport() }
+            FileTransfer.message?.takeIf { it.isNotBlank() }?.let { message ->
+                KitText(message, color = Kit.Muted, size = KitType.Label)
             }
         }
         IntroPrivacyLine()

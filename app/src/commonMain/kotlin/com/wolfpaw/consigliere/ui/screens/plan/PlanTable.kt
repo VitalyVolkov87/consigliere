@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -181,6 +180,21 @@ internal class PlanRow(
 }
 
 /**
+ * Границы привязки ленты чисел: начало таблицы и концы столбцов.
+ *
+ * Ноль входит всегда: без него начало таблицы считалось ближайшим к концу первого столбца,
+ * и при открытии «Доход» уезжал под закреплённый «Месяц».
+ */
+internal fun planSnapBoundaries(widthsPx: List<Int>): List<Int> = buildList {
+    add(0)
+    var left = 0
+    widthsPx.forEach { width ->
+        left += width
+        add(left)
+    }
+}
+
+/**
  * Куда встаёт лента чисел после прокрутки: на ближайшую границу столбца.
  *
  * Без привязки лента останавливается посередине столбца: крайнее число читается под чужим
@@ -283,7 +297,10 @@ fun PlanTable(
     ) {
         val layout = rememberPlanLayout(columns, shown, maxWidth, wide)
         // Один ScrollState на шапку и все строки: они едут вбок вместе.
-        val scroll = rememberScrollState()
+        // Позиция не переживает уход с экрана и смену набора: таблица открывается с «Месяца»
+        // и «Дохода», а не там, где её оставили в наборе «Кредиты» (слова владельца 10.12).
+        val scroll = remember { ScrollState(0) }
+        LaunchedEffect(set.id) { scroll.scrollTo(0) }
         // Лента чисел встаёт на границу столбца: без этого после прокрутки крайний столбец
         // остаётся разрезанным и число читается под чужим заголовком (B-71).
         val density = LocalDensity.current
@@ -292,11 +309,7 @@ fun PlanTable(
             // и не должна отменять себя своим же ключом.
             snapshotFlow { scroll.isScrollInProgress }.collect { moving ->
                 if (moving) return@collect
-                var left = 0
-                val boundaries = layout.widths.map { width ->
-                    left += with(density) { width.roundToPx() }
-                    left
-                }
+                val boundaries = planSnapBoundaries(layout.widths.map { with(density) { it.roundToPx() } })
                 val target = planSnapOffset(scroll.value, boundaries, scroll.maxValue)
                 if (target != scroll.value) scroll.animateScrollTo(target)
             }

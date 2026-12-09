@@ -39,9 +39,9 @@ internal sealed interface WarnCard {
      * называется «платежи без прихода», а действие это перевод: счёт, на который регулярно
      * переводят, получает честную нехватку ([Short]), а не эту карточку.
      */
-    data class NoIncome(val parts: List<Pair<String, Kop>>, val shorts: List<AccountShort>) : WarnCard {
+    data class NoIncome(val parts: List<Pair<AccountShort, Kop>>) : WarnCard {
         /** Имена счетов, на которые не приходит ни доход, ни перевод. */
-        val names: List<String> get() = parts.map { it.first }
+        val names: List<String> get() = parts.map { it.first.name }
         val monthly: Kop get() = Kop(parts.sumOf { it.second.v })
         override val title: String
             get() = if (names.size == 1) "«" + names[0] + "»: платежи без прихода" else "Платежи без прихода"
@@ -51,7 +51,8 @@ internal sealed interface WarnCard {
             } else {
                 "на этот счёт не приходит ни доход, ни перевод"
             }
-        override val talk: String get() = title + ". " + value + ". Настроить перевод"
+        override val talk: String
+            get() = title + ". " + value + ". " + (if (parts.size == 1) "Настроить перевод" else "Настроить перевод по каждому счёту")
     }
 
     /** Отложенное в минусе: обязательные платежи и желаемое отложить больше, чем есть. */
@@ -95,8 +96,9 @@ internal fun warnCards(
     if (unfunded.isNotEmpty()) {
         add(
             WarnCard.NoIncome(
-                parts = unfunded.map { it.name to (payByAccount[it.account] ?: Kop(0)) },
-                shorts = unfunded,
+                // Каждый счёт со своим месячным платежом и своей кнопкой: одно действие
+                // не может настроить перевод сразу на несколько счетов (слова владельца 10.12).
+                parts = unfunded.map { it to (payByAccount[it.account] ?: Kop(0)) },
             ),
         )
     }

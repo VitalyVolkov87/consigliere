@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Currencies
@@ -1549,8 +1550,32 @@ private fun OpAccountGrid(
         choices.flatMap { accountTileLines(it.name) }.flatMap { it.split(' ') }.filter { it.isNotBlank() }
     }
     val wordWidthDp = widestLabelDp(words, KitType.Body, FontWeight.Bold)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val fontScale = density.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = accountColumns(maxWidth.value, LocalDensity.current.fontScale, wordWidthDp)
+        val columns = accountColumns(maxWidth.value, fontScale, wordWidthDp)
+        // Сколько строк занимает самое длинное имя в плитке такой ширины. Все плитки получают
+        // одно и то же число строк, иначе ряд с коротким именем ниже ряда с длинным
+        // (слова владельца 10.12: «кнопки счетов разные по высоте»).
+        val labelWidthPx = with(density) {
+            (tileWidthDp(maxWidth.value, columns) - 2 * AccountTilePadDp).dp.roundToPx()
+        }.coerceAtLeast(1)
+        val tileLines = remember(choices, columns, labelWidthPx, fontScale) {
+            val style = TextStyle(
+                fontSize = KitType.Body.sp,
+                lineHeight = KitType.EmphasisLine.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            choices.maxOfOrNull { choice ->
+                measurer.measure(
+                    accountTileLines(choice.name).joinToString("\n"),
+                    style = style,
+                    constraints = Constraints(maxWidth = labelWidthPx),
+                    maxLines = 6,
+                ).lineCount.coerceAtLeast(1)
+            } ?: 1
+        }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TileGapDp.dp)) {
             gridRows(choices, columns).forEach { row ->
                 Row(
@@ -1561,6 +1586,7 @@ private fun OpAccountGrid(
                         OpAccountTile(
                             choice = choice,
                             on = choice.id == selected,
+                            lines = tileLines,
                             modifier = Modifier.weight(1f),
                         ) { onPick(choice.id!!) }
                     }
@@ -1576,7 +1602,7 @@ private fun OpAccountGrid(
  * Выбранный счёт залит кобальтом и написан полужирным, остальные стоят на поверхности.
  */
 @Composable
-private fun OpAccountTile(choice: AccountChoice, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun OpAccountTile(choice: AccountChoice, on: Boolean, lines: Int, modifier: Modifier, onClick: () -> Unit) {
     // Значок и цвет от вида счёта, как у категорий (решение владельца 01.12, `B-218`):
     // карта, наличные, вклад и брокерский счёт отличаются с первого взгляда.
     val tint = if (on) Kit.OnCobalt else choice.kind?.let { accountTint(it) } ?: Kit.Muted
@@ -1600,7 +1626,9 @@ private fun OpAccountTile(choice: AccountChoice, on: Boolean, modifier: Modifier
             lineHeight = KitType.EmphasisLine.sp,
             fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
             textAlign = TextAlign.Center,
-            maxLines = 4,
+            // Столько строк, сколько занимает самое длинное имя в сетке: плитки одной высоты.
+            minLines = lines,
+            maxLines = lines,
         )
     }
 }

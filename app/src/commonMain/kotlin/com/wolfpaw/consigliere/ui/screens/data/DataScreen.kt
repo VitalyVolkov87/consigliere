@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -33,7 +35,6 @@ import com.wolfpaw.consigliere.ui.BackLevel
 import com.wolfpaw.consigliere.ui.NavLevelKind
 import com.wolfpaw.consigliere.ui.NestedScreen
 import com.wolfpaw.consigliere.ui.categories.ALL_CATEGORIES
-import com.wolfpaw.consigliere.ui.kit.FontStep
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
@@ -41,7 +42,6 @@ import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitStrip
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
-import com.wolfpaw.consigliere.ui.kit.fontStepOf
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.settings.SettingsSheet
 
@@ -498,81 +498,40 @@ internal fun jumpTalk(jump: DataJump, current: Boolean): String =
     jumpLabel(jump) + if (current) ", вы здесь" else ""
 
 /**
- * Ширина, при которой шесть разделов делят экран поровну.
+ * Кегль подписи вкладки: мелкий, чтобы длинное название не резалось в тесной вкладке.
  *
- * Вкладки называют своё содержимое (слова владельца 09.12, `B-415`), и самое длинное название это
- * «Обязательства»: 13 знаков при 10 sp занимают около 63 dp подписи и 8 dp полей, то есть 72 dp
- * на вкладку. Шесть таких вкладок с пятью просветами по 6 dp и полями экрана требуют 494 dp.
- * Телефон (320-411 dp) в один ряд их не берёт: там вкладки идут сеткой три на два.
- * В ряд их видит планшет, где ширина позволяет.
- */
-internal const val DATA_TABS_EVEN_DP = 494
-
-/**
- * Кегль подписи вкладки: один и тот же в ряду и в сетке.
- *
- * Раньше в сетке стоял кегль 13 sp, и длинное название в узкой ячейке на 320 dp обрезалось.
- * Мелкая подпись одинакова везде, зато ни одно название не режется.
+ * Раньше в сетке стоял кегль 13 sp, и «Обязательства» на 320 dp обрезались. Мелкая подпись
+ * осталась, но раскладка теперь другая: вкладки идут одной лентой и листаются.
  */
 internal const val DATA_TAB_SP = 10f
 
-/** Поровну в одну строку или сеткой: ширина решает вместе с системным шрифтом. */
-internal fun dataTabsEven(contentDp: Int, fontScale: Float): Boolean =
-    contentDp >= DATA_TABS_EVEN_DP && fontStepOf(fontScale) == FontStep.NORMAL
-
 /**
- * Сколько вкладок в ряду.
+ * Полоса частей: шесть вкладок одной лентой, которая листается вбок.
  *
- * Шесть в строку, когда все подписи влезают; иначе три, а на крупном шрифте две:
- * подпись не режется и не уезжает за край, ряд не листается (слова владельца 08.12).
- */
-internal fun dataTabColumns(contentDp: Int, fontScale: Float): Int = when {
-    dataTabsEven(contentDp, fontScale) -> 6
-    fontStepOf(fontScale) == FontStep.NORMAL -> 3
-    else -> 2
-}
-
-/**
- * Полоса частей: шесть вкладок стоят ровной сеткой и не листаются.
- *
- * Решение владельца 04.12: «Влезают все шесть». На 411 dp и шрифте 1,0 каждой вкладке достаётся
- * около 61 dp, «Настройкам» при 10 sp нужно 51 dp подписи и 8 dp полей, поэтому все шесть стоят
- * одной строкой. Где места не хватает (360 dp и уже, крупный шрифт), вкладки идут сеткой
- * три на два или два на три. Слова владельца 08.12: кнопки одного ряда одного размера и по сетке.
- * Боковой прокрутки больше нет: шестая вкладка на 360 dp обрезалась краем экрана.
+ * Слова владельца 10.12: вкладки не должны вставать в два ряда, нужна прокрутка. Поэтому
+ * на телефоне все шесть идут одной строкой, каждая по своей подписи и не уже 64 dp,
+ * а не влезающие уходят за правый край и достаются сдвигом. Слова владельца 08.12 о сетке
+ * три на два отменены.
  */
 @Composable
 private fun DataJumpBar(modifier: Modifier = Modifier, current: DataJump?, onJump: (DataJump) -> Unit) {
-    BoxWithConstraints(modifier.fillMaxWidth().background(Kit.Bg).padding(top = 4.dp)) {
-        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-        val columns = dataTabColumns(maxWidth.value.toInt(), scale)
-        val labelSp = DATA_TAB_SP
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            DataJump.entries.chunked(columns).forEach { row ->
-                androidx.compose.foundation.layout.Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    row.forEach { jump ->
-                        DataJumpTab(
-                            jump = jump,
-                            selected = jump == current,
-                            onJump = onJump,
-                            modifier = Modifier.weight(1f),
-                            labelSp = labelSp,
-                            sidePad = 4.dp,
-                        )
-                    }
-                    // Пустые ячейки последнего ряда держат ширину остальных вкладок: одна
-                    // вкладка не растягивается на всю строку и не выбивается из сетки.
-                    repeat(columns - row.size) {
-                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
+    androidx.compose.foundation.layout.Row(
+        modifier
+            .fillMaxWidth()
+            .background(Kit.Bg)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = Kit.ScreenPad, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        DataJump.entries.forEach { jump ->
+            DataJumpTab(
+                jump = jump,
+                selected = jump == current,
+                onJump = onJump,
+                modifier = Modifier.widthIn(min = 64.dp),
+                labelSp = DATA_TAB_SP,
+                sidePad = 8.dp,
+            )
         }
     }
 }
