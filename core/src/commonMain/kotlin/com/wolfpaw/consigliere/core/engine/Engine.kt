@@ -2223,12 +2223,9 @@ class Engine(
         // План без поправок сверки: нужен сверке как прогноз, чтобы не было замкнутого круга.
         val basePlan = buildPlan(levels, capacityBase, { Kop(0) }, withCarry = false, monthFlows, emptyMap())
         val rec = reconcile(profile, basePlan)
-        // Ёмкость с поправками сверки, тоже на горизонте нормы.
-        val capacityFinal = planMonths(
-            normMonths.map { ym -> Kop(freeFlow(ym).v + rec.moneyDelta(ym).v) },
-            profile.startMoney,
-        )
-        val finalPlan = buildPlan(levels, capacityFinal, { ym -> rec.moneyDelta(ym) }, withCarry = true, monthFlows, rec.correctionByPart)
+        // Сверка не меняет норму месяца: она уменьшает остаток, а не доступные свободные деньги.
+        // Ёмкость без поправок остаётся и в итоговом плане, поправка идёт только в деньги.
+        val finalPlan = buildPlan(levels, capacityBase, { ym -> rec.moneyDelta(ym) }, withCarry = true, monthFlows, rec.correctionByPart)
 
         val policy = profile.remainderPolicy
         val free = LinkedHashMap<YearMonth, Kop>(months.size)
