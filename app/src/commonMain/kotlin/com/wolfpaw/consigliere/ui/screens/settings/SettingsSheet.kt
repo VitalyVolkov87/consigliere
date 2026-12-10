@@ -69,6 +69,11 @@ fun SettingsSheet(
     onProfiles: () -> Unit = {},
     onLevel: () -> Unit = {},
     onRemainder: () -> Unit = {},
+    /**
+     * Заголовок с кнопкой назад. У вкладки «Настройки» его нет: вкладки это верхний уровень,
+     * полоса разделов уже показывает, где человек, а назад ведут нижние вкладки и системная кнопка.
+     */
+    showHeader: Boolean = true,
 ) {
     var note by remember { mutableStateOf<String?>(null) }
     var lockAsk by remember { mutableStateOf<String?>(null) }
@@ -79,7 +84,7 @@ fun SettingsSheet(
     var rateProblem by remember { mutableStateOf<String?>(null) }
     var rateCalendar by remember { mutableStateOf(false) }
 
-    ExplainSheet("Настройки", onClose) {
+    ExplainSheet("Настройки", onClose, compact = !showHeader) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
                 KitRow("Профили", onClick = onProfiles)

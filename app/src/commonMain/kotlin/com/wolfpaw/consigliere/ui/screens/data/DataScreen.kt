@@ -97,6 +97,7 @@ private fun DataSettingsScreen(
                 onProfiles = onProfiles,
                 onLevel = { onOpen(Section.LEVEL) },
                 onRemainder = { onOpen(Section.REMAINDER) },
+                showHeader = false,
             )
         }
     }
