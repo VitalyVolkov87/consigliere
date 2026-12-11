@@ -44,6 +44,7 @@ import com.wolfpaw.consigliere.core.model.CardTerms
 import com.wolfpaw.consigliere.core.model.Cashback
 import com.wolfpaw.consigliere.core.model.CashbackCategory
 import com.wolfpaw.consigliere.core.model.GraceMode
+import com.wolfpaw.consigliere.core.model.withAccountAndFact
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.cashback.CASHBACK_DEBT_HINT
 import com.wolfpaw.consigliere.ui.cashback.CASHBACK_HINT
@@ -483,13 +484,10 @@ internal fun AccountForm(
                     if (acc == null) {
                         error = "Проверьте название и суммы: пустое название, кривое число или долг у счёта без кредитной карты"
                     } else {
-                        val id = acc.id
+                        // Правка остатка это факт: она становится наблюдением на сегодня, иначе
+                        // «Свои деньги» её не увидят (решение владельца 11.12, `B-440`).
                         state.edit { p ->
-                            if (isNew) {
-                                p.copy(accounts = p.accounts + acc)
-                            } else {
-                                p.copy(accounts = p.accounts.map { if (it.id == id) acc else it })
-                            }
+                            p.withAccountAndFact(acc, state.asOf) { state.newObservationId() }
                         }
                         onClose()
                     }

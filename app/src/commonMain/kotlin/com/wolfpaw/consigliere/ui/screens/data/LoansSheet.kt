@@ -132,7 +132,10 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
                 }
                 KitButton("Добавить кредит", Modifier.fillMaxWidth().testTag("loans-add"), fullWidth = true) { adding = true }
                 profile.loans.forEach { loan ->
-                    LoanCard(loan, state.asOf, profile.accounts) { editing = loan.id.v }
+                    // Остаток на сегодня, а не сумма из профиля: тот же расчёт, что в «Обязательствах»
+                    // и в карточке кредита, иначе два экрана называют разные числа про один долг.
+                    val left = state.engine?.loanBalanceOn(loan.id, state.asOf) ?: loan.balance
+                    LoanCard(loan, state.asOf, left, profile.accounts) { editing = loan.id.v }
                 }
             }
             KitLabel(
@@ -148,7 +151,7 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
  * Нажатие открывает карточку на правку.
  */
 @Composable
-private fun LoanCard(loan: Loan, asOf: Date, accounts: List<Account>, onOpen: () -> Unit) {
+private fun LoanCard(loan: Loan, asOf: Date, left: Kop, accounts: List<Account>, onOpen: () -> Unit) {
     val rate = loan.rateOn(asOf)
     val payment = loan.paymentOn(asOf)
     val account = accounts.firstOrNull { it.id == loan.account }?.let { "списание: " + it.name } ?: "без счёта списания"
@@ -157,7 +160,7 @@ private fun LoanCard(loan: Loan, asOf: Date, accounts: List<Account>, onOpen: ()
         onClick = onOpen,
         talk = "Кредит " + loan.name + ", открыть карточку",
     ) {
-        KitRow(loan.name, Modifier.testTag("loan-rest-" + loan.id.v), value = rubText(loan.balance) + "\u00A0₽")
+        KitRow(loan.name, Modifier.testTag("loan-rest-" + loan.id.v), value = rubText(left) + "\u00A0₽")
         val hint = payoffHint(
             loan.balance, rate, payment, loan.day, asOf.ym, loan.skipsFrom(asOf.ym),
             loan.kind, loan.termMonths, loan.graceFrom, loan.graceMonths,

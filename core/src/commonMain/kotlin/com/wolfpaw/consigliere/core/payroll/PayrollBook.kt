@@ -86,7 +86,7 @@ class PayrollBook(
             if (end != null && x.first > end) continue
             val p = slip(job, x)
             if (p.salaryDate.ym == ym) {
-                out += JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.salaryGross, Kop(maxOf(0L, p.ndfl.v - p.advanceNdfl.v)), x)
+                out += JobPay(p.salaryDate, "Зарплата за ${monthName(x)}", "salary:${job.id}:$x", p.salaryGross + p.watch, Kop(maxOf(0L, p.ndfl.v - p.advanceNdfl.v)), x)
             }
             if (p.advanceDate.ym == ym) out += JobPay(p.advanceDate, "Аванс за ${monthName(x)}", "advance:${job.id}:$x", p.advanceGross, p.advanceNdfl, x)
         }

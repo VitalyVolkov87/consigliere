@@ -1719,7 +1719,15 @@ internal fun OpSelectedCategory(selected: String, tag: String) {
  * «Назад» снимает только его.
  */
 @Composable
-internal fun OpCalendar(asOf: Date, selected: Date, ops: List<Op>, onPick: (Date) -> Unit, onClose: () -> Unit) {
+internal fun OpCalendar(
+    asOf: Date,
+    selected: Date,
+    ops: List<Op>,
+    onPick: (Date) -> Unit,
+    onClose: () -> Unit,
+    /** Что сказать про будущий день. null значит слова записи человека; факт говорит свои. */
+    futureHint: String? = null,
+) {
     var draft by remember { mutableStateOf(selected) }
     var month by remember { mutableStateOf(selected.ym) }
     val shift = (month.y - asOf.y) * 12 + (month.m - asOf.m)
@@ -1798,8 +1806,8 @@ internal fun OpCalendar(asOf: Date, selected: Date, ops: List<Op>, onPick: (Date
         }
         if (draft > asOf) {
             OpInfo(
-                dateLabel(draft) + " в будущем. Запись станет планом на этот день: состав части она объяснит, " +
-                    "а деньги не двинет.",
+                futureHint ?: (dateLabel(draft) + " в будущем. Запись станет планом на этот день: " +
+                    "состав части она объяснит, а деньги не двинет."),
             )
         }
     }

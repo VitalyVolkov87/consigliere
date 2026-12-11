@@ -66,6 +66,11 @@ data class AccountEstimate(
     val limit: Kop = Kop(0),
     /** Когда счёт сверяли последний раз; null - ни разу. */
     val lastSeen: Date? = null,
+    /**
+     * Счёт ни разу не сверяли. В факте его начальный остаток всё равно входит в сумму,
+     * но человек видит пометку «не сверен» и знает, что число может быть старым.
+     */
+    val unchecked: Boolean = false,
     /** Галочка «Накопления»: такой счёт не входит в свободные деньги. */
     val savings: Boolean = false,
     /** Валюта счёта: код из справочника. */
@@ -254,6 +259,7 @@ fun accountEstimates(
             net = own,
             limit = limit,
             lastSeen = lastSeen[a.id],
+            unchecked = lastSeen[a.id] == null,
             savings = a.savings,
             currency = rate.currency,
             rub = rub,

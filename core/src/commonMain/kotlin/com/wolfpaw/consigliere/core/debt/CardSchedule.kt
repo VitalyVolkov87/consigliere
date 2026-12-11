@@ -324,8 +324,12 @@ fun cardSchedule(
         processAt(at)
         if (owed == 0L) {
             rows += close(at)
-            rows += leftovers()
-            return rows
+            // Долг закрыт, но после этой даты может быть новая покупка: график не заканчивается,
+            // иначе трата после погашения осталась бы без платежа (B-446).
+            if (draw >= draws.size && buy >= buys.size && prepay >= prepays.size) {
+                rows += leftovers()
+                return rows
+            }
         }
     }
 
@@ -337,9 +341,12 @@ fun cardSchedule(
             processAt(at)
             if (owed == 0L) {
                 // Долг закрыт разовым погашением: платёж в эту дату - только начисленные проценты.
+                // Если позже есть покупка, график продолжается: у нового долга будет свой платёж.
                 rows += close(at)
-                rows += leftovers()
-                return rows
+                if (draw >= draws.size && buy >= buys.size && prepay >= prepays.size) {
+                    rows += leftovers()
+                    return rows
+                }
             }
         }
 
@@ -414,6 +421,12 @@ private fun graceCut(card: CardTerms, from: Date): Date? {
         GraceMode.PURCHASE -> from.plusDays(card.grace.toLong())
     }
 }
+
+/**
+ * Конец льготы карты, отсчитанной от дня [from]: с этого дня обычный долг приносит проценты,
+ * до него процентов нет (`B-446`). null значит, что льготы нет.
+ */
+internal fun cardGraceEnd(card: CardTerms, from: Date): Date? = graceCut(card, from)
 
 /**
  * С какого дня снятие [date] приносит проценты по ставке снятия: с самого дня снятия, а с признаком льготы

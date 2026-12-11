@@ -22,8 +22,10 @@ import com.wolfpaw.consigliere.core.debt.CardRow
 import com.wolfpaw.consigliere.core.debt.CashDraw
 import com.wolfpaw.consigliere.core.debt.LoanMonth
 import com.wolfpaw.consigliere.core.debt.cardSchedule
+import com.wolfpaw.consigliere.core.debt.cardGraceEnd
 import com.wolfpaw.consigliere.core.debt.cashAccrualFrom
 import com.wolfpaw.consigliere.core.debt.cashInterestOf
+import com.wolfpaw.consigliere.core.debt.firstPayMonth
 import com.wolfpaw.consigliere.core.debt.PrepayPlan
 import com.wolfpaw.consigliere.core.debt.PrepayStrategy
 import com.wolfpaw.consigliere.core.debt.queueOrder
@@ -108,7 +110,7 @@ data class WithholdLine(
  */
 private class CardCut(val date: Date, val observed: Kop)
 
-/** Вид движения между строками графика для процентов по снятию. */
+/** Вид движения между строками графика для процентов по долгу карты. */
 private enum class CashMoveKind {
     /** Снятие вне льготы: тело сразу приносит проценты. */
     DRAW,
@@ -119,13 +121,16 @@ private enum class CashMoveKind {
     /** Конец льготы снятия: всё тело в льготе начинает приносить проценты. */
     START,
 
+    /** Записанная покупка: растёт обычный долг со своего дня по ставке карты (`B-05`, `B-446`). */
+    BUY,
+
     /** Погашение: сначала гасит остальной долг, потом тело снятия. */
     PAY,
 }
 
 /**
- * Движение между строками графика для процентов по снятию: снятие растит долг снятия на [amount],
- * и он же база процентов (B-02); погашение уменьшает сначала остальной долг, потом долг снятия.
+ * Движение между строками графика: снятие и покупка растят свой долг в свой день, погашение уменьшает
+ * сначала остальной долг, потом долг снятия (`B-02`, `B-446`).
  */
 private class CashTail(val date: Date, val amount: Long, val kind: CashMoveKind)
 
@@ -237,7 +242,8 @@ data class MonthBudget(
  * прогноз от стартовых денег (FIN-SELF-EXECUTING, FIN-INPUT).
  *
  * Деньги считаются одной величиной: свободные деньги это свои счета и наличные минус долг карт, без
- * защищённых счетов. Суммы на счетах это оценки, их сумма равна свободным деньгам (`docs/spec/money-core.md`).
+ * защищённых счетов. Суммы на счетах это последние остатки, их сумма равна «Своим деньгам»;
+ * прогноз плана живёт отдельно (`docs/spec/money-core.md`, правило FIN-MONEY-FACT).
  */
 class Engine(
     val profile: Profile,
@@ -553,11 +559,28 @@ class Engine(
     val capital: List<CapitalMonth> by lazy {
         val loans = schedule.associate { m -> m.ym to Kop(m.rows.sumOf { it.balance.v }) }
         val cards = profile.accounts.filter { it.kind == Account.Kind.CREDIT_CARD }
+        // Доход, пришедший сразу на счёт накоплений, уже сидит в остатке этого счёта. Из свободных
+        // денег его надо убрать, иначе один и тот же доход считается дважды (B-453).
+        val savingsIds = profile.accounts.filter { it.savings }.mapTo(HashSet()) { it.id }
+        val incomeToSavings = months.map { ym ->
+            var sum = 0L
+            plan.forEach { m ->
+                if (m.ym <= ym) {
+                    m.income.forEach { inc ->
+                        if (incomeAccount(inc.ref) in savingsIds) sum += inc.amount.v
+                    }
+                }
+            }
+            sum
+        }
         plan.mapIndexed { i, m ->
-            val cardDebt = cards.sumOf { cardDebtOn(it, m.ym.last).v }
+            // Долг карты в чужой валюте переводится в рубли по курсу на конец месяца.
+            val cardDebt = cards.sumOf {
+                rateFor(profile.rates, it.currency, m.ym.last).rub(cardDebtOn(it, m.ym.last).v).v
+            }
             CapitalMonth(
                 ym = m.ym,
-                free = m.moneyEnd,
+                free = Kop(m.moneyEnd.v - incomeToSavings[i]),
                 savings = savings.getOrElse(i) { Kop(0) },
                 debt = Kop((loans[m.ym]?.v ?: 0L) + cardDebt),
                 investments = investments.getOrElse(i) { Kop(0) },
@@ -683,7 +706,11 @@ class Engine(
         return (book.incomes(ym) + sourceIncomes(ym) + pensionIncomes(ym) + seriesIncomes(ym) +
             oneOffIncomes(ym) + interestIncomes(ym) + deductionIncomes(ym) + cashbackIncomes(ym))
             .filter { it.date >= profile.startDate }
-            .map { i -> facts[i.ref to i.date]?.let { i.copy(amount = it.amount) } ?: i }
+            .map { i ->
+                facts[i.ref to i.date]?.let { i.copy(amount = it.amount, date = it.movedTo ?: i.date) } ?: i
+            }
+            // Факт мог сдвинуть день в соседний месяц: в этом месяце такой строки больше нет.
+            .filter { it.date.ym == ym }
             .sortedBy { it.date }
     }
 
@@ -978,8 +1005,13 @@ class Engine(
         }.filter { it.date >= profile.startDate }
             // Факт обязательства всегда положительный: знак ставит только показ. Старые файлы могли
             // записать минус, поэтому читаем по модулю, а не показываем «−−9 177».
-            .map { o -> facts[o.ref to o.date]?.let { o.copy(amount = Kop(kotlin.math.abs(it.amount.v))) } ?: o }
+            .map { o ->
+                facts[o.ref to o.date]?.let {
+                    o.copy(amount = Kop(kotlin.math.abs(it.amount.v)), date = it.movedTo ?: o.date)
+                } ?: o
+            }
             .filter { it.amount.v != 0L }
+            .filter { it.date.ym == ym }
             .sortedBy { it.date }
     }
 
@@ -1306,7 +1338,7 @@ class Engine(
      * ([CardMoney.available]): свободный лимит плюс свои деньги.
      */
     fun cardMoneyOn(account: Account, d: Date): CardMoney =
-        CardMoney(debt = cardDebtOn(account, d), own = cardOwnOn(account, d), limit = account.limit)
+        CardMoney(debt = cardDebtOn(account, d), own = cardOwnOn(account, d), limit = account.limit).netted()
 
     /**
      * Сколько своих денег на картах прибавилось за месяц: переплата погашений, которая не сгорает.
@@ -1407,17 +1439,23 @@ class Engine(
         val bought = cardPurchases(account)
             .filter { it.date <= d && (it.date > anchor || (anchor == profile.startDate && it.date == anchor)) }
             .sumOf { it.amount.v }
-        val tail = cashInterestBetween(card, account, anchor, body, other, d)
+        val tail = tailInterest(card, account, anchor, body, other, d)
         return Kop((base + cash + bought + tail.v - paid).coerceAtLeast(0L))
     }
 
     /**
-     * Проценты по снятию между последней строкой графика и днём [d]: тело [body] и остальной долг [other]
-     * на день [anchor], потом снятия и погашения этого отрезка в свои даты. Дни считаются как в графике:
-     * день снятия входит, день расчёта нет. Ставка одна на отрезок, округление одно на отрезок; формула
-     * и делитель те же, что в графике ([cashInterestOf]), поэтому это чтение, а не второй расчёт.
+     * Проценты между последней строкой графика и днём [d] (`B-446`): на обычный долг [other] по ставке
+     * карты [CardPlan.rateOn] и на тело снятия [body] по ставке снятия [CardPlan.cashRateOn].
+     *
+     * Дни считаются как в графике: день движения входит, день расчёта нет. Ставка одна на отрезок,
+     * округление одно на отрезок; формула и делитель те же, что в графике ([cashInterestOf]), поэтому
+     * это чтение, а не второй расчёт. Долг растёт в свои дни снятиями и записанными покупками,
+     * а погашения уменьшают его в свои даты: сначала обычный долг, потом тело снятия.
+     *
+     * Льгота: пока она идёт, процентов на обычный долг нет, счёт дней начинается с её конца.
+     * Тело снятия в льготу тоже не приносит процентов: его открывает отдельное событие графика.
      */
-    private fun cashInterestBetween(
+    private fun tailInterest(
         card: CardTerms,
         account: Account,
         anchor: Date,
@@ -1425,14 +1463,21 @@ class Engine(
         other: Long,
         d: Date,
     ): Kop {
-        val rate = card.cashRateOn(d).v
-        if (d <= anchor || rate <= 0) return Kop(0)
+        if (d <= anchor) return Kop(0)
+        val rate = card.rateOn(d).v
+        val cashRate = card.cashRateOn(d).v
+        if (rate <= 0 && cashRate <= 0) return Kop(0)
         // open это всё тело снятия в долге, accruing из него то, на что уже идут проценты.
         var open = body
         var accruing = body
         var rest = other
         var at = anchor
-        var numerator = 0L
+        var cashNum = 0L
+        var restNum = 0L
+        // Льгота не даёт процентов на обычный долг: счёт дней открывается с её конца.
+        val graceEnd = cardGraceEnd(card, profile.startDate)?.epochDay
+        fun restDays(from: Date, to: Date): Int =
+            maxOf(0L, to.epochDay - maxOf(from.epochDay, graceEnd ?: from.epochDay)).toInt()
         // Снятие в льготу сначала только сидит в долге, а счёт дней открывает отдельным событием.
         val moves = ArrayList<CashTail>()
         val firstDay = anchor == profile.startDate
@@ -1446,11 +1491,15 @@ class Engine(
                 moves += CashTail(draw.date, draw.rise.v, if (inGrace) CashMoveKind.GRACE_DRAW else CashMoveKind.DRAW)
                 if (inGrace && start <= d) moves += CashTail(start, 0L, CashMoveKind.START)
             }
+        cardPurchases(account)
+            .filter { it.date <= d && (it.date > anchor || (firstDay && it.date == anchor)) }
+            .forEach { buy -> moves += CashTail(buy.date, buy.amount.v, CashMoveKind.BUY) }
         cardPayoffs(account).filter { it.first > anchor && it.first <= d }
             .forEach { (date, sum) -> moves += CashTail(date, sum.v, CashMoveKind.PAY) }
         moves.sortWith(compareBy({ it.date }, { it.kind == CashMoveKind.PAY }))
         moves.forEach { move ->
-            numerator += accruing * rate * daysBetween(at, move.date)
+            restNum += rest * rate * restDays(at, move.date)
+            cashNum += accruing * cashRate * daysBetween(at, move.date)
             at = move.date
             when (move.kind) {
                 CashMoveKind.DRAW -> {
@@ -1460,6 +1509,7 @@ class Engine(
                 CashMoveKind.GRACE_DRAW -> {
                     open += move.amount
                 }
+                CashMoveKind.BUY -> rest += move.amount
                 CashMoveKind.START -> accruing = open
                 CashMoveKind.PAY -> {
                     val toOther = minOf(move.amount, rest)
@@ -1472,8 +1522,9 @@ class Engine(
                 }
             }
         }
-        numerator += accruing * rate * daysBetween(at, d)
-        return cashInterestOf(numerator)
+        restNum += rest * rate * restDays(at, d)
+        cashNum += accruing * cashRate * daysBetween(at, d)
+        return cashInterestOf(restNum) + cashInterestOf(cashNum)
     }
 
     /** Дни между датами без отрицательных: день снятия входит, день расчёта нет. */
@@ -1556,7 +1607,13 @@ class Engine(
         val loan = profile.loans.firstOrNull { it.id == id } ?: return Kop(0)
         if (loan.startsOn != null && d < loan.startsOn) return Kop(0)
         if (loan.closedOn != null && d >= loan.closedOn) return Kop(0)
-        val at = if (d.d < loan.day) d.ym.prev() else d.ym
+        // До первого платежа долг это сумма кредита: в графике строки до него ещё нет.
+        val first = loan.firstPayMonth()
+        if (first != null && d < first.day(loan.day)) return loan.balance
+        // День платежа это уже новый остаток. День 31 в коротком месяце сравнивается с последним
+        // днём месяца, а не с числом 31: 28 февраля платёж уже прошёл (B-447).
+        val payday = d.ym.day(loan.day)
+        val at = if (d < payday) d.ym.prev() else d.ym
         return sched.lastOrNull { it.ym <= at }?.row(id)?.balance ?: loan.balance
     }
 
@@ -1940,7 +1997,7 @@ class Engine(
     private val remainderPass: RemainderPass by lazy {
         val policy = profile.remainderPolicy
         val target = if (policy == RemainderPolicy.SAVINGS) savingsTarget(profile) else null
-        val source = if (policy == RemainderPolicy.SAVINGS) savingsSource(profile.accounts) else null
+        val source = if (policy == RemainderPolicy.SAVINGS) savingsSource(profile.accounts, target?.id) else null
         val reason = when (policy) {
             RemainderPolicy.NONE -> null
             RemainderPolicy.PREPAY -> when {
@@ -2192,7 +2249,7 @@ class Engine(
             savingsTransfers(
                 sched.associate { it.ym to it.freed },
                 savingsTarget(profile),
-                savingsSource(profile.accounts),
+                savingsSource(profile.accounts, target?.id),
                 idPrefix = "snowball",
             )
         } else {
@@ -2483,63 +2540,115 @@ class Engine(
                 return m.moneyOn(date).v - before - own
             }
             val planMove = withoutCorrections(monthAtD, d) - withoutCorrections(monthAtLast, last.date)
+            // Факт уже без неподтверждённых строк: они не входят ни в наблюдения, ни в движение плана.
+            // Второй вычет превращал 84 000 при доходе 100 000 и трате 20 000 в 4 000 (B-442).
             return Kop(fact + planMove)
         }
         val month = plan.lastOrNull { it.ym <= d.ym } ?: return profile.startMoney
         if (d.ym > plan.last().ym) return plan.last().moneyEnd
         // В последний день месяца moneyOn отдаёт moneyEnd, где поправка сверки уже есть.
-        if (d == d.ym.last) return month.moneyOn(d)
+        if (d == d.ym.last) return Kop(month.moneyOn(d).v - pendingMoney(d).v)
         // Внутри месяца поправка сверки относится к месяцу целиком, а не к дню наблюдения:
         // сверка на ту же дату считает её так же, иначе два числа на один вопрос расходятся.
-        return Kop(month.moneyOn(d).v + reconciliation.moneyDelta(d.ym).v)
+        return Kop(month.moneyOn(d).v + reconciliation.moneyDelta(d.ym).v - pendingMoney(d).v)
     }
 
     /**
-     * Оценки по счетам на дату. Сумма оценок свободных счетов равна свободным деньгам: это прогноз,
-     * а не факт, приложение не знает, с какого счёта человек платит (FIN-MONEY-AGGREGATE).
+     * Деньги сегодняшних строк, которые ещё не подтверждены: доходы плюс, платежи минус.
+     *
+     * План месяца и книга считаются как раньше: они отвечают на вопрос «что будет по условиям».
+     * А свободные деньги на сегодня отвечают на вопрос «что есть сейчас», поэтому до подтверждения
+     * зарплата в них не входит, а неподтверждённый платёж не вычитается (решение владельца 10.12).
+     * Со следующего дня строки в [pendingOn] уже нет: она считается по плану сама.
      */
-    fun accountEstimatesOn(d: Date, allocateToPlan: Boolean = true): List<AccountEstimate> {
+    private fun pendingMoney(d: Date): Kop {
+        if (d != asOf) return Kop(0)
+        return Kop(pendingOn(d).sumOf { if (it.kind == FlowKind.INCOME) it.amount.v else -it.amount.v })
+    }
+
+    /**
+     * Оценки по счетам на дату. В обычном режиме сумма оценок свободных счетов равна прогнозу
+     * [freeMoneyOn]. В режиме [factOnly] это факт последних остатков и записей: его сумма равна
+     * «Своим деньгам», а план остаётся отдельным числом (FIN-MONEY-FACT).
+     */
+    fun accountEstimatesOn(
+        d: Date,
+        allocateToPlan: Boolean = true,
+        factOnly: Boolean = false,
+    ): List<AccountEstimate> {
         val known = LinkedHashMap<AccountId, Kop>()
         val bound = LinkedHashMap<AccountId, Kop>()
         val seen = LinkedHashMap<AccountId, Date>()
         val credits = cashCredits(profile)
+        // Сегодняшние неподтверждённые строки не двигают и оценки счетов: иначе сумма оценок
+        // разошлась бы со свободными деньгами (FIN-MONEY-AGGREGATE).
+        val pendingKeys: Set<Pair<String, Date>> =
+            if (d == asOf) pendingOn(d).mapTo(HashSet()) { it.ref to it.date } else emptySet()
         profile.accounts.forEach { a ->
             val obs = profile.observationsOf(a.id).lastOrNull { it.date <= d }
             if (obs != null) {
                 known[a.id] = obs.balance
                 seen[a.id] = obs.date
             }
+            // Записи человека (переводы, снятия наличных) это факт, они действуют и без сверки.
+            // План в факт не входит: ни обязательства, ни доходы, ни погашения карт (FIN-MONEY-FACT).
             val since = obs?.date ?: profile.startDate
             var sum = 0L
-            plan.forEach { m ->
-                m.obligations.forEach { o ->
-                    if (o.account == a.id && o.date > since && o.date <= d) sum -= o.amount.v
+            if (factOnly && a.kind == Account.Kind.CREDIT_CARD) {
+                // Свои деньги карты это только переплата из наблюдения или профиля. Погашение
+                // уменьшает долг, а не прибавляет своих денег: долг считается отдельно.
+            } else {
+                if (!factOnly) {
+                    plan.forEach { m ->
+                        m.obligations.forEach { o ->
+                            if (o.account == a.id && (o.ref to o.date) !in pendingKeys &&
+                                o.date > since && o.date <= d
+                            ) {
+                                sum -= o.amount.v
+                            }
+                        }
+                    }
+                    cardPays.forEach { o ->
+                        if (o.kind == OneOffKind.CARD_PAY && o.card == a.id &&
+                            o.date > since && o.date <= d
+                        ) {
+                            sum += o.amount.v
+                        }
+                    }
+                    // Доход, у которого указан счёт, приходит на этот счёт. Зарплата без привязки
+                    // остаётся общей суммой: приложение не знает, на какую карту её перевели.
+                    plan.forEach { m ->
+                        m.income.forEach { inc ->
+                            if (incomeAccount(inc.ref) == a.id && (inc.ref to inc.date) !in pendingKeys &&
+                                inc.date > since && inc.date <= d
+                            ) {
+                                sum += inc.amount.v
+                            }
+                        }
+                    }
                 }
-            }
-            cardPays.forEach { o ->
-                if (o.kind == OneOffKind.CARD_PAY && o.card == a.id && o.date > since && o.date <= d) sum += o.amount.v
-            }
-            // Переводы: у источника остаток тает, у получателя растёт. У кредитной карты своих денег
-            // не прибавляется: платёж по ней уменьшает долг, а его считает график карты.
-            transfers.forEach { t ->
-                if (t.date > since && t.date <= d) sum += t.balanceMove(a.id).v
-            }
-            // Наличные со снятия: на счёт получателя в свою дату, по самой записи.
-            credits.forEach { c ->
-                if (c.account == a.id && c.date > since && c.date <= d) sum += c.amount.v
-            }
-            // Доход, у которого указан счёт, приходит на этот счёт. Зарплата без привязки остаётся
-            // общей суммой: приложение не знает, на какую карту её перевели (FIN-MONEY-AGGREGATE).
-            plan.forEach { m ->
-                m.income.forEach { inc ->
-                    if (incomeAccount(inc.ref) == a.id && inc.date > since && inc.date <= d) sum += inc.amount.v
+                // Переводы: у источника остаток тает, у получателя растёт. У кредитной карты своих денег
+                // не прибавляется: платёж по ней уменьшает долг, а его считает график карты.
+                transfers.forEach { t ->
+                    if (t.date > since && t.date <= d) sum += t.balanceMove(a.id).v
+                }
+                // Наличные со снятия: на счёт получателя в свою дату, по самой записи.
+                credits.forEach { c ->
+                    if (c.account == a.id && c.date > since && c.date <= d) sum += c.amount.v
                 }
             }
             if (sum != 0L) bound[a.id] = Kop(sum)
         }
         // Долг карты убывает по графику: оценка показывает остаток на дату, а не долг из профиля.
+        // В факте правило то же: запись человека, включая плановое погашение карты, считается
+        // свершившейся (слова владельца 12.12). Сам долг карты в «Свои деньги» не входит:
+        // их даёт только переплата, поэтому второй раз прогноз в сумму не попадает.
         val accounts = profile.accounts.map { a ->
-            if (a.kind == Account.Kind.CREDIT_CARD) a.copy(debt = cardDebtOn(a, d)) else a
+            if (a.kind != Account.Kind.CREDIT_CARD) {
+                a
+            } else {
+                a.copy(debt = cardDebtOn(a, d))
+            }
         }
         // Для экрана «На счетах» оценки подгоняются под свободные деньги на дату: их сумма равна
         // прогнозу, и счёт не уходит в минус, хотя общая сумма положительная. Для проверки покупки
@@ -2547,7 +2656,7 @@ class Engine(
         // Курс берётся на дату расчёта: суммы счетов в чужой валюте складываются в рубли только через него.
         return accountEstimates(
             accounts,
-            if (allocateToPlan) freeMoneyOn(d) else null,
+            if (allocateToPlan && !factOnly) freeMoneyOn(d) else null,
             known,
             bound,
             seen,
@@ -2692,7 +2801,7 @@ class Engine(
         val capFirst = capacityWithGoalCut(ym, first)
         if (capFirst >= level.v) return Kop(first)
         val gain = (capFirst - start).coerceAtLeast(1L)
-        val estimate = ((need.toDouble() / gain.toDouble()) * first.toDouble() * 1.1).toLong()
+        val estimate = divRound(divRound(need * first, gain) * 11L, 10L)
         val cut = estimate.coerceIn(0L, monthly)
         if (capacityWithGoalCut(ym, cut) >= level.v) return Kop(cut)
         return Kop(monthly)
@@ -2709,6 +2818,10 @@ class Engine(
         // Ссылки обязательств: серия траты уже стоит в обязательствах месяца (`B-290`), и её
         // вхождение в дневнике дало бы вторую строку на ту же сумму (найдено 05.12 на волне 185).
         val plannedRefs = monthObligations.map { it.ref }.toSet()
+        // Сегодняшние строки без факта живут в блоке подтверждений, а не в ленте месяца:
+        // до подтверждения они не деньги, и второй раз их показывать незачем.
+        val pending = if (today.ym == mb.ym) pendingOn(today) else emptyList()
+        val pendingKeys = pending.mapTo(HashSet()) { it.ref to it.date }
         val flows = (
             incomes(mb.ym).map {
                 // Счёт дохода виден в ленте (`B-115`): пусто значит «счёт не указан», а не «Карта».
@@ -2723,24 +2836,49 @@ class Engine(
                     // Трата по серии уже посчитана обязательством месяца: второй строки нет.
                     .filter { it.ref !in plannedRefs }
                     .map { Flow(it.date, FlowKind.SPEND, it.note.ifBlank { "Повтор" }, it.amount, it.ref, it.account.v) }
-            ).sortedBy { it.date }
+            ).filter { (it.ref to it.date) !in pendingKeys }.sortedBy { it.date }
         val ops = profile.ops.filter { it.date.ym == mb.ym }
-        val estimates = accountEstimatesOn(today)
+        // Главное число это факт остатков, а не прогноз: сумма последних наблюдений плюс записи
+        // человека. План остаётся в блоке месяца и в таблице плана (решение владельца 11.12).
+        val estimates = accountEstimatesOn(today, allocateToPlan = false, factOnly = true)
         return MoneyView(
             ym = mb.ym,
             today = today,
             month = mb,
             ops = ops,
             flows = flows,
+            pending = pending,
             corrections = reconciliation.correctionByPart,
+            correctionThrough = reconciliation.correctionThroughByPart,
             estimates = estimates,
-            freeMoney = freeMoneyOn(today),
+            freeMoney = Kop(estimates.filter { !it.protectedMoney && !it.rateMissing }.sumOf { it.rub.v }),
             ownAccounts = profile.accounts,
             observations = profile.observations,
             transfers = transfers.filter { it.date.ym == mb.ym },
             shorts = accountShorts,
         )
     }
+
+    /**
+     * Плановые строки дня [d], которые ещё не подтверждены: их человек видит в ленте подтверждений.
+     *
+     * Это единственное место, где сегодняшние строки берутся без фильтра «без факта не считать»:
+     * сам расчёт ([incomes], [obligations], [plan]) их уже не видит. Порядок тот же, что в ленте дня:
+     * сначала приход, потом платежи.
+     */
+    fun pendingOn(d: Date): List<Flow> = pendingByDate.getOrPut(d) {
+        val income = computeIncomes(d.ym)
+            .filter { it.date == d && !facts.containsKey(it.ref to it.date) }
+            .map { Flow(it.date, FlowKind.INCOME, it.title, it.amount, it.ref, incomeAccount(it.ref)?.v) }
+        val obligations = computeObligations(
+            d.ym, schedule, remainderPass.strategy?.goalsByMonth,
+        )
+            .filter { it.date == d && !facts.containsKey(it.ref to it.date) }
+            .map { obligationFlow(it) }
+        income + obligations
+    }
+
+    private val pendingByDate = HashMap<Date, List<Flow>>()
 
     /** Месяц расчёта на дату [asOf]. */
     fun monthOn(d: Date): MonthBudget? = plan.firstOrNull { it.ym == d.ym }

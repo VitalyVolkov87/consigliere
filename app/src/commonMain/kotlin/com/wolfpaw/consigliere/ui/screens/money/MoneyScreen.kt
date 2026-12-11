@@ -95,6 +95,7 @@ import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitStrip
 import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.ui.kit.countWord
 import com.wolfpaw.consigliere.ui.kit.periodSurface
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.behindSheet
@@ -141,6 +142,14 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     var editOp by remember { mutableStateOf<Op?>(null) }
     var editBill by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.Bill?>(null) }
     var flowInfo by remember { mutableStateOf<Flow?>(null) }
+    // День факта, выбранный в календаре: null значит «как в плане». Живёт рядом с листом,
+    // потому что календарь открывается выше листа и не должен терять уже набранную сумму.
+    var flowDate by remember { mutableStateOf<Date?>(null) }
+    var flowDateOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(flowInfo) {
+        flowDate = null
+        flowDateOpen = false
+    }
     var seriesEdit by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.SeriesId?>(null) }
     var accountsOpen by remember { mutableStateOf(false) }
     // Лист «Доход, нужно, отложено» (B-51): причина отложенного и таблица по месяцам.
@@ -232,6 +241,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             spend = spend != null,
             tips = tips.isNotEmpty(),
             level = now.levelAboveCapacity && !now.short,
+            confirm = now.pending.isNotEmpty(),
         ).let { list ->
             // Блок «Категории трат» стоит прямо над заголовком ленты «Декабрь по дням»:
             // сначала категории, потом сами записи.
@@ -337,6 +347,25 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     )
                     MoneyBlock.TIPS -> TipsCard(tips)
                     MoneyBlock.LEVEL -> LevelOffer(state, now)
+                    // Сегодняшние плановые строки без факта: до подтверждения они не деньги.
+                    MoneyBlock.CONFIRM -> PendingCard(
+                        now = now,
+                        accounts = state.profile?.accounts.orEmpty(),
+                        onConfirm = { f ->
+                            state.edit { p ->
+                                p.copy(
+                                    facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date } +
+                                        com.wolfpaw.consigliere.core.model.Fact(
+                                            ref = f.ref,
+                                            date = f.date,
+                                            amount = factAmount(f.kind, f.amount),
+                                            recordedAt = now.today,
+                                        ),
+                                )
+                            }
+                        },
+                        onEdit = { f -> flowInfo = f },
+                    )
                     MoneyBlock.FEED -> FeedHead(now, sel, onSearch = { searchOpen = true })
                 }
             }
@@ -443,10 +472,31 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             FlowDetails(
                 state,
                 f,
+                movedTo = flowDate,
+                onPickDate = { current ->
+                    flowDate = current
+                    flowDateOpen = true
+                },
                 onSlip = { job, ym -> flowInfo = null; slipOf = job to ym },
                 onSeries = { id -> flowInfo = null; seriesEdit = id },
             )
         }
+    }
+    // Календарь дня факта лежит выше листа: сумма, уже набранная в листе, не теряется.
+    if (flowDateOpen && flowInfo != null) {
+        val f = flowInfo!!
+        OpCalendar(
+            asOf = now.today,
+            selected = flowDate ?: f.date,
+            ops = now.ops,
+            onPick = { picked ->
+                flowDate = picked
+                flowDateOpen = false
+            },
+            onClose = { flowDateOpen = false },
+            futureHint = "Факт перенесёт приход или списание на выбранный день. Сумма и остальные " +
+                "месяцы считаются по условиям.",
+        )
     }
     slipOf?.let { (job, ym) -> PayslipSheet(state, job, ym) { slipOf = null } }
     seriesEdit?.let { id -> SeriesSheet(state, id) { seriesEdit = null } }
@@ -1038,6 +1088,24 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
                 lineHeight = 15.sp,
             )
         }
+        // Несверенные счета входят в сумму начальным остатком. Человек видит, по каким счетам
+        // число может быть старым, и решает, сверять ли их сейчас (решение владельца 11.12).
+        val stale = now.unchecked
+        if (stale.isNotEmpty()) {
+            val names = stale.joinToString(", ") { it.name }
+            Text(
+                if (stale.size == 1) {
+                    "Не сверен 1 счёт: " + names + ". Остаток может быть старым."
+                } else {
+                    "Не сверены " + stale.size + " " + countWord(stale.size, "счёт", "счёта", "счетов") +
+                        ": " + names + ". Остатки могут быть старыми."
+                },
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).testTag("now-unchecked"),
+                color = Kit.Muted,
+                fontSize = KitType.Caption.sp,
+                lineHeight = 15.sp,
+            )
+        }
     }
 }
 
@@ -1619,6 +1687,8 @@ private fun EmptyMoney(state: AppState) {
 private fun FlowDetails(
     state: AppState,
     f: Flow,
+    movedTo: Date? = null,
+    onPickDate: (Date) -> Unit = {},
     onSlip: (com.wolfpaw.consigliere.core.model.JobId, com.wolfpaw.consigliere.core.YearMonth) -> Unit = { _, _ -> },
     onSeries: (com.wolfpaw.consigliere.core.model.SeriesId) -> Unit = {},
 ) {
@@ -1631,7 +1701,17 @@ private fun FlowDetails(
     }
     var saved by remember { mutableStateOf(false) }
 
-    MoneyRow("когда", value = dayMonth(f.date), tag = "flow-info-date")
+    // День меняется здесь: это сдвигает только этот факт, следующее вхождение снова по условиям.
+    // Если факт уже сдвинут, лист показывает его день, а не плановый: иначе человек не увидит,
+    // куда он перенёс приход в прошлый раз.
+    val actualDay = movedTo ?: existing?.movedTo
+    MoneyRow(
+        "когда",
+        value = dayMonth(actualDay ?: f.date),
+        tag = "flow-info-date",
+        caption = "нажмите, чтобы изменить",
+        onClick = { onPickDate(actualDay ?: f.date) },
+    )
     MoneyRow(
         label = if (f.kind == FlowKind.INCOME) "придёт по расчёту" else "спишется по расчёту",
         value = factText(f.kind, f.amount),
@@ -1665,24 +1745,9 @@ private fun FlowDetails(
         MoneyRow("остаток долга", rubAmountRound(loan.balance), tag = "flow-info-balance")
     }
 
-    // Дата здесь не меняется: она из условий, а не из записи. Говорим, откуда она, чтобы человек не искал поле.
-    val dateSource = when {
-        slip != null -> "Дата выплаты считается по условиям работы: день выплаты и перенос на рабочий день."
-        f.ref.startsWith("bill:") -> "Дата списания считается по условиям платежа: день месяца и период."
-        f.ref.startsWith("loan:") || f.ref.startsWith("prepay:") -> "Дата платежа считается по графику кредита."
-        f.ref.startsWith("goal:") -> "Дата взноса считается по условиям цели."
-        f.kind == FlowKind.INCOME -> "Дата прихода считается по условиям источника дохода."
-        else -> "Дата считается по условиям записи."
-    }
     Text(
-        dateSource + " Здесь меняется только сумма за этот день: чтобы сдвинуть сам день, правьте условия.",
-        color = Kit.Muted,
-        fontSize = KitType.Small.sp,
-    )
-
-    Text(
-        "Если сумма оказалась другой, исправьте её: остальные месяцы по-прежнему считаются по условиям, " +
-            "подтверждать ничего не нужно.",
+        "Сумма и день здесь меняются только у этого факта: остальные месяцы по-прежнему считаются " +
+            "по условиям. Если это сегодняшняя строка, подтверждение включает её в «Свои деньги».",
         color = Kit.Muted,
         fontSize = KitType.Small.sp,
     )
@@ -1710,6 +1775,7 @@ private fun FlowDetails(
                             date = f.date,
                             amount = stored,
                             recordedAt = today,
+                            movedTo = (movedTo ?: existing?.movedTo)?.takeIf { it != f.date },
                         ),
                 )
             }

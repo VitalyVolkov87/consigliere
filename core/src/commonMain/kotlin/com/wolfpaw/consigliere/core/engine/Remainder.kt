@@ -4,6 +4,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.OpId
 import com.wolfpaw.consigliere.core.model.RemainderPolicy
@@ -67,17 +68,14 @@ internal fun RemainderPolicy.appliesOn(ym: YearMonth, asOf: Date, prepayDay: Int
  * значит выдумывать число.
  */
 fun savingsTarget(profile: Profile): Account? {
-    // Копить можно только в рублях и не на кредитку: с карты деньги это долг, а не накопления.
-    fun usable(a: Account): Boolean = a.kind != Account.Kind.CREDIT_CARD && a.currency == "RUB"
+    // Копить можно только в рублях, не на кредитку и только на счёте с галочкой накоплений.
+    // Иначе перевод уходил на обычную карту, свободные деньги уменьшались, а накопления
+    // не росли: 180 000 исчезали из капитала (B-451).
+    fun usable(a: Account): Boolean = a.savings && a.kind != Account.Kind.CREDIT_CARD && a.currency == "RUB"
     // Явный выбор человека сильнее умолчания.
     profile.savingsAccount?.let { id -> profile.accounts.firstOrNull { it.id == id }?.takeIf(::usable) }
         ?.let { return it }
-    // Умолчание: зарплатная карта, куда приходит доход (решение владельца 01.12, `B-211`).
-    profile.jobs.firstOrNull()?.account?.let { id -> profile.accounts.firstOrNull { it.id == id } }
-        ?.takeIf(::usable)
-        ?.let { return it }
-    // Последний шаг прежний: первый счёт с галочкой накоплений.
-    return profile.accounts.firstOrNull { it.savings && usable(it) }
+    return profile.accounts.firstOrNull(::usable)
 }
 
 /**
@@ -86,8 +84,9 @@ fun savingsTarget(profile: Profile): Account? {
  * Деньги в плане общие, поэтому точный счёт для расчёта не важен; он нужен только для остатков
  * на экране «Счета». Самый полный выбран потому, что остаток с него виден как самый правдоподобный.
  */
-internal fun savingsSource(accounts: List<Account>): Account? =
-    accounts.filter { it.holdsFreeMoney && it.currency == "RUB" }.maxByOrNull { it.balance.v }
+internal fun savingsSource(accounts: List<Account>, except: AccountId? = null): Account? =
+    accounts.filter { it.holdsFreeMoney && it.currency == "RUB" && it.id != except }
+        .maxByOrNull { it.balance.v }
 
 /**
  * Переводы остатка в накопления по месяцам: последний день месяца, ровно остаток.
@@ -101,7 +100,7 @@ internal fun savingsTransfers(
     source: Account?,
     idPrefix: String = "remainder",
 ): List<TransferMove> {
-    if (target == null || source == null) return emptyList()
+    if (target == null || source == null || target.id == source.id) return emptyList()
     return amounts.mapNotNull { (ym, sum) ->
         if (sum.v <= 0L) return@mapNotNull null
         TransferMove(

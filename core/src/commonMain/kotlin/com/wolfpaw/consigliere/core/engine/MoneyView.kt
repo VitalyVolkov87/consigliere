@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.core.engine
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.OpKind
@@ -49,9 +50,17 @@ class MoneyView(
     val ops: List<Op>,
     /** Плановые строки месяца: доходы и обязательства, по возрастанию даты. */
     val flows: List<Flow>,
+    /**
+     * Плановые строки сегодняшнего дня без факта: ждут подтверждения (решение владельца 10.12).
+     * В [flows] их нет: до подтверждения они не считаются. После подтверждения строка уходит
+     * в [flows] с фактической суммой и датой.
+     */
+    val pending: List<Flow> = emptyList(),
     /** Поправки сверки по началу части: минус - израсходовано больше нормы. */
     val corrections: Map<Date, Kop>,
-    /** Оценки по счетам: их сумма равна свободным деньгам (FIN-MONEY-AGGREGATE). */
+    /** День, по который поправка уже содержит записи: до него записи второй раз не считаются. */
+    val correctionThrough: Map<Date, Date> = emptyMap(),
+    /** Оценки по счетам: в факте их сумма равна своим деньгам плюс накопления (FIN-MONEY-FACT). */
     val estimates: List<AccountEstimate> = emptyList(),
     /** Свободные деньги на дату: свои счета и наличные минус долг карт, без накоплений. */
     val freeMoney: Kop = Kop(0),
@@ -86,9 +95,6 @@ class MoneyView(
     /** Поправка сверки в части: минус значит, что потрачено больше нормы. */
     fun correction(i: Int): Kop = corrections[parts[i].start] ?: Kop(0)
 
-    /** Поправка в терминах расхода: плюс значит, что потрачено больше нормы. */
-    private fun spendCorrection(i: Int): Kop = Kop(-correction(i).v)
-
     /**
      * Фактические затраты периода: сумма записей-трат, чья дата попала в период и уже наступила.
      * Плановые строки обязательств сюда не входят: платёж по кредиту не трата на жизнь.
@@ -98,6 +104,24 @@ class MoneyView(
      */
     fun spent(i: Int): Kop {
         val p = parts[i]
+        val through = correctionThrough[p.start]
+        if (through != null) {
+            // Поправка сверки уже содержит всё, что человек потратил до дня наблюдения. Считаем
+            // прожитую норму части на этот день минус поправку, а записи после наблюдения
+            // прибавляем отдельно: иначе они входили бы дважды (B-435).
+            val last = minOf(through, p.end, today)
+            val days = if (last < p.start) 0 else (last.epochDay - p.start.epochDay + 1).toInt()
+            val norm = divRound(p.allotted.v * days, p.days.toLong())
+            var after = 0L
+            ops.forEach { op ->
+                if (op.date <= through || op.date < p.start || op.date > p.end || op.date > today) return@forEach
+                when (op.kind) {
+                    OpKind.SPEND, OpKind.CARD_CASH, OpKind.FEE -> if (op.amount.v < 0L) after += -op.amount.v
+                    else -> Unit
+                }
+            }
+            return Kop((norm - correction(i).v + after).coerceAtLeast(0L))
+        }
         var sum = 0L
         ops.forEach { op ->
             if (op.date < p.start || op.date > p.end || op.date > today) return@forEach
@@ -106,7 +130,7 @@ class MoneyView(
                 else -> Unit
             }
         }
-        return Kop((sum + spendCorrection(i).v).coerceAtLeast(0L))
+        return Kop(sum.coerceAtLeast(0L))
     }
 
     /**
@@ -122,8 +146,13 @@ class MoneyView(
         else -> PeriodResult.LEFT
     }
 
-    /** Сумма на жизнь за месяц. */
-    val monthLife: Kop get() = month.level
+    /**
+     * Бюджет месяца для карточки: сумма лимитов частей, а не уровень. Перенос перерасхода
+     * уменьшает части, поэтому бюджет и остаток сходятся: бюджет минус потрачено равно остатку
+     * (B-436). Сам уровень остаётся в [month] и в таблице плана.
+     */
+    val monthLife: Kop
+        get() = if (parts.isEmpty()) month.level else Kop(parts.indices.sumOf { parts[it].allotted.v })
 
     /** Потрачено за месяц записями и поправками сверки. */
     val spentMonth: Kop get() = Kop(parts.indices.sumOf { spent(it).v })
@@ -136,15 +165,22 @@ class MoneyView(
         get() = if (isFuture) monthLife else Kop(parts.indices.sumOf { left(it).v })
 
     /**
-     * Свободные деньги на сегодня: сумма своих счетов и наличных минус долг карт, без накоплений
-     * и без кредитного лимита (FIN-MONEY-AGGREGATE). Оценки по счетам в сумме дают ровно эту величину.
+     * Свои деньги на сегодня: сумма последних введённых остатков по свободным счетам, картам
+     * (переплата) и наличным, без накоплений и без кредитного лимита. Это факт, а не прогноз плана:
+     * план остаётся в блоке месяца и в таблице плана (решение владельца 11.12).
+     *
+     * Счёт в валюте без курса не входит: рублёвого эквивалента у него нет. Несверенные счета
+     * показываются отдельно ([unchecked]), их начальный остаток входит в сумму.
      */
     val ownMoney: Kop
         get() = if (estimates.isNotEmpty()) {
-            Kop(estimates.filter { !it.protectedMoney }.sumOf { it.rub.v })
+            Kop(estimates.filter { !it.protectedMoney && !it.rateMissing }.sumOf { it.rub.v })
         } else {
             freeMoney
         }
+
+    /** Счета, которые ни разу не сверяли: их число может быть старым, но оно входит в [ownMoney]. */
+    val unchecked: List<AccountEstimate> get() = estimates.filter { it.unchecked && !it.rateMissing }
 
     /** Свободный лимит карт: сколько можно потратить с кредитных карт, это не доход и не капитал. */
     val freeCredit: Kop
@@ -186,6 +222,9 @@ class MoneyView(
      */
     val levelAboveCapacity: Boolean
         get() {
+            // При нехватке разрыв равен самой нехватке: это уже сказано строкой «Обязательства
+            // больше доходов», второй подсказки про уровень быть не должно (B-437).
+            if (short) return false
             val tolerance = maxOf(50_000L, month.level.v / 100)
             return levelGap.v > tolerance
         }

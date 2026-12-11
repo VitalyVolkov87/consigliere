@@ -54,6 +54,8 @@ data class ReconcileResult(
     val entries: List<ReconcileEntry> = emptyList(),
     val moneyDeltaByMonth: Map<YearMonth, Kop> = emptyMap(),
     val correctionByPart: Map<Date, Kop> = emptyMap(),
+    /** День, по который поправка части уже учтена: записи до него второй раз не считаются. */
+    val correctionThroughByPart: Map<Date, Date> = emptyMap(),
     val savingsDelta: Kop = Kop(0),
     val questions: List<ReconcileQuestion> = emptyList(),
     val errors: List<String> = emptyList(),
@@ -100,6 +102,7 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
     val questions = ArrayList<ReconcileQuestion>()
     val byMonth = LinkedHashMap<YearMonth, Long>()
     val byPart = LinkedHashMap<Date, Long>()
+    val byPartThrough = LinkedHashMap<Date, Date>()
     var savingsDelta = 0L
 
     // Последняя сверка по счёту: чистый остаток и день, на конец которого он известен.
@@ -161,7 +164,10 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
                 // В деньгах месяца разница целиком: после сверки они обязаны дойти до введённого остатка.
                 // Возврат в часть объясняет состав части и второй раз в деньги не попадает (FIN-UNKNOWN-SPEND).
                 val shortage = -(byPart[choice.part.start] ?: 0L).coerceAtMost(0L)
-                if (!card) addByPart(byPart, choice.part.start, minOf(delta, shortage))
+                if (!card) {
+                    addByPart(byPart, choice.part.start, minOf(delta, shortage))
+                    byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
+                }
                 addByMonth(byMonth, choice.part.start.ym, delta)
                 ReconcileEntry.Kind.INCOME
             }
@@ -170,7 +176,10 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
                 // У карты так бывает только переплата: уменьшилась переплата, но это не расход
                 // на жизнь. В расход части карта не входит, иначе правка своих денег выглядела
                 // как трата (ошибка владельца 07.12).
-                if (!card) addByPart(byPart, choice.part.start, delta)
+                if (!card) {
+                    addByPart(byPart, choice.part.start, delta)
+                    byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
+                }
                 addByMonth(byMonth, choice.part.start.ym, delta)
                 ReconcileEntry.Kind.SPEND
             }
@@ -194,6 +203,7 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
         entries = entries,
         moneyDeltaByMonth = byMonth.filterValues { it != 0L }.mapValues { Kop(it.value) },
         correctionByPart = byPart.filterValues { it != 0L }.mapValues { Kop(it.value) },
+        correctionThroughByPart = byPartThrough,
         savingsDelta = Kop(savingsDelta),
         questions = questions,
         errors = errors,

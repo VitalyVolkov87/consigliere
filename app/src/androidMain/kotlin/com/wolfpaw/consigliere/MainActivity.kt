@@ -2,15 +2,19 @@ package com.wolfpaw.consigliere
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.data.FileProfileStore
 import com.wolfpaw.consigliere.data.draft.FileDraftStore
 import com.wolfpaw.consigliere.ui.FileTransfer
+import com.wolfpaw.consigliere.ui.Notifications
 import com.wolfpaw.consigliere.sys.AppLockStore
 import com.wolfpaw.consigliere.sys.BalanceWidget
 import com.wolfpaw.consigliere.sys.ProfileTransfer
@@ -40,6 +44,22 @@ class MainActivity : ComponentActivity() {
     /** Состояние экрана: нужно и в `onNewIntent`, когда приложение уже открыто. */
     private lateinit var state: AppState
 
+    /**
+     * Ответ системы на разрешение уведомлений. Регистрация идёт до `onCreate`.
+     * После разрешения сегодняшние напоминания показываются сразу, а не ждут следующего дня.
+     */
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            Notifications.set(granted)
+            if (granted && ReminderSettings.enabled) Reminders.checkLater(this)
+        }
+
+    /** Можно ли показывать уведомления: до Android 13 разрешение не нужно. */
+    private fun notificationsAllowed(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
     companion object {
         /** Папка данных приложения: профиль, черновик мастера и списки проверок, разными файлами. */
         internal const val DATA_DIR = "consigliere"
@@ -51,6 +71,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Человек мог разрешить или запретить уведомления в настройках Android, пока приложение спало.
+        Notifications.set(notificationsAllowed())
     }
 
     override fun onStop() {
@@ -87,6 +109,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Разрешение на уведомления спрашивается по кнопке в настройках, а не на входе:
+        // оно не должно закрывать первый экран. Без разрешения напоминания молчат.
+        Notifications.ask = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        Notifications.set(notificationsAllowed())
+
         val dataDir = File(filesDir, DATA_DIR)
         state = AppState.fromStore(
             store = FileProfileStore(dataDir),

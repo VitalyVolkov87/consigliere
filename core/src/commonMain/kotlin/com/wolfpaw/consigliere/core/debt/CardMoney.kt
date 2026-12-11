@@ -27,6 +27,15 @@ data class CardMoney(val debt: Kop, val own: Kop, val limit: Kop) {
     val credit: Kop get() = Kop(maxOf(0L, minOf(available.v, freeLimit.v)))
 
     /**
+     * Долг и свои деньги в одном состоянии гасят друг друга: банк не держит одновременно долг и переплату.
+     * Трата после переплаты сначала уменьшает свои деньги, а не создаёт долг (B-446).
+     */
+    fun netted(): CardMoney {
+        val paid = minOf(own.v.coerceAtLeast(0L), debt.v)
+        return CardMoney(debt = Kop(debt.v - paid), own = Kop(own.v - paid), limit = limit)
+    }
+
+    /**
      * Трата [amount] с карты: сначала уходят свои деньги, и только когда их не хватило, появляется долг.
      * Переплата не сгорает: она просто расходуется раньше кредита.
      */

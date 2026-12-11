@@ -7,8 +7,12 @@ import com.wolfpaw.consigliere.core.engine.FlowKind
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.payroll.fmtExact
 
-/** Вид напоминания: платёж завтра, поступление сегодня, остатки в конце периода, догадка о сверке. */
-enum class ReminderKind { PAYMENT, INCOME, PERIOD_END, RECONCILE }
+/**
+ * Вид напоминания: платёж сегодня и завтра, поступление сегодня, остатки в конце периода,
+ * догадка о сверке. Порядок видов не меняется: номер вида это номер уведомления в шторке,
+ * и новый вид дописывается в конец, чтобы старые уведомления не подменяли друг друга.
+ */
+enum class ReminderKind { PAYMENT, INCOME, PERIOD_END, RECONCILE, PAYMENT_TODAY }
 
 /** Готовая строка уведомления: заголовок и текст. Суммы с копейками. */
 data class ReminderLine(val kind: ReminderKind, val title: String, val text: String)
@@ -19,8 +23,10 @@ data class ReminderLine(val kind: ReminderKind, val title: String, val text: Str
  * Расчёт идёт по тому же [MoneyView], что показывает главный экран: второго расчёта нет, и напоминание
  * не может назвать сумму, которой в плане нет.
  *
- * 1. Платёж завтра. Берутся только обязательства ([FlowKind.PAYMENT]). Досрочка, взнос в цель
- *    и разовая покупка в напоминание не входят: это добровольные траты, напоминать о них нечего.
+ * 1. Платёж сегодня и завтра. Берутся только обязательства ([FlowKind.PAYMENT]). Досрочка, взнос
+ *    в цель и разовая покупка в напоминание не входят: это добровольные траты, напоминать о них
+ *    нечего. День платежа нужен отдельно от кануна: в день списания человек решает, хватит ли
+ *    денег на счёте, а вчерашнее напоминание к этому моменту уже пролистано.
  * 2. Поступление сегодня: деньги уже по плану, но человек ждёт их в конкретный день.
  * 3. Остатки в конце периода: последний день части месяца, по которой считается лимит.
  * 4. Сверки не было дольше порога. Это напоминание уступает третьему: два вопроса об остатках
@@ -41,7 +47,19 @@ fun reminderLines(
 ): List<ReminderLine> {
     val day = today.today
     val next = day.plusDays(1)
-    val out = ArrayList<ReminderLine>(3)
+    val out = ArrayList<ReminderLine>(4)
+    // Сегодняшние строки без подтверждения живут в [MoneyView.pending]: напоминание о зарплате
+    // и платеже должно прийти до того, как человек их подтвердил, иначе оно опаздывает.
+    val flowsToday = today.flows + today.pending
+
+    val due = flowsToday.filter { it.kind == FlowKind.PAYMENT && it.date == day }
+    if (due.isNotEmpty()) {
+        out += ReminderLine(
+            ReminderKind.PAYMENT_TODAY,
+            titleOf("Сегодня", due.size, paymentWord(due.size)),
+            flowText(due, showAmounts),
+        )
+    }
 
     val payments = tomorrow.flows.filter { it.kind == FlowKind.PAYMENT && it.date == next }
     if (payments.isNotEmpty()) {
@@ -52,7 +70,7 @@ fun reminderLines(
         )
     }
 
-    val incomes = today.flows.filter { it.kind == FlowKind.INCOME && it.date == day }
+    val incomes = flowsToday.filter { it.kind == FlowKind.INCOME && it.date == day }
     if (incomes.isNotEmpty()) {
         out += ReminderLine(
             ReminderKind.INCOME,

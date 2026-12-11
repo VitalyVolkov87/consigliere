@@ -210,6 +210,14 @@ internal fun parseDateText(text: String): Date? {
  * Пробелы, неразрывные пробелы и знак ₽ выбрасываются: они разделяют разряды, а не число (K12).
  */
 fun parseRubText(text: String): Kop? {
+    // Минус сохраняется, а не выбрасывается: «-500» это минус 500, а не плюс 500.
+    // Минус допустим только один и только в начале; «1-000» это ошибка ввода, а не число.
+    val minus = text.filter { it == '-' || it == '−' }
+    if (minus.isNotEmpty()) {
+        val first = text.indexOfFirst { it == '-' || it == '−' }
+        if (minus.length > 1 || text.take(first).any { it.isDigit() }) return null
+    }
+    val negative = minus.isNotEmpty()
     // Всё, что не цифра и не разделитель, в том числе пробелы и знак рубля, к числу не относится.
     val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }
     if (cleaned.none { it.isDigit() }) return null
@@ -218,7 +226,7 @@ fun parseRubText(text: String): Kop? {
     if (lastSeparator < 0) {
         // Разделителей нет: всё число это рубли.
         val rubles = cleaned.toLongOrNull() ?: return null
-        return kopecks(rubles, 0L)
+        return kopecks(rubles, 0L, negative)
     }
 
     val separator = cleaned[lastSeparator]
@@ -228,12 +236,12 @@ fun parseRubText(text: String): Kop? {
 
     // Точка перед ровно тремя цифрами это разряды, а не копейки: 1.250 и 1 250 читаются одинаково.
     if (separator == '.' && tail.length == 3) {
-        return kopecks(cleaned.filter { it.isDigit() }.toLongOrNull() ?: return null, 0L)
+        return kopecks(cleaned.filter { it.isDigit() }.toLongOrNull() ?: return null, 0L, negative)
     }
 
     // Копеек не больше двух: третий знак отбрасывается, один знак дополняется нулём.
     val kopeks = tail.take(2).padEnd(2, '0').toLongOrNull() ?: return null
-    return kopecks(rubles, kopeks)
+    return kopecks(rubles, kopeks, negative)
 }
 
 /** Потолок ввода: сто миллиардов рублей. Дальше копейки человеку уже не нужны. */
@@ -248,7 +256,7 @@ fun parseMoneyText(text: String, currency: String): Long? {
     if (com.wolfpaw.consigliere.core.minorDigitsOf(currency) == 0) {
         val digits = text.filter { it.isDigit() }
         if (digits.isEmpty()) return null
-        if (text.any { it == ',' || it == '.' }) return null
+        if (text.any { it == ',' || it == '.' || it == '-' || it == '−' }) return null
         val value = digits.toLongOrNull() ?: return null
         return if (value > 0L) value else null
     }
@@ -257,10 +265,11 @@ fun parseMoneyText(text: String, currency: String): Long? {
 }
 
 /** Рубли и копейки в одну сумму. Ноль суммы нет: пустое поле и «0» значат одно и то же. */
-private fun kopecks(rubles: Long, kopeks: Long): Kop? {
+private fun kopecks(rubles: Long, kopeks: Long, negative: Boolean = false): Kop? {
     if (rubles > MAX_RUBLES || kopeks > 99L) return null
-    val value = Kop(rubles * 100 + kopeks)
-    return if (value.v > 0L) value else null
+    val value = rubles * 100 + kopeks
+    if (value == 0L) return null
+    return Kop(if (negative) -value else value)
 }
 
 /**

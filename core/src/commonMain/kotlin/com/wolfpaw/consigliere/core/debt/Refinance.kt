@@ -8,6 +8,8 @@ import com.wolfpaw.consigliere.core.model.Bill
 import com.wolfpaw.consigliere.core.model.BillId
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.OneOffKind
+import com.wolfpaw.consigliere.core.model.Profile
 
 /**
  * Предложение банка о рефинансировании: с даты [date] новый кредит под [rateBp] на [months] платежей
@@ -144,3 +146,14 @@ fun acceptRefinance(
 /** Тот же профиль досрочки, но без разовых погашений старого кредита после даты рефинансирования. */
 fun PrepayPlan.withoutOnceAfter(id: LoanId, date: Date): PrepayPlan =
     copy(once = once.filterNot { it.loan == id && it.date > date })
+
+/**
+ * Профиль после принятия рефинансирования: новые кредиты, страховка и без разовых досрочек
+ * старого кредита после даты. Досрочка в дату и раньше остаётся: она гасит старый долг,
+ * и новый долг считается после неё (`B-450`).
+ */
+fun Profile.withRefinance(oldId: LoanId, date: Date, accepted: RefiAccept): Profile = copy(
+    loans = accepted.loans,
+    oneOffs = oneOffs.filterNot { it.kind == OneOffKind.PREPAY && it.loan == oldId && it.date > date },
+    bills = accepted.insuranceBill?.let { bills + it } ?: bills,
+)

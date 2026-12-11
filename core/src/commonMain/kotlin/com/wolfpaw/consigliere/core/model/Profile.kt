@@ -426,6 +426,10 @@ data class BillTerms(val from: Date, val amount: Kop)
  * Факт по плановой строке: сколько на самом деле пришло или списалось в этот день.
  * Исправляет и зарплату, которая оказалась другой, и квартплату, которая меняется от месяца к месяцу.
  * Правило при этом не меняется: следующий месяц снова считается по условиям.
+ *
+ * [date] это плановая дата строки, по ней факт ищется в плане. [movedTo] это день, когда
+ * деньги пришли или ушли на самом деле: если он пуст, факт относится к плановой дате.
+ * Сдвиг даты не меняет правило: следующее вхождение снова считается по условиям.
  */
 @Serializable
 data class Fact(
@@ -434,6 +438,7 @@ data class Fact(
     val amount: Kop,
     val note: String = "",
     val recordedAt: Date,
+    val movedTo: Date? = null,
 )
 
 @Serializable
@@ -1440,8 +1445,13 @@ fun Profile.cardOwnSuspects(): List<AccountId> = if (demo) {
     emptyList()
 } else {
     accounts.filter { a ->
-        a.kind == Account.Kind.CREDIT_CARD && a.debt.v > 0L && a.balance.v > 0L &&
-            a.balance.v == a.limit.v - a.debt.v
+        a.kind == Account.Kind.CREDIT_CARD && a.balance.v > 0L &&
+            (
+                // Переплата больше лимита: человек мог записать в это поле остаток другой карты.
+                (a.limit.v > 0L && a.balance.v > a.limit.v) ||
+                    // Свои деньги совпали со свободным лимитом: похоже на доступный остаток.
+                    (a.debt.v > 0L && a.balance.v == a.limit.v - a.debt.v)
+                )
     }.map { it.id }
 }
 
@@ -1450,6 +1460,38 @@ fun Profile.cardOwnSuspects(): List<AccountId> = if (demo) {
  * наблюдение с нулём. Старые наблюдения не переписываются: история сверок остаётся как была.
  * Деньги на начало уменьшаются на ту же сумму, только если они были суммой остатков счетов.
  */
+/**
+ * Правка счёта вместе с фактом остатка (решение владельца 11.12).
+ *
+ * Если человек изменил остаток или долг, на дату правки появляется наблюдение: иначе правка
+ * в «Данных» не попадала бы в «Свои деньги», которые теперь считаются по последним остаткам
+ * (`B-440`). Переименование и смена цвета наблюдения не создают: денег они не меняют.
+ * Старые наблюдения не переписываются, новое добавляется.
+ */
+fun Profile.withAccountAndFact(account: Account, on: Date, newId: () -> ObservationId): Profile {
+    val old = accounts.firstOrNull { it.id == account.id }
+    val nextAccounts = if (old == null) {
+        accounts + account
+    } else {
+        accounts.map { if (it.id == account.id) account else it }
+    }
+    val changed = if (old == null) {
+        account.balance.v != 0L || account.debt.v != 0L
+    } else {
+        old.balance != account.balance || old.debt != account.debt
+    }
+    if (!changed) return copy(accounts = nextAccounts)
+    val nextObservations = observations + Observation(
+        id = newId(),
+        account = account.id,
+        date = on,
+        balance = account.balance,
+        debt = account.debt,
+        recordedAt = on,
+    )
+    return copy(accounts = nextAccounts, observations = nextObservations)
+}
+
 fun Profile.withCardOwnZero(id: AccountId, on: Date, observationId: ObservationId): Profile {
     val card = accounts.firstOrNull { it.id == id && it.kind == Account.Kind.CREDIT_CARD } ?: return this
     if (card.balance.v == 0L) return this
@@ -1673,7 +1715,9 @@ data class InvestmentTool(
      * В деньги и капитал прибыль не входит: это факт сделки, а не деньги на счёте.
      */
     val profit: Kop? get() = if (quantityMilli > 0L && buyPrice != null && price != null) {
-        Kop(com.wolfpaw.consigliere.core.divRound(quantityMilli * (price!!.v - buyPrice!!.v), 1000))
+        // Стоимость и вложенное уже округлены до копейки. Прибыль это их разность: отдельное
+        // округление разности теряло копейку (0,125 BTC по 65 000,04 при покупке 65 000,01 давало 0).
+        Kop(value.v - cost.v)
     } else {
         null
     }

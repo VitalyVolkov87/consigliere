@@ -36,6 +36,7 @@ import com.wolfpaw.consigliere.ui.screens.data.deductionMonthLabel
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.ThemeKind
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.Notifications
 import com.wolfpaw.consigliere.ui.ReminderSettings
 import com.wolfpaw.consigliere.ui.reminderDaysWord
 import com.wolfpaw.consigliere.ui.reminderTimeWord
@@ -414,6 +415,20 @@ fun SettingsSheet(
                     ReminderSettings.enabled,
                     Modifier.testTag("reminders-enabled"),
                 ) { ReminderSettings.set(it) }
+                // Разрешение системы спрашивается здесь, по кнопке: на входе диалог закрывал бы
+                // первый экран. Без разрешения будильник срабатывает, а уведомление не показывается,
+                // и человек видит молчание, хотя напоминания включены.
+                if (ReminderSettings.enabled && !Notifications.allowed) {
+                    KitRow("Разрешить уведомления", onClick = { Notifications.request() })
+                    KitLabel(
+                        if (Notifications.asked) {
+                            "Разрешение выдаётся в настройках Android: Приложения, Консильери, Уведомления. " +
+                                "Окно запроса второй раз может не появиться."
+                        } else {
+                            "Система пока не показывает уведомления приложения. Без разрешения напоминания молчат."
+                        },
+                    )
+                }
                 if (ReminderSettings.enabled) {
                     KitSwitchRow(
                         "Показывать суммы",

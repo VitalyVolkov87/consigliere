@@ -189,7 +189,8 @@ internal fun amountKey(id: AccountId): String = id.v + "/amount"
 internal fun amountOf(text: String): Kop? {
     if (text.isBlank()) return null
     val negative = isNegative(text)
-    parseRubText(text)?.let { return if (negative) Kop(-it.v) else it }
+    // parseRubText уже сохраняет знак: второй раз его переворачивать нельзя.
+    parseRubText(text)?.let { return it }
     val digits = text.filter { it.isDigit() }
     val zero = if (digits.isNotEmpty() && digits.all { it == '0' }) Kop(0) else null
     return if (negative && zero != null) Kop(-zero.v) else zero
@@ -604,7 +605,8 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
         // Подробности по счетам (2.24): что приложение думало и что в банке.
         entries.forEachIndexed { index, entry -> EntryCard(entry, names[entry.account].orEmpty(), index) }
         UncheckedCard(profile, saved.date)
-        TotalCard(now, ownMoneyOf(profile, state.asOf))
+        // Одно число на один вопрос: окно сверки показывает то же «Свои деньги», что и главный экран.
+        TotalCard(now, now?.ownMoney ?: Kop(0))
         Text(
             "Покупки можно добавить позже. Они уточнят расходы и не будут учтены повторно.",
             color = Kit.Muted,
@@ -1064,18 +1066,6 @@ private fun HistoryRow(
 }
 
 // ---------- мелочи ----------
-
-/**
- * Свои деньги по последним известным остаткам: наблюдение, а если его нет, то оценка приложения.
- * Свои это счета без галочки накоплений и без кредитной карты: у карты деньги её, а не свободные.
- */
-private fun ownMoneyOf(profile: Profile, on: Date): Kop = Kop(
-    profile.accounts.filter { it.holdsFreeMoney }.sumOf { acc ->
-        // Счёт в чужой валюте входит в рубли только по курсу на дату: суммы разных валют не складываются.
-        val own = lastObservation(profile, acc.id, on)?.balance?.v ?: acc.balance.v
-        com.wolfpaw.consigliere.core.rateFor(profile.rates, acc.currency, on).rub(own).v
-    },
-)
 
 /** Часть месяца по её первому дню: в этой части движок держит поправку. */
 private fun partOf(state: AppState, start: Date): MonthPart? =

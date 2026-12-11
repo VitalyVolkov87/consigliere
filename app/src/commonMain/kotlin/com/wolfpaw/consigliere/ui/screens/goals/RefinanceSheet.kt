@@ -33,6 +33,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.debt.RefiCompare
 import com.wolfpaw.consigliere.core.debt.RefiOffer
 import com.wolfpaw.consigliere.core.debt.acceptRefinance
+import com.wolfpaw.consigliere.core.debt.withRefinance
 import com.wolfpaw.consigliere.core.debt.canRefinance
 import com.wolfpaw.consigliere.core.debt.compareRefinance
 import com.wolfpaw.consigliere.core.model.Bp
@@ -149,7 +150,7 @@ fun RefinanceSheet(state: AppState, initial: LoanId? = null, onClose: () -> Unit
                     val newId = LoanId("refi-" + oldId.v + "-" + built.date.y + "-" + built.date.m)
                     state.edit { p ->
                         val accepted = acceptRefinance(p.loans, p.startMonth, oldId, built, newId)
-                        p.copy(loans = accepted.loans)
+                        p.withRefinance(oldId, built.date, accepted)
                     }
                     onClose()
                 }
