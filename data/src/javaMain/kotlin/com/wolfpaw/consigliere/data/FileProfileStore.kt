@@ -106,7 +106,7 @@ class FileProfileStore(
     override fun setAsideNewer(): String? {
         val mainNewer = newerVersionOf(main) != null
         val bakNewer = newerVersionOf(bak) != null
-        if (!mainNewer && !bakNewer) return null
+        if (!mainNewer && !bakNewer && olderVersionOf(main) == null) return null
         if (mainNewer) {
             moveAtomically(main, freeNewerTarget(main.name))?.let { return "файл новой версии не отложен: $it" }
             if (journal.isFile) {
@@ -117,6 +117,16 @@ class FileProfileStore(
         }
         if (bakNewer) {
             moveAtomically(bak, freeNewerTarget(bak.name))?.let { return "копия новой версии не отложена: $it" }
+        }
+        // Файл старой схемы тоже откладывается, а не перезаписывается молча: «Начать заново»
+        // обещает, что нечитаемый файл не удаляется (`B-547`).
+        if (olderVersionOf(main) != null) {
+            moveAtomically(main, freeOlderTarget(main.name))?.let { return "старый файл не отложен: $it" }
+            if (journal.isFile) {
+                moveAtomically(journal, freeOlderTarget(OPS_NAME))?.let { return "старый журнал не отложен: $it" }
+            }
+            journalOps = null
+            journalNeedsRewrite = false
         }
         bakSelfContained = null
         bakNeedsRefresh = false
@@ -133,6 +143,17 @@ class FileProfileStore(
         var n = 2
         while (file.exists()) {
             file = File(dir, name + ".newer." + n)
+            n++
+        }
+        return file
+    }
+
+    /** Свободное имя рядом с файлом: `profile.json.old`, затем `profile.json.old.2` и дальше. */
+    private fun freeOlderTarget(name: String): File {
+        var file = File(dir, name + ".old")
+        var n = 2
+        while (file.exists()) {
+            file = File(dir, name + ".old." + n)
             n++
         }
         return file
@@ -312,6 +333,7 @@ class FileProfileStore(
         }
         val file = if (name == BAK_NAME) bak else File(backupsDir, name)
         if (name != BAK_NAME && name !in backupNames()) return "копия $name не найдена"
+        newerVersionOf(file)?.let { return it }
         val stamp = savedAt.ifBlank { now() }
         val text = try {
             ProfileCodec.encode(
@@ -459,6 +481,8 @@ class FileProfileStore(
         val dst = File(profilesDir, "$b.json")
         if (!src.isFile) return "профиль $a не найден"
         if (dst.exists()) return "профиль $b уже есть"
+        // Файл более новой схемы не переименовываем: подпись внутри него переписывать нельзя.
+        newerVersionOf(src)?.let { return it }
         if (!src.renameTo(dst)) return "профиль $a не переименован"
         // Подпись хранится в самом файле: без перезаписи список показал бы старое имя.
         val renamed = try {
@@ -558,7 +582,12 @@ class FileProfileStore(
                 },
             )
         } catch (e: SchemaMismatchException) {
-            LoadResult.Failed(e.message ?: "файл другой схемы", e.found)
+            // Старая схема это не «файл из будущего»: на неё можно откатывать копии и начинать заново.
+            if (e.found > ProfileCodec.SCHEMA) {
+                LoadResult.Failed(e.message ?: "файл другой схемы", e.found)
+            } else {
+                LoadResult.Failed(e.message ?: "файл другой схемы")
+            }
         } catch (e: JournalMissingException) {
             LoadResult.Failed(e.message ?: "журнал записей не найден")
         } catch (e: JournalLineException) {
@@ -728,6 +757,9 @@ class FileProfileStore(
     private fun newerText(found: Int): String =
         "данные из более новой версии: схема $found, приложение знает ${ProfileCodec.SCHEMA}"
 
+    private fun olderText(found: Int): String =
+        "файл старой схемы $found: приложение читает схемы ${ProfileCodec.SCHEMA_MIN}..${ProfileCodec.SCHEMA}"
+
     /**
      * Версия файла на диске выше известной. Писать в такой файл нельзя, иначе старый APK потеряет
      * незнакомые поля. Если файл не читается, его версию узнать неоткуда: тогда решает проверка ниже.
@@ -739,14 +771,25 @@ class FileProfileStore(
         return null
     }
 
-    /** Версия конкретного файла выше известной: его нельзя перезаписывать. null значит можно. */
-    private fun newerVersionOf(file: File): String? {
+    /** Номер схемы файла: из головы, а при чужой разметке из полного чтения. null значит не разобрать. */
+    private fun versionOf(file: File): Int? {
         if (!file.isFile) return null
         // Версия стоит первым полем: читать шестимегабайтную копию целиком ради одного числа нельзя.
         val head = headOf(file) ?: return null
-        // Голова не разобралась (чужая разметка): тогда читаем целиком, чтобы не пропустить новую схему.
-        val version = schemaVersionOf(head) ?: schemaVersionOf(file.readText(StandardCharsets.UTF_8)) ?: return null
+        // Голова не разобралась (чужая разметка): тогда читаем целиком, чтобы не пропустить схему.
+        return schemaVersionOf(head) ?: schemaVersionOf(file.readText(StandardCharsets.UTF_8))
+    }
+
+    /** Версия конкретного файла выше известной: его нельзя перезаписывать. null значит можно. */
+    private fun newerVersionOf(file: File): String? {
+        val version = versionOf(file) ?: return null
         return if (version > ProfileCodec.SCHEMA) newerText(version) else null
+    }
+
+    /** Версия конкретного файла ниже нижней границы: такой файл нельзя молча перезаписывать. */
+    private fun olderVersionOf(file: File): String? {
+        val version = versionOf(file) ?: return null
+        return if (version < ProfileCodec.SCHEMA_MIN) olderText(version) else null
     }
 
     /** Постоянный номер профиля: случайный, без повторов и без привязки к имени файла. */
@@ -912,8 +955,14 @@ class FileProfileStore(
         if (!daily.isFile) {
             writeSnapshot(daily, profile, stamp)?.let { problem = "профиль сохранён, но копия дня не сделана: $it" }
         }
-        writeSnapshot(monthly, profile, stamp)
-            ?.let { problem = problem ?: "профиль сохранён, но копия месяца не сделана: $it" }
+        // Копия месяца из более новой версии не перезаписывается: в ней незнакомые поля (`B-546`).
+        val monthlyNewer = newerVersionOf(monthly)
+        if (monthlyNewer != null) {
+            problem = problem ?: "профиль сохранён, но копия месяца не перезаписана: $monthlyNewer"
+        } else {
+            writeSnapshot(monthly, profile, stamp)
+                ?.let { problem = problem ?: "профиль сохранён, но копия месяца не сделана: $it" }
+        }
         for (name in BackupPolicy.extra(backupsDir.list()?.toList().orEmpty())) {
             val old = File(backupsDir, name)
             if (!old.delete() && old.exists()) {

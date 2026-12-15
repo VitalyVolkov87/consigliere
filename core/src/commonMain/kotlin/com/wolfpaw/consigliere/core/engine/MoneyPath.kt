@@ -26,7 +26,7 @@ fun MonthBudget.moneyOn(d: Date): Kop {
     ownGains.forEach { if (it.date <= d) sum += it.amount.v }
     sum -= parts.sumOf { p ->
         when {
-            p.end < d -> p.allotted.v
+            p.end < d -> p.limit.v
             p.contains(d) -> lifeSpentIn(p, d)
             else -> 0L
         }
@@ -40,10 +40,10 @@ fun MonthBudget.moneyOn(d: Date): Kop {
  */
 fun lifeSpentIn(part: MonthPart, d: Date): Long {
     if (d < part.start) return 0L
-    if (d >= part.end) return part.allotted.v
+    if (d >= part.end) return part.limit.v
     val passed = d.epochDay - part.start.epochDay + 1
-    return divRound(part.allotted.v * passed, part.days.toLong())
+    return divRound(part.limit.v * passed, part.days.toLong())
 }
 
 /** Остаток части на конец дня [d]: выделено минус израсходованное по плану. */
-fun MonthPart.leftOn(d: Date): Kop = Kop(allotted.v - lifeSpentIn(this, d))
+fun MonthPart.leftOn(d: Date): Kop = Kop(limit.v - lifeSpentIn(this, d))

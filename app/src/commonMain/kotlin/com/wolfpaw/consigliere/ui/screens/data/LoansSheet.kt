@@ -361,8 +361,8 @@ private fun LoanForm(
             error = "День платежа от 1 до 31."
             return
         }
-        val prepayDay = if (prepayDayText.isBlank()) 0 else prepayDayText.trim().toIntOrNull()
-        if (prepayDay == null || prepayDay !in 1..31) {
+        val prepayDay = parseLoanPrepayDay(prepayDayText)
+        if (prepayDay == null) {
             error = "День досрочки от 1 до 31 или пусто."
             return
         }
@@ -1052,6 +1052,13 @@ private fun bpText(bp: Bp): String {
         else -> whole.toString() + "," + frac.toString().padStart(2, '0')
     }
 }
+
+/**
+ * Свой день досрочки из карточки кредита: пусто значит 0 (общий день из листа «Досрочка»),
+ * иначе число от 1 до 31. Null значит опечатка в поле.
+ */
+internal fun parseLoanPrepayDay(text: String): Int? =
+    if (text.isBlank()) 0 else text.trim().toIntOrNull()?.takeIf { it in 1..31 }
 
 /** Свободный идентификатор кредита: не повторяет уже занятые. */
 private fun nextLoanId(loans: List<Loan>): LoanId {

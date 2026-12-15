@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
@@ -233,4 +234,3 @@ private fun kindTitle(k: WithholdKind): String = when (k) {
     WithholdKind.VOLUNTARY -> "Добровольное"
 }
 
-private fun dateText(d: Date): String = d.d.toString().padStart(2, '0') + "." + d.m.toString().padStart(2, '0') + "." + d.y

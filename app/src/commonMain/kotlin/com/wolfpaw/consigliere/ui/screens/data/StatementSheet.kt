@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
@@ -259,7 +260,7 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                             val row = line.row
                             if (row != null) {
                                 Text(
-                                    "Строка " + line.line + ": " + fullDate(row.date) + " · " +
+                                    "Строка " + line.line + ": " + dateText(row.date) + " · " +
                                         row.note.ifBlank { "без описания" } + " · " + rubText(row.amount) + "\u00A0₽",
                                     Modifier.padding(top = 8.dp),
                                     color = Kit.Text,
@@ -325,7 +326,7 @@ private fun StatementLine(line: ImportLine) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                "Строка " + line.line + ": " + fullDate(row.date),
+                "Строка " + line.line + ": " + dateText(row.date),
                 color = Kit.Muted,
                 fontSize = KitType.Small.sp,
             )
@@ -348,10 +349,6 @@ private fun StatementLine(line: ImportLine) {
         }
     }
 }
-
-/** Дата полностью, с годом: разобранная строка не должна терять год при показе. */
-private fun fullDate(d: Date): String =
-    d.d.toString().padStart(2, '0') + "." + d.m.toString().padStart(2, '0') + "." + d.y
 
 /** Кнопка записи по-русски: одна строка, две строки, пять строк. */
 private fun writeLabel(count: Int): String = when {

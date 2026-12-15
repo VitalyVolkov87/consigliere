@@ -1,5 +1,7 @@
 package com.wolfpaw.consigliere.core.engine
 
+import com.wolfpaw.consigliere.core.mulDiv
+
 /**
  * Разносит [delta] по весам так, что сумма результата равна [delta] точно (`B-465`).
  *
@@ -85,4 +87,3 @@ internal fun distribute(delta: Long, weights: List<Long>): List<Long> {
 }
 
 /** `a × b / c` без потери точности и без переполнения: сначала целая часть, потом остаток. */
-private fun mulDiv(a: Long, b: Long, c: Long): Long = (a / c) * b + ((a % c) * b) / c

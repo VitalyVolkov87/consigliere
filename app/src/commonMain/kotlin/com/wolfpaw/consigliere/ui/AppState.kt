@@ -491,20 +491,13 @@ class AppState(
     }
 
     /**
-     * Записывает снимки закрытых частей. План от снимка не меняется: в нём тот же лимит,
-     * который уже стоит у части, поэтому движок остаётся тем же и экран не пересчитывается заново.
+     * Записывает снимки закрытых частей. Снимок меняет план: закрытая часть переносит экономию
+     * или перерасход в следующие периоды (`B-543`), поэтому движок пересчитывается.
      */
     fun applyClosedParts(parts: List<com.wolfpaw.consigliere.core.model.ClosedPart>) {
         if (parts.isEmpty()) return
         val p = profile ?: return
-        val updated = p.copy(closedParts = p.closedParts + parts)
-        if (demoMode) {
-            profile = updated
-            return
-        }
-        val outcome = persist(updated)
-        if (outcome !is SaveOutcome.Failed) profile = updated
-        applySaveMessage(outcome)
+        update(p.copy(closedParts = p.closedParts + parts))
     }
 
     /** Перечитать профиль с диска: нужно после импорта файла. */

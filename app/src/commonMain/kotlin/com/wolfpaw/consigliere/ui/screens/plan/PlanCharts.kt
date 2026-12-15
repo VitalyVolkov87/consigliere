@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.plan
 
 import androidx.compose.foundation.Canvas
+import com.wolfpaw.consigliere.ui.kit.Months
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -145,11 +146,6 @@ private val EmptyHeight = 116.dp
 private const val FieldPad = 0.05f
 
 /** Подписи месяцев под полем: три буквы, чтобы влезало по четыре штуки в окно. */
-private val ShortMonths = listOf(
-    "янв", "фев", "мар", "апр", "май", "июн",
-    "июл", "авг", "сен", "окт", "ноя", "дек",
-)
-
 /**
  * Один ряд диаграммы: значения по точкам, цвет, подпись и значение для легенды.
  * null значит «точки нет»: линия рвётся, а не тянется нулём.
@@ -724,10 +720,7 @@ private fun summaryOf(
     }
 }
 
-private fun monthGenitive(m: Int): String = listOf(
-    "января", "февраля", "марта", "апреля", "мая", "июня",
-    "июля", "августа", "сентября", "октября", "ноября", "декабря",
-)[(m - 1).coerceIn(0, 11)]
+private fun monthGenitive(m: Int): String = Months.genitive(m)
 
 /** Целые рубли для короткой строки свёрнутой карточки: там место дороже копеек. */
 private fun rub(v: Long): String = fmtRub(Kop(v)) + "\u00A0₽"
@@ -1326,7 +1319,7 @@ private fun DrawScope.drawDates(
     while (i < labels.size) {
         val ym = labels[i]
         if (i * monthW > viewRight) break
-        val text = if (group == DateGroup.YEAR) ym.y.toString() else ShortMonths[ym.m - 1]
+        val text = if (group == DateGroup.YEAR) ym.y.toString() else Months.short(ym.m)
         val m = measurer.measure(AnnotatedString(text), style = style, maxLines = 1, softWrap = false)
         val center = i * monthW + monthW * step / 2f
         val x = center - m.size.width / 2f

@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.settings
 
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.ui.kit.Months
 import com.wolfpaw.consigliere.core.engine.interestAllowance
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.KeyRateTerm
@@ -44,13 +45,7 @@ fun keyRateLine(bp: Bp, own: Boolean): String {
 fun keyRateValueWords(bp: Bp): String = "${bpText(bp)} ${percentWord(bp)} годовых"
 
 /** День словами и числом: «1 марта 2026». Год нужен, потому что история живёт годами. */
-fun keyRateDateWords(d: Date): String {
-    val months = listOf(
-        "января", "февраля", "марта", "апреля", "мая", "июня",
-        "июля", "августа", "сентября", "октября", "ноября", "декабря",
-    )
-    return "${d.d} " + months[(d.m - 1).coerceIn(0, 11)] + " ${d.y}"
-}
+fun keyRateDateWords(d: Date): String = "${d.d} " + Months.genitive(d.m) + " ${d.y}"
 
 /**
  * Строка об истории: сколько записей и с какого дня последняя. Пустая история это одна ставка

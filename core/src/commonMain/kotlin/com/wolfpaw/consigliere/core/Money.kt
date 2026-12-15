@@ -44,6 +44,16 @@ fun inflated(k: Kop, months: Int, bp: Int): Kop {
 /** Потолок роста: 10 триллионов рублей в копейках. Дальше сумма не растёт, чтобы не было переполнения. */
 private const val MONEY_CEIL = 1_000_000_000_000_000L
 
+/** Умножение с делением без переполнения: [a] × [b] / [c], порядок операций безопасен для денег. */
+fun mulDiv(a: Long, b: Long, c: Long): Long = (a / c) * b + ((a % c) * b) / c
+
+/** Деление вверх без переполнения: ceil(a/b). Для денег: положительный остаток добавляет копейку. */
+fun ceilDiv(a: Long, b: Long): Long {
+    require(b > 0) { "делитель должен быть положительным" }
+    // Отрицательное делимое при делении к нулю уже даёт потолок: ceil(-5 / 2) = -2.
+    return a / b + if (a % b > 0L) 1 else 0
+}
+
 /** Один шаг роста [sum] × [num] / [den] с округлением и остановкой на потолке. */
 private fun growthStep(sum: Long, num: Long, den: Long): Long {
     if (sum >= MONEY_CEIL) return MONEY_CEIL

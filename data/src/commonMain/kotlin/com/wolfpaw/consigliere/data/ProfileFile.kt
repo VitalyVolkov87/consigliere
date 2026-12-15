@@ -393,13 +393,3 @@ fun schemaVersionOf(text: String): Int? = headSchemaVersion(text) ?: try {
     null
 }
 
-/** Сколько символов в начале файла хватает на поле версии: дальше идёт сам профиль. */
-private const val SCHEMA_HEAD_CHARS = 512
-
-private val schemaVersionInHead = Regex(""""schemaVersion"\s*:\s*(\d{1,6})""")
-
-/** Версия из первых символов файла: дешёвое чтение без разбора. Понимает и сжатый файл, и файл с отступами. */
-private fun headSchemaVersion(text: String): Int? {
-    val head = if (text.length > SCHEMA_HEAD_CHARS) text.substring(0, SCHEMA_HEAD_CHARS) else text
-    return schemaVersionInHead.find(head)?.groupValues?.get(1)?.toIntOrNull()
-}

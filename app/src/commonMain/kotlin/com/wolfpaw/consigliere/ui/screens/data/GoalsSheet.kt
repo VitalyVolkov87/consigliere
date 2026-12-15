@@ -444,11 +444,14 @@ private fun GoalForm(
             return null
         }
 
-        val left = Kop((target.v - alreadyHave.v).coerceAtLeast(0L))
         // Срок по взносу считается у движка с учётом роста суммы на цели (`B-540`).
         val finish = month ?: engine.goalForecast(
             need = target, saved = alreadyHave, monthly = contribution, from = now, until = null,
-        ).finish ?: shift(now, (ceilMonths(left, contribution) - 1).coerceAtLeast(0))
+        ).finish
+        if (finish == null) {
+            error = "При таком взносе сумма не наберётся: впишите месяц окончания или поднимите взнос."
+            return null
+        }
 
         return Goal(
             id = goal?.id ?: nextGoalId(profile.goals),
@@ -619,21 +622,24 @@ private fun GoalPreview(
         val forecast = engine.goalForecast(
             need = need, saved = saved, monthly = monthly, from = now, until = until,
         )
-        val months = forecast.months.takeIf { forecast.finish != null } ?: ceilMonths(left, monthly)
-        val finish = forecast.finish ?: shift(now, (months - 1).coerceAtLeast(0))
-        Text(
-            "Наберётся к " + monthName(finish.m) + " " + finish.y,
-            Modifier.testTag("goal-preview-finish"),
-            color = Kit.Accent,
-            fontSize = KitType.Body.sp,
-        )
-        EditNote("До цели " + monthsWord(months) + " и " + rubText(left) + "\u00A0₽ к накоплению.")
+        val finish = forecast.finish
+        if (finish == null) {
+            EditNote("С таким взносом и бюджетом на цели сумма не наберётся.")
+        } else {
+            Text(
+                "Наберётся к " + monthName(finish.m) + " " + finish.y,
+                Modifier.testTag("goal-preview-finish"),
+                color = Kit.Accent,
+                fontSize = KitType.Body.sp,
+            )
+            EditNote("До цели " + monthsWord(forecast.months) + " и " + rubText(left) + "\u00A0₽ к накоплению.")
+        }
         if (until != null) {
             val monthsInTerm = monthsUntil(now, until)
             if (monthsInTerm <= 0) {
                 EditHint("Срок уже прошёл: месяц окончания не может быть раньше текущего.")
             } else {
-                val needPerMonth = ceilMoney(left, monthsInTerm)
+                val needPerMonth = forecast.monthlyToMakeIt ?: return@Column
                 EditNote(
                     "До срока " + monthsWord(monthsInTerm) + ". Чтобы уложиться, нужно " +
                         rubText(needPerMonth) + "\u00A0₽ в месяц.",
@@ -834,16 +840,6 @@ private fun shift(ym: YearMonth, months: Int): YearMonth {
 }
 
 /** Сколько месячных взносов нужно, чтобы закрыть сумму. Ноль взносов и ноль суммы дают ноль. */
-private fun ceilMonths(need: Kop, monthly: Kop): Int {
-    if (need.v <= 0L || monthly.v <= 0L) return 0
-    return ((need.v + monthly.v - 1) / monthly.v).toInt().coerceIn(1, MAX_MONTHS)
-}
-
-/** Взнос, который закрывает сумму за [months] месяцев, с округлением вверх до копейки. */
-private fun ceilMoney(need: Kop, months: Int): Kop {
-    if (need.v <= 0L || months <= 0) return Kop(0)
-    return Kop((need.v + months - 1) / months)
-}
 
 /** «8 месяцев»: число с существительным в нужной форме. */
 private fun monthsWord(n: Int): String {
@@ -935,6 +931,3 @@ private fun Chip(text: String, selected: Boolean, tag: String, description: Stri
 
 /** День взноса по умолчанию: десятое число, как в модели. */
 private const val DEFAULT_DAY = 10
-
-/** Потолок срока: пятьдесят лет. Дальше месяц окончания это опечатка, а не цель. */
-private const val MAX_MONTHS = 600

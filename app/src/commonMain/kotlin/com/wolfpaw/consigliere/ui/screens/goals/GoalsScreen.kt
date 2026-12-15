@@ -1593,9 +1593,7 @@ private fun dayMonth(d: Date): String = d.d.toString().padStart(2, '0') + "." + 
 private fun shortYm(ym: YearMonth): String = monthShort(ym.m) + " " + (ym.y % 100).toString().padStart(2, '0')
 
 /** Три буквы месяца: «июн». */
-private fun monthShort(m: Int): String = listOf(
-    "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
-)[(m - 1).coerceIn(0, 11)]
+private fun monthShort(m: Int): String = Months.short(m)
 
 /** «мая 2027»: подпись капитала и месяц цен цели. */
 internal fun monthGen(ym: YearMonth): String = monthName(ym.m) + " " + ym.y

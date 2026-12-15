@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.plan
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.Months
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -1044,9 +1045,7 @@ private fun monthShort(ym: YearMonth): String =
     shortMonthName(ym.m) + " " + (ym.y % 100).toString().padStart(2, '0')
 
 /** Три буквы месяца: подпись остаётся узнаваемой, а числам достаётся ширина. */
-private fun shortMonthName(m: Int): String = listOf(
-    "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
-)[(m - 1).coerceIn(0, 11)]
+private fun shortMonthName(m: Int): String = Months.short(m)
 
 /**
  * Как озвучка называет строку: месяц с годом или только год (`B-482`).

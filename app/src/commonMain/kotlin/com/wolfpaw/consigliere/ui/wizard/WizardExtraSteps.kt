@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.wizard
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState

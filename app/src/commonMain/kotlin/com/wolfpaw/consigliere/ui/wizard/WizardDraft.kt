@@ -1,6 +1,7 @@
 ﻿package com.wolfpaw.consigliere.ui.wizard
 
 import androidx.compose.runtime.getValue
+import com.wolfpaw.consigliere.ui.kit.Months
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wolfpaw.consigliere.core.Date
@@ -456,18 +457,11 @@ fun parseDateOrNull(text: String): Date? {
 /** «21.11.2026», «21.11.26» или «2026-11-21». Непонятный текст значит «дата по умолчанию». */
 fun parseDate(text: String, fallback: Date): Date = parseDateOrNull(text) ?: fallback
 
-/** Дата в поле ввода: «21.11.2026». */
-fun dateText(d: Date): String =
-    "${d.d.toString().padStart(2, '0')}.${d.m.toString().padStart(2, '0')}.${d.y}"
-
 /** Дата словами: «21 ноября 2026». В интерфейсе не должно быть «2026-11-21». */
 fun dateWords(d: Date): String = "${d.d} ${monthWord(d.m)} ${d.y}"
 
 /** Месяц словами в родительном падеже: «21 ноября». */
-fun monthWord(m: Int): String = listOf(
-    "января", "февраля", "марта", "апреля", "мая", "июня",
-    "июля", "августа", "сентября", "октября", "ноября", "декабря",
-)[(m - 1).coerceIn(0, 11)]
+fun monthWord(m: Int): String = Months.genitive(m)
 
 // ---------------------------------------------------------------------------------------------
 // Проверки словами: то, что человек читает под полем. Запрет один, остальное предупреждения

@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.core.goal
 
+import com.wolfpaw.consigliere.core.ceilDiv
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.debt.plusMonths
@@ -320,6 +321,12 @@ data class GoalForecast(
     val finish: YearMonth?,
     /** Сколько будет отложено к концу месяца [until], если срок задан. */
     val atUntil: Kop?,
+    /**
+     * Равномерный взнос, который набирает сумму к сроку [until] включительно: остаток поровну
+     * по месяцам с округлением вверх до копейки. null без срока, после срока или когда сумма уже
+     * набрана: советовать взнос нечего.
+     */
+    val monthlyToMakeIt: Kop?,
 )
 
 /**
@@ -340,10 +347,10 @@ fun goalForecast(
 ): GoalForecast {
     val left = (need.v - saved.v).coerceAtLeast(0L)
     if (left <= 0L) {
-        return GoalForecast(0, from, until?.let { Kop(minOf(saved.v, need.v)) })
+        return GoalForecast(0, from, until?.let { Kop(minOf(saved.v, need.v)) }, null)
     }
     if (monthly.v <= 0L) {
-        return GoalForecast(0, null, until?.let { Kop(saved.v.coerceAtLeast(0L)) })
+        return GoalForecast(0, null, until?.let { Kop(saved.v.coerceAtLeast(0L)) }, null)
     }
     var acc = 0L
     var months = 0
@@ -367,7 +374,12 @@ fun goalForecast(
         step++
     }
     if (until != null && atUntil == null) atUntil = Kop(saved.v + acc)
-    return GoalForecast(months, finish, atUntil)
+    // Равномерный взнос, чтобы успеть к сроку: остаток делится на месяцы до срока включительно.
+    val monthlyToMakeIt: Kop? = until?.let { u ->
+        val monthsInTerm = (u.y - from.y) * 12 + (u.m - from.m) + 1
+        if (monthsInTerm > 0) Kop(ceilDiv(left, monthsInTerm.toLong())) else null
+    }
+    return GoalForecast(months, finish, atUntil, monthlyToMakeIt)
 }
 
 /** Название срока словами: 1 месяц, 3 месяца, 6 месяцев. */

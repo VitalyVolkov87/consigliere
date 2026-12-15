@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.Months
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -118,10 +119,4 @@ fun LevelSheet(state: AppState, onClose: () -> Unit) {
 }
 
 /** Дата словами и числом: «22 ноября 2026». Год нужен, потому что история живёт годами. */
-private fun fullDate(d: Date): String {
-    val months = listOf(
-        "января", "февраля", "марта", "апреля", "мая", "июня",
-        "июля", "августа", "сентября", "октября", "ноября", "декабря",
-    )
-    return "${d.d} " + months[(d.m - 1).coerceIn(0, 11)] + " ${d.y}"
-}
+private fun fullDate(d: Date): String = "${d.d} " + Months.genitive(d.m) + " ${d.y}"

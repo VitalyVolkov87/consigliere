@@ -1,6 +1,8 @@
 package com.wolfpaw.consigliere.core.engine
 
+import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.OpKind
 
@@ -46,4 +48,45 @@ fun partSpend(part: MonthPart, allotted: Kop, ops: List<Op>): PartSpend {
         }
     }
     return PartSpend(allotted, Kop(correction), Kop(itemized))
+}
+
+/**
+ * Расход части на дату [today]: записанные траты и поправка сверки.
+ *
+ * [limit] это доступный лимит части ([MonthPart.limit]): для сверенной части прожитая норма
+ * берётся от него. [through] это день, по который поправка уже содержит записи: до него считаем
+ * прожитую норму минус поправку, после него прибавляем только новые записи, иначе одни и те же
+ * траты вошли бы дважды (`B-435`). Будущие записи фактом не становятся.
+ */
+fun partSpentOn(
+    part: MonthPart,
+    limit: Kop,
+    ops: List<Op>,
+    correction: Kop,
+    through: Date?,
+    today: Date,
+): Kop {
+    if (through != null) {
+        val last = minOf(through, part.end, today)
+        val days = if (last < part.start) 0 else (last.epochDay - part.start.epochDay + 1).toInt()
+        val norm = divRound(limit.v * days, part.days.toLong())
+        var after = 0L
+        ops.forEach { op ->
+            if (op.date <= through || op.date < part.start || op.date > part.end || op.date > today) return@forEach
+            when (op.kind) {
+                OpKind.SPEND, OpKind.CARD_CASH, OpKind.FEE -> if (op.amount.v < 0L) after += -op.amount.v
+                else -> Unit
+            }
+        }
+        return Kop((norm - correction.v + after).coerceAtLeast(0L))
+    }
+    var sum = 0L
+    ops.forEach { op ->
+        if (op.date < part.start || op.date > part.end || op.date > today) return@forEach
+        when (op.kind) {
+            OpKind.SPEND, OpKind.CARD_CASH, OpKind.FEE -> if (op.amount.v < 0L) sum += -op.amount.v
+            else -> Unit
+        }
+    }
+    return Kop(sum.coerceAtLeast(0L))
 }

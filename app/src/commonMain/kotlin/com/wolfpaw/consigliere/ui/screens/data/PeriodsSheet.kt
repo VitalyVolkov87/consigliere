@@ -80,7 +80,7 @@ fun PeriodsSheet(state: AppState, onClose: () -> Unit) {
             parts.forEachIndexed { i, part ->
                 KitRow(
                     "Период " + (i + 1) + " · " + dayRangeText(part.start, part.end),
-                    value = rubText(part.allotted) + "\u00A0₽",
+                    value = rubText(part.limit) + "\u00A0₽",
                 )
             }
 

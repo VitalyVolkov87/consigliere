@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -109,8 +110,7 @@ fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
                     KitTitle("Свои правки")
                     profile.calendarEdits.sortedBy { it.date }.forEach { e ->
                         Text(
-                            e.date.d.toString().padStart(2, '0') + "." + e.date.m.toString().padStart(2, '0') + "." + e.date.y +
-                                " · " + if (e.working) "рабочий" else "нерабочий",
+                            dateText(e.date) + " · " + if (e.working) "рабочий" else "нерабочий",
                             color = Kit.Text,
                             fontSize = KitType.Label.sp,
                         )

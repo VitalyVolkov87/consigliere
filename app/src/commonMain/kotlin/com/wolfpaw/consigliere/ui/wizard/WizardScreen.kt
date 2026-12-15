@@ -1,6 +1,7 @@
 ﻿package com.wolfpaw.consigliere.ui.wizard
 
 import androidx.compose.foundation.background
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

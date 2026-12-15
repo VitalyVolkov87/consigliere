@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.data.draft
 
+import com.wolfpaw.consigliere.data.headSchemaVersion
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -58,6 +59,8 @@ class FileDraftStore(private val dir: File) : DraftStore {
         // Проверка в памяти: то, что пишем, обязано читаться обратно, иначе лучше не писать вовсе.
         verification(text)?.let { return "черновик не читается после кодирования: $it" }
         if (!dir.isDirectory && !dir.mkdirs()) return "не удалось создать папку данных: ${dir.path}"
+        // Черновик более новой схемы не перезаписывается: в нём незнакомые поля.
+        newerDraftReason(File(dir, slot.fileName))?.let { return it }
 
         val tmp = File(dir, slot.tmpFileName)
         writeSynced(tmp, text.toByteArray(StandardCharsets.UTF_8))?.let { return it }
@@ -81,6 +84,10 @@ class FileDraftStore(private val dir: File) : DraftStore {
     }
 
     override fun clear(slot: DraftSlot): String? {
+        // Черновик и его копия из более новой схемы не стираются: в них незнакомые поля.
+        for (name in listOf(slot.fileName, slot.bakFileName)) {
+            newerDraftReason(File(dir, name))?.let { return it }
+        }
         // Копии стираются вместе с черновиком: иначе пропавший основной файл вернул бы старый ввод.
         for (name in listOf(slot.fileName, slot.bakFileName, slot.tmpFileName, slot.brokenFileName)) {
             val file = File(dir, name)
@@ -107,6 +114,21 @@ class FileDraftStore(private val dir: File) : DraftStore {
             DraftLoad.Failed("черновик из более новой версии: схема ${e.found}, приложение знает ${e.known}")
         } catch (e: Exception) {
             DraftLoad.Failed("файл ${file.name} не разбирается: ${e.message ?: "ошибка разбора"}")
+        }
+    }
+
+    /** Причина не трогать черновик: он из более новой схемы, где поля ещё не знакомы. */
+    private fun newerDraftReason(file: File): String? {
+        if (!file.isFile) return null
+        val version = try {
+            headSchemaVersion(file.readText(StandardCharsets.UTF_8))
+        } catch (e: IOException) {
+            return "прежний черновик не читается: ${e.message ?: "ошибка чтения"}"
+        }
+        return if (version != null && version > WizardDraftCodec.SCHEMA) {
+            "черновик из более новой версии: схема $version, приложение знает ${WizardDraftCodec.SCHEMA}"
+        } else {
+            null
         }
     }
 

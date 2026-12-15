@@ -207,6 +207,10 @@ internal fun partLabel(p: MonthPart): String {
 internal fun dateText(d: Date): String =
     "${d.d.toString().padStart(2, '0')}.${d.m.toString().padStart(2, '0')}.${d.y}"
 
+/** День и месяц без года: «21.11». Год лишний там, где строка уже внутри месяца или года. */
+internal fun shortDateText(d: Date): String =
+    "${d.d.toString().padStart(2, '0')}.${d.m.toString().padStart(2, '0')}"
+
 /** «21.11.2026» или «21 11 2026» в дату. Кривой ввод не превращается в случайную дату. */
 internal fun parseDateText(text: String): Date? {
     val pieces = text.split('.', ',', '-', '/', ' ', '\u202F', '\u00A0').filter { it.isNotBlank() }

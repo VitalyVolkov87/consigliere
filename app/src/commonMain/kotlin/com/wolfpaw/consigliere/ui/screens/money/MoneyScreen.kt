@@ -85,7 +85,6 @@ import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitCountLine
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.KitButton
-import com.wolfpaw.consigliere.ui.kit.KitEntryLine
 import com.wolfpaw.consigliere.ui.kit.KitEmpty
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.tour.tourTarget
@@ -140,7 +139,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // видны и месяц, и период, а нажатый раздел подсвечен. null значит «лист закрыт».
     var explain by remember { mutableStateOf<ExplainTarget?>(null) }
     var editOp by remember { mutableStateOf<Op?>(null) }
-    var editBill by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.Bill?>(null) }
     var flowInfo by remember { mutableStateOf<Flow?>(null) }
     // День факта, выбранный в календаре: null значит «как в плане». Живёт рядом с листом,
     // потому что календарь открывается выше листа и не должен терять уже набранную сумму.
@@ -191,7 +189,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // и закрывают его только на время вопроса.
     val sheetOpen = opOpen || accountsOpen ||
         setAsideOpen || warnCard != null || shortTransfer != null || searchOpen ||
-        editOp != null || editBill != null || flowInfo != null || slipOf != null ||
+        editOp != null || flowInfo != null || slipOf != null ||
         seriesEdit != null || explain != null
     // Фокус снимается с кнопки закрытого слоя: лист это новый уровень, и человек с клавиатурой
     // начинает с него, а не с команды, которую он уже не видит.
@@ -379,7 +377,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     profile = state.profile,
                     onTogglePast = { state.moneyPastOpen = !state.moneyPastOpen },
                     onOp = { op -> editOp = op },
-                    onBill = { id -> editBill = state.profile?.bills?.firstOrNull { it.id == id } },
                     onFlow = { f -> flowInfo = f },
                 )
             }
@@ -469,7 +466,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         onClose = { searchOpen = false },
     )
     editOp?.let { op -> OpEditSheet(state, op) { editOp = null } }
-    editBill?.let { bill -> BillEditSheet(state, bill) { editBill = null } }
     flowInfo?.let { f ->
         ExplainSheet(f.title, onClose = { flowInfo = null }) {
             FlowDetails(
@@ -721,7 +717,7 @@ private fun LifeColumns(
             title = partTitle(part, now.parts.getOrNull(shownPart + 1), now.closed(shownPart)),
             left = now.left(shownPart),
             spent = now.spent(shownPart),
-            budget = part.allotted,
+            budget = part.limit,
             selected = true,
             current = now.containsToday(shownPart),
             state = when {
@@ -968,7 +964,7 @@ private fun androidx.compose.foundation.layout.RowScope.Segment(
     onClick: () -> Unit,
 ) {
     val spent = now.spent(i).v
-    val norm = p.allotted.v.coerceAtLeast(1L)
+    val norm = p.limit.v.coerceAtLeast(1L)
     val over = spent - norm
     val isOver = over > 0L
     val spentFrac = (spent.toFloat() / norm).coerceIn(0f, 1f)
@@ -1409,7 +1405,6 @@ private fun FeedLineView(
     profile: com.wolfpaw.consigliere.core.model.Profile?,
     onTogglePast: () -> Unit,
     onOp: (Op) -> Unit,
-    onBill: (com.wolfpaw.consigliere.core.model.BillId) -> Unit,
     onFlow: (Flow) -> Unit,
 ) {
     when (line) {
@@ -1457,10 +1452,7 @@ private fun FeedLineView(
                 // Доходная строка открывает тот же лист, что расходная: правятся одинаково (K12).
                 FlowLine(f, future, profile?.accounts.orEmpty()) { onFlow(f) }
             } else {
-                FlowLine(f, future, profile?.accounts.orEmpty()) {
-                    val id = f.ref.removePrefix("bill:")
-                    if (f.ref.startsWith("bill:")) onBill(com.wolfpaw.consigliere.core.model.BillId(id)) else onFlow(f)
-                }
+                FlowLine(f, future, profile?.accounts.orEmpty()) { onFlow(f) }
             }
         }
 

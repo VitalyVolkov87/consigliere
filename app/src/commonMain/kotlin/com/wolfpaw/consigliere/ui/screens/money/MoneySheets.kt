@@ -195,10 +195,18 @@ private fun ScreenBody(
 fun PartExplain(state: AppState, now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     val part = now.parts[index]
     // Будущие записи в факт периода не входят: «записано трат» значит «уже потрачено».
-    val spend = partSpend(part, part.allotted, state.profile?.ops.orEmpty().filter { it.date <= now.today })
+    val spend = partSpend(part, part.limit, state.profile?.ops.orEmpty().filter { it.date <= now.today })
     val left = now.left(index)
     MoneyRow("какие дни", partLabel(part), tag = "explain-part-date")
     MoneyRow("выделено на период", rubText(part.allotted) + "\u00A0₽", tag = "explain-part-allotted")
+    if (part.carryIn.v > 0L) {
+        MoneyRow(
+            "перенос с прошлого периода",
+            rubText(part.carryIn) + "\u00A0₽",
+            tag = "explain-part-carry",
+            valueColor = Kit.Green,
+        )
+    }
     MoneyRow("записано трат", rubText(spend.itemized) + "\u00A0₽", tag = "explain-part-itemized")
     // Это не «траты без категории», а часть нормы, не разложенная по категориям: при нуле записей
     // старая подпись читалась как противоречие «записано трат 0, из них без категории 12 807».
@@ -223,7 +231,7 @@ fun PartExplain(state: AppState, now: MoneyView, index: Int, onClose: () -> Unit
     }
     Text(
         "Сумма на период это доля общей суммы на месяц по числу дней периода. Записанные траты её не меняют: " +
-            "они показывают, сколько уже израсходовано. Меняет её только сверка остатков и перерасход прошлого периода.",
+            "они показывают, сколько уже израсходовано. Меняет её сверка остатков, перерасход и остаток прошлого периода.",
         color = Kit.Muted,
         fontSize = KitType.Small.sp,
     )

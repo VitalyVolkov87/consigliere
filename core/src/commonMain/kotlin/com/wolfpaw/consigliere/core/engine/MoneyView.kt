@@ -104,40 +104,14 @@ class MoneyView(
      */
     fun spent(i: Int): Kop {
         val p = parts[i]
-        val through = correctionThrough[p.start]
-        if (through != null) {
-            // Поправка сверки уже содержит всё, что человек потратил до дня наблюдения. Считаем
-            // прожитую норму части на этот день минус поправку, а записи после наблюдения
-            // прибавляем отдельно: иначе они входили бы дважды (B-435).
-            val last = minOf(through, p.end, today)
-            val days = if (last < p.start) 0 else (last.epochDay - p.start.epochDay + 1).toInt()
-            val norm = divRound(p.allotted.v * days, p.days.toLong())
-            var after = 0L
-            ops.forEach { op ->
-                if (op.date <= through || op.date < p.start || op.date > p.end || op.date > today) return@forEach
-                when (op.kind) {
-                    OpKind.SPEND, OpKind.CARD_CASH, OpKind.FEE -> if (op.amount.v < 0L) after += -op.amount.v
-                    else -> Unit
-                }
-            }
-            return Kop((norm - correction(i).v + after).coerceAtLeast(0L))
-        }
-        var sum = 0L
-        ops.forEach { op ->
-            if (op.date < p.start || op.date > p.end || op.date > today) return@forEach
-            when (op.kind) {
-                OpKind.SPEND, OpKind.CARD_CASH, OpKind.FEE -> if (op.amount.v < 0L) sum += -op.amount.v
-                else -> Unit
-            }
-        }
-        return Kop(sum.coerceAtLeast(0L))
+        return partSpentOn(p, p.limit, ops, correction(i), correctionThrough[p.start], today)
     }
 
     /**
      * Осталось в периоде: лимит минус фактические затраты. У текущего периода число может быть
      * отрицательным и показывается с минусом; у закрытого это экономия или перерасход.
      */
-    fun left(i: Int): Kop = Kop(parts[i].allotted.v - spent(i).v)
+    fun left(i: Int): Kop = Kop(parts[i].limit.v - spent(i).v)
 
     /** Что означает число периода: остаток, экономию или перерасход. */
     fun result(i: Int): PeriodResult = when {
@@ -162,7 +136,7 @@ class MoneyView(
      * остатков периодов со знаком, то есть экономия с плюсом или перерасход с минусом.
      */
     val monthLeft: Kop
-        get() = if (isFuture) monthLife else Kop(parts.indices.sumOf { left(it).v })
+        get() = if (isFuture) monthLife else Kop(monthLife.v - spentMonth.v)
 
     /**
      * Свои деньги на сегодня: сумма последних введённых остатков по свободным счетам, картам

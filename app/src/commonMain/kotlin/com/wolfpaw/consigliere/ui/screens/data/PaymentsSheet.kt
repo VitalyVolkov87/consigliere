@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.screens.money.shortDateText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -76,8 +77,7 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                     if (expanded) {
                         incomes.forEach { i ->
                             Text(
-                                i.date.d.toString().padStart(2, '0') + "." + i.date.m.toString().padStart(2, '0') +
-                                    " · " + i.title + " · " + rubText(i.amount) + "\u00A0₽",
+                                shortDateText(i.date) + " · " + i.title + " · " + rubText(i.amount) + "\u00A0₽",
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(top = 4.dp)
@@ -99,13 +99,11 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                 KitTitle("Отпускные · " + job.name)
                 pays.forEach { p ->
                     KitLabel(
-                        p.vacation.start.d.toString().padStart(2, '0') + "." + p.vacation.start.m.toString().padStart(2, '0') +
-                            " · " + p.days + " дней · средний " + rubText(p.avgDaily) + "\u00A0₽",
+                        shortDateText(p.vacation.start) + " · " + p.days + " дней · средний " + rubText(p.avgDaily) + "\u00A0₽",
                     )
                     Text(
                         "начислено " + rubText(p.gross) + "\u00A0₽, НДФЛ " + rubText(p.ndfl) +
-                            "\u00A0₽, придёт " + p.date.d.toString().padStart(2, '0') + "." +
-                            p.date.m.toString().padStart(2, '0'),
+                            "\u00A0₽, придёт " + shortDateText(p.date),
                         color = Kit.Muted,
                         fontSize = KitType.Small.sp,
                     )

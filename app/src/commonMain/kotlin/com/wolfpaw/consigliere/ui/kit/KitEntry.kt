@@ -59,73 +59,6 @@ internal fun entryStacked(fontScale: Float, contentDp: Int): Boolean =
  *
  * [talk] читает диктор вместо одного названия: там полное объяснение, когда на экране его нет.
  */
-@Composable
-fun KitEntryLine(
-    icon: KitIcon,
-    title: String,
-    button: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** Подпись под строкой: остаётся только там, где без неё кнопка непонятна. */
-    note: String? = null,
-    /**
-     * Хвост строки перед кнопкой: счётчик ждущих предложений или число дел.
-     * При крупном шрифте он встаёт под названием, а не выталкивает кнопку за край.
-     */
-    tail: String? = null,
-    /**
-     * Чек-бокс справа вместо кнопки: так «Что будет, если» включает и выключает заданные проверки
-     * одной строкой (`B-206`). Нажатие по строке открывает лист, чек-бокс только переключает.
-     */
-    check: Boolean? = null,
-    onCheck: (() -> Unit)? = null,
-    checkTag: String = "entry-check",
-    buttonTag: String = "entry-open",
-    talk: String = title,
-) {
-    val scale = LocalDensity.current.fontScale
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
-            .padding(horizontal = Kit.Space12),
-    ) {
-        BoxWithConstraints {
-            val stacked = entryStacked(scale, maxWidth.value.toInt())
-            if (stacked) {
-                Column(
-                    Modifier.padding(vertical = Kit.Space8),
-                    verticalArrangement = Arrangement.spacedBy(Kit.Space8),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        EntryTitle(icon, title, talk, Modifier.weight(1f).accessibleClick(onClick, talk))
-                        check?.let { KitCheckBox(it, checkTag, onCheck) }
-                    }
-                    tail?.let { EntryTail(it) }
-                    if (button != null) {
-                        KitButton(button, Modifier.testTag(buttonTag), fullWidth = true, onClick = onClick)
-                    }
-                }
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = Kit.Touch),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
-                ) {
-                    EntryTitle(icon, title, talk, Modifier.weight(1f).accessibleClick(onClick, talk))
-                    tail?.let { EntryTail(it) }
-                    if (check != null) {
-                        KitCheckBox(check, checkTag, onCheck)
-                    } else if (button != null) {
-                        KitButton(button, Modifier.testTag(buttonTag), onClick = onClick)
-                    }
-                }
-            }
-        }
-        note?.let { KitLabel(it, Modifier.padding(bottom = Kit.Space8)) }
-    }
-}
-
 /**
  * Галочка с касанием 48 dp, квадратом 24 dp и галочкой кита.
  *
@@ -172,25 +105,6 @@ private fun KitCheckBox(on: Boolean, tag: String, onCheck: (() -> Unit)?) {
         ) {
             if (on) KitIconView(KitIcon.CHECK, Kit.OnCobalt, 16.dp)
         }
-    }
-}
-
-/** Хвост строки: тихое число рядом с названием, не спорит с кнопкой. */
-@Composable
-private fun EntryTail(text: String) {
-    KitText(text, color = Kit.Muted, size = KitType.Small, weight = FontWeight.Normal)
-}
-
-/** Название входа со значком: один вид в строке и в столбике. */
-@Composable
-private fun EntryTitle(icon: KitIcon, title: String, talk: String, modifier: Modifier) {
-    Row(
-        modifier.semantics(mergeDescendants = true) { contentDescription = talk },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
-    ) {
-        KitIconView(icon, Kit.Accent, 16.dp)
-        KitText(title, color = Kit.Text, size = KitType.Emphasis, weight = FontWeight.SemiBold)
     }
 }
 

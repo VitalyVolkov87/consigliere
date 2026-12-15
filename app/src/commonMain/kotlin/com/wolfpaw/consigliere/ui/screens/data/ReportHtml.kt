@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.model.Profile
@@ -30,8 +31,8 @@ internal fun annualReportHtml(profile: Profile, plan: List<MonthBudget>, year: I
             "footer{margin-top:26px;color:#666;font-size:12px}</style></head><body>",
     )
     html.append("<h1>Консильери. Отчёт за ").append(year).append(" год</h1>")
-    html.append("<p>Старт: ").append(fullDate(profile.startDate)).append("</p>")
-    html.append("<p>Составлен ").append(fullDate(asOf)).append(". Месяцы до этой даты это факт, после неё прогноз.</p>")
+    html.append("<p>Старт: ").append(dateText(profile.startDate)).append("</p>")
+    html.append("<p>Составлен ").append(dateText(asOf)).append(". Месяцы до этой даты это факт, после неё прогноз.</p>")
 
     if (months.isEmpty()) {
         html.append("<p>За этот год плана нет.</p>")
@@ -131,9 +132,5 @@ internal fun escape(text: String): String = text
     .replace("\"", "&quot;")
 
 private fun moneyCell(k: Kop): String = "<td class=\"n\">" + rubText(k) + "\u00A0₽</td>"
-
-/** «26.11.2026»: в отчёте год печатается полностью, чтобы файл читался сам по себе. */
-private fun fullDate(d: Date): String =
-    d.d.toString().padStart(2, '0') + "." + d.m.toString().padStart(2, '0') + "." + d.y
 
 private fun cap(text: String): String = text.replaceFirstChar { it.uppercase() }

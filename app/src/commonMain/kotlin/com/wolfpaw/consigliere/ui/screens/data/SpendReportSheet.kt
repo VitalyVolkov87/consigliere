@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import androidx.compose.foundation.layout.Arrangement
+import com.wolfpaw.consigliere.ui.screens.money.shortDateText
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -194,15 +195,13 @@ fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
                     val byId = profile.ops.associateBy { it.id }
                     row.ops.mapNotNull { byId[it] }.forEach { op ->
                         KitRow(
-                            op.date.d.toString().padStart(2, '0') + "." + op.date.m.toString().padStart(2, '0') +
-                                " · " + op.note.ifBlank { "Трата" },
+                            shortDateText(op.date) + " · " + op.note.ifBlank { "Трата" },
                             value = rubText(com.wolfpaw.consigliere.core.Kop(-op.rubEquivalent(profile.accounts).v)) + "\u00A0₽",
                         )
                     }
                     row.refunds.mapNotNull { byId[it] }.forEach { op ->
                         KitRow(
-                            op.date.d.toString().padStart(2, '0') + "." + op.date.m.toString().padStart(2, '0') +
-                                " · Возврат",
+                            shortDateText(op.date) + " · Возврат",
                             value = "−" + rubText(op.rubEquivalent(profile.accounts)) + "\u00A0₽",
                         )
                     }

@@ -24,6 +24,11 @@ object Months {
         "июле", "августе", "сентябре", "октябре", "ноябре", "декабре",
     )
 
+    private val short = listOf(
+        "янв", "фев", "мар", "апр", "май", "июн",
+        "июл", "авг", "сен", "окт", "ноя", "дек",
+    )
+
     /** Январь, февраль: имя месяца для заголовка. */
     fun nominative(m: Int): String = nominative[(m - 1).coerceIn(0, 11)]
 
@@ -32,4 +37,7 @@ object Months {
 
     /** Январе, феврале: после «в». */
     fun prepositional(m: Int): String = prepositional[(m - 1).coerceIn(0, 11)]
+
+    /** Янв, фев: три буквы, когда столбец узкий. */
+    fun short(m: Int): String = short[(m - 1).coerceIn(0, 11)]
 }

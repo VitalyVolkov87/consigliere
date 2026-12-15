@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.core.debt
 
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.ceilDiv
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.divRound
@@ -119,7 +120,7 @@ fun Loan.pauseOf(ym: YearMonth): PauseKind? = when {
 fun differentiatedBody(balance: Kop, termMonths: Int): Kop {
     require(termMonths >= 1) { "срок меньше месяца: $termMonths" }
     if (balance.v <= 0L) return Kop(0)
-    return Kop((balance.v + termMonths - 1) / termMonths)
+    return Kop(ceilDiv(balance.v, termMonths.toLong()))
 }
 
 /** Тело, при котором кредит закроется в месяц [by]: остаток делится на месяцы с [from] по [by]. */

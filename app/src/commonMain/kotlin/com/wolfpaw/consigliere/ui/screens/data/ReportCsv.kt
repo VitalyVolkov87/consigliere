@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.imports.csvMoney
 import com.wolfpaw.consigliere.core.model.categoryNameFor
 import com.wolfpaw.consigliere.core.rubEquivalent
 import com.wolfpaw.consigliere.ui.AppState
@@ -72,10 +73,6 @@ object ReportCsv {
         return out.toString()
     }
 
-    /** Копейки в виде `1234,50`: без разрядов и без знака рубля, чтобы Excel понял число. */
-    fun money(k: Kop): String {
-        val sign = if (k.v < 0) "-" else ""
-        val abs = kotlin.math.abs(k.v)
-        return sign + (abs / 100) + "," + (abs % 100).toString().padStart(2, '0')
-    }
+    /** Копейки в виде `1234,50`: общий форматтер выгрузки и отчёта. */
+    fun money(k: Kop): String = csvMoney(k)
 }

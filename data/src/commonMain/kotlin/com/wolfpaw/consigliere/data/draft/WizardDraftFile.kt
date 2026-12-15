@@ -2,6 +2,7 @@
 
 import kotlinx.serialization.Serializable
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.data.headSchemaVersion
 import kotlinx.serialization.json.Json
 
 /**
@@ -157,17 +158,6 @@ object WizardDraftCodec {
         val file = json.decodeFromString(WizardDraftFile.serializer(), moved)
         return if (file.schemaVersion < 12) file.totalMoneyOnCash() else file
     }
-}
-
-/** Сколько символов в начале черновика хватает на поле версии: дальше идёт сам черновик. */
-private const val SCHEMA_HEAD_CHARS = 512
-
-private val schemaVersionInHead = Regex(""""schemaVersion"\s*:\s*(\d{1,6})""")
-
-/** Версия схемы из начала файла: дешёвое чтение без разбора. */
-private fun headSchemaVersion(text: String): Int? {
-    val head = if (text.length > SCHEMA_HEAD_CHARS) text.substring(0, SCHEMA_HEAD_CHARS) else text
-    return schemaVersionInHead.find(head)?.groupValues?.get(1)?.toIntOrNull()
 }
 
 private val oldPayField = Regex(""""pay"(\s*):(\s*)"(SALARY|FREELANCE)"""")

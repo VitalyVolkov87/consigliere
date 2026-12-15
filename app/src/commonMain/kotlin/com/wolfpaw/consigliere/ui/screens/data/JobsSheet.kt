@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.Months
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
@@ -1003,7 +1004,7 @@ private fun BonusCard(
             (1..12).forEach { month ->
                 val on = month in draft.months
                 JobChip(
-                    text = shortMonths[month - 1],
+                    text = Months.short(month),
                     selected = on,
                     tag = prefix + "-month-" + month,
                     description = "Месяц " + monthTitle(month),
@@ -1312,4 +1313,3 @@ private fun indexPreview(job: Job?, pct: String, month: String, today: Date): St
 }
 
 /** Короткие названия месяцев для чипов. */
-private val shortMonths = listOf("янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")

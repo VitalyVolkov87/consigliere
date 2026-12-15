@@ -48,11 +48,7 @@ object OpsCsv {
         byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + text(profile).encodeToByteArray()
 
     /** Копейки с двумя знаками и знаком минуса у расхода: `-1234,50`, `800,00`. */
-    fun money(k: Kop): String {
-        val negative = k.v < 0
-        val abs = if (negative) -k.v else k.v
-        return (if (negative) "-" else "") + (abs / 100) + "," + (abs % 100).toString().padStart(2, '0')
-    }
+    fun money(k: Kop): String = csvMoney(k)
 
     private fun isRuble(profile: Profile, op: Op): Boolean {
         if (op.ratePpm != 0L) return false
@@ -75,4 +71,14 @@ object OpsCsv {
         if (!needsQuotes) return value
         return "\"" + value.replace("\"", "\"\"") + "\""
     }
+}
+
+/**
+ * Копейки для CSV: без разрядов и без знака рубля, чтобы Excel понял число, минус у расхода.
+ * Один форматтер на выгрузку операций и отчёт: разойдутся только вместе.
+ */
+fun csvMoney(k: Kop): String {
+    val sign = if (k.v < 0) "-" else ""
+    val abs = kotlin.math.abs(k.v)
+    return sign + (abs / 100) + "," + (abs % 100).toString().padStart(2, '0')
 }

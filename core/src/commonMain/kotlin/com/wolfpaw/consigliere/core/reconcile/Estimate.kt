@@ -33,9 +33,9 @@ import com.wolfpaw.consigliere.core.model.Profile
  */
 internal fun lifeSpentBy(part: MonthPart, on: Date): Long {
     if (on < part.start) return 0L
-    if (on >= part.end) return part.allotted.v
+    if (on >= part.end) return part.limit.v
     val passed = on.epochDay - part.start.epochDay + 1
-    return divRound(part.allotted.v * passed, part.days.toLong())
+    return divRound(part.limit.v * passed, part.days.toLong())
 }
 
 /**
