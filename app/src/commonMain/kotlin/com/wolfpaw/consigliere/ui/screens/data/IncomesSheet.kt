@@ -1,4 +1,4 @@
-package com.wolfpaw.consigliere.ui.screens.data
+﻿package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.IncomeId
-import com.wolfpaw.consigliere.core.model.IncomeEstimate
 import com.wolfpaw.consigliere.core.model.IncomeKind
 import com.wolfpaw.consigliere.core.model.IncomeSource
 import com.wolfpaw.consigliere.core.model.NewIds
@@ -43,7 +42,9 @@ import com.wolfpaw.consigliere.ui.screens.money.parseDateText
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 
 /**
- * Доходы сверх работы (4.15, 4.16): подработка, аренда, пособие, самозанятость, договор ГПХ.
+ * Доход не по окладу (4.15, 4.16): фриланс и сдельная, аренда, пособие, самозанятость, договор ГПХ.
+ *
+ * Сумма одна: её задаёт человек, а не диапазон «от и до» (решение владельца 12.12, `B-483`, `B-512`).
  *
  * Аренда здесь готовым видом, а не «другим»: у неё своя подпись в модели ([IncomeKind.RENT]), свой день
  * и своя ставка налога. Налог не прячется внутри дохода: приход и налог это две строки плана,
@@ -64,7 +65,7 @@ fun IncomesSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
         return
     }
 
-    ExplainSheet("Доходы сверх работы", onClose) {
+    ExplainSheet("Доход не по окладу", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             if (profile.incomes.isEmpty()) {
                 KitLabel("Доходов нет. Это нормально: тогда считаются только работа и пенсия.")
@@ -92,11 +93,8 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
     val profile = state.profile ?: return
     var kind by remember { mutableStateOf(existing?.kind ?: IncomeKind.RENT) }
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var amount by remember { mutableStateOf(existing?.let { rubText(it.amount) }.orEmpty()) }
-    var range by remember { mutableStateOf(existing?.amountTo != null) }
-    var amountTo by remember { mutableStateOf(existing?.amountTo?.let { rubText(it) }.orEmpty()) }
-    var estimate by remember { mutableStateOf(existing?.estimate ?: IncomeEstimate.MIN) }
-    var own by remember { mutableStateOf(existing?.ownAmount?.let { rubText(it) }.orEmpty()) }
+    // Одна сумма: у старого дохода с диапазоном в поле стоит та, что уже идёт в план.
+    var amount by remember { mutableStateOf(existing?.let { incomeAmountText(it) }.orEmpty()) }
     var day by remember { mutableStateOf((existing?.day ?: 5).toString()) }
     var tax by remember { mutableStateOf(bpText(existing?.taxBp ?: Bp(1_300))) }
     var from by remember { mutableStateOf(dateText(existing?.from ?: state.asOf)) }
@@ -123,55 +121,23 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                 tag = "income-name",
                 hint = "Пусто значит вид словами: аренда так и показывается как «Аренда».",
             )
-            Text("Сумма", color = Kit.Muted, fontSize = KitType.Label.sp)
-            ChoiceChips(
-                options = listOf(false, true),
-                selected = range,
-                label = { if (it) "От и до" else "Одна сумма" },
-                tag = { if (it) "income-range-on" else "income-range-off" },
-                onPick = { range = it },
+            MoneyField(
+                value = amount,
+                onValueChange = { amount = it },
+                label = "Примерная сумма в месяц, до налога",
+                tag = "income-amount",
+                hint = "Одна сумма: фриланс и сдельная считаются по той, что человек назвал.",
             )
-            if (range) {
-                Text("Сумма до налога", color = Kit.Muted, fontSize = KitType.Label.sp)
-                MoneyField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    label = "От",
-                    tag = "income-amount-from",
-                )
-                MoneyField(
-                    value = amountTo,
-                    onValueChange = { amountTo = it },
-                    label = "До",
-                    tag = "income-amount-to",
-                    hint = "Диапазон хранится отдельно: в план идёт выбранная оценка.",
-                )
-                Text("Что брать в расчёт", color = Kit.Muted, fontSize = KitType.Label.sp)
-                ChoiceChips(
-                    options = IncomeEstimate.entries,
-                    selected = estimate,
-                    label = { it.label },
-                    tag = { "income-estimate-" + it.name.lowercase() },
-                    onPick = { estimate = it },
-                )
-                if (estimate == IncomeEstimate.OWN) {
-                    MoneyField(
-                        value = own,
-                        onValueChange = { own = it },
-                        label = "Своя сумма до налога",
-                        tag = "income-own",
-                        hint = "Сколько ждёте в этом месяце. Попадать в границы не обязана.",
-                    )
-                }
-            } else {
-                MoneyField(
-                    value = amount,
-                    onValueChange = { amount = it },
-                    label = "Сколько приходит до налога",
-                    tag = "income-amount",
+            // Старый доход с диапазоном 8 000 - 15 000 не пересчитывается: в поле стоит сумма плана,
+            // и сохранение оставит её одной суммой. Прошлое меняется только по решению владельца.
+            if (existing?.amountTo != null) {
+                EditNote(
+                    "Прежний диапазон: от " + rubText(existing.amount) + " до " +
+                        rubText(existing.amountTo!!) + "\u00A0₽. В плане стоит " +
+                        rubText(existing.planned()) + "\u00A0₽, её и оставим.",
                 )
             }
-            incomePlanAmount(amount, if (range) amountTo else "", estimate, if (range) own else "")?.let { planned ->
+            parseRubText(amount)?.let { planned ->
                 KitLabel("Для плана: " + rubText(planned) + "\u00A0₽ в месяц.", color = Kit.Text)
             }
             MoneyField(
@@ -233,10 +199,6 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                         kind = kind,
                         name = name,
                         amount = amount,
-                        range = range,
-                        amountTo = amountTo,
-                        estimate = estimate,
-                        own = own,
                         day = day,
                         tax = tax,
                         from = from,
@@ -281,10 +243,6 @@ private fun saveIncome(
     kind: IncomeKind,
     name: String,
     amount: String,
-    range: Boolean,
-    amountTo: String,
-    estimate: IncomeEstimate,
-    own: String,
     day: String,
     tax: String,
     from: String,
@@ -293,23 +251,6 @@ private fun saveIncome(
 ): String? {
     val profile = state.profile ?: return "Профиль не открыт."
     val sum = parseRubText(amount) ?: return "Введите сумму дохода: без неё доход нулевой."
-    if (range && amountTo.isBlank()) return "Сумма бывает разной: нужны оба числа, от и до."
-    val upper = if (!range) {
-        null
-    } else {
-        parseRubText(amountTo) ?: return "Верхняя граница не распознана: нужно 15 000."
-    }
-    if (upper != null && upper < sum) return "Сумма от больше суммы до: поменяйте числа местами."
-    // Своя сумма хранится отдельно от оценки, как и диапазон: переключение оценки туда-обратно
-    // не теряет введённое число. Сумма не сравнивается с границами: ждать можно и больше максимума.
-    val ownSum = if (range && own.isNotBlank()) {
-        parseRubText(own) ?: return "Своя сумма не распознана: нужно 12 000."
-    } else {
-        null
-    }
-    if (range && estimate == IncomeEstimate.OWN && ownSum == null) {
-        return "Своя оценка: введите сумму, которая придёт в этом месяце."
-    }
     val dayValue = day.trim().toIntOrNull()?.takeIf { it in 1..31 }
         ?: return "День дохода: число от 1 до 31."
     val bp = if (tax.isBlank()) Bp(0) else parseBpText(tax) ?: return "Ставка налога не распознана: нужно число процентов."
@@ -330,9 +271,6 @@ private fun saveIncome(
         from = start,
         until = end,
         amount = sum,
-        amountTo = upper,
-        estimate = estimate,
-        ownAmount = ownSum,
         day = dayValue,
         taxBp = bp,
         account = account,

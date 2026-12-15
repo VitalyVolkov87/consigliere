@@ -52,14 +52,14 @@ internal const val RECONCILE_SUMMARY_TITLE: String = "Можно расплат�
 internal data class ReconcileSummaryLine(val label: String, val value: Kop, val tag: String)
 
 /**
- * Подробности сводки A (решение владельца 03.12, `B-285`): свои деньги, кредитный лимит, итог.
+ * Подробности сводки A (решение владельца 03.12, `B-285`): свои деньги, доступно по картам, итог.
  *
  * Сложение здесь не живёт: [total] приходит из движка (`MoneyView.canPayNow`), а строки только
  * называют готовые числа. Поэтому сводка не может разойтись с тремя суммами главного экрана.
  */
 internal fun reconcileSummaryLines(own: Kop, credit: Kop, total: Kop): List<ReconcileSummaryLine> = listOf(
     ReconcileSummaryLine("Свои деньги", own, "accounts-own"),
-    ReconcileSummaryLine(CREDIT_LIMIT_LABEL, credit, "accounts-limit"),
+    ReconcileSummaryLine(CARD_AVAILABLE_LABEL, credit, "accounts-limit"),
     ReconcileSummaryLine("Всего", total, "accounts-total"),
 )
 
@@ -72,14 +72,17 @@ fun AccountsListSheet(
     onTransferTo: (com.wolfpaw.consigliere.core.model.AccountId) -> Unit = {},
 ) {
     val profile = state.profile ?: return
-    val on = state.asOf
+    // Дата сверки теперь управляет всем листом: оценкой, строками и записью. Слова владельца 12.12:
+    // на любую дату видно либо введённые остатки, либо прошлую сверку плюс движения плана и записей.
+    var on by remember { mutableStateOf(state.asOf) }
     var dateValue by remember { mutableStateOf(dateText(on)) }
+    var calendarOpen by remember { mutableStateOf(false) }
     // «По расчёту» это число движка на дату сверки, а не остаток из профиля: иначе человек
     // подставляет начальную сумму и получает расхождение на всю норму месяца.
     val estimates = remember(state.engine, on) {
-        // Без подгонки под прогноз плана: список показывает последние остатки и движения записей,
-        // а не будущие доходы и обязательства (решение владельца 11.12).
-        state.engine?.accountEstimatesOn(on, allocateToPlan = false, factOnly = true)?.associateBy { it.account }.orEmpty()
+        // Движения плана входят, но подгонки под свободные деньги нет: строка показывает остаток
+        // на дату, а не долю прогноза.
+        state.engine?.accountEstimatesOn(on, allocateToPlan = false, factOnly = false)?.associateBy { it.account }.orEmpty()
     }
     val rows = remember(profile.accounts, profile.observations, on, estimates) {
         balanceRows(profile, on, estimates)
@@ -94,8 +97,8 @@ fun AccountsListSheet(
             .mapValues { (_, objs) -> com.wolfpaw.consigliere.core.Kop(objs.sumOf { it.amount.v }) }
     }
     // Черновик живёт в листе: правки не попадают в профиль, пока человек не нажал «Сохранить остатки».
-    val draft = remember(profile.accounts) { draftOf(rows) }
-    val touched = remember(profile.accounts) { mutableStateMapOf<String, Boolean>() }
+    val draft = remember(profile.accounts, on) { draftOf(rows) }
+    val touched = remember(profile.accounts, on) { mutableStateMapOf<String, Boolean>() }
     var hint by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<Reconciled?>(null) }
     // История остатков это тот же вход, а не второй экран с главного (`B-254`).
@@ -105,20 +108,50 @@ fun AccountsListSheet(
         val day = parseDateText(dateValue)
         hint = balanceSaveHint(day, state.asOf, profile.startDate)
         if (hint == null && day != null) {
-            // Все остатки пишутся одним изменением профиля, как в сверке: половины ввода не бывает.
-            val fresh = observationsOf(rows, touched, draft, day) { state.newObservationId() }
+            // Слова владельца 12.12: сохранение подтверждает значения всех счетов на странице,
+            // даже если человек поменял только одно поле. На дату остаётся один набор.
+            val fresh = observationsForAll(rows, draft, day) { state.newObservationId() }
+            // Курс, введённый в строке валютного счёта, ложится в историю на дату сверки тем же
+            // сохранением (решение владельца 12.12, `B-463`).
+            val changed = rateChanges(rows, draft, day)
             if (fresh.isEmpty()) {
                 hint = NOTHING_TO_SAVE
             } else {
-                state.applyObservations(fresh)
+                state.replaceObservations(day, fresh, changed)
                 saved = Reconciled(day, fresh.map { it.account })
             }
         }
     }
 
+    if (calendarOpen) {
+        OpCalendar(
+            asOf = state.asOf,
+            selected = on,
+            ops = emptyList(),
+            marks = profile.observations.mapTo(HashSet()) { it.date },
+            title = "Дата сверки",
+            futureHint = "Дата сверки не позже сегодня: остатки на будущее не вводятся.",
+            onPick = { picked ->
+                on = picked
+                dateValue = dateText(picked)
+                calendarOpen = false
+            },
+            onClose = { calendarOpen = false },
+        )
+        return
+    }
+
     if (historyOpen) {
         ExplainSheet(title = "История остатков", onClose = { historyOpen = false }) {
-            HistoryBody(state, profile) { historyOpen = false }
+            HistoryBody(
+                state,
+                profile,
+                onOpenDate = { date ->
+                    on = date
+                    dateValue = dateText(date)
+                    historyOpen = false
+                },
+            ) { historyOpen = false }
         }
         return
     }
@@ -134,7 +167,7 @@ fun AccountsListSheet(
     ExplainSheet("На счетах", onClose) {
         // Сводка A (решение владельца 03.12, `B-285`): одна строка с итогом, подробности по нажатию.
         // Пока подробности закрыты, первым числом стоит то, чем можно расплатиться сегодня.
-        // Три суммы видны сразу: свои деньги, кредитный лимит и накопления это разные величины,
+        // Три суммы видны сразу: свои деньги, доступно по картам и накопления это разные величины,
         // и человек не должен угадывать, что они спрятаны за строкой итога.
         var summaryOpen by remember { mutableStateOf(true) }
         KitCard {
@@ -196,15 +229,30 @@ fun AccountsListSheet(
                 onTouch = { id -> touched[id.v] = true },
                 hintOf = { id -> monthlyWithoutIncome[id] },
                 onTransfer = onTransferTo,
+                onRate = { id, text ->
+                    draft[rateKey(id)] = text
+                    touched[id.v] = true
+                    hint = null
+                },
             )
-            BalanceDateField(dateValue) { text -> dateValue = text; hint = null }
+            BalanceDateField(
+                dateValue,
+                onValueChange = { text ->
+                    dateValue = text
+                    parseDateText(text)?.let { if (it <= state.asOf) on = it }
+                    hint = null
+                },
+                onCalendar = { calendarOpen = true },
+            )
             // Одна строка вместо двух абзацев (решение владельца 02.12, пункт 8): порядок тот же,
             // объяснение короткое, счета и поля стоят выше.
             Text(
-                "Сверяется только счёт, где вы поставили сумму: пустое поле значит «не проверен».",
+                "Сохранение подтверждает остатки по всем счетам страницы. Пустое поле подтверждает показанное число.",
                 color = Kit.Muted,
                 fontSize = KitType.Small.sp,
             )
+            // Курс не блокирует сохранение: остаток пишется всё равно, а счёт без курса остаётся в валюте.
+            rateProblem(rows, draft)?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
             hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
             // Одна основная кнопка на всю ширину: ширину задаёт только fullWidth, модификатор
             // с fillMaxWidth кит намеренно не слушает.

@@ -20,15 +20,12 @@ import com.wolfpaw.consigliere.core.model.Rate
  * это галочка самого счёта ([Account.savings]), а не его вид.
  */
 
-/** Сколько стоит один «шаг» разнесения: десять тысяч долей. Без Double и без переполнения Long. */
-private const val SCALE = 10_000L
-
 /**
  * Свободные деньги по счетам: свои счета и наличные, без защищённых счетов (FIN-MONEY-AGGREGATE).
  *
  * Долг карты здесь не вычитается: он гасится платежами, а платежи уже стоят в обязательствах месяца.
  * Если вычесть долг ещё и здесь, одно и то же списание посчитается дважды. Долг показывается рядом
- * отдельной строкой и уменьшает свободный лимит карты, но не сумму на жизнь.
+ * отдельной строкой и уменьшает доступное по картам, но не сумму на жизнь.
  *
  * Счёт в чужой валюте пересчитывается по курсу на дату [on]: если курса на эту дату нет, берётся самый
  * ранний известный. **Счёт без курса вовсе в сумму не входит**: один к одному это придуманное число,
@@ -93,89 +90,9 @@ data class AccountEstimate(
     /** Защищённый счёт: накопления. Вид счёта об этом ничего не говорит, решает галочка. */
     val protectedMoney: Boolean get() = savings
 
-    /** Свободный лимит карты в рублях: сколько можно потратить с неё. Не доход и не капитал. */
+    /** Доступно по картам в рублях: сколько банк даёт в долг. Не доход и не капитал. */
     val freeCredit: Kop
         get() = if (kind == Account.Kind.CREDIT_CARD) Kop((rubLimit.v - rubDebt.v).coerceAtLeast(0)) else Kop(0)
-}
-
-/**
- * Разносит [delta] по весам без Double и без переполнения. Сумма результата равна [delta] точно.
- *
- * Положительная дельта раздаётся пропорционально весам. Отрицательная снимается пропорционально,
- * но не ниже нуля: если сумма весов меньше, чем надо снять, остаток уходит на самый большой вес,
- * то есть счёт честно уходит в минус.
- */
-internal fun distribute(delta: Long, weights: List<Long>): List<Long> {
-    if (weights.isEmpty()) return emptyList()
-    val out = LongArray(weights.size)
-    if (delta == 0L) return out.toList()
-
-    val positive = weights.indices.filter { weights[it] > 0L }
-    if (positive.isEmpty()) {
-        val each = delta / weights.size
-        var rest = delta - each * weights.size
-        for (i in weights.indices) {
-            out[i] = each
-            if (rest != 0L) {
-                out[i] += if (rest > 0) 1 else -1
-                rest += if (rest > 0) -1 else 1
-            }
-        }
-        return out.toList()
-    }
-
-    if (delta > 0L) {
-        val total = positive.sumOf { weights[it] }
-        var assigned = 0L
-        for (i in positive) {
-            val share = weights[i] * SCALE / total
-            val part = delta * share / SCALE
-            out[i] = part
-            assigned += part
-        }
-        var rest = delta - assigned
-        val order = positive.sortedByDescending { weights[it] }
-        var k = 0
-        while (rest != 0L) {
-            val i = order[k % order.size]
-            out[i] += 1
-            rest -= 1
-            k++
-        }
-        return out.toList()
-    }
-
-    var need = -delta
-    var guard = 0
-    while (need > 0L && guard < 64) {
-        guard++
-        val pos = positive.filter { weights[it] + out[it] > 0L }
-        if (pos.isEmpty()) break
-        val total = pos.sumOf { weights[it] + out[it] }
-        val order = pos.sortedByDescending { weights[it] + out[it] }
-        var leftover = need
-        for (i in order) {
-            if (leftover == 0L) break
-            val cap = weights[i] + out[i]
-            val share = cap * SCALE / total
-            val want = need * share / SCALE
-            val cut = minOf(cap, want, leftover)
-            out[i] -= cut
-            leftover -= cut
-        }
-        if (leftover == need) {
-            // Доли оказались меньше копейки: снимаем по копейке с самого большого.
-            val i = order.first()
-            out[i] -= 1
-            leftover -= 1
-        }
-        need = leftover
-    }
-    if (need > 0L) {
-        val i = positive.maxByOrNull { weights[it] } ?: 0
-        out[i] -= need
-    }
-    return out.toList()
 }
 
 /**

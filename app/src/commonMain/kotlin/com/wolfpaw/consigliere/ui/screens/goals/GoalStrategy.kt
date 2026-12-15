@@ -27,6 +27,8 @@ import com.wolfpaw.consigliere.ui.kit.KitChip
 import com.wolfpaw.consigliere.ui.kit.KitChipFlow
 import com.wolfpaw.consigliere.ui.kit.KitField
 import com.wolfpaw.consigliere.ui.kit.KitIcon
+import com.wolfpaw.consigliere.core.engine.Engine
+import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.ui.kit.KitIconButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
@@ -47,11 +49,23 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
  * Сумма на цели ограничена свободными деньгами месяца и показывает, что остаётся на свободные
  * траты. Считает по-прежнему движок: лист пишет профиль и показывает готовые числа плана.
  */
+/**
+ * Деньги месяца для листа «Стратегия» (`B-471`): месяц, выбранный полем «С какого месяца».
+ *
+ * Лист считал свободные деньги и потолок на сегодняшний месяц, а сумма на цели действует с выбранного.
+ * В ноябре свободно было минус 4 926,59, а лист разрешал 30 000: потолок брался из другого месяца.
+ * Месяца нет в плане - остаётся сегодняшний, иначе листу нечего показать.
+ */
+internal fun strategyMonth(
+    engine: Engine,
+    from: com.wolfpaw.consigliere.core.YearMonth,
+    fallback: MonthBudget?,
+): MonthBudget? = engine.plan.firstOrNull { it.ym == from } ?: fallback
+
 @Composable
 fun StrategySheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
     val engine = state.engine ?: return
-    val month = state.currentMonth
     val road = engine.goalRoad
     val now = state.asOf.ym
     val planMonths = engine.plan.map { it.ym }
@@ -59,6 +73,8 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
 
     val order = profile.goalOrderOn()
     var from by remember { mutableStateOf(profile.goalsFrom ?: profile.startMonth) }
+    // Деньги и потолок считаются на выбранный месяц начала, а не на сегодняшний (`B-471`).
+    val month = strategyMonth(engine, from, state.currentMonth)
     var budgetText by remember {
         mutableStateOf(profile.goalMonthly.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
     }

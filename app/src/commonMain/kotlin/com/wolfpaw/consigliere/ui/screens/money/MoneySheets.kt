@@ -234,6 +234,17 @@ fun PartExplain(state: AppState, now: MoneyView, index: Int, onClose: () -> Unit
 fun MonthExplain(state: AppState, month: MonthBudget, onClose: () -> Unit = {}) {
     MoneyRow("деньги на начало месяца", rubText(month.moneyStart) + "\u00A0₽", tag = "explain-month-start")
     MoneyRow("придёт за месяц", rubText(month.incomeSum) + "\u00A0₽", tag = "explain-month-in", valueColor = Kit.Green)
+    // Остаток месяца меняют ещё три статьи: переводы, свои деньги карты и поправка сверки.
+    // Без них сложение «придёт минус спишется» не сходилось (`B-501`).
+    monthExtras(month).forEachIndexed { i, extra ->
+        val sign = if (extra.amount.v < 0L) "−" else "+"
+        MoneyRow(
+            extra.label,
+            sign + rubText(com.wolfpaw.consigliere.core.Kop(kotlin.math.abs(extra.amount.v))) + " ₽",
+            tag = "explain-month-extra-$i",
+            valueColor = if (extra.amount.v < 0L) Kit.Warn else Kit.Green,
+        )
+    }
     MoneyRow("спишется само", rubText(month.obligationSum) + "\u00A0₽", tag = "explain-month-out", valueColor = Kit.Warn)
     MoneyRow("остаток месяца", rubText(month.remainder) + "\u00A0₽", tag = "explain-month-remainder")
     MoneyRow("сумма на жизнь", rubText(month.level) + "\u00A0₽", tag = "explain-month-life")
@@ -306,6 +317,8 @@ fun OpSheet(
     var amountText by remember { mutableStateOf(startAmount?.let { rubText(it) } ?: "") }
     // Погасить карту целиком: сумма не задаётся, её посчитает день платежа (`B-260`).
     var fullPay by remember { mutableStateOf(false) }
+    // Погасить кредит целиком (`B-477`): сумма закрытия считается в движке на выбранную дату.
+    var fullLoan by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
     // Память категорий строится один раз при открытии листа: на каждое нажатие клавиши идёт
     // одно обращение к готовой карте, а не перебор записей (решение владельца 28.11 по `B-56`).
@@ -352,8 +365,9 @@ fun OpSheet(
     fun chooseType(next: OpType) {
         type = next
         hint = null
-        // Полное погашение живёт только у карты: уйдя на другой вид, человек его не имеет в виду.
+        // Полное погашение живёт только у карты и кредита: уйдя на другой вид, человек его не имеет в виду.
         if (next != OpType.CARD_PAY) fullPay = false
+        if (next != OpType.PREPAY) fullLoan = false
         repeatPeriod = repeatAfterTypeChange(repeatPeriod, next)
     }
 
@@ -384,11 +398,22 @@ fun OpSheet(
     val payCard = if (type == OpType.CARD_PAY) cardTarget else null
     // Полное погашение: сумма не вводится, её считает день платежа (`B-276`).
     val fullCardPay = type == OpType.CARD_PAY && fullPay
+    // Полное погашение кредита: сумма закрытия с процентами по фактическим дням (`B-477`).
+    val fullLoanPay = type == OpType.PREPAY && fullLoan
+    val fullPayoff = fullCardPay || fullLoanPay
     // Гасимая карта не может быть источником: перевод с неё на себя не платёж (`B-276`).
     LaunchedEffect(type, card) {
         if (type == OpType.CARD_PAY && account == card) {
             account = accounts.firstOrNull { it.id != card }?.id ?: account
         }
+    }
+    // Сумма закрытия кредита на выбранную дату: её считает движок, лист только показывает число (`B-477`).
+    val closeSum = if (type == OpType.PREPAY && loan != null) {
+        val id = loan!!
+        val engine = state.engine
+        remember(id, day, engine) { engine?.closeSumOn(id, day) }
+    } else {
+        null
     }
     val payDebt = if (payCard != null) {
         state.engine?.let { e ->
@@ -443,6 +468,13 @@ fun OpSheet(
                             size = KitType.Label,
                             lineHeight = KitType.NoteLine,
                         )
+                    } else if (fullLoanPay) {
+                        KitText(
+                            loanCloseLabel(closeSum ?: Kop(0), currency) + " на " + dateLabel(day),
+                            color = Kit.Muted,
+                            size = KitType.Label,
+                            lineHeight = KitType.NoteLine,
+                        )
                     } else {
                         opSaveAmount(type, parsed, currency)?.let { amount ->
                             KitText(amount, color = Kit.Muted, size = KitType.Label, lineHeight = KitType.NoteLine)
@@ -466,7 +498,7 @@ fun OpSheet(
                         modifier = Modifier.testTag("op-save"),
                         fullWidth = true,
                     ) {
-                        if (sum == null && !fullCardPay) {
+                        if (sum == null && !fullPayoff) {
                             hint = "Введите сумму: без неё записывать нечего"
                         } else if (type == OpType.TRANSFER && toAccount == account) {
                             hint = "Перевод самому себе: выберите другой счёт"
@@ -626,10 +658,13 @@ fun OpSheet(
                                         oneOffs = p.oneOffs + OneOff(
                                             id = OneOffId("prepay-" + nextOpId(profile).v),
                                             date = day,
-                                            amount = saveSum,
+                                            // Полное погашение суммы не хранит: её каждый раз считает
+                                            // движок остатком и процентами на дату (`B-477`).
+                                            amount = if (fullLoanPay) Kop(0) else saveSum,
                                             kind = OneOffKind.PREPAY,
-                                            title = noteText.ifBlank { "Досрочка" }.trim(),
+                                            title = noteText.ifBlank { if (fullLoanPay) "Погашение кредита" else "Досрочка" }.trim(),
                                             loan = loan,
+                                            full = fullLoanPay,
                                             effect = effect,
                                         ),
                                     )
@@ -669,7 +704,7 @@ fun OpSheet(
             }
 
             // При полном погашении сумму не вводят: её считает день платежа.
-            if (!fullCardPay) {
+            if (!fullPayoff) {
                 OpAmountField(
                     value = amountText,
                     sign = signOf(currency),
@@ -685,7 +720,7 @@ fun OpSheet(
                 )
             }
 
-            if (!fullCardPay) {
+            if (!fullPayoff) {
                 // Быстрые суммы: частые траты набираются одним нажатием, копейки не теряются.
                 // Только для записи: правка начинается с уже готовой суммы.
                 // В один ряд, пока все три подписи помещаются в треть ширины; иначе плитки
@@ -894,10 +929,48 @@ fun OpSheet(
                             }
                         }
                     }
-                    OpLabel("Что уменьшаем")
+                    OpLabel("Сколько")
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OpChip("Срок", effect == PrepayEffect.TERM, "op-effect-term") { effect = PrepayEffect.TERM }
-                        OpChip("Платёж", effect == PrepayEffect.PAYMENT, "op-effect-payment") { effect = PrepayEffect.PAYMENT }
+                        OpChip("Досрочка", !fullLoan, "op-loan-part") {
+                            fullLoan = false
+                            hint = null
+                        }
+                        OpChip("Погасить весь кредит", fullLoan, "op-loan-full") {
+                            fullLoan = true
+                            repeatPeriod = RepeatPeriod.NONE
+                            amountText = ""
+                            hint = null
+                        }
+                    }
+                    // Что уменьшаем, спрашивается только у частичной досрочки: закрытому кредиту
+                    // нечего уменьшать (`B-477`).
+                    if (!fullLoan) {
+                        OpLabel("Что уменьшаем")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OpChip("Срок", effect == PrepayEffect.TERM, "op-effect-term") { effect = PrepayEffect.TERM }
+                            OpChip("Платёж", effect == PrepayEffect.PAYMENT, "op-effect-payment") { effect = PrepayEffect.PAYMENT }
+                        }
+                        // Сумма закрытия видна и без включения режима: человек решает, хватает ли денег.
+                        val sum = closeSum
+                        if (sum != null && sum.v > 0L) {
+                            Text(
+                                "Закрыть весь кредит: " + moneyText(sum.v, currency) + " на " + dateLabel(day),
+                                Modifier
+                                    .heightIn(min = Kit.Touch)
+                                    .accessibleClick({ fullLoan = true; amountText = "" }, "Закрыть весь кредит"),
+                                color = Kit.Accent,
+                                fontSize = KitType.Label.sp,
+                            )
+                        }
+                    } else {
+                        Text(
+                            loanCloseLabel(closeSum ?: Kop(0), currency) + " на " + dateLabel(day) +
+                                ". В сумму входят тело долга и проценты по фактическим дням.",
+                            Modifier.fillMaxWidth().testTag("op-loan-full-hint"),
+                            color = Kit.Muted,
+                            fontSize = KitType.Label.sp,
+                            lineHeight = 18.sp,
+                        )
                     }
                 }
             }
@@ -905,7 +978,7 @@ fun OpSheet(
             // Повтор: месяц, квартал, полгода, год или свой шаг в днях (решение 01.12, `B-219`).
             // С волны 129 повтор есть и у перевода: «каждый месяц часть зарплаты на другую карту».
             // У полного погашения повтора нет: это разовое закрытие долга (`B-276`).
-            if (opTypeRepeatsInMode(type, fullCardPay)) {
+            if (opTypeRepeatsInMode(type, fullPayoff)) {
                 OpRepeatPicker(repeatPeriod, repeatDaysText, { repeatPeriod = it }, { repeatDaysText = it })
                 // Режим суммы нужен только переводу: трата и доход всегда одной суммой.
                 if (type == OpType.TRANSFER && repeatPeriod != RepeatPeriod.NONE) {
@@ -1426,7 +1499,8 @@ internal fun opAmountSp(widthDp: Float, text: String, fontScale: Float): Float {
  * Кегль подбирается по фактической ширине поля ([opAmountSp]), поэтому сумма видна целиком
  * и в узком листе, и в альбоме.
  *
- * Копейки можно не вводить, но если ввели, они не теряются: разбор в [parseRubText].
+ * Сумма вводится как есть: если человек набрал копейки, они не теряются (разбор в [parseRubText]).
+ * Подсказки про копейки в листе нет: она запрещена решением владельца (`B-28`).
  * «Готово» на клавиатуре снимает фокус: клавиатура уходит, нижняя панель с «Записать» возвращается.
  * Фокус поля лист читает через [onTyping]: пока клавиатура открыта, шапка листа и вкладки
  * уступают место полю и нижней панели (`B-186`).
@@ -1727,6 +1801,10 @@ internal fun OpCalendar(
     onClose: () -> Unit,
     /** Что сказать про будущий день. null значит слова записи человека; факт говорит свои. */
     futureHint: String? = null,
+    /** Заголовок экрана: у сверки он свой, у записи свой. */
+    title: String = "Дата записи",
+    /** Даты с готовыми данными: у записи это записи, у сверки это введённые остатки. */
+    marks: Set<Date> = emptySet(),
 ) {
     var draft by remember { mutableStateOf(selected) }
     var month by remember { mutableStateOf(selected.ym) }
@@ -1734,7 +1812,7 @@ internal fun OpCalendar(
     BackLevel(LocalSheetLevel.current, onClose)
 
     KitScreen(
-        title = "Дата записи",
+        title = title,
         onBack = onClose,
         backLabel = "Назад",
         bottom = {
@@ -1795,7 +1873,7 @@ internal fun OpCalendar(
                                 day = date,
                                 chosen = date == draft,
                                 today = date == asOf,
-                                marked = ops.any { it.date == date },
+                                marked = date in marks || ops.any { it.date == date },
                                 modifier = Modifier.weight(1f),
                             ) { draft = date }
                         }

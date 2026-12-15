@@ -1,6 +1,7 @@
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.zip.ZipFile
 
 plugins {
     kotlin("multiplatform")
@@ -50,6 +51,80 @@ tasks.withType<Test>().configureEach {
     inputs.dir(rootProject.file("data/src")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
+// APK без главного класса собирается и ставится, но падает при запуске
+// (NoClassDefFoundError: MainActivity$Companion, волна 282). Здесь читается таблица class_defs
+// dex-файла: объявление класса, а не упоминание в лямбде. Задача висит на сборке APK (B-534).
+fun dexDeclaresClass(bytes: ByteArray, descriptor: String): Boolean {
+    if (bytes.size < 0x70) return false
+    fun u4(off: Int): Int =
+        (bytes[off].toInt() and 0xFF) or
+            ((bytes[off + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[off + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[off + 3].toInt() and 0xFF) shl 24)
+    val stringIdsSize = u4(0x38)
+    val stringIdsOff = u4(0x3C)
+    val typeIdsSize = u4(0x40)
+    val typeIdsOff = u4(0x44)
+    val classDefsSize = u4(0x60)
+    val classDefsOff = u4(0x64)
+    fun stringAt(index: Int): String? {
+        if (index < 0 || index >= stringIdsSize) return null
+        var pos = u4(stringIdsOff + index * 4)
+        if (pos < 0 || pos >= bytes.size) return null
+        var shift = 0
+        var length = 0
+        while (pos < bytes.size) {
+            val b = bytes[pos].toInt() and 0xFF
+            pos += 1
+            length = length or ((b and 0x7F) shl shift)
+            if (b and 0x80 == 0) break
+            shift += 7
+            if (shift > 28) return null
+        }
+        if (length < 0 || pos + length > bytes.size) return null
+        return String(bytes, pos, length, Charsets.UTF_8)
+    }
+    for (i in 0 until classDefsSize) {
+        val typeIndex = u4(classDefsOff + i * 32)
+        if (typeIndex < 0 || typeIndex >= typeIdsSize) continue
+        val stringIndex = u4(typeIdsOff + typeIndex * 4)
+        if (stringAt(stringIndex) == descriptor) return true
+    }
+    return false
+}
+
+fun checkApkHasMainClass(apk: java.io.File) {
+    check(apk.isFile) { "нет APK: ${apk.path}" }
+    val descriptor = "Lcom/wolfpaw/consigliere/MainActivity;"
+    val found = ZipFile(apk).use { zip ->
+        zip.entries().asSequence()
+            .filter { it.name.matches(Regex("classes[0-9]*\\.dex")) }
+            .any { entry ->
+                zip.getInputStream(entry).use { dexDeclaresClass(it.readAllBytes(), descriptor) }
+            }
+    }
+    check(found) {
+        "в APK нет класса $descriptor: приложение упадёт при запуске. " +
+            "Пересобрать: ./gradlew :app:assembleDebug --rerun-tasks"
+    }
+}
+
+val verifyDebugApk by tasks.registering {
+    group = "verification"
+    description = "Проверяет, что в отладочном APK объявлен MainActivity"
+    val apk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+    inputs.file(apk)
+    doLast { checkApkHasMainClass(apk.get().asFile) }
+}
+
+val verifyReleaseApk by tasks.registering {
+    group = "verification"
+    description = "Проверяет, что в выпускном APK объявлен MainActivity"
+    val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    inputs.file(apk)
+    doLast { checkApkHasMainClass(apk.get().asFile) }
+}
+
 android {
     namespace = "com.wolfpaw.consigliere"
     compileSdk = 35
@@ -88,3 +163,8 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
+
+// Задачи сборки APK появляются вместе с блоком android: привязка идёт после него.
+// Задачи AGP создаются после оценки скрипта: подписка идёт по имени, а не по готовому списку.
+tasks.matching { it.name == "assembleDebug" }.configureEach { finalizedBy(verifyDebugApk) }
+tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(verifyReleaseApk) }

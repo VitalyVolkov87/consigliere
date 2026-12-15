@@ -155,14 +155,14 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                             val key = current.originalDate
                             state.edit { p -> p.replaceOccurrence(seriesId, key, date = date, amount = sum) }
                         }
-                        KitButton("И дальше", Modifier.testTag("series-onward")) {
+                        KitButton("И дальше", Modifier.testTag("series-onward"), secondary = true) {
                             val (sum, date) = values() ?: return@KitButton
                             val key = current.originalDate
                             // Месяц сетки остаётся исходным: день берётся из даты, фаза не сдвигается.
                             state.edit { p -> p.changeSeriesFrom(seriesId, key, amount = sum, day = date.d) }
                         }
                     }
-                    KitButton("Пропустить", Modifier.testTag("series-skip")) {
+                    KitButton("Пропустить", Modifier.testTag("series-skip"), secondary = true) {
                         val key = current.originalDate
                         state.edit { p -> p.skipOccurrence(seriesId, key) }
                     }
@@ -176,7 +176,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
             KitCard {
                 KitTitle("Удаление серии")
                 KitLabel("Сначала покажем, что исчезнет: даты, месяцы и записанные суммы.")
-                KitButton("Удалить серию", Modifier.testTag("series-delete")) { askDelete = true }
+                KitButton("Удалить серию", Modifier.testTag("series-delete"), danger = true) { askDelete = true }
             }
         }
     }
@@ -190,7 +190,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                 SeriesDeleteView(preview)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KitButton("Оставить", Modifier.testTag("series-delete-cancel")) { askDelete = false }
-                    KitButton("Удалить", Modifier.testTag("series-delete-confirm")) {
+                    KitButton("Удалить", Modifier.testTag("series-delete-confirm"), danger = true) {
                         state.edit { p -> p.deleteSeries(seriesId) }
                         askDelete = false
                         onClose()

@@ -3,6 +3,9 @@ package com.wolfpaw.consigliere.data
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.FileInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -14,6 +17,8 @@ import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date as JDate
 import java.util.Locale
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.encodeToStream
 
 /**
  * Профиль в файле на диске. Правила записи:
@@ -28,7 +33,8 @@ import java.util.Locale
  *    Оборванная запись не должна оставить человека без данных, поэтому основной файл до проверки не трогается.
  * 4. Прежний основной уходит в `.bak`, но только если он сам читается: битый файл не затирает годную копию.
  * 5. Замена основного делается `ATOMIC_MOVE`: человек видит либо старый файл, либо новый, но не половину.
- * 6. Раз в день делается автокопия: 14 последних дневных и 12 последних месячных. Копия самодостаточна:
+ * 6. Копия дня делается раз в день, копия месяца переписывается каждым сохранением: в ней последнее
+ *    сохранение месяца. Хранятся 14 последних дневных и 12 последних месячных. Копия самодостаточна:
  *    записи лежат в ней внутри профиля, поэтому копию можно посмотреть и вернуть, не трогая журнал.
  * 7. Битый основной файл не превращается в пустой профиль: читаем `.bak`, затем копии, и только потом
  *    сообщаем об ошибке. Пропавший или битый журнал это тоже отказ с причиной, а не пустая история.
@@ -82,12 +88,55 @@ class FileProfileStore(
     private var identityId: String = ""
     private var identityName: String = MAIN_PROFILE
 
+    /** Отложенная смена номера и подписи: вступает в силу после успешной записи (`B-469`). */
+    private var pendingId: String? = null
+    private var pendingName: String? = null
+
     override fun adopt(profileId: String, profileName: String) {
-        identityId = profileId
-        if (profileName.isNotBlank()) identityName = profileName
+        pendingId = profileId
+        if (profileName.isNotBlank()) pendingName = profileName
     }
 
     override fun currentProfileId(): String = identityId
+
+    /**
+     * Файл более новой схемы откладывается рядом под именем `profile.json.newer`, журнал под
+     * именем `ops.jsonl.newer` (`B-470`). Старый файл не удаляется: его можно вернуть новой версией.
+     */
+    override fun setAsideNewer(): String? {
+        val mainNewer = newerVersionOf(main) != null
+        val bakNewer = newerVersionOf(bak) != null
+        if (!mainNewer && !bakNewer) return null
+        if (mainNewer) {
+            moveAtomically(main, freeNewerTarget(main.name))?.let { return "файл новой версии не отложен: $it" }
+            if (journal.isFile) {
+                moveAtomically(journal, freeNewerTarget(OPS_NAME))?.let { return "журнал новой версии не отложен: $it" }
+            }
+            journalOps = null
+            journalNeedsRewrite = false
+        }
+        if (bakNewer) {
+            moveAtomically(bak, freeNewerTarget(bak.name))?.let { return "копия новой версии не отложена: $it" }
+        }
+        bakSelfContained = null
+        bakNeedsRefresh = false
+        identityId = ""
+        identityName = MAIN_PROFILE
+        pendingId = null
+        pendingName = null
+        return null
+    }
+
+    /** Свободное имя рядом с файлом: `profile.json.newer`, затем `profile.json.newer.2` и дальше. */
+    private fun freeNewerTarget(name: String): File {
+        var file = File(dir, name + ".newer")
+        var n = 2
+        while (file.exists()) {
+            file = File(dir, name + ".newer." + n)
+            n++
+        }
+        return file
+    }
 
     override fun load(): LoadResult {
         if (!dir.exists()) return LoadResult.Empty
@@ -105,6 +154,8 @@ class FileProfileStore(
                     bakSelfContained = null
                     identityId = r.profileId.ifBlank { newId() }
                     identityName = r.profileName.ifBlank { MAIN_PROFILE }
+                    pendingId = null
+                    pendingName = null
                     return r
                 }
                 is LoadResult.Failed -> {
@@ -132,7 +183,7 @@ class FileProfileStore(
             }
         }
         // Свежая копия это та, что записана позже, а не та, чьё имя больше по алфавиту:
-        // месячная копия «2026-12.json» по имени больше дневной «2026-12-01.json», но старше по времени.
+        // копия месяца «2026-11.json» по имени больше дневной «2026-12-01.json», но записана раньше.
         for (name in backupNames().sortedByDescending { File(backupsDir, it).lastModified() }) {
             when (val r = read(File(backupsDir, name), remember = false)) {
                 is LoadResult.Ok -> {
@@ -179,6 +230,11 @@ class FileProfileStore(
      */
     override fun saveOutcome(profile: Profile, savedAt: String): SaveOutcome {
         val stamp = savedAt.ifBlank { now() }
+        // Имя и номер, отложенные через adopt, применяются этой записью и только при успехе (B-469).
+        val idForWrite = (pendingId ?: identityId).ifBlank { newId() }
+        val nameForWrite = pendingName ?: identityName
+        pendingId = null
+        pendingName = null
         newerVersionOnDisk()?.let { return SaveOutcome.Failed(it) }
         if (!dir.isDirectory && !dir.mkdirs()) return SaveOutcome.Failed("не удалось создать папку данных: ${dir.path}")
 
@@ -186,18 +242,21 @@ class FileProfileStore(
         // журнал вернётся к прежнему содержимому, и половинчатого сохранения не будет.
         // Хранилище не читало журнал (перезапуск без загрузки, импорт): старые записи нужны и для
         // решения «дописать или переписать», и для самодостаточной копии .bak.
-        val before = journalOps ?: journalOpsOnDisk()
+        val disk = if (journalOps == null) journalOpsOnDisk() else null
+        val before = journalOps ?: disk?.ops
+        // Хвост журнала оборвался, а профиль в этом запуске не читали: сохранение перепишет журнал
+        // целиком. Дописать строку после половинки значило бы спрятать порчу в середину файла (`B-466`).
+        if (disk?.brokenTail == true) journalNeedsRewrite = true
         writeJournal(profile.ops, before)?.let { return SaveOutcome.Failed(it) }
 
-        val id = identityId.ifBlank { newId().also { identityId = it } }
         val text = try {
             ProfileCodec.encode(
                 ProfileFile(
                     profile = profile.copy(ops = emptyList()),
                     appVersion = appVersion,
                     savedAt = stamp,
-                    profileId = id,
-                    profileName = identityName,
+                    profileId = idForWrite,
+                    profileName = nameForWrite,
                     opsJournal = OPS_NAME,
                 ),
             )
@@ -232,10 +291,12 @@ class FileProfileStore(
             rollbackJournal(before)
             return SaveOutcome.Failed(it)
         }
-        // Профиль заменён: только теперь журнал считается записанным.
+        // Профиль заменён: только теперь журнал и имя с номером считаются записанными.
         journalOps = profile.ops
+        identityId = idForWrite
+        identityName = nameForWrite
         // Копия дня: ошибка копии не отменяет сохранение, но и не молчит. Это замечание, а не отказ.
-        val warning = writeDailyCopy({ fullText(profile, stamp) }, stamp)
+        val warning = writeDailyCopy(profile, stamp)
         return if (warning == null) SaveOutcome.Saved else SaveOutcome.SavedWithWarning(warning)
     }
 
@@ -296,6 +357,18 @@ class FileProfileStore(
 
     /** Папка других профилей: полные файлы профиля, по одному на профиль. */
     private val profilesDir: File get() = File(dir, PROFILES_DIR)
+
+    /**
+     * Свободное имя профиля: занято всё, под чем лежит файл папки профилей, даже нечитаемый,
+     * и имя открытого профиля из [taken]. Запись под тем же именем затёрла бы чужой файл,
+     * а копия с именем текущего профиля была бы неотличима от него в списке (`B-518`).
+     */
+    override fun freeProfileName(taken: Set<String>): String {
+        val files = profilesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.map { it.nameWithoutExtension }
+            .orEmpty()
+        return spareProfileName(taken + files + profiles().flatMap { listOf(it.name, it.fileName) })
+    }
 
     override fun profiles(): List<ProfileEntry> {
         val folder = profilesDir
@@ -430,17 +503,25 @@ class FileProfileStore(
         }
         if (name !in backupNames()) return LoadResult.Failed("копия $name не найдена")
         return when (val r = read(File(backupsDir, name), remember = false)) {
-            is LoadResult.Ok -> {
-                val problem = save(r.profile, now())
-                if (problem != null) {
-                    LoadResult.Failed("копия $name прочитана, но не записана: $problem")
-                } else {
-                    LoadResult.Ok(r.profile, ProfileSource.BACKUP)
-                }
-            }
+            is LoadResult.Ok -> restoredFromCopy(r.profile, saveOutcome(r.profile, now()), name)
             else -> r
         }
     }
+
+    /**
+     * Чем кончается восстановление копии (`B-467`): запись с замечанием это не отказ.
+     *
+     * Если дневная копия не сделалась, профиль уже записан на место основного. Раньше это называлось
+     * отказом, память оставалась со старым профилем, и следующая правка затирала восстановление.
+     */
+    internal fun restoredFromCopy(profile: Profile, outcome: SaveOutcome, copyName: String): LoadResult =
+        when (outcome) {
+            is SaveOutcome.Saved -> LoadResult.Ok(profile, ProfileSource.BACKUP)
+            is SaveOutcome.SavedWithWarning ->
+                LoadResult.Ok(profile, ProfileSource.BACKUP, notice = outcome.message)
+            is SaveOutcome.Failed ->
+                LoadResult.Failed("копия $copyName прочитана, но не записана: ${outcome.message}")
+        }
 
     /**
      * Чтение одного файла: миграции применяются здесь, поэтому дальше профиль всегда текущей схемы.
@@ -498,6 +579,9 @@ class FileProfileStore(
         val needsRewrite: Boolean = false,
     )
 
+    /** Журнал с диска: записи и признак оборванного хвоста (`B-466`). */
+    private class DiskJournal(val ops: List<Op>, val brokenTail: Boolean)
+
     /**
      * Профиль вместе с его журналом. Файл без имени журнала записи уже содержит: так выглядят файлы
      * прежних схем, дневные копии и выгрузка для переноса.
@@ -531,10 +615,11 @@ class FileProfileStore(
     }
 
     /** Записи журнала с диска: нужны, если хранилище ещё не читало профиль в этом запуске. */
-    private fun journalOpsOnDisk(): List<Op>? {
+    private fun journalOpsOnDisk(): DiskJournal? {
         if (!journal.isFile) return null
         return try {
-            OpsJournal.read(journal.readText(StandardCharsets.UTF_8), OPS_NAME).ops
+            val reading = OpsJournal.read(journal.readText(StandardCharsets.UTF_8), OPS_NAME)
+            DiskJournal(reading.ops, reading.brokenTail)
         } catch (e: Exception) {
             null
         }
@@ -627,17 +712,6 @@ class FileProfileStore(
         }
         rewriteJournal(before)
     }
-
-    /** Полный текст профиля с записями: так пишется дневная копия, чтобы её можно было вернуть одну. */
-    private fun fullText(profile: Profile, stamp: String): String = ProfileCodec.encode(
-        ProfileFile(
-            profile = profile,
-            appVersion = appVersion,
-            savedAt = stamp,
-            profileId = identityId,
-            profileName = identityName,
-        ),
-    )
 
     /** Читается ли текст обратно. null означает, что всё в порядке. */
     private fun verification(text: String): String? {
@@ -786,16 +860,25 @@ class FileProfileStore(
      * Пишет файл целиком и сбрасывает данные на диск до переименования: иначе после сбоя питания
      * на месте файла может оказаться ноль байт.
      */
-    private fun writeSynced(file: File, bytes: ByteArray): String? = try {
-        FileOutputStream(file).use { out ->
-            out.write(bytes)
-            out.flush()
-            out.fd.sync()
+    /**
+     * Запись через временный файл (`B-489`): сбой посреди записи не оставляет битую копию.
+     *
+     * Байты идут в `имя.tmp`, файл синхронизируется, и только потом заменяет цель одним
+     * переименованием. Прежняя копия остаётся целой до последнего мгновения.
+     */
+    private fun writeSynced(file: File, bytes: ByteArray): String? {
+        val tmp = File(file.parentFile, file.name + TMP_SUFFIX)
+        return try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.flush()
+                out.fd.sync()
+            }
+            moveAtomically(tmp, file)
+        } catch (e: IOException) {
+            tmp.delete()
+            "не удалось записать ${file.name}: ${e.message ?: "ошибка ввода вывода"}"
         }
-        null
-    } catch (e: IOException) {
-        file.delete()
-        "не удалось записать ${file.name}: ${e.message ?: "ошибка ввода вывода"}"
     }
 
     private fun moveAtomically(from: File, to: File): String? = try {
@@ -812,10 +895,12 @@ class FileProfileStore(
     }
 
     /**
-     * Копия дня и месяца: раз в день, при первом сохранении. Копия самодостаточна, поэтому полный текст
-     * профиля с записями собирается только тогда, когда копии ещё нет. Лишние старые копии удаляются.
+     * Копия дня и копия месяца. Копия дня пишется один раз за день, копия месяца переписывается
+     * каждым сохранением: в ней лежит последнее сохранение месяца (слова владельца 12.12, `B-497`).
+     * Снимок пишется потоком в временный файл рядом: без строки на 5,8 МБ и без второго массива
+     * байт (`B-525`), затем синхронизируется и заменяет цель одним переименованием.
      */
-    private fun writeDailyCopy(full: () -> String, stamp: String): String? {
+    private fun writeDailyCopy(profile: Profile, stamp: String): String? {
         val day = dayOf(stamp)
             ?: return "профиль сохранён, но копия дня не сделана: время «$stamp» не в формате гггг-мм-дд"
         if (!backupsDir.isDirectory && !backupsDir.mkdirs()) {
@@ -823,23 +908,156 @@ class FileProfileStore(
         }
         val daily = File(backupsDir, BackupPolicy.dailyName(day))
         val monthly = File(backupsDir, BackupPolicy.monthlyName(day))
+        var problem: String? = null
         if (!daily.isFile) {
-            val bytes = full().toByteArray(StandardCharsets.UTF_8)
-            writeSynced(daily, bytes)?.let { return "профиль сохранён, но копия дня не сделана: $it" }
-            // Месячная копия повторяет последнюю дневную своего месяца.
-            writeSynced(monthly, bytes)?.let { return "профиль сохранён, но копия месяца не сделана: $it" }
-        } else if (!monthly.isFile) {
-            // Копию дня уже делали, а месячную потеряли: восстанавливаем из текущего профиля.
-            writeSynced(monthly, full().toByteArray(StandardCharsets.UTF_8))
-                ?.let { return "профиль сохранён, но копия месяца не сделана: $it" }
+            writeSnapshot(daily, profile, stamp)?.let { problem = "профиль сохранён, но копия дня не сделана: $it" }
         }
+        writeSnapshot(monthly, profile, stamp)
+            ?.let { problem = problem ?: "профиль сохранён, но копия месяца не сделана: $it" }
         for (name in BackupPolicy.extra(backupsDir.list()?.toList().orEmpty())) {
             val old = File(backupsDir, name)
             if (!old.delete() && old.exists()) {
-                return "профиль сохранён, но старую копию $name удалить не удалось"
+                return problem ?: "профиль сохранён, но старую копию $name удалить не удалось"
             }
         }
+        return problem
+    }
+
+    /**
+     * Снимок профиля потоком в `имя.tmp` (`B-525`): шапка и хвост профиля из кодировщика, записи
+     * журнала идут по строке из `ops.jsonl` без сборки строки на весь профиль и без второго массива
+     * байт. Журнал к этому мгновению уже записан из тех же записей. Если журнала нет или строк
+     * в нём не столько, сколько записей в памяти, снимок пишется потоковым кодировщиком целиком.
+     */
+    private fun writeSnapshot(file: File, profile: Profile, stamp: String): String? {
+        val snapshot = ProfileFile(
+            profile = profile,
+            appVersion = appVersion,
+            savedAt = stamp,
+            profileId = identityId,
+            profileName = identityName,
+        )
+        val tmp = File(file.parentFile, file.name + TMP_SUFFIX)
+        val fromJournal = profile.ops.isNotEmpty() && journal.isFile && writeSnapshotFromJournal(tmp, snapshot)
+        if (!fromJournal) {
+            writeSnapshotStreaming(tmp, snapshot)?.let { return it }
+        }
+        val moved = moveAtomically(tmp, file)
+        if (moved != null) {
+            tmp.delete()
+            return "не удалось записать ${file.name}: $moved"
+        }
         return null
+    }
+
+    /** Шапка и хвост маленькие; тело это строки журнала, по одной записи в строке. */
+    private fun writeSnapshotFromJournal(tmp: File, file: ProfileFile): Boolean {
+        val text = try {
+            ProfileCodec.encode(file.copy(profile = file.profile.copy(ops = emptyList())))
+        } catch (e: Exception) {
+            return false
+        }
+        val marker = """
+        "ops": []"""
+        val at = text.indexOf(marker)
+        if (at < 0 || text.lastIndexOf(marker) != at) return false
+        val opener = """
+        "ops": ["""
+        val before = (text.substring(0, at) + opener).toByteArray(StandardCharsets.UTF_8)
+        val after = ("]" + text.substring(at + marker.length)).toByteArray(StandardCharsets.UTF_8)
+        val separator = """
+            """.toByteArray(StandardCharsets.UTF_8)
+        return try {
+            val raw = FileOutputStream(tmp)
+            try {
+                val out = BufferedOutputStream(raw, 64 * 1024)
+                val chunk = ByteArray(64 * 1024)
+                var chunkLen = 0
+                fun flushChunk() {
+                    if (chunkLen > 0) {
+                        out.write(chunk, 0, chunkLen)
+                        chunkLen = 0
+                    }
+                }
+                fun put(bytes: ByteArray) {
+                    for (b in bytes) {
+                        if (chunkLen == chunk.size) flushChunk()
+                        chunk[chunkLen++] = b
+                    }
+                }
+                put(before)
+                var count = 0
+                var lineHasBytes = false
+                var needFirstByte = true
+                val buffer = ByteArray(64 * 1024)
+                BufferedInputStream(FileInputStream(journal), 64 * 1024).use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        var i = 0
+                        while (i < read) {
+                            val b = buffer[i++]
+                            if (b.toInt() == 10) {
+                                if (lineHasBytes) {
+                                    count++
+                                    lineHasBytes = false
+                                    needFirstByte = true
+                                }
+                                continue
+                            }
+                            if (b.toInt() == 13 && (i == read || buffer[i].toInt() == 10)) continue
+                            if (needFirstByte) {
+                                if (count > 0) {
+                                    if (chunkLen == chunk.size) flushChunk()
+                                    chunk[chunkLen++] = 44
+                                }
+                                put(separator)
+                                needFirstByte = false
+                            }
+                            if (chunkLen == chunk.size) flushChunk()
+                            chunk[chunkLen++] = b
+                            lineHasBytes = true
+                        }
+                    }
+                }
+                if (lineHasBytes) count++
+                if (count != file.profile.ops.size) {
+                    out.close()
+                    tmp.delete()
+                    return false
+                }
+                put(after)
+                flushChunk()
+                out.flush()
+                raw.fd.sync()
+            } finally {
+                raw.close()
+            }
+            true
+        } catch (e: IOException) {
+            tmp.delete()
+            false
+        }
+    }
+
+    /** Запасной путь: тот же снимок, но кодировщик сам пишет поток в буфер файла. */
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun writeSnapshotStreaming(tmp: File, snapshot: ProfileFile): String? {
+        return try {
+            val raw = FileOutputStream(tmp)
+            try {
+                val out = BufferedOutputStream(raw, 64 * 1024)
+                ProfileCodec.json.encodeToStream(ProfileFile.serializer(), snapshot, out)
+                out.flush()
+                raw.fd.sync()
+            } finally {
+                raw.close()
+            }
+            null
+        } catch (e: IOException) {
+            tmp.delete()
+            "не удалось записать ${tmp.name.removeSuffix(TMP_SUFFIX)}: ${e.message ?: "ошибка ввода вывода"}"
+        }
     }
 
     /** Имена копий: дневные и месячные. Чужие файлы в папке копий не наши и в список не попадают. */
@@ -869,6 +1087,9 @@ class FileProfileStore(
         const val PROFILES_DIR = "profiles"
         const val BAK_NAME = "profile.json.bak"
         const val TMP_NAME = "profile.json.tmp"
+
+        /** Хвост временного файла копии: пишем рядом и заменяем одним переименованием (`B-489`). */
+        const val TMP_SUFFIX = ".tmp"
 
         /** Временный файл копии `.bak`: не может совпадать с основным, он уже несёт новый профиль. */
         const val BAK_TMP_NAME = "profile.json.bak.tmp"

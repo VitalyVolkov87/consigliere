@@ -42,16 +42,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.MonthPart
+import com.wolfpaw.consigliere.core.fmtPpm
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Observation
 import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.Rate
+import com.wolfpaw.consigliere.core.parsePpm
+import com.wolfpaw.consigliere.core.rateFor
 import com.wolfpaw.consigliere.core.reconcile.ReconcileEntry
+import com.wolfpaw.consigliere.core.signOf
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -93,7 +99,15 @@ internal data class BalanceRow(
     val checked: String,
     /** Строка под подписью: лимит карты, рублёвый эквивалент счёта в чужой валюте. */
     val extra: String = "",
-)
+    /**
+     * Курс счёта в чужой валюте на дату сверки: «92,5431». Пусто у рублёвого счёта и у счёта без курса.
+     * Это подстановка в поле «Курс»; решение владельца 12.12 (`B-463`): курс спрашивается прямо в строке.
+     */
+    val ratePrefill: String = "",
+) {
+    /** Счёт в чужой валюте: только у такого есть поле курса. */
+    val foreign: Boolean get() = Currencies.code(account.currency) != Currencies.rub.code
+}
 
 /**
  * Группы ввода по порядку макета: свои деньги, накопления, кредитные карты. Накопления решает галочка
@@ -137,6 +151,9 @@ internal fun balanceRows(
         estimateText = "по расчёту " + moneyText(estimate.v, acc.currency),
         checked = if (seen == null) "не проверен" else "сверено " + relDay(seen.date, on),
         extra = rowExtra(acc, est, limit),
+        // Курс без истории не подставляется: один к одному это не курс, а выдуманное число (`FIN-RATE`).
+        ratePrefill = rateFor(profile.rates, acc.currency, on)
+            .let { fx -> if (fx.isRub || fx.missing) "" else fmtPpm(fx.ppm) },
     )
 }
 
@@ -174,10 +191,16 @@ private fun lastObservation(profile: Profile, id: AccountId, on: Date): Observat
 
 internal fun draftOf(rows: List<BalanceRow>): MutableMap<String, String> =
     mutableStateMapOf<String, String>().apply {
-        rows.forEach { row -> put(amountKey(row.account.id), rubText(row.prefill)) }
+        rows.forEach { row ->
+            put(amountKey(row.account.id), rubText(row.prefill))
+            if (row.foreign) put(rateKey(row.account.id), row.ratePrefill)
+        }
     }
 
 internal fun amountKey(id: AccountId): String = id.v + "/amount"
+
+/** Поле курса строки счёта: только у счёта в чужой валюте (решение владельца 12.12, `B-463`). */
+internal fun rateKey(id: AccountId): String = id.v + "/rate"
 
 /**
  * Сумма из поля. Пустое поле это «счёт не проверен», а ноль, введённый руками, подтверждает нулевой
@@ -223,21 +246,20 @@ internal fun balanceSaveHint(day: Date?, asOf: Date, startDate: Date): String? =
 internal const val NOTHING_TO_SAVE: String = "Ни одного остатка не введено: сверять нечего"
 
 /**
- * Остатки, которые человек ввёл: по одному наблюдению на тронутый счёт.
+ * Остатки на дату по всем счетам: одна сверка это один набор, а не строка на счёт.
  *
- * Пустое поле значит «счёт не проверен» и наблюдения не даёт, а ноль, введённый руками,
- * подтверждает нулевой остаток. У карты вводят доступный остаток, и из него собираются оба
- * поля наблюдения: долг это лимит минус доступное, переплата это доступное минус лимит
- * (слова владельца 10.12). Считает одна функция на два листа, второго пути записи нет.
+ * Слова владельца 12.12: на странице сверки видны все счета сразу, и нажатие «Сохранить»
+ * подтверждает значения всех счетов, даже если человек поменял только одно. Поэтому наблюдение
+ * пишется по каждому счёту: введённое число, а если поле не трогали, то показанное в нём.
+ * Ноль, введённый руками, подтверждает нулевой остаток. У карты вводят доступный остаток,
+ * и из него собираются долг (лимит минус доступное) и переплата (доступное минус лимит).
  */
-internal fun observationsOf(
+internal fun observationsForAll(
     rows: List<BalanceRow>,
-    touched: Map<String, Boolean>,
     draft: Map<String, String>,
     on: Date,
     newId: () -> ObservationId,
-): List<Observation> = rows.mapNotNull { row ->
-    if (touched[row.account.id.v] != true) return@mapNotNull null
+): List<Observation> = rows.map { row ->
     val acc = row.account
     val main = amountOf(draft[amountKey(acc.id)].orEmpty())
     if (acc.kind == Account.Kind.CREDIT_CARD) {
@@ -253,16 +275,54 @@ internal fun observationsOf(
             recordedAt = on,
         )
     } else {
-        val balance = main ?: return@mapNotNull null
         Observation(
             id = newId(),
             account = acc.id,
             date = on,
-            balance = balance,
+            balance = main ?: row.prefill,
             debt = Kop(0),
             recordedAt = on,
         )
     }
+}
+
+/**
+ * Курсы, которые надо записать в историю вместе с остатками (слова владельца 12.12, `B-463`).
+ *
+ * Строка валютного счёта спрашивает курс, и нажатие «Сохранить остатки» кладёт его в историю на дату сверки:
+ * одна запись на валюту и день, повторная затирает прежнюю. Пишется только то, что человек поменял:
+ * подставленный курс без правки историю не трогает, иначе каждая сверка плодила бы записи.
+ * Пустое поле курса значит «курса нет»: счёт остаётся в валюте, в деньги не входит (`FIN-RATE`).
+ */
+internal fun rateChanges(rows: List<BalanceRow>, draft: Map<String, String>, on: Date): List<Rate> = rows
+    .filter { it.foreign }
+    .mapNotNull { row ->
+        val typed = draft[rateKey(row.account.id)].orEmpty().trim()
+        if (typed.isEmpty()) return@mapNotNull null
+        val ppm = parsePpm(typed) ?: return@mapNotNull null
+        // Подставленный курс без правки это не новая запись: ничего не пишем и историю не трогаем.
+        if (ppm == parsePpm(row.ratePrefill)) return@mapNotNull null
+        Rate(on, Currencies.code(row.account.currency), ppm)
+    }
+
+/**
+ * Счета этой сверки, у которых нет курса на её дату: их остаток сохранён, но деньгами не стал (`FIN-RATE`).
+ * Нужны для честной строки в итоге сверки: человек сохранил число и вправе знать, что оно не в деньгах.
+ */
+internal fun noRateSaved(profile: Profile, accounts: List<AccountId>, on: Date): List<String> = profile.accounts
+    .filter { it.id in accounts && rateFor(profile.rates, it.currency, on).missing }
+    .map { it.name }
+
+/**
+ * Что сказать про введённый курс до сохранения: null значит всё разбирается.
+ * Курс не блокирует сохранение: остаток пишется всё равно, а счёт без курса остаётся в валюте.
+ */
+internal fun rateProblem(rows: List<BalanceRow>, draft: Map<String, String>): String? {
+    val bad = rows.firstOrNull { row ->
+        val typed = draft[rateKey(row.account.id)].orEmpty().trim()
+        row.foreign && typed.isNotEmpty() && parsePpm(typed) == null
+    } ?: return null
+    return "Курс счёта «" + bad.account.name + "» не распознан: нужны рубли за единицу, например 92,5431"
 }
 
 @Composable
@@ -275,6 +335,8 @@ internal fun BalanceCards(
     /** Сколько уходит со счёта в месяц, если прихода на него нет; null значит приход есть. */
     hintOf: (AccountId) -> Kop? = { null },
     onTransfer: (AccountId) -> Unit = {},
+    /** Правка курса валютного счёта: пишется в историю вместе с остатками. */
+    onRate: (AccountId, String) -> Unit = { _, _ -> },
 ) {
     groupTitles.forEach { title ->
         val group = rows.filter { groupOf(it.account) == title }
@@ -296,6 +358,10 @@ internal fun BalanceCards(
                     },
                     monthlyWithoutIncome = hintOf(row.account.id),
                     onTransfer = { onTransfer(row.account.id) },
+                    onRate = { text ->
+                        onEdit(rateKey(row.account.id), text)
+                        onTouch(row.account.id)
+                    },
                 )
             }
         }
@@ -304,13 +370,28 @@ internal fun BalanceCards(
 
 /** Дата сверки одно поле на два листа: подпись и подсказка те же, что в листе сверки. */
 @Composable
-internal fun BalanceDateField(value: String, onValueChange: (String) -> Unit) {
+internal fun BalanceDateField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onCalendar: () -> Unit,
+) {
     MoneyField(
         value = value,
         onValueChange = onValueChange,
         label = "Дата сверки",
         tag = "reconcile-date",
         hint = "Как 21.11.2026. По умолчанию сегодня",
+        // Календарь живёт внутри поля, как значок в строке даты записи: отдельной кнопки рядом
+        // нет (слова владельца 12.12, `B-517`). Поле остаётся текстовым: дату можно набрать.
+        trailing = {
+            Box(
+                Modifier
+                    .size(Kit.Touch)
+                    .testTag("reconcile-calendar")
+                    .accessibleClick(onCalendar, "Открыть календарь"),
+                contentAlignment = Alignment.Center,
+            ) { KitIconView(KitIcon.CAL, Kit.Accent, 20.dp) }
+        },
     )
 }
 
@@ -339,7 +420,7 @@ internal fun LastSeenLine(profile: Profile, on: Date) {
     }
 }
 
-/** Строка счёта: название, оценка с прошлой сверкой, поле суммы и подстановка расчёта. */
+/** Строка счёта: название, оценка с прошлой сверкой, поле суммы, курс и подстановка расчёта. */
 @Composable
 internal fun BalanceCard(
     row: BalanceRow,
@@ -350,6 +431,8 @@ internal fun BalanceCard(
     /** Месячные платежи счёта без дохода и переводов: тогда под числом стоит причина и действие. */
     monthlyWithoutIncome: Kop? = null,
     onTransfer: () -> Unit = {},
+    /** Правка курса валютного счёта: курс уходит в историю вместе с остатками. */
+    onRate: (String) -> Unit = {},
 ) {
     val acc = row.account
     val isCard = acc.kind == Account.Kind.CREDIT_CARD
@@ -374,6 +457,7 @@ internal fun BalanceCard(
                     onValueChange = onMain,
                     description = mainDescription,
                     tag = mainTag,
+                    currency = acc.currency,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -384,8 +468,25 @@ internal fun BalanceCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Column(Modifier.weight(1f)) { NameAndSub(row, edited, onMatch) }
-                AmountField(draft[amountKey(acc.id)].orEmpty(), onMain, mainDescription, mainTag)
+                AmountField(
+                    draft[amountKey(acc.id)].orEmpty(),
+                    onMain,
+                    mainDescription,
+                    mainTag,
+                    acc.currency,
+                )
             }
+        }
+        // Счёт в чужой валюте спрашивает курс прямо в строке (решение владельца 12.12, `B-463`):
+        // без курса остаток остаётся в валюте и в деньги не входит, а сверка не выдумывает его.
+        if (row.foreign) {
+            RateField(
+                value = draft[rateKey(acc.id)].orEmpty(),
+                onValueChange = onRate,
+                currency = acc.currency,
+                tag = "reconcile-rate-" + acc.id.v,
+                account = acc.name,
+            )
         }
         DiffLine(
             text = draft[amountKey(acc.id)].orEmpty(),
@@ -462,7 +563,8 @@ private fun AccountMark(account: Account) {
         if (bank.isNotEmpty()) {
             Text(
                 bank.take(1).uppercase(),
-                color = Kit.OnCobalt,
+                // Цвет буквы по яркости метки: на светлом фоне белая не читалась (`B-491`).
+                color = com.wolfpaw.consigliere.ui.kit.accountMarkTextColor(color ?: Kit.Muted),
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -531,6 +633,8 @@ private fun AmountField(
     onValueChange: (String) -> Unit,
     description: String,
     tag: String,
+    /** Валюта счёта: у счёта в чужой валюте рядом стоит его знак, а не рубль. */
+    currency: String = Currencies.rub.code,
     modifier: Modifier = Modifier.width(
         // Поле растёт вместе с системным шрифтом: при 2,0 в 112 dp сумма не влезает.
         (112f * minOf(1.6f, androidx.compose.ui.platform.LocalDensity.current.fontScale)).dp,
@@ -551,9 +655,58 @@ private fun AmountField(
                 .testTag(tag)
                 .semantics { contentDescription = description },
         )
-        Text("₽", color = Kit.Muted, fontSize = KitType.Body.sp)
+        Text(signOf(currency), color = Kit.Muted, fontSize = KitType.Body.sp)
     }
 }
+
+/**
+ * Поле курса валютного счёта: «Курс, ₽ за 1 $» и число. Пустое поле значит «курса нет».
+ * Курс не обязателен: без него остаток остаётся в валюте, а счёт не входит в деньги (`FIN-RATE`).
+ */
+@Composable
+private fun RateField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    currency: String,
+    tag: String,
+    account: String,
+) {
+    Column(Modifier.fillMaxWidth().testTag(tag + "/box")) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Курс, ₽ за 1 " + signOf(currency),
+                Modifier.weight(1f),
+                color = Kit.Muted,
+                fontSize = KitType.Small.sp,
+            )
+            KitTextInput(
+                value = value,
+                onValueChange = { text -> onValueChange(filterRate(text)) },
+                textStyle = TextStyle(
+                    color = Kit.Text,
+                    fontSize = KitType.Body.sp,
+                    textAlign = TextAlign.End,
+                ),
+                numeric = true,
+                modifier = Modifier
+                    .width(96.dp)
+                    .testTag(tag)
+                    .semantics { contentDescription = "Курс счёта " + account + ": рублей за одну единицу валюты" },
+            )
+        }
+        if (value.isBlank()) {
+            Text(
+                "Курса нет: остаток сохранится в валюте и в деньги не войдёт.",
+                color = Kit.Muted,
+                fontSize = KitType.Small.sp,
+            )
+        }
+    }
+}
+
+/** Ввод курса: цифры, пробелы и разделитель. Разбирает курс `parsePpm`, а не экран. */
+internal fun filterRate(text: String): String =
+    text.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' || ch == ' ' }.trim()
 
 // ---------- результат (2.24, 2.25, 2.27) ----------
 
@@ -602,6 +755,17 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
             }
         result?.questions.orEmpty().filter { it.date == saved.date }.forEach { q -> QuestionCard(q.text, q.suggestedPart) }
         result?.errors.orEmpty().forEach { message -> ErrorLine(message) }
+        // Счёт в чужой валюте без курса: остаток записан, но деньгами не стал (`FIN-RATE`, `B-463`).
+        // Молчать нельзя: человек сохранил число и ждёт, что оно войдёт в «Свои деньги».
+        val noRate = noRateSaved(profile, saved.accounts, saved.date)
+        if (noRate.isNotEmpty()) {
+            Text(
+                "Без курса: " + namesText(noRate) + ". Остаток сохранён в валюте и в деньги не вошёл: " +
+                    "курс задаётся в строке счёта или в «Данных».",
+                color = Kit.Warn,
+                fontSize = KitType.Label.sp,
+            )
+        }
         // Подробности по счетам (2.24): что приложение думало и что в банке.
         entries.forEachIndexed { index, entry -> EntryCard(entry, names[entry.account].orEmpty(), index) }
         UncheckedCard(profile, saved.date)
@@ -891,7 +1055,12 @@ internal fun balanceDiff(text: String, estimate: Kop): Kop? {
 }
 
 @Composable
-internal fun HistoryBody(state: AppState, profile: Profile, onEnter: () -> Unit) {
+internal fun HistoryBody(
+    state: AppState,
+    profile: Profile,
+    onOpenDate: (Date) -> Unit,
+    onEnter: () -> Unit,
+) {
     val years = remember(profile.observations, profile.accounts) {
         balanceHistory(profile.observations, profile.accounts)
     }
@@ -902,8 +1071,7 @@ internal fun HistoryBody(state: AppState, profile: Profile, onEnter: () -> Unit)
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         KitLabel(
-            "Каждый ввод это факт: деньги считаются по последнему. Править и удалять можно " +
-                "последний ввод по счёту, прошлое не пересчитывается.",
+            "Каждый ввод это факт. Нажмите на дату, чтобы открыть остатки этого дня и поправить любой счёт.",
         )
         years.forEach { year ->
             Text(
@@ -945,6 +1113,7 @@ internal fun HistoryBody(state: AppState, profile: Profile, onEnter: () -> Unit)
                         },
                         onEditCancel = { editing = null },
                         onDelete = { removing = entry.observation },
+                        onOpen = { onOpenDate(entry.observation.date) },
                     )
                 }
             }
@@ -981,6 +1150,7 @@ private fun HistoryRow(
     onEditSave: () -> Unit,
     onEditCancel: () -> Unit,
     onDelete: () -> Unit,
+    onOpen: () -> Unit,
 ) {
     val o = entry.observation
     Column(
@@ -1057,10 +1227,26 @@ private fun HistoryRow(
                     fontSize = KitType.Label.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text("последний ввод", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Small.sp)
+                Text(
+                    "Открыть дату",
+                    Modifier
+                        .accessibleClick(onClick = onOpen, description = "Открыть остатки на " + dateLabel(o.date))
+                        .testTag("reconcile-history-open-" + o.id.v),
+                    color = Kit.Accent,
+                    fontSize = KitType.Label.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         } else {
-            Text("раньше править нельзя", color = Kit.Muted, fontSize = KitType.Small.sp)
+            Text(
+                "Открыть дату",
+                Modifier
+                    .accessibleClick(onClick = onOpen, description = "Открыть остатки на " + dateLabel(o.date))
+                    .testTag("reconcile-history-open-" + o.id.v),
+                color = Kit.Accent,
+                fontSize = KitType.Label.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

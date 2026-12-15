@@ -116,7 +116,7 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                         }
                     }
                 }
-                KitButton("Отмена", Modifier.fillMaxWidth().testTag("category-limit-pick-cancel"), fullWidth = true) { picking = false }
+                KitButton("Отмена", Modifier.fillMaxWidth().testTag("category-limit-pick-cancel"), secondary = true, fullWidth = true) { picking = false }
                 return@Column
             }
             KitCard {
@@ -254,7 +254,7 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                             }
                             Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(Modifier.weight(1f)) {
-                                    KitButton("Сохранить", Modifier.testTag("category-limit-save"), fullWidth = true) {
+                                    KitButton("Сохранить", Modifier.testTag("category-limit-save"), secondary = true, fullWidth = true) {
                                         val sum = parseRubText(limitText)
                                         if (sum == null) {
                                             limitError = "Нужна сумма, например 30 000"
@@ -301,7 +301,7 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                         Text(it, Modifier.fillMaxWidth().padding(top = 4.dp), color = Kit.Danger, fontSize = KitType.Label.sp)
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KitButton("Сохранить", Modifier.weight(1f).testTag("category-rename-save")) {
+                        KitButton("Сохранить", Modifier.weight(1f).testTag("category-rename-save"), secondary = true) {
                             val title = renameText.trim()
                             if (title.isEmpty()) {
                                 renameError = "Введите название"

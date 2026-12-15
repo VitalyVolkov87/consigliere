@@ -1,4 +1,4 @@
-package com.wolfpaw.consigliere.ui.wizard
+﻿package com.wolfpaw.consigliere.ui.wizard
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -7,7 +7,8 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.debt.annuityPayment
-import com.wolfpaw.consigliere.core.debt.issuedLoan
+import com.wolfpaw.consigliere.core.debt.runAlone
+import com.wolfpaw.consigliere.core.debt.settled
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bill
@@ -18,6 +19,7 @@ import com.wolfpaw.consigliere.core.model.CardTerms
 import com.wolfpaw.consigliere.core.model.Cycle
 import com.wolfpaw.consigliere.core.model.GraceMode
 import com.wolfpaw.consigliere.core.model.IncomeEstimate
+import com.wolfpaw.consigliere.core.model.plannedIncome
 import com.wolfpaw.consigliere.core.model.IncomeId
 import com.wolfpaw.consigliere.core.model.IncomeKind
 import com.wolfpaw.consigliere.core.model.IncomeSource
@@ -27,7 +29,11 @@ import com.wolfpaw.consigliere.core.model.JobTerms
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.PaymentKind
+import com.wolfpaw.consigliere.core.model.Pension
+import com.wolfpaw.consigliere.core.model.PensionId
 import com.wolfpaw.consigliere.core.model.CalendarEdit
+import com.wolfpaw.consigliere.core.model.Observation
+import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Overtime
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.SickLeave
@@ -47,6 +53,7 @@ import com.wolfpaw.consigliere.data.draft.DraftBonusPeriod
 import com.wolfpaw.consigliere.data.draft.DraftBill
 import com.wolfpaw.consigliere.data.draft.DraftIncome
 import com.wolfpaw.consigliere.data.draft.DraftJob
+import com.wolfpaw.consigliere.data.draft.DraftJobKind
 import com.wolfpaw.consigliere.data.draft.DraftLoad
 import com.wolfpaw.consigliere.data.draft.DraftLoan
 import com.wolfpaw.consigliere.data.draft.DraftLoanMode
@@ -56,13 +63,10 @@ import com.wolfpaw.consigliere.data.draft.DraftStore
 import com.wolfpaw.consigliere.data.draft.DraftWithholding
 import com.wolfpaw.consigliere.data.draft.MemoryDraftStore
 import com.wolfpaw.consigliere.data.draft.WizardDraft
-import com.wolfpaw.consigliere.ui.screens.data.incomePlanAmount
 
 /** Итог черновика: профиль для «Открыть» и пояснения, откуда взялись деньги. */
 data class WizardSummary(
     val profile: Profile,
-    /** Деньги на начало собраны из остатков счетов, а не из общей суммы. */
-    val moneyFromAccounts: Boolean,
     /** Кредиты, у которых есть остаток, но нет платежа: в план они не попадут. */
     val loansWithoutPayment: Int,
 )
@@ -84,14 +88,37 @@ object WizardDraftStore {
     var draft: WizardDraft by mutableStateOf(WizardDraft())
         private set
 
+    /** Номер шага в текущем маршруте: в главном или в ветке работы. */
     var step: Int by mutableStateOf(0)
         private set
 
-    /** Раздел, в котором стоит человек; у итога раздела нет. */
-    val section: WizardSection? get() = WizardStep.entries[step].section()
+    /**
+     * Работа, в ветке которой стоит человек; null значит главный маршрут.
+     *
+     * Слова владельца 12.12 (`B-516`): каждая новая работа ведёт по отдельной ветке мастера,
+     * после ветки человек возвращается к списку. Ветка это не отдельный экран, а свой маршрут шагов.
+     */
+    var branchAt: Int? by mutableStateOf(null)
+        private set
 
-    /** Шаг внутри раздела, с нуля. */
-    val stepInSection: Int get() = section?.steps?.indexOf(WizardStep.entries[step]) ?: 0
+    /** Маршрут, по которому ходит человек: главный или ветка работы по её типу. */
+    val route: List<WizardStep>
+        get() = branchAt?.let { at ->
+            draft.jobs.getOrNull(at)?.let { branchRoute(it.kind) }
+        } ?: MAIN_ROUTE
+
+    /** Шаг, на котором стоит человек. */
+    val current: WizardStep get() = route[step.coerceIn(0, route.lastIndex)]
+
+    /** Раздел, в котором стоит человек; у итога раздела нет. */
+    val section: WizardSection? get() = current.section()
+
+    /** Шаг внутри раздела, с нуля; в ветке это место в самой ветке. */
+    val stepInSection: Int
+        get() = section?.mainSteps()?.indexOf(current)?.takeIf { it >= 0 } ?: step.coerceAtLeast(0)
+
+    /** Последний шаг ветки: на нём внизу «Готово», а не «Дальше» и «Пропустить». */
+    val lastInBranch: Boolean get() = branchAt != null && step == route.lastIndex
 
     /**
      * Что сказать человеку про сохранение черновика: причина, по которой он не записан или не прочитан.
@@ -118,12 +145,17 @@ object WizardDraftStore {
         when (val loaded = store.load(slot)) {
             is DraftLoad.Ok -> {
                 draft = loaded.draft
-                step = stepOfPlace(loaded.place)
+                val place = restorePlace(loaded.place, draft)
+                branchAt = place.branchAt
+                step = place.step
+                settle()
+                ensureStartAccount()
                 restored = true
                 problem = null
             }
             DraftLoad.Empty -> {
                 draft = WizardDraft()
+                branchAt = null
                 step = 0
                 restored = false
                 problem = null
@@ -131,6 +163,7 @@ object WizardDraftStore {
             is DraftLoad.Failed -> {
                 // Битый файл не стираем: он остаётся копией, а мастер начинается с первого шага.
                 draft = WizardDraft()
+                branchAt = null
                 step = 0
                 restored = false
                 problem = "Черновик не прочитан: начнём с первого шага."
@@ -140,32 +173,136 @@ object WizardDraftStore {
 
     fun change(block: (WizardDraft) -> WizardDraft) {
         draft = block(draft)
+        settle()
         persist()
     }
 
-    fun go(to: Int) {
-        step = to.coerceIn(0, WizardStep.entries.size - 1)
+    /** Перейти на шаг главного маршрута: список источников, счета, долги или итог. */
+    fun goTo(target: WizardStep) {
+        branchAt = null
+        val at = MAIN_ROUTE.indexOf(target)
+        step = if (at >= 0) at else 0
+        ensureStartAccount()
         persist()
     }
 
-    fun next() = go(step + 1)
+    /**
+     * Открыть ветку работы на нужном шаге. Так работает «Добавить работу» и возврат в карточку.
+     * Номер за границей списка ничего не делает: ветки у такой работы нет.
+     */
+    fun openBranch(index: Int, at: WizardStep = WizardStep.KIND) {
+        if (index !in draft.jobs.indices) return
+        branchAt = index
+        val route = branchRoute(draft.jobs[index].kind)
+        step = route.indexOf(at).coerceAtLeast(0)
+        ensureStartAccount()
+        persist()
+    }
 
-    fun back() = go(step - 1)
+    /** Новая работа: карточка появляется в списке, человек идёт по её ветке (слова владельца 12.12). */
+    fun addJob() {
+        draft = draft.copy(jobs = draft.jobs + DraftJob())
+        openBranch(draft.jobs.lastIndex)
+    }
 
-    /** «Пропустить» закрывает раздел целиком: человек попадает на первый шаг следующего раздела. */
-    fun skipSection() = go(skipTarget(WizardStep.entries[step]).ordinal)
+    /**
+     * Убрать работу из списка. Если открыта её ветка, человек возвращается к списку;
+     * если открыта ветка соседней работы после неё, номер сдвигается, а ветка остаётся той же.
+     */
+    fun removeJob(index: Int) {
+        if (index !in draft.jobs.indices) return
+        val at = branchAt
+        draft = draft.withoutJob(index)
+        branchAt = when {
+            at == null -> null
+            at == index -> null
+            at > index -> at - 1
+            else -> at
+        }
+        if (at == index) step = MAIN_ROUTE.indexOf(WizardStep.INCOMES)
+        settle()
+        persist()
+    }
+
+    /** «Готово» и «Назад» с первого шага ветки: человек возвращается к списку источников. */
+    fun finishBranch() {
+        branchAt = null
+        step = MAIN_ROUTE.indexOf(WizardStep.INCOMES)
+        persist()
+    }
+
+    fun next() {
+        if (lastInBranch) {
+            finishBranch()
+            return
+        }
+        step = (step + 1).coerceIn(0, route.lastIndex)
+        ensureStartAccount()
+        persist()
+    }
+
+    fun back() {
+        if (branchAt != null && step == 0) {
+            finishBranch()
+            return
+        }
+        step = (step - 1).coerceIn(0, route.lastIndex)
+        persist()
+    }
+
+    /**
+     * «Пропустить»: в ветке закрывает её и возвращает к списку, в главном маршруте закрывает раздел
+     * целиком и ведёт в первый шаг следующего.
+     */
+    fun skipSection() {
+        if (branchAt != null) {
+            finishBranch()
+            return
+        }
+        val target = skipTarget(current)
+        step = MAIN_ROUTE.indexOf(target).coerceAtLeast(0)
+        ensureStartAccount()
+        persist()
+    }
 
     /** После «Открыть» черновик чистый: следующий первый запуск начинается с начала. */
     fun reset() {
         draft = WizardDraft()
+        branchAt = null
         step = 0
         restored = false
         problem = store.clear(slot)
     }
 
+    /**
+     * Маршрут после правки черновика: удалённая работа закрывает ветку, смена типа укорачивает её,
+     * а номер шага остаётся внутри маршрута. Иначе человек остался бы на шаге, которого больше нет.
+     */
+    private fun settle() {
+        val at = branchAt
+        if (at == null) {
+            step = step.coerceIn(0, MAIN_ROUTE.lastIndex)
+            return
+        }
+        if (at !in draft.jobs.indices) {
+            branchAt = null
+            step = 0
+            return
+        }
+        step = step.coerceIn(0, route.lastIndex)
+    }
+
+    /**
+     * На шаге денег хотя бы один счёт: без него человеку некуда вписать остаток.
+     * Слова владельца 13.12 (`B-524`): «Надо предлагать создать счета и карты».
+     */
+    private fun ensureStartAccount() {
+        if (current == WizardStep.ACCOUNTS) draft = draft.withStartAccount()
+    }
+
     /** Запись после каждой правки и каждого шага. Причина ошибки остаётся видимой, ввод продолжается. */
     private fun persist() {
-        val reason = store.save(slot, placeOf(step), draft, stamp())
+        val reason = store.save(slot, placeOf(route, step, branchAt), draft, stamp())
         problem = if (reason == null) {
             null
         } else {
@@ -180,13 +317,25 @@ object WizardDraftStore {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Деньги на начало по остаткам счетов: накопления не входят, с них только переводы.
+ * Деньги на начало: сумма остатков на свободных счетах, накопления не входят (с них только переводы).
  *
- * Слова владельца 09.12 (`B-397`): подтверждённый остаток нового счёта сам попадает
- * в общую сумму денег на счетах, отдельной ручной правки поля не нужно.
+ * Слова владельца 13.12 (`B-524`): «Зачем спрашивать сколько всего денег? Надо предлагать создать счета
+ * и карты и написать, сколько на них денег». Поэтому второго поля нет: это единственный источник
+ * суммы на шаге и в итоге мастера.
  */
 fun accountsMoney(accounts: List<DraftAccount>): Kop =
     Kop(accounts.filter { !it.savings }.sumOf { parseKop(it.balance).v })
+
+/**
+ * Счёт «Наличные», когда человек ещё ни одного не добавил: шаг сам предлагает, куда вписать остаток
+ * (слова владельца 13.12, `B-524`). Повторный вызов второй счёт не добавляет.
+ */
+fun WizardDraft.withStartAccount(): WizardDraft =
+    if (accounts.isEmpty()) {
+        copy(accounts = listOf(DraftAccount(name = "Наличные", kind = Account.Kind.CASH)))
+    } else {
+        this
+    }
 
 fun WizardDraft.withAccount(index: Int, block: (DraftAccount) -> DraftAccount): WizardDraft =
     copy(accounts = accounts.mapIndexed { i, a -> if (i == index) block(a) else a })
@@ -198,6 +347,13 @@ fun WizardDraft.withJob(index: Int, block: (DraftJob) -> DraftJob): WizardDraft 
     copy(jobs = jobs.mapIndexed { i, j -> if (i == index) block(j) else j })
 
 fun WizardDraft.withoutJob(index: Int): WizardDraft = copy(jobs = jobs.filterIndexed { i, _ -> i != index })
+
+/**
+ * Работы с табелем вместе с их местом в черновике: график, календарь и даты выплат есть
+ * и у оклада, и у почасовой.
+ */
+internal fun WizardDraft.tabledJobs(): List<IndexedValue<DraftJob>> =
+    jobs.withIndex().filter { it.value.kind.hasTable }
 
 fun WizardDraft.withIncome(index: Int, block: (DraftIncome) -> DraftIncome): WizardDraft =
     copy(incomes = incomes.mapIndexed { i, s -> if (i == index) block(s) else s })
@@ -353,18 +509,22 @@ fun DraftIncome.rangeComplete(): Boolean =
     !range || (amountTo.isNotBlank() && (estimate != IncomeEstimate.OWN || ownAmount.isNotBlank()))
 
 /**
- * Сумма, которую карточка подработки обещает плану, или null, если числа ещё нет, диапазон неполон
- * или перевёрнут. Считает тот же [incomePlanAmount], что и лист «Данных», а он зовёт `plannedIncome`:
- * второго счёта на экране нет. Неполная строка в профиль не идёт, поэтому и числа для плана у неё нет.
+ * Сумма, которую карточка дохода обещает плану, или null, если числа ещё нет, диапазон неполон
+ * или перевёрнут. Считает модель ([plannedIncome]), второго счёта на экране нет. Новая строка
+ * вводится одной суммой (решение владельца 12.12, `B-483`, `B-512`); диапазон остался только
+ * у черновика, начатого до этой правки. Неполная строка в профиль не идёт, поэтому и числа для плана нет.
  */
 fun DraftIncome.plannedAmount(): Kop? {
     if (!rangeComplete()) return null
-    return incomePlanAmount(
-        amount = amount,
-        amountTo = if (range) amountTo else "",
-        estimate = estimate,
-        own = if (range) ownAmount else "",
-    )
+    val lower = parseKop(amount)
+    // Новая строка идёт одной суммой: верхней границы у неё нет.
+    if (!range) return lower
+    val upper = parseKop(amountTo)
+    if (upper < lower) return null
+    val ownSum = if (ownAmount.isBlank()) null else parseKop(ownAmount)
+    if (estimate == IncomeEstimate.OWN && ownSum == null) return null
+    // Считает модель (`plannedIncome`): второго счёта на экране нет.
+    return plannedIncome(lower, upper, estimate, ownSum)
 }
 
 /**
@@ -424,25 +584,31 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         )
     }
     // Накопления не участвуют в жизни (решение владельца 22.11): в стартовые деньги идут только счета
-    // без галочки накоплений.
+    // без галочки накоплений. Общей суммы больше нет: деньги на начало это сумма остатков
+    // на счетах (слова владельца 13.12, `B-524`).
     val freeAccounts = accs.filter { !it.savings }
-    val byAccounts = Kop(freeAccounts.sumOf { it.balance.v })
-    // Пустой остаток значит «ещё не ввёл», а не «ноль»: тогда деньги остаются общей суммой с первого шага.
-    // Остаток на счёте с галочкой не делает деньги «введёнными»: накопления в жизнь не входят.
-    val balancesEntered = freeAccounts.any { it.balance.v != 0L }
-    val fromAccounts = accs.isNotEmpty() && balancesEntered
-    val money = if (fromAccounts) byAccounts else parseKop(this.money)
+    val money = Kop(freeAccounts.sumOf { it.balance.v })
     val cashId = accs.first { it.kind == Account.Kind.CASH }.id
     val profile = Profile(
         startDate = start,
         startMoney = money,
         accounts = accs,
+        // Остатки на 1-е число месяцев после точки отсчёта: слова владельца 12.12.
+        // Пустое поле значит «не знаю» и наблюдения не даёт.
+        observations = accounts.mapIndexedNotNull { i, d -> d.toAccount(i)?.let { acc -> i to acc } }
+            .flatMap { (i, acc) -> accounts[i].historyObservations(i, acc) },
         // Слова владельца 04.12: у дохода и кредита есть счёт. Если человек его не выбрал,
         // это «Наличные», а не пустая ссылка.
         jobs = jobs.mapIndexedNotNull { i, j ->
             j.toJob(i, start, absences.filter { it.jobAt == i })?.let { if (it.account == null) it.copy(account = cashId) else it }
         },
-        incomes = incomes.mapIndexedNotNull { i, s -> s.toIncome(i, start, accounts) },
+        incomes = incomes.mapIndexedNotNull { i, s -> s.toIncome(i, start, accounts) } +
+            // Сдельная, ГПХ, самозанятость, ИП, авторские, аренда и пособие это доход, а не работа
+            // (слова владельца 12.12, `B-523`): у таких источников нет ни табеля, ни аванса.
+            jobs.mapIndexedNotNull { i, j -> j.toIncomeSource(i, start, accounts, cashId) },
+        // Пенсия это отдельная сущность со своим видом и без налога: в мастере она спрашивается
+        // с того же первого шага, что и работа (слова владельца 12.12).
+        pensions = jobs.mapIndexedNotNull { i, j -> j.toPension(i, start, accounts, cashId) },
         withholdings = withholdings.mapIndexedNotNull { i, w -> w.toWithholding(i, start) },
         bills = bills.mapIndexedNotNull { i, b -> b.toBill(i) },
         // Правки производственного календаря: праздник региона или перенос действует на все работы.
@@ -456,7 +622,6 @@ fun WizardDraft.summary(today: Date): WizardSummary {
     )
     return WizardSummary(
         profile = profile,
-        moneyFromAccounts = fromAccounts,
         loansWithoutPayment = loans.count { parseKop(it.balance).v > 0L && parseKop(it.payment).v == 0L },
     )
 }
@@ -492,6 +657,48 @@ fun payslipMonths(job: Job, asOf: Date): List<YearMonth> {
 /** Подпись месяца в ряду листков: «дек 2026». Год нужен: оклад бывает на годы назад. */
 fun payslipMonthLabel(ym: YearMonth): String =
     com.wolfpaw.consigliere.ui.screens.money.monthTitle(ym.m).take(3) + " " + ym.y
+
+/** Разбор месяца черновика: `2026-08`. */
+private fun parseYmText(text: String): YearMonth? {
+    val parts = text.split("-")
+    if (parts.size != 2) return null
+    val y = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    if (m !in 1..12) return null
+    return YearMonth(y, m)
+}
+
+/**
+ * Остатки счёта на 1-е число месяцев после старта. У карты вводят доступный остаток,
+ * из него собираются долг и переплата, как в сверке.
+ */
+private fun DraftAccount.historyObservations(index: Int, acc: Account): List<Observation> =
+    history.mapNotNull { h ->
+        if (h.amount.isBlank()) return@mapNotNull null
+        val ym = parseYmText(h.ym) ?: return@mapNotNull null
+        val amount = parseKop(h.amount)
+        if (acc.kind == Account.Kind.CREDIT_CARD) {
+            val debt = Kop((acc.limit.v - amount.v).coerceAtLeast(0L))
+            val own = Kop((amount.v - acc.limit.v).coerceAtLeast(0L))
+            Observation(
+                id = ObservationId("wiz-" + (index + 1) + "-" + h.ym),
+                account = acc.id,
+                date = ym.first,
+                balance = own,
+                debt = debt,
+                recordedAt = ym.first,
+            )
+        } else {
+            Observation(
+                id = ObservationId("wiz-" + (index + 1) + "-" + h.ym),
+                account = acc.id,
+                date = ym.first,
+                balance = amount,
+                debt = Kop(0),
+                recordedAt = ym.first,
+            )
+        }
+    }
 
 private fun DraftAccount.toAccount(index: Int): Account? {
     val card = kind == Account.Kind.CREDIT_CARD
@@ -586,13 +793,19 @@ internal fun DraftAbsence.weekendOf(): WeekendWork? {
 }
 
 private fun DraftJob.toJob(index: Int, from: Date, absences: List<DraftAbsence>): Job? {
-    val salaryKop = parseKop(salary)
+    // Доходные типы и пенсия работой с табелем не становятся: в профиль они идут
+    // доходом (см. `toIncomeSource`) или пенсией (см. `toPension`).
+    if (!kind.hasTable) return null
+    val salaryKop = if (kind == DraftJobKind.EMPLOYMENT) parseKop(salary) else Kop(0)
+    val hourlyKop = if (kind == DraftJobKind.HOURLY) parseKop(hourlyRate) else Kop(0)
     val districtBp = parseBp(district)
     val northBp = parseBp(north)
     val cycleOnDays = parseCount(cycleOn, 0, 0..30)
     val cycleOffDays = parseCount(cycleOff, 0, 0..30)
     val byCycle = mode == WorkMode.SHIFT || mode == WorkMode.WATCH
-    if (name.isBlank() && salaryKop.v == 0L && districtBp.v == 0 && northBp.v == 0) return null
+    if (name.isBlank() && salaryKop.v == 0L && hourlyKop.v == 0L && districtBp.v == 0 && northBp.v == 0) return null
+    // Почасовая без ставки не даёт дохода: строка живёт только ради ставки, как доход без суммы.
+    if (kind == DraftJobKind.HOURLY && hourlyKop.v == 0L) return null
     // Дата начала оклада: пустое поле значит точки отсчёта, как было до этого поля.
     val jobStart = parseDate(startFrom, from)
     return Job(
@@ -606,10 +819,12 @@ private fun DraftJob.toJob(index: Int, from: Date, absences: List<DraftAbsence>)
                 northBp = northBp,
                 advanceDay = parseDay(advanceDay, 25),
                 salaryDay = parseDay(salaryDay, 10),
+                hourlyRate = hourlyKop,
                 bonuses = bonusTerms(),
             ),
         ),
         startedAt = jobStart,
+        hourly = kind == DraftJobKind.HOURLY,
         mode = mode,
         cycle = if (byCycle && cycleOnDays > 0 && cycleOffDays > 0) {
             Cycle(on = cycleOnDays, off = cycleOffDays, start = jobStart)
@@ -631,6 +846,73 @@ private fun DraftJob.toJob(index: Int, from: Date, absences: List<DraftAbsence>)
 }
 
 /**
+ * Доход из карточки работы: одна примерная сумма в месяц, свой день выплаты и своя ставка налога.
+ *
+ * Так в профиль идут семь типов: сдельная, ГПХ, самозанятость, ИП, авторские, аренда и пособие.
+ * Аванса нет: аванс это вторая выплата оклада (слова владельца 12.12, `B-523`). Сумму заранее
+ * не знает никто, поэтому в план идёт та, что человек назвал, а конец месяца её уточняет фактом.
+ * Налог считается с той же суммы и уходит отдельной строкой 28-го следующего месяца, как у любого
+ * дохода сверх оклада.
+ */
+private fun DraftJob.toIncomeSource(
+    index: Int,
+    from: Date,
+    accounts: List<DraftAccount>,
+    cashId: AccountId,
+): IncomeSource? {
+    val incomeKind = kind.incomeKind ?: return null
+    val amountKop = parseKop(amount)
+    // Строка без суммы дохода не даёт: держать её в профиле незачем, а в плане она станет нулём.
+    if (amountKop.v <= 0L) return null
+    return IncomeSource(
+        id = IncomeId("income-job-${index + 1}"),
+        kind = incomeKind,
+        name = name.trim().ifBlank { kind.label },
+        from = parseDate(startFrom, from),
+        amount = amountKop,
+        day = parseDay(payDay, 15),
+        taxBp = Bp(parseBp(tax).v.coerceIn(0, 10_000)),
+        account = chosenAccount(accountAt, accounts, cashId),
+    )
+}
+
+/**
+ * Пенсия из карточки работы: сумма, день и вид.
+ *
+ * Отдельной сущностью, а не доходом: у пенсии нет налога и есть индексации (модель `Pension`).
+ * Индексации в мастере не спрашиваются, их человек добавит в листе пенсии, как и сегодня.
+ */
+private fun DraftJob.toPension(
+    index: Int,
+    from: Date,
+    accounts: List<DraftAccount>,
+    cashId: AccountId,
+): Pension? {
+    if (kind != DraftJobKind.PENSION) return null
+    val amountKop = parseKop(amount)
+    if (amountKop.v <= 0L) return null
+    return Pension(
+        id = PensionId("pension-job-${index + 1}"),
+        kind = pensionKind,
+        amount = amountKop,
+        day = parseDay(payDay, 10),
+        from = parseDate(startFrom, from),
+        account = chosenAccount(accountAt, accounts, cashId),
+    )
+}
+
+/**
+ * Счёт источника по номеру из черновика.
+ *
+ * Невыбранный или несуществующий номер значит «Наличные»: доход не уходит в пустоту, как и раньше.
+ * Номер проверяется тем же разбором карточки счёта, что и остатки: счёт без имени в профиль не попадает.
+ */
+private fun chosenAccount(at: Int, accounts: List<DraftAccount>, cashId: AccountId): AccountId =
+    accounts.getOrNull(at)?.let { account ->
+        if (account.toAccount(at) != null) AccountId("acc-${at + 1}") else cashId
+    } ?: cashId
+
+/**
  * Премия работы: ставка в процентах от оклада и её периодичность.
  *
  * Ноль значит «премий нет», и список пустой. Квартальная платится в марте, июне, сентябре и декабре,
@@ -648,18 +930,14 @@ private fun DraftJob.bonusTerms(): List<Bonus> {
 }
 
 private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAccount>): IncomeSource? {
-    val amountKop = parseKop(amount)
     // Строка без суммы дохода не даёт: держать её в профиле незачем, а в плане она станет нулём.
-    if (amountKop.v <= 0L) return null
+    if (parseKop(amount).v <= 0L) return null
     val dayNumber = day.trim().toIntOrNull()
     if (dayNumber != null && dayNumber !in 1..31) return null
-    // Неполный диапазон в профиль не идёт: спецификация шага 7 требует обе границы, а при оценке
-    // «Своя» ещё и число. Строка остаётся в черновике с красной причиной, но план не меняет.
-    if (!rangeComplete()) return null
-    val upperKop = if (range) parseKop(amountTo) else null
-    // Перевёрнутый диапазон посчитать нельзя: строка остаётся в черновике, но в профиль не идёт.
-    if (upperKop != null && upperKop < amountKop) return null
-    val ownKop = if (upperKop != null && ownAmount.isNotBlank()) parseKop(ownAmount) else null
+    // В профиль доход идёт одной суммой (решение владельца 12.12, `B-483`, `B-512`). У черновика,
+    // начатого до правки, сумма считается по его прежнему диапазону: план не сдвигается ни на копейку,
+    // а границы в профиль уже не пишутся.
+    val amountKop = plannedAmount() ?: return null
     val dayValue = parseDay(day, 27)
     val account = accounts.getOrNull(accountAt)?.let { draft ->
         if (draft.toAccount(accountAt) != null) AccountId("acc-${accountAt + 1}") else null
@@ -674,9 +952,6 @@ private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAcc
         name = name.trim().ifBlank { incomeKindTitle(kind) },
         from = from,
         amount = amountKop,
-        amountTo = upperKop,
-        estimate = estimate,
-        ownAmount = ownKop,
         day = dayValue,
         taxBp = Bp(parseBp(tax).v.coerceIn(0, 10_000)),
         account = account,
@@ -712,6 +987,21 @@ private fun DraftBill.toBill(index: Int): Bill? {
         amount = amountKop,
         day = parseDay(day, 10),
     )
+}
+
+/**
+ * Первый и последний платёж дифференцированного кредита из черновика, по графику движка.
+ *
+ * Считается тем же путём, что и профиль: черновик становится кредитом, кредит идёт в график
+ * от месяца начала плана [planStart]. Строка нужна только дифференцированному: у аннуитета
+ * платёж один и он введён руками. null значит, что считать нечего или не хватает полей.
+ */
+internal fun DraftLoan.diffPayments(planStart: YearMonth): Pair<Kop, Kop>? {
+    if (kind != PaymentKind.DIFFERENTIATED) return null
+    val loan = toLoan(0, planStart.day(1)) ?: return null
+    if (loan.balance.v <= 0L || loan.termMonths < 1) return null
+    val run = runAlone(loan, planStart)
+    return run.first to run.last
 }
 
 private fun DraftLoan.toLoan(index: Int, start: Date): Loan? {
@@ -751,31 +1041,34 @@ private fun DraftLoan.toLoan(index: Int, start: Date): Loan? {
             val term = termMonths.trim().toIntOrNull()?.coerceIn(1, 600) ?: 0
             if (amountKop.v <= 0L || term < 1) return null
             val issued = parseDate(issuedOn, start)
+            // У аннуитета платёж один и выводится из суммы, ставки и срока. У дифференцированного
+            // одной суммы нет: тело и проценты считает график по остатку, поэтому платёж ноль.
             val paymentKop = if (kind == PaymentKind.ANNUITY) {
                 annuityPayment(amountKop, rateBp, term)
             } else {
                 Kop(0)
             }
-            val base = issuedLoan(
+            // Вид платежа ставится до расчёта остатка: иначе дифференцированный кредит гасился бы
+            // графиком аннуитета с нулевым платежом, проценты шли бы в долг, и остаток на начало
+            // плана вырос бы выше суммы выдачи (600 000 под 12 процентов давали 664 734,36).
+            val asIssued = Loan(
                 id = id,
                 name = title,
+                balance = amountKop,
+                rateBp = rateBp,
+                payment = paymentKop,
+                day = dayOfMonth,
+                kind = kind,
+                termMonths = if (kind == PaymentKind.DIFFERENTIATED) term else 0,
                 amount = amountKop,
                 issuedOn = issued,
-                rateBp = rateBp,
-                day = dayOfMonth,
-                payment = paymentKop,
-                planStart = start.ym,
-            )
+            ).settled(issued, start.ym)
             // Если кредит выдан раньше начала плана, срок к началу плана уже короче.
             // Остаток пересчитан графиком от выдачи, поэтому дифференцированному нужен остаток срока.
             val elapsed = (start.y * 12 + start.m) - (issued.y * 12 + issued.m)
             val left = (term - elapsed.coerceAtLeast(0)).coerceAtLeast(1)
-            val settled = base.copy(
-                kind = kind,
+            val settled = asIssued.copy(
                 termMonths = if (kind == PaymentKind.DIFFERENTIATED) left else 0,
-                payment = paymentKop,
-                issuedOn = issued,
-                amount = amountKop,
             )
             if (settled.balance.v <= 0L) null else settled
         }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Виджет: две суммы, подписи и кнопка «плюс» для записи траты (решение владельца 28.11, B-48).
-     Суммы скрываются, если человек их скрыл: здесь только то, что можно показать. -->
+     Скрытия сумм в приложении нет: виджет показывает числа всегда, как и экраны. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -17,7 +17,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Консильери"
-            android:textColor="#E8EDF7"
+            android:textColor="@color/widget_text"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -27,7 +27,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:text="На жизнь"
-            android:textColor="#9AA7BF"
+            android:textColor="@color/widget_muted"
             android:textSize="11sp" />
 
         <TextView
@@ -46,8 +46,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:paddingEnd="44dp"
-            android:text="Можно расплатиться"
-            android:textColor="#9AA7BF"
+            android:text="На месяц"
+            android:textColor="@color/widget_muted"
             android:textSize="11sp" />
 
         <TextView
@@ -56,7 +56,7 @@
             android:layout_height="wrap_content"
             android:paddingEnd="44dp"
             android:text=""
-            android:textColor="#E8EDF7"
+            android:textColor="@color/widget_text"
             android:textSize="15sp" />
     </LinearLayout>
 

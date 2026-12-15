@@ -195,6 +195,13 @@ data class LoanMonth(
      * Они ждут тот же кредит, а не уходят другому, и экран говорит об этом словами.
      */
     val queueLeft: Map<LoanId, Kop> = emptyMap(),
+    /**
+     * Разовая досрочка, которую банк не принял в этом месяце и перенёс на следующий (`B-478`):
+     * меньше своего минимума. Экран называет это слово «Перенесено».
+     */
+    val onceLeft: Map<LoanId, Kop> = emptyMap(),
+    /** Регулярная досрочка, не добравшая до минимума и перешедшая в бюджет следующего месяца (`B-478`). */
+    val carryOver: Kop = Kop(0),
 ) {
     val payments: Kop get() = Kop(rows.sumOf { it.pay.v })
     val prepay: Kop get() = Kop(rows.sumOf { it.prepay.v })
@@ -235,7 +242,7 @@ private fun want(o: OncePrepay, cap: Long): Long = if (o.full) cap else o.amount
  *
  * Полное погашение долга считает проценты по фактическим дням (`B-449`, слова владельца «по дням
  * конечно»): тело × сумма дневных ставок от прошлого дня платежа (или от открытия) до дня погашения,
- * делитель 365. Месячные проценты 1/12 в сумму закрытия не входят; в сам день платежа остаются
+ * делитель 365 или 366 по году. Месячные проценты 1/12 в сумму закрытия не входят; в сам день платежа остаются
  * месячные, потому что это тот же день, что обычный платёж. Частичная досрочка живёт по своему
  * правилу (`B-105`): месячные проценты и поправка на дни до дня досрочки. Сумма закрытия платится
  * целиком, поэтому после неё не остаётся ни долга, ни потерянного излишка.
@@ -289,6 +296,9 @@ fun loanSchedule(
     // Недобранное до банковского минимума по деньгам очереди: ждёт своего кредита, а не уходит
     // следующему по общему порядку стратегии. Иначе сумма чужой очереди достаётся постороннему долгу.
     val queueCarry = HashMap<LoanId, Long>()
+    // Разовая досрочка меньше банковского минимума: банк её не принимает, и она ждёт своего кредита
+    // в следующем месяце, пока не наберётся вместе со следующей (`B-478`).
+    val onceCarry = HashMap<LoanId, Long>()
     // Был ли у кредита долг хоть в каком-то месяце (`B-448`). По этому признаку решается, освобождать ли
     // платёж после закрытия: кредит, который был нулевым с самого начала, ничего не освобождает,
     // а закрытый кредит освобождает свой платёж каждый месяц: платить его больше не нужно.
@@ -303,6 +313,8 @@ fun loanSchedule(
         val eachInt = LongArray(loans.size)
         val eachSkipped = arrayOfNulls<PauseKind>(loans.size)
         val oncePaid = List(loans.size) { ArrayList<OncePayment>() }
+        // Что ушло досрочкой в этом месяце: нужно для процентов по дням до дня досрочки (`B-105`).
+        val prepaidHere = LongArray(loans.size)
         // Месяц, в котором долг закрыт досрочкой: проценты уже посчитаны по день закрытия (`B-449`).
         val closedHere = BooleanArray(loans.size)
         loans.forEachIndexed { i, l ->
@@ -319,6 +331,18 @@ fun loanSchedule(
             // Досрочки после платежа: каждая гасит то, что осталось на её день.
             var latePaid = false
             fun payOnce(opened: Date? = null) {
+                // Накопленная прошлыми месяцами разовая досрочка этого кредита: вносится, когда доросла
+                // до минимума банка или закрывает долг целиком (`B-478`).
+                val waiting = onceCarry[l.id] ?: 0L
+                if (waiting > 0L && bal[i] > 0L) {
+                    val x = minOf(waiting, bal[i])
+                    if (x >= l.prepayMinimum.v || x >= bal[i]) {
+                        bal[i] -= x
+                        eachPre[i] += x
+                        oncePaid[i] += OncePayment(prepay.dayIn(l, ym), Kop(x))
+                        onceCarry.remove(l.id)
+                    }
+                }
                 mine.forEach { o ->
                     if (bal[i] == 0L) return@forEach
                     val closesHere = o.full || o.amount.v >= bal[i]
@@ -343,8 +367,17 @@ fun loanSchedule(
                         if (o.date > payDate && o.effect == PrepayEffect.PAYMENT) latePaid = true
                         return@forEach
                     }
-                    val x = minOf(o.amount.v, bal[i])
+                    // Накопленное прошлыми месяцами идёт в один платёж с новой досрочкой (`B-478`).
+                    val x = minOf(o.amount.v + (onceCarry[l.id] ?: 0L), bal[i])
+                    // Меньше минимума банк частичную досрочку не принимает: сумма ждёт следующего
+                    // месяца и вносится вместе с ним. Остаток долга меньше минимума проходит
+                    // всегда: это полное закрытие.
+                    if (x > 0L && x < l.prepayMinimum.v && x < bal[i]) {
+                        onceCarry[l.id] = x
+                        return@forEach
+                    }
                     if (x > 0L) {
+                        onceCarry.remove(l.id)
                         bal[i] -= x
                         eachPre[i] += x
                         oncePaid[i] += OncePayment(o.date, Kop(x))
@@ -508,8 +541,6 @@ fun loanSchedule(
         // и остаётся в бюджете месяца. Остаток долга меньше минимума проходит всегда: это полное закрытие.
         // [regular] помечает бюджет регулярной досрочки: только он участвует в пересчёте платежа.
         val regularPaid = LongArray(loans.size)
-        // Что ушло досрочкой в этом месяце: нужно для процентов по дням до дня досрочки (`B-105`).
-        val prepaidHere = LongArray(loans.size)
         fun distribute(start: Long, regular: Boolean): Long {
             var left = start
             for (ref in order) {
@@ -597,7 +628,7 @@ fun loanSchedule(
         // Проценты по дням до дня досрочки (решение владельца 29.11, `B-105`): банк берёт проценты за дни,
         // когда деньги были должны. Тело, погашенное раньше дня платежа, после своего дня процентов не несёт,
         // погашенное позже - несёт их ещё несколько дней. Поправка та же, что в первой версии:
-        // сумма × ставка × дни / 365, знак даёт разница дня досрочки и дня платежа.
+        // сумма × ставка × дни / дни года, знак даёт разница дня досрочки и дня платежа.
         // В месяце закрытия долга поправки нет: проценты закрытия уже посчитаны по день закрытия (`B-449`).
         loans.indices.forEach { i ->
             if (closedHere[i]) return@forEach
@@ -626,6 +657,8 @@ fun loanSchedule(
             Kop(policyApplied),
             Kop(freed),
             queueLeft = queueCarry.mapValues { (_, v) -> Kop(v) },
+            onceLeft = onceCarry.mapValues { (_, v) -> Kop(v) },
+            carryOver = Kop(carry),
         )
     }
 }
@@ -633,14 +666,18 @@ fun loanSchedule(
 /**
  * Проценты на тело [bal] с дня [from] по день [to], день [to] не входит, по ставке каждого дня.
  * Нужны там, где месячных процентов ещё нет: первый платёж кредита, открытого не в день платежа,
- * и полное погашение до дня платежа (`B-449`).
+ * и полное погашение до дня платежа (`B-449`). Отрезок делится по годам: високосный год даёт 366 (`B-487`).
  */
 private fun daysInterest(l: Loan, bal: Long, from: Date, to: Date): Long {
     if (bal <= 0L || to <= from) return 0L
-    var sum = 0L
+    val byLength = HashMap<Int, Long>()
     var d = from
-    while (d < to) { sum += l.rateAt(d).v; d = d.plusDays(1) }
-    return if (sum == 0L) 0L else divRound(bal * sum, 3_650_000L)
+    while (d < to) {
+        val length = if (Date.isLeap(d.y)) 366 else 365
+        byLength[length] = (byLength[length] ?: 0L) + l.rateAt(d).v
+        d = d.plusDays(1)
+    }
+    return byLength.entries.sumOf { (length, sum) -> divRound(bal * sum, 10_000L * length) }
 }
 
 /**
@@ -659,13 +696,25 @@ private fun closingInterest(l: Loan, ym: YearMonth, bal: Long, day: Date): Long 
 
 /**
  * Поправка процентов на дни между днём платежа [payDate] и днём движения денег [day]: банк берёт проценты
- * за дни, когда деньги были должны, а не за целый месяц (`B-105`). Сумма × ставка × дни / 365, знак даёт
- * разница дня движения и дня платежа. Так считается частичная досрочка; полное погашение живёт
- * по своему правилу фактических дней ([closingInterest]).
+ * за дни, когда деньги были должны, а не за целый месяц (`B-105`). Сумма × ставка × дни, знак даёт
+ * разница дня движения и дня платежа; отрезок делится по годам, високосный год даёт 366 (`B-487`).
+ * Так считается частичная досрочка; полное погашение живёт по своему правилу фактических дней ([closingInterest]).
  */
 private fun interestCorrection(l: Loan, payDate: Date, amount: Long, day: Date): Long {
     val days = day.epochDay - payDate.epochDay
-    return if (amount <= 0L || days == 0L) 0L else divRound(amount * l.rateAt(day).v * days, 3_650_000L)
+    if (amount <= 0L || days == 0L) return 0L
+    val rate = l.rateAt(day).v
+    val from = if (days > 0L) payDate else day
+    val to = if (days > 0L) day else payDate
+    val byLength = HashMap<Int, Long>()
+    var d = from
+    while (d < to) {
+        val length = if (Date.isLeap(d.y)) 366 else 365
+        byLength[length] = (byLength[length] ?: 0L) + 1L
+        d = d.plusDays(1)
+    }
+    val sum = byLength.entries.sumOf { (length, count) -> divRound(amount * rate * count, 10_000L * length) }
+    return if (days > 0L) sum else -sum
 }
 
 /**
@@ -676,6 +725,14 @@ private fun interestCorrection(l: Loan, payDate: Date, amount: Long, day: Date):
  * до платежа), и смена ставки внутри периода. Смена ставки в первый день периода или раньше действует на весь
  * период. Так же считает первая версия, числа совпадают до копейки.
  */
+/**
+ * Проценты месяца [ym] по кредиту [loan] с остатком [balance] на начало месяца: тот же расчёт, что в плане.
+ * Первый платёж кредита, открытого не в день платежа, считается по дням от даты открытия (`B-487`);
+ * в остальных случаях месячные 1/12. Лист кредита берёт это число у ядра, а не считает своё (`B-485`).
+ */
+fun loanMonthInterest(loan: Loan, balance: Kop, ym: YearMonth): Kop =
+    if (balance.v <= 0L) Kop(0) else periodInterest(loan.copy(balance = balance), ym, balance)
+
 private fun periodInterest(l: Loan, ym: YearMonth, bal: Kop): Kop {
     val prev = ym.prev().day(l.day)
     val pay = ym.day(l.day)
@@ -730,7 +787,7 @@ data class LoanDebt(val principal: Kop, val accrued: Kop, val days: Int, val sin
 
 /**
  * Долг кредита на день [d] по графику [months]. Проценты идут со дня последнего платежа по ставке каждого дня
- * (остаток × сумма ставок по дням / 365), поэтому смена ставки в середине периода учтена точно.
+ * (остаток × сумма ставок по дням / дни года), поэтому смена ставки в середине периода учтена точно.
  *
  * Разовая досрочка датируется своим днём, а не днём регулярной. График ставит досрочки месяца после
  * платежа, поэтому до дня платежа они в остатке не видны. Если платёж этого месяца ещё впереди,
@@ -753,14 +810,16 @@ fun loanDebtAt(loan: Loan, months: List<LoanMonth>, d: Date, prepay: PrepayPlan 
         val on = prepay.dayIn(loan, d.ym)
         if (monthly > 0L && on <= d) early += on to Kop(monthly)
     }
-    var num = 0L
+    val byLength = HashMap<Int, Long>()
     for (k in 0 until days) {
         val day = since.plusDays(k.toLong())
         val paid = early.filter { it.first <= day }.sumOf { it.second.v }
-        num += (start.v - minOf(start.v, paid)) * loan.rateAt(day).v
+        val length = if (Date.isLeap(day.y)) 366 else 365
+        byLength[length] = (byLength[length] ?: 0L) + (start.v - minOf(start.v, paid)) * loan.rateAt(day).v
     }
     val paid = early.sumOf { it.second.v }
-    return LoanDebt(Kop(start.v - minOf(start.v, paid)), Kop(divRound(num, 3_650_000L)), days, since)
+    val accrued = byLength.entries.sumOf { (length, sum) -> divRound(sum, 10_000L * length) }
+    return LoanDebt(Kop(start.v - minOf(start.v, paid)), Kop(accrued), days, since)
 }
 
 // ---------------------------------------------------------------------------------------------

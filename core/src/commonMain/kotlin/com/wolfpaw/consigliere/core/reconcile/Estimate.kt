@@ -6,6 +6,7 @@ import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.rateFor
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.engine.MonthPart
+import com.wolfpaw.consigliere.core.engine.distribute
 import com.wolfpaw.consigliere.core.engine.transferMoves
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -41,10 +42,14 @@ internal fun lifeSpentBy(part: MonthPart, on: Date): Long {
  * Деньги месяца [month] на конец дня [on] без поправок сверки:
  * начало месяца плюс доходы и минус обязательства до дня включительно, минус жизнь по плану до дня.
  */
-internal fun monthMoneyOn(month: MonthBudget, on: Date): Long {
+internal fun monthMoneyOn(
+    month: MonthBudget,
+    on: Date,
+    pending: Set<Pair<String, Date>> = emptySet(),
+): Long {
     var sum = month.moneyStart.v
-    month.income.forEach { if (it.date <= on) sum += it.amount.v }
-    month.obligations.forEach { if (it.date <= on) sum -= it.amount.v }
+    month.income.forEach { if (it.date <= on && (it.ref to it.date) !in pending) sum += it.amount.v }
+    month.obligations.forEach { if (it.date <= on && (it.ref to it.date) !in pending) sum -= it.amount.v }
     // Переводы между своими счетами двигают свободные деньги: в накопления ушло, обратно вернулось.
     sum += month.transferOn(on).v
     month.parts.forEach { p -> sum -= lifeSpentBy(p, on) }
@@ -55,10 +60,15 @@ internal fun monthMoneyOn(month: MonthBudget, on: Date): Long {
  * Деньги плана на конец дня [on] с поправками сверки: [corrections] хранит поправку месяца в копейках.
  * Поправка меняет план своего месяца, поэтому она уже в деньгах всех дней этого месяца и следующих.
  */
-internal fun planMoneyOn(months: List<MonthBudget>, on: Date, corrections: Map<YearMonth, Long>): Long {
+internal fun planMoneyOn(
+    months: List<MonthBudget>,
+    on: Date,
+    corrections: Map<YearMonth, Long>,
+    pending: Set<Pair<String, Date>> = emptySet(),
+): Long {
     val month = months.lastOrNull { it.ym <= on.ym } ?: months.firstOrNull() ?: return 0L
     val extra = corrections.entries.filter { it.key <= on.ym }.sumOf { it.value }
-    return monthMoneyOn(month, on) + extra
+    return monthMoneyOn(month, on, pending) + extra
 }
 
 /** Движение по счёту: дата и изменение чистого остатка. */
@@ -71,7 +81,11 @@ internal class Move(val date: Date, val delta: Long)
  * нельзя (FIN-MONEY-AGGREGATE). Погашение карты уменьшает деньги платящего счёта (это уже в обязательствах)
  * и ровно на столько же увеличивает чистый остаток карты, поэтому в свободных деньгах двойного счёта нет.
  */
-internal fun accountMoves(profile: Profile, months: List<MonthBudget>): Map<AccountId, List<Move>> {
+internal fun accountMoves(
+    profile: Profile,
+    months: List<MonthBudget>,
+    pending: Set<Pair<String, Date>> = emptySet(),
+): Map<AccountId, List<Move>> {
     val out = LinkedHashMap<AccountId, MutableList<Move>>()
     val byId = profile.accounts.associateBy { it.id }
     fun put(acc: AccountId?, date: Date, delta: Long) {
@@ -83,6 +97,8 @@ internal fun accountMoves(profile: Profile, months: List<MonthBudget>): Map<Acco
     }
     for (m in months) {
         for (o in m.obligations) {
+            // Сегодняшняя строка без подтверждения ещё не прошла: сверка не должна считать её списанной.
+            if ((o.ref to o.date) in pending) continue
             // Обязательство плана всегда уводит деньги со своего счёта.
             if (o.amount.v > 0L) put(o.account, o.date, -o.amount.v)
         }
@@ -116,114 +132,50 @@ internal fun movedIn(moves: Map<AccountId, List<Move>>, acc: AccountId, since: D
  * начальный), пересчитанный по курсу на день сверки, плюс привязанные движения. Свободные счета получают
  * долю нераспределённого остатка `money − Σ base свободных`; счета с галочкой накоплений в разнесении
  * не участвуют, у них свой котёл. Сумма оценок свободных счетов равна [money] точно.
+ *
+ * Счёт в чужой валюте без курса в разнесении не участвует (`FIN-RATE`): рублёвого эквивалента у него
+ * нет, а один к одному это выдуманное число. Так же считает движок (`Estimates.kt`), иначе сверка
+ * рождает деньги из воздуха.
  */
-internal fun estimatesOn(accounts: List<Account>, money: Long, base: Map<AccountId, Long>): Map<AccountId, Long> {
+internal fun estimatesOn(
+    accounts: List<Account>,
+    money: Long,
+    base: Map<AccountId, Long>,
+    /** Счета без курса: в разнесении не участвуют, их рублёвой оценки нет. */
+    noRate: Set<AccountId> = emptySet(),
+): Map<AccountId, Long> {
     // Свободные деньги делят только счета, которые их держат: без накоплений и без кредитной карты.
     // У карты свои деньги это переплата, она стоит отдельно и долю не получает.
-    val free = accounts.filter { it.holdsFreeMoney }
+    val free = accounts.filter { it.holdsFreeMoney && it.id !in noRate }
     val freeBase = free.sumOf { base[it.id] ?: 0L }
-    val cardOwn = accounts.filter { it.kind == Account.Kind.CREDIT_CARD }.sumOf { base[it.id] ?: 0L }
-    val shares = spread(money - cardOwn - freeBase, free.map { base[it.id] ?: 0L })
+    val cardOwn = accounts
+        .filter { it.kind == Account.Kind.CREDIT_CARD && it.id !in noRate }
+        .sumOf { base[it.id] ?: 0L }
+    val shares = distribute(money - cardOwn - freeBase, free.map { base[it.id] ?: 0L })
     val out = LinkedHashMap<AccountId, Long>(accounts.size)
     var i = 0
     for (a in accounts) {
         val own = base[a.id] ?: 0L
-        out[a.id] = if (a.holdsFreeMoney) own + shares[i++] else own
+        out[a.id] = if (a.holdsFreeMoney && a.id !in noRate) own + shares[i++] else own
     }
     return out
 }
-
-/**
- * Разносит [delta] по весам так, что сумма результата равна [delta] точно.
- *
- * Плюс раздаётся пропорционально весам. Минус снимается тоже пропорционально, но не ниже нуля:
- * доля больше оценки снимает оценку до нуля, остаток разносится по остальным. Копейки от деления
- * достаются первым по величине веса, поэтому результат воспроизводим до копейки.
- */
-internal fun spread(delta: Long, weights: List<Long>): List<Long> {
-    if (weights.isEmpty()) return emptyList()
-    val out = LongArray(weights.size)
-    if (delta == 0L) return out.toList()
-
-    val positive = weights.indices.filter { weights[it] > 0L }
-    if (positive.isEmpty()) {
-        // Весов нет: делим поровну, остаток от деления достаётся первым.
-        val each = delta / weights.size
-        var rest = delta - each * weights.size
-        for (i in weights.indices) {
-            out[i] = each
-            if (rest != 0L) {
-                out[i] += if (rest > 0) 1 else -1
-                rest += if (rest > 0) -1 else 1
-            }
-        }
-        return out.toList()
-    }
-
-    val order = positive.sortedWith(compareByDescending<Int> { weights[it] }.thenBy { it })
-
-    if (delta > 0L) {
-        val total = positive.sumOf { weights[it] }
-        var rest = delta
-        for (i in positive) {
-            val part = mulDiv(delta, weights[i], total)
-            out[i] = part
-            rest -= part
-        }
-        var k = 0
-        while (rest > 0L) {
-            out[order[k % order.size]] += 1L
-            rest -= 1L
-            k++
-        }
-        return out.toList()
-    }
-
-    var need = -delta
-    var guard = 0
-    while (need > 0L && guard <= positive.size) {
-        guard++
-        val left = positive.filter { weights[it] + out[it] > 0L }
-        if (left.isEmpty()) break
-        val total = left.sumOf { weights[it] + out[it] }
-        val budget = minOf(need, total)
-        var rest = budget
-        for (i in left) {
-            val cap = weights[i] + out[i]
-            val cut = minOf(cap, mulDiv(budget, cap, total))
-            out[i] -= cut
-            rest -= cut
-        }
-        // Копейки от деления снимаются с самых больших весов, но не больше того, что на счёте есть.
-        val byWeight = left.sortedByDescending { weights[it] }
-        var k = 0
-        while (rest > 0L && k < byWeight.size * 2) {
-            val i = byWeight[k % byWeight.size]
-            if (weights[i] + out[i] > 0L) {
-                out[i] -= 1L
-                rest -= 1L
-            }
-            k++
-        }
-        need -= (budget - rest)
-    }
-    if (need > 0L) {
-        // Деньги меньше нуля: счёт честно уходит в минус, сумма оценок остаётся равной деньгам.
-        out[order.first()] -= need
-    }
-    return out.toList()
-}
-
-/** `a × b / c` без потери точности и без переполнения: сначала целая часть, потом остаток. */
-private fun mulDiv(a: Long, b: Long, c: Long): Long = (a / c) * b + ((a % c) * b) / c
 
 /**
  * Чистая оценка каждого счёта в рублях на день наблюдения: последний известный остаток в валюте счёта,
  * пересчитанный по курсу на эту дату, плюс привязанные движения (они уже в рублях).
  *
  * Пересчёт здесь обязателен: наблюдение хранит сумму в валюте счёта, а деньги плана считаются в рублях.
- * Без курса сумма не превращается в ноль: берётся самый ранний известный курс, а если его нет, один к одному.
+ * Истории курса нет вовсе: счёт в [BaseOn.noRate] и даёт ноль рублей, как в движке (`FIN-RATE`).
+ * Один к одному не считается: это придуманное число, из которого рождались деньги из воздуха.
  */
+internal class BaseOn(
+    /** Рублёвая оценка счёта без разнесения остатка. У счёта без курса ноль. */
+    val rub: Map<AccountId, Long>,
+    /** Счета, у которых курса нет вовсе: в разнесении они не участвуют, остаток живёт в валюте счёта. */
+    val noRate: Set<AccountId>,
+)
+
 internal fun baseOn(
     profile: Profile,
     accounts: List<Account>,
@@ -231,10 +183,15 @@ internal fun baseOn(
     seenOn: Map<AccountId, Date>,
     on: Date,
     moves: Map<AccountId, List<Move>>,
-): Map<AccountId, Long> = accounts.associate { a ->
-    val fx = rateFor(profile.rates, a.currency, on)
-    // У карты свои деньги это переплата, а не чистые деньги: долг живёт отдельно и не раздувает
-    // остатки соседних счетов. У остальных счетов долга нет, и balance и есть свои деньги.
-    val own = known[a.id] ?: a.balance.v
-    a.id to fx.rub(own).v + movedIn(moves, a.id, seenOn[a.id] ?: profile.startDate, on)
+): BaseOn {
+    val fx = accounts.associate { it.id to rateFor(profile.rates, it.currency, on) }
+    val noRate = accounts.filter { fx.getValue(it.id).missing }.mapTo(HashSet()) { it.id }
+    val rub = accounts.associate { a ->
+        // У карты свои деньги это переплата, а не чистые деньги: долг живёт отдельно и не раздувает
+        // остатки соседних счетов. У остальных счетов долга нет, и balance и есть свои деньги.
+        val own = known[a.id] ?: a.balance.v
+        val move = movedIn(moves, a.id, seenOn[a.id] ?: profile.startDate, on)
+        a.id to if (a.id in noRate) 0L else fx.getValue(a.id).rub(own).v + move
+    }
+    return BaseOn(rub, noRate)
 }

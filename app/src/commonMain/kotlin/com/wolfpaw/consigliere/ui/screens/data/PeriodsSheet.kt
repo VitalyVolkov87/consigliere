@@ -170,7 +170,7 @@ private fun DayChip(
 ) {
     Box(
         modifier
-            .size(40.dp)
+            .size(48.dp)
             .background(if (chosen) Kit.Selected else Kit.Surface, RoundedCornerShape(10.dp))
             .then(if (chosen) Modifier.border(2.dp, Kit.Accent, RoundedCornerShape(10.dp)) else Modifier)
             .accessibleClick(onClick = onClick, description = "День $day"),

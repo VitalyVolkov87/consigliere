@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Goal
@@ -364,6 +365,7 @@ private fun GoalForm(
     onDeleted: (String) -> Unit,
 ) {
     val profile = state.profile ?: return
+    val engine = state.engine ?: return
     val isNew = goal == null
     val now = state.asOf.ym
     val key = goal?.id?.v
@@ -443,8 +445,10 @@ private fun GoalForm(
         }
 
         val left = Kop((target.v - alreadyHave.v).coerceAtLeast(0L))
-        val months = ceilMonths(left, contribution)
-        val finish = month ?: shift(now, (months - 1).coerceAtLeast(0))
+        // Срок по взносу считается у движка с учётом роста суммы на цели (`B-540`).
+        val finish = month ?: engine.goalForecast(
+            need = target, saved = alreadyHave, monthly = contribution, from = now, until = null,
+        ).finish ?: shift(now, (ceilMonths(left, contribution) - 1).coerceAtLeast(0))
 
         return Goal(
             id = goal?.id ?: nextGoalId(profile.goals),
@@ -528,7 +532,7 @@ private fun GoalForm(
                 GoalOpsHistory(state, goal, profile.accounts)
             }
 
-            GoalPreview(need = need, saved = saved, monthly = monthly, until = until, now = now)
+            GoalPreview(engine = engine, need = need, saved = saved, monthly = monthly, until = until, now = now)
 
             error?.let { text ->
                 Text(
@@ -586,7 +590,14 @@ private fun GoalForm(
  * если срок важнее взноса. Если суммы нет, честно сказано, что считается только взнос.
  */
 @Composable
-private fun GoalPreview(need: Kop, saved: Kop, monthly: Kop, until: YearMonth?, now: YearMonth) {
+private fun GoalPreview(
+    engine: Engine,
+    need: Kop,
+    saved: Kop,
+    monthly: Kop,
+    until: YearMonth?,
+    now: YearMonth,
+) {
     Column(
         Modifier.fillMaxWidth().testTag("goal-preview"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -604,8 +615,12 @@ private fun GoalPreview(need: Kop, saved: Kop, monthly: Kop, until: YearMonth?, 
             EditNote("Осталось накопить " + rubText(left) + "\u00A0₽. Впишите взнос, и приложение скажет месяц.")
             return@Column
         }
-        val months = ceilMonths(left, monthly)
-        val finish = shift(now, (months - 1).coerceAtLeast(0))
+        // Число берётся у движка с учётом роста суммы на цели (`B-540`), лист его не считает.
+        val forecast = engine.goalForecast(
+            need = need, saved = saved, monthly = monthly, from = now, until = until,
+        )
+        val months = forecast.months.takeIf { forecast.finish != null } ?: ceilMonths(left, monthly)
+        val finish = forecast.finish ?: shift(now, (months - 1).coerceAtLeast(0))
         Text(
             "Наберётся к " + monthName(finish.m) + " " + finish.y,
             Modifier.testTag("goal-preview-finish"),
@@ -624,7 +639,7 @@ private fun GoalPreview(need: Kop, saved: Kop, monthly: Kop, until: YearMonth?, 
                         rubText(needPerMonth) + "\u00A0₽ в месяц.",
                 )
                 // «Уже есть» это факт, его никто не пересчитывает. Проверяем только, хватит ли взносов до срока.
-                val willHave = Kop(saved.v + monthly.v * monthsInTerm)
+                val willHave = forecast.atUntil ?: saved
                 if (need.v > 0L && willHave.v < need.v) {
                     EditHint(
                         "К сроку наберётся " + rubText(willHave) + "\u00A0₽ из " + rubText(need) +

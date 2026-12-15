@@ -32,6 +32,19 @@ object FileTransfer {
         get() = messageState.value
         set(value) { messageState.value = value }
 
+    /**
+     * Забрать сообщение: вернуть и очистить (`B-493`).
+     *
+     * Сообщение общее на приложение, и без очистки оно всплывало на чужом экране: «Выгрузка
+     * недоступна» из отчёта появлялась в мастере первого запуска. Забирает тот экран, который
+     * сообщение ставил, или тот, где человек его увидел первым.
+     */
+    fun takeMessage(): String? {
+        val text = message
+        message = null
+        return text
+    }
+
     private val messageState = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** Прочитанная выписка. Лист импорта забирает её и очищает очередь. */

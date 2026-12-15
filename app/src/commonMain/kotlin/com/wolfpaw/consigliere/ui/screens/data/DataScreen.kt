@@ -1,4 +1,4 @@
-package com.wolfpaw.consigliere.ui.screens.data
+﻿package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.background
@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,7 +122,6 @@ private fun SectionView(
             onOpen = { openPart(it) },
         )
         Section.LOANS -> LoansSheet(state, close)
-        Section.GOALS -> GoalsSheet(state, close)
         Section.JOBS -> JobsSheet(state, close)
         Section.INCOMES -> IncomesSheet(state, close)
         Section.PENSIONS -> PensionsSheet(state, close)
@@ -204,7 +204,7 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
                 // удержания, кредиты и карты.
                 DataJump.DEBTS -> {
                     SeriesCard(state, p) { open(it) }
-                    WithholdsCard(p) { open(it) }
+                    WithholdsCard(state, p) { open(it) }
                     LoansCard(state, p) { open(it) }
                 }
                 DataJump.ACCOUNTS -> {
@@ -236,9 +236,15 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
             // Условия на сегодня, а не последняя редакция: будущая индексация не должна
             // показывать зарплату, которой ещё нет.
             val terms = j.termsAt(state.asOf)
+            // Почасовая работа называет ставку в час: ноль рублей оклада ничего не говорит человеку.
+            val paid = if (j.hourly && terms.hourlyRate.v > 0L) {
+                rubText(terms.hourlyRate) + "\u00A0₽ в час · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
+            } else {
+                rubText(terms.salary) + "\u00A0₽ · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
+            }
             KitRow(
                 j.name,
-                value = "${rubText(terms.salary)}\u00A0₽ · ${terms.advanceDay} и ${terms.salaryDay} числа",
+                value = paid,
                 onClick = { open(Section.Job(j.id.v)) },
                 wide = true,
             )
@@ -267,7 +273,7 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
             }
             KitLabel("Сумма берётся из выписки СФР, индексация это прогноз.")
         }
-        KitRow("Доходы сверх работы", onClick = { open(Section.INCOMES) })
+        KitRow("Доход не по окладу", onClick = { open(Section.INCOMES) })
         KitRow("История выплат", onClick = { open(Section.PAYMENTS) })
         KitRow("Личный календарь", onClick = { open(Section.CALENDAR) })
         // Решение 24.11: месяц делится на периоды, по умолчанию датами выплат.
@@ -280,15 +286,20 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
 }
 
 @Composable
-private fun WithholdsCard(p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun WithholdsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
     KitCard {
         CardHead("Удержания") { open(Section.WITHHOLDS) }
         if (p.withholdings.isEmpty()) {
             KitLabel("нет · алименты, исполнительные листы, взносы")
         } else {
+            // Строки месяца считаются движком один раз: из них видно, что удержали и что не влезло в предел.
+            val lines = state.engine?.withholdingLines(state.asOf.ym).orEmpty()
             p.withholdings.forEach { w ->
                 val how = if (w.shareBp.v > 0) com.wolfpaw.consigliere.ui.screens.money.bpText(w.shareBp) + " %" else "${rubText(w.amount)}\u00A0₽"
                 KitRow(w.name.ifBlank { "Удержание" }, value = how + " с " + w.from.d + "." + w.from.m)
+                withholdMonthLine(w.id, lines, state.asOf.ym)?.let { month ->
+                    KitLabel(month, Modifier.testTag("withhold-month-" + w.id.v))
+                }
             }
         }
     }
@@ -314,8 +325,9 @@ private fun LoansCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pro
             val money = state.engine?.cardMoneyOn(c, state.asOf)
             KitRow(
                 c.name,
-                value = "долг " + rubText(money?.debt ?: c.debt) + " ₽, свободно " +
-                    rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + " ₽",
+                // То же число, что в карточке карты и на главном, названное коротко тем же словом.
+                value = "долг " + rubText(money?.debt ?: c.debt) + " ₽, доступно " +
+                    rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + " ₽",
                 onClick = { open(Section.Card(c.id.v)) },
                 wide = true,
             )
@@ -336,9 +348,11 @@ private fun AccountsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.
                 val money = if (card) state.engine?.cardMoneyOn(a, state.asOf) else null
                 // Дата сверки у каждого счёта своя: по ней видно, какому остатку верить.
                 val seen = p.observationsOf(a.id).lastOrNull()?.date
+                // Валюта на экране знаком, а не кодом (`B-528`): «100 000 ₽», как в листе счетов.
+                val sign = com.wolfpaw.consigliere.core.signOf(a.currency)
                 val amount = when {
-                    money != null -> "долг " + rubText(money.debt) + " " + a.currency
-                    else -> rubText(a.balance) + " " + a.currency
+                    money != null -> "долг " + rubText(money.debt) + " " + sign
+                    else -> rubText(a.balance) + " " + sign
                 }
                 // Сколько из денег счёта вложено: вложение это часть остатка (B-406).
                 val invested = state.engine?.investedOn(a.id)?.invested ?: com.wolfpaw.consigliere.core.Kop(0)
@@ -516,15 +530,23 @@ internal const val DATA_TAB_SP = 10f
  */
 @Composable
 private fun DataJumpBar(modifier: Modifier = Modifier, current: DataJump?, onJump: (DataJump) -> Unit) {
-    androidx.compose.foundation.layout.Row(
+    // Лента помнит свою прокрутку и подводит активную вкладку: «Настройки» стоят за правым краем,
+    // и без подводки человек не видел, какой раздел открыт (`B-492`).
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val index = DataJump.entries.indexOf(current).coerceAtLeast(0)
+    LaunchedEffect(current) {
+        if (current != null) state.animateScrollToItem(index)
+    }
+    androidx.compose.foundation.lazy.LazyRow(
         modifier
             .fillMaxWidth()
             .background(Kit.Bg)
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = Kit.ScreenPad, vertical = 4.dp),
+        state = state,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        DataJump.entries.forEach { jump ->
+        items(DataJump.entries.size) { i ->
+            val jump = DataJump.entries[i]
             DataJumpTab(
                 jump = jump,
                 selected = jump == current,
@@ -575,7 +597,6 @@ internal sealed interface Section {
     data object ACCOUNTS : Section
     data object SETTINGS : Section
     data object LOANS : Section
-    data object GOALS : Section
     data object JOBS : Section
     data object INCOMES : Section
     data object PENSIONS : Section

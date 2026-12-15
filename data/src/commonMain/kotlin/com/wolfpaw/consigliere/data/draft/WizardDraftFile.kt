@@ -1,6 +1,7 @@
-package com.wolfpaw.consigliere.data.draft
+﻿package com.wolfpaw.consigliere.data.draft
 
 import kotlinx.serialization.Serializable
+import com.wolfpaw.consigliere.core.model.Account
 import kotlinx.serialization.json.Json
 
 /**
@@ -54,6 +55,10 @@ data class DraftPlace(val section: String = "", val step: Int = 0)
 /** Черновик из более новой версии приложения: читать его вслепую нельзя, поля потеряются. */
 class NewerDraftException(val found: Int, val known: Int) :
     Exception("Черновик схемы $found, приложение знает $known")
+
+/** Номер схемы ниже первого: такого черновика мастер не писал (`B-489`). */
+class DraftSchemaBelowException(val found: Int) :
+    Exception("Черновик схемы $found: мастер пишет с первой схемы")
 
 /**
  * Куда пишется черновик: свой профиль и учебный пример хранятся отдельно, чтобы учебные числа
@@ -114,8 +119,24 @@ object WizardDraftCodec {
      * в выходной). Черновик седьмой версии читается без отметок: прежнее поведение (`B-318`).
      * Девятая версия: сверхурочные часы и правки производственного календаря (`B-320`).
      * Черновик восьмой версии читается без них: прежнее поведение.
+     * Десятая версия: остатки на 1-е число прошедших месяцев при точке отсчёта в прошлом (`B-507`).
+     * Черновик девятой версии читается без них: прежнее поведение.
+     * Одиннадцатая версия: у работы есть режим оплаты и поля фриланса (`B-512`). Черновик десятой
+     * версии читается окладом, то есть прежним поведением: у фриланса поля со значениями по умолчанию.
+     * Двенадцатая версия: общей суммы «Деньги на начало» больше нет, деньги на начало это сумма
+     * остатков на счетах (слова владельца 13.12, `B-524`). Общая сумма черновика одиннадцатой версии
+     * ложится остатком на «Наличные»: ни одна сумма не теряется.
+     * Тринадцатая версия: у работы есть тип из перечня владельца (десять типов вместо двух режимов
+     * оплаты, слова владельца 12.12, `B-523`). Черновик двенадцатой версии читается: `SALARY`
+     * становится трудовым договором, `FREELANCE` сделью, ни один ввод не теряется.
+     * Четырнадцатая версия: у карточки источника есть счёт для дохода и пенсии, а место в мастере
+     * может быть внутри ветки работы (волна 252, `B-516`). Черновик тринадцатой версии читается
+     * списком источников без ветки, счёт не выбран: доход идёт на «Наличные», как раньше.
      */
-    const val SCHEMA = 9
+    const val SCHEMA = 14
+
+    /** Первая схема черновика: ниже неё номеров нет, файл с нулём это порча (`B-489`). */
+    const val SCHEMA_MIN = 1
 
     private val json = Json {
         prettyPrint = true
@@ -127,11 +148,68 @@ object WizardDraftCodec {
     fun encode(file: WizardDraftFile): String = json.encodeToString(WizardDraftFile.serializer(), file)
 
     fun decode(text: String): WizardDraftFile {
-        val file = json.decodeFromString(WizardDraftFile.serializer(), text)
-        if (file.schemaVersion > SCHEMA) throw NewerDraftException(file.schemaVersion, SCHEMA)
-        return file
+        val version = headSchemaVersion(text)
+        if (version != null && version < SCHEMA_MIN) throw DraftSchemaBelowException(version)
+        if (version != null && version > SCHEMA) throw NewerDraftException(version, SCHEMA)
+        // До тринадцатой схемы тип работы хранился двумя значениями поля `pay`. Незнакомое поле
+        // уронило бы разбор, поэтому черновик переименовывает его до чтения модели.
+        val moved = if (version != null && version < 13) text.renamedPayKind() else text
+        val file = json.decodeFromString(WizardDraftFile.serializer(), moved)
+        return if (file.schemaVersion < 12) file.totalMoneyOnCash() else file
     }
 }
+
+/** Сколько символов в начале черновика хватает на поле версии: дальше идёт сам черновик. */
+private const val SCHEMA_HEAD_CHARS = 512
+
+private val schemaVersionInHead = Regex(""""schemaVersion"\s*:\s*(\d{1,6})""")
+
+/** Версия схемы из начала файла: дешёвое чтение без разбора. */
+private fun headSchemaVersion(text: String): Int? {
+    val head = if (text.length > SCHEMA_HEAD_CHARS) text.substring(0, SCHEMA_HEAD_CHARS) else text
+    return schemaVersionInHead.find(head)?.groupValues?.get(1)?.toIntOrNull()
+}
+
+private val oldPayField = Regex(""""pay"(\s*):(\s*)"(SALARY|FREELANCE)"""")
+
+/**
+ * Поле `pay` старого черновика становится полем `kind` нового.
+ *
+ * Оклад остаётся трудовым договором, фриланс и сдельная становятся сделью: в профиле они и раньше
+ * были одним доходом самозанятости, а подпись менялась только на экране. Остальной ввод не трогается.
+ */
+private fun String.renamedPayKind(): String = replace(oldPayField) { m ->
+    val kind = if (m.groupValues[3] == "FREELANCE") "PIECEWORK" else "EMPLOYMENT"
+    "\"kind\"" + m.groupValues[1] + ":" + m.groupValues[2] + "\"" + kind + "\""
+}
+
+/**
+ * Перенос общей суммы черновика схемы 11 и старше на счёт «Наличные» (слова владельца 13.12, `B-524`).
+ *
+ * Прежний мастер спрашивал одну сумму на все счета, а остатки по счетам мог не спрашивать вовсе.
+ * Такой черновик без переноса открылся бы с нулём на счетах: человек увидел бы «Свои деньги 0 ₽»
+ * и «Отложить в минусе», хотя деньги он ввёл (снимок `w246-04`). Если остатки по свободным счетам
+ * уже введены, общая сумма была их зеркалом (`B-397`) и второй раз не прибавляется.
+ */
+private fun WizardDraftFile.totalMoneyOnCash(): WizardDraftFile {
+    val total = draft.money
+    val balancesEntered = draft.accounts.any { !it.savings && hasMoney(it.balance) }
+    val moved = if (hasMoney(total) && !balancesEntered) {
+        val cash = draft.accounts.indexOfFirst { it.kind == Account.Kind.CASH }
+        val accounts = if (cash >= 0) {
+            draft.accounts.mapIndexed { i, a -> if (i == cash) a.copy(balance = total) else a }
+        } else {
+            draft.accounts + DraftAccount(name = "Наличные", kind = Account.Kind.CASH, balance = total)
+        }
+        draft.copy(accounts = accounts)
+    } else {
+        draft
+    }
+    return copy(schemaVersion = WizardDraftCodec.SCHEMA, draft = moved.copy(money = ""))
+}
+
+/** Есть ли в поле суммы деньги: ноль и пустое поле денег не дают, разбор до копейки здесь не нужен. */
+private fun hasMoney(text: String): Boolean = text.any { it in '1'..'9' }
 
 /** Хранилище в памяти: для тестов и для экранов, пока файл не подключён. */
 class MemoryDraftStore : DraftStore {

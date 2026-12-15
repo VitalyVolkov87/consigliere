@@ -55,34 +55,3 @@ fun nextLevel(previous: Kop?, capacity: Kop): LevelDecision {
     }
 }
 
-/**
- * План на весь горизонт: ёмкость и уровень по месяцам при выбранном уровне.
- * Уровень понижается сразу только при [acceptLower]; иначе остаётся прежним, а нехватка копится в [BudgetMonth.short].
- */
-data class BudgetMonth(
-    val index: Int,
-    val capacity: Kop,
-    val level: Kop,
-    val moneyStart: Kop,
-    val remainder: Kop,
-    val change: LevelChange,
-) {
-    val moneyEnd: Kop get() = moneyStart + remainder - level
-    /** Не хватает денег даже на текущий уровень: разница видна отдельно, а не спрятана в минусе. */
-    val short: Kop get() = if (moneyEnd.v < 0L) Kop(-moneyEnd.v) else Kop(0)
-}
-
-fun budgetPlan(remainders: List<Kop>, startMoney: Kop, acceptLower: Boolean = true): List<BudgetMonth> {
-    val out = ArrayList<BudgetMonth>(remainders.size)
-    var money = startMoney
-    var level: Kop? = null
-    for (m in remainders.indices) {
-        val capacity = lifeAt(remainders, m, money)
-        val d = nextLevel(level, capacity)
-        val applied = if (d.change == LevelChange.LOWERED && !acceptLower) level ?: capacity else d.level
-        out += BudgetMonth(m, capacity, applied, money, remainders[m], d.change)
-        money = money + remainders[m] - applied
-        level = applied
-    }
-    return out
-}

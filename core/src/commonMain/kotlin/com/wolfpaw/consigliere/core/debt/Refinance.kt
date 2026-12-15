@@ -143,10 +143,6 @@ fun acceptRefinance(
     return RefiAccept(next, bill)
 }
 
-/** Тот же профиль досрочки, но без разовых погашений старого кредита после даты рефинансирования. */
-fun PrepayPlan.withoutOnceAfter(id: LoanId, date: Date): PrepayPlan =
-    copy(once = once.filterNot { it.loan == id && it.date > date })
-
 /**
  * Профиль после принятия рефинансирования: новые кредиты, страховка и без разовых досрочек
  * старого кредита после даты. Досрочка в дату и раньше остаётся: она гасит старый долг,

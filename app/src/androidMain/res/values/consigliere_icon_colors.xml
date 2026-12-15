@@ -1,1 +1,1 @@
-<?xml version="1.0" encoding="utf-8"?><resources><color name="consigliere_icon_background">#1B3B6F</color><color name="consigliere_notification_accent">#1B3B6F</color></resources>
+<?xml version="1.0" encoding="utf-8"?><resources><color name="consigliere_icon_background">#1B3B6F</color><color name="consigliere_notification_accent">#1B3B6F</color><!-- Текст виджета по палитре кита: основной #ECF0F5, вторичный #A8B3C1 (Kit.Dark). --><color name="widget_text">#ECF0F5</color><color name="widget_muted">#A8B3C1</color></resources>

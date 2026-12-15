@@ -61,8 +61,12 @@ internal fun pinnedValueOf(
     monthLevel: Kop,
     planned: Kop?,
 ): Kop = when (side) {
-    // Своя сумма на цели одна на весь план; без неё показываем то, что даёт расчёт месяца.
-    PinnedSide.GOALS -> profile.goalsBudget ?: planned ?: profile.goalMonthly
+    // Своя сумма на цели одна на весь план; без неё показываем сумму на цели из досрочки.
+    // Расчёт месяца остаётся последним: так поле не пишет нуль там, где человек задал досрочку.
+    PinnedSide.GOALS -> profile.goalsBudget
+        ?: profile.goalMonthly.takeIf { it.v > 0L }
+        ?: planned
+        ?: Kop(0)
     // Свободные траты живут историей по датам: у месяца своя запись, без записи идёт расчёт.
     PinnedSide.SPEND -> profile.levelOn(ym) ?: monthLevel
 }
@@ -124,6 +128,15 @@ internal fun stepMonth(plan: List<YearMonth>, now: YearMonth, selected: YearMont
 internal fun monthWords(ym: YearMonth): String = monthTitle(ym.m).lowercase() + " " + ym.y
 
 /**
+ * Заголовок второй строки карточки: это остаток свободных денег месяца.
+ *
+ * Слова владельца 12.12 (`B-484`): строка «На цели» называется «Осталось». Вторая сторона
+ * остаётся «На свободные траты»: там закреплена сумма на цели, и остаток достаётся тратам.
+ */
+internal fun leftRowTitle(side: PinnedSide): String =
+    if (side == PinnedSide.GOALS) "На свободные траты" else "Осталось"
+
+/**
  * Карточка «Деньги месяца»: доходы, обязательные, свободно и два поля из этих свободных денег.
  *
  * Числа приходят из плана месяцев ([MonthBudget]): доходы, обязательные платежи и свободные деньги
@@ -134,6 +147,9 @@ internal fun monthWords(ym: YearMonth): String = monthTitle(ym.m).lowercase() + 
 internal fun MonthMoneyCard(
     state: AppState,
     nowYm: YearMonth,
+    /** Месяц выбирает экран: тот же месяц называют карточки ниже (`B-484`). */
+    selected: YearMonth,
+    onMonth: (YearMonth) -> Unit,
     onStrategy: () -> Unit,
     onRemainder: () -> Unit,
 ) {
@@ -142,7 +158,6 @@ internal fun MonthMoneyCard(
     val plan = engine.plan
     if (plan.isEmpty()) return
 
-    var selected by remember(nowYm) { mutableStateOf(nowYm) }
     val month = plan.firstOrNull { it.ym == selected } ?: plan.first { it.ym == nowYm }
     var side by remember(profile.fixedSideNow) { mutableStateOf(pinnedSideOf(profile)) }
     val planned = engine.goalRoad.month(month.ym)?.budget
@@ -165,7 +180,7 @@ internal fun MonthMoneyCard(
                 "Прошлый месяц",
                 Modifier.testTag("goals-month-prev"),
                 enabled = month.ym > first,
-            ) { selected = stepMonth(plan.map { it.ym }, nowYm, month.ym, -1) }
+            ) { onMonth(stepMonth(plan.map { it.ym }, nowYm, month.ym, -1)) }
             KitText(
                 words,
                 Modifier.weight(1f).testTag("goals-month-title"),
@@ -177,7 +192,7 @@ internal fun MonthMoneyCard(
                 "Следующий месяц",
                 Modifier.testTag("goals-month-next"),
                 enabled = month.ym < last,
-            ) { selected = stepMonth(plan.map { it.ym }, nowYm, month.ym, 1) }
+            ) { onMonth(stepMonth(plan.map { it.ym }, nowYm, month.ym, 1)) }
         }
 
         KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(month.incomeSum) + "\u00A0₽")
@@ -205,7 +220,7 @@ internal fun MonthMoneyCard(
         )
         KitLabel("Закреплённое число держится, пока вы его не измените. Остаток пересчитывается для каждого месяца.")
         KitRow(
-            if (side == PinnedSide.GOALS) "На свободные траты" else "На цели",
+            leftRowTitle(side),
             Modifier.testTag("goals-month-left"),
             value = rubText(left) + "\u00A0₽",
         )

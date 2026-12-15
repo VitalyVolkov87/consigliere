@@ -16,9 +16,11 @@ import com.wolfpaw.consigliere.core.model.Observation
 import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.Rate
+import com.wolfpaw.consigliere.core.model.prepayNotGoal
 import com.wolfpaw.consigliere.core.model.migrateBillsToSeries
-import com.wolfpaw.consigliere.core.model.repairedCardsAndGoals
 import com.wolfpaw.consigliere.core.model.withCashAccount
+import com.wolfpaw.consigliere.core.model.withRates
 import com.wolfpaw.consigliere.data.BackupInfo
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.data.MAIN_PROFILE
@@ -46,6 +48,8 @@ class AppState(
     val asOf: Date,
     initial: Profile?,
     loadError: String? = null,
+    /** Версия схемы файла, который отказался читать старый APK: нужен путь «отложить файл» (`B-470`). */
+    newerVersion: Int? = null,
     /** Слова про оборванную при сбое запись: говорятся один раз, пока человек не закрыл сообщение. */
     notice: String? = null,
     /** Куда пишется черновик мастера. По умолчанию в памяти: файл подключает вход в приложение. */
@@ -55,6 +59,11 @@ class AppState(
      * времени нет, поэтому по умолчанию в файл пишется дата, с которой работает приложение.
      */
     private val draftStamp: () -> String = { asOf.toString() },
+    /**
+     * Что сделать после удачной записи в основной файл: вход приложения обновляет виджет
+     * на рабочем столе (`B-502`). В общем коде Android нет, поэтому действие приходит снаружи.
+     */
+    private val onSaved: () -> Unit = {},
 ) {
     init {
         // Черновик читается до первого экрана: иначе кнопка «Продолжить» не знает про сохранённый шаг.
@@ -84,6 +93,10 @@ class AppState(
      * показывается экран ошибки с копиями. Мастер при ошибке чтения не открывается: он затёр бы файл.
      */
     var loadError: String? by mutableStateOf(loadError)
+        private set
+
+    /** Схема файла на диске новее приложения; null значит такого блокирующего файла нет (`B-470`). */
+    var loadNewerVersion: Int? by mutableStateOf(newerVersion)
         private set
 
     /**
@@ -275,14 +288,18 @@ class AppState(
      */
     private fun persist(p: Profile): SaveOutcome {
         val copy = backupSource
-        return if (copy != null) {
-            when (val problem = store.saveToBackup(copy, p, asOf.toString())) {
+        if (copy != null) {
+            return when (val problem = store.saveToBackup(copy, p, asOf.toString())) {
                 null -> SaveOutcome.Saved
                 else -> SaveOutcome.Failed(problem)
             }
-        } else {
-            store.saveOutcome(p, asOf.toString())
         }
+        val outcome = store.saveOutcome(p, asOf.toString())
+        // Виджет читает основной файл: записанный профиль меняет числа на столе сразу,
+        // а не при следующем открытии приложения (`B-502`). Замечание о копии не отказ:
+        // профиль записан, и виджет обновляется.
+        if (outcome !is SaveOutcome.Failed) onSaved()
+        return outcome
     }
 
     /** Слова об исходе записи: отказ идёт в красную строку, замечание в сообщение над экраном. */
@@ -303,7 +320,11 @@ class AppState(
         val copy = backupSource ?: return null
         when (val outcome = store.promoteBackupOutcome(copy, p, asOf.toString())) {
             is SaveOutcome.Failed -> return outcome.message
-            else -> applySaveMessage(outcome)
+            else -> {
+                applySaveMessage(outcome)
+                // Копия стала основным файлом: виджет читает его и показывает те же числа (`B-502`).
+                onSaved()
+            }
         }
         backupSource = null
         saveError = null
@@ -490,7 +511,7 @@ class AppState(
     fun reload() {
         when (val r = store.load()) {
             is LoadResult.Ok -> {
-                val migrated = r.profile.migrateBillsToSeries().repairedCardsAndGoals()
+                val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
                 // Счёт «Наличные» есть всегда (слова владельца 05.12, `B-314`). В памяти он появляется
                 // сразу, а на диск попадёт при первой правке: одно открытие файл не переписывает.
                 profile = migrated.withCashAccount()
@@ -498,6 +519,7 @@ class AppState(
                 cached = null
                 saveError = null
                 loadError = null
+                loadNewerVersion = null
                 introOpen = false
                 wizardOpen = false
                 // Старые обязательные платежи становились сериями один раз: файл переписывается,
@@ -520,6 +542,19 @@ class AppState(
     /** Другие профили рядом с основным (`B-231`): имя файла и подпись. */
     fun profiles(): List<ProfileEntry> = store.profiles()
 
+    /**
+     * Профили папки без снимка открытого профиля.
+     *
+     * После «Открыть» выбранная копия остаётся файлом в папке, а данные её же лежат в основном файле
+     * под тем же номером: такая строка повторила бы верхнюю строку «открыт». Отбор идёт по номеру
+     * профиля, а не по имени: другой профиль с тем же именем (файлы прежних версий) остаётся видимым
+     * и открывается (`B-518`).
+     */
+    fun otherProfiles(): List<ProfileEntry> {
+        val open = profileId
+        return profiles().filter { open.isBlank() || it.id != open }
+    }
+
     /** Переименовать профиль в папке профилей. Основной файл не трогается. */
     fun renameProfile(from: String, to: String): String? = store.renameProfile(from, to)
 
@@ -537,8 +572,8 @@ class AppState(
         val problem = store.renameProfile(profileName, next)
         val missing = problem != null && problem.startsWith("профиль " + profileName + " не найден")
         if (problem != null && !missing) return problem
-        profileName = next
         // Имя хранится в самом файле: после перезапуска открыт тот же профиль, а не «Основной».
+        // В памяти имя меняется только после успешной записи (`B-469`).
         store.adopt(profileId, next)
         profile?.let { persist(it) }?.let { outcome ->
             if (outcome is SaveOutcome.Failed) {
@@ -547,6 +582,7 @@ class AppState(
             }
             applySaveMessage(outcome)
         }
+        profileName = next
         profileId = store.currentProfileId()
         return problem
     }
@@ -562,12 +598,36 @@ class AppState(
     }
 
     /**
+     * Имя для копии текущего профиля: свободное, «Основной 2» после занятого «Основной» (`B-518`).
+     * Имя открытого профиля тоже занято: копия с тем же именем неотличима от него в списке.
+     */
+    fun freeCopyName(): String = store.freeProfileName(setOf(profileName))
+
+    /**
+     * Сохранить текущий профиль копией под свободным именем. null значит записано.
+     * Замены одноимённого файла здесь быть не может: имя выбирается из свободных.
+     */
+    fun saveProfileCopy(): String? {
+        val p = profile ?: return "профиля нет"
+        return store.saveAs(freeCopyName(), p, asOf.toString())
+    }
+
+    /**
      * Открыть другой профиль основным: выбранный файл читается и пишется на место основного.
      * Возвращает null при успехе, иначе причину.
      */
     fun openProfile(name: String): String? {
-        // Сначала сохраняем текущий профиль в его файл. Отказ записи останавливает переключение:
-        // иначе несохранённые данные остались бы в памяти, а открытым стал бы другой профиль.
+        // Сначала читаем выбранный профиль в память и только потом пишем текущий. Имена профилей
+        // не уникальны: «новый профиль с нуля» получает то же имя, что и прежний, а его копия лежит
+        // в файле с тем же именем. Запись текущего до чтения уничтожила бы эту копию (`B-515`).
+        val loaded = when (val r = store.peekProfile(name)) {
+            is LoadResult.Ok -> r
+            is LoadResult.Failed -> return r.reason
+            else -> return "профиль $name пуст"
+        }
+        // Теперь текущий можно сохранить в его файл: данные выбранного уже в памяти. Отказ записи
+        // останавливает переключение: иначе несохранённые данные остались бы только в памяти,
+        // а открытым стал бы другой профиль.
         val current = profile
         if (current != null) {
             val problem = store.saveAs(profileName, current, asOf.toString(), replace = true)
@@ -576,18 +636,17 @@ class AppState(
                 return problem
             }
         }
-        val loaded = when (val r = store.peekProfile(name)) {
-            is LoadResult.Ok -> r
-            is LoadResult.Failed -> return r.reason
-            else -> return "профиль $name пуст"
-        }
         // Номер и подпись едут с данными: следующий файл основного профиля будет уже этим профилем.
         val id = loaded.profileId.ifBlank { profileId }
         store.adopt(id, name)
         when (val outcome = store.saveOutcome(loaded.profile, asOf.toString())) {
             is SaveOutcome.Failed -> return outcome.message
             // Замечание о копии не отказ: профиль записан, и память должна перечитаться с диска.
-            else -> applySaveMessage(outcome)
+            else -> {
+                applySaveMessage(outcome)
+                // Выбранный профиль лёг в основной файл: виджет показывает его числа (`B-502`).
+                onSaved()
+            }
         }
         profileName = name
         profileId = store.currentProfileId().ifBlank { id }
@@ -602,20 +661,28 @@ class AppState(
     /** Что лежит в копии: показывается до восстановления, ничего не меняя. */
     fun peekBackup(name: String): LoadResult = store.peek(name)
 
-    fun restoreBackup(name: String): String? = when (val r = store.restore(name)) {
-        is LoadResult.Ok -> {
-            val migrated = r.profile.migrateBillsToSeries().repairedCardsAndGoals()
-            profile = migrated.withCashAccount()
-            cached = null
-            saveError = null
-            loadError = null
-            wizardOpen = false
-            tab = Tab.MONEY
-            if (migrated != r.profile) update(migrated)
-            null
+    fun restoreBackup(name: String): String? {
+        // Файл более новой схемы откладывается рядом после подтверждения: иначе запись копии запрещена (`B-470`).
+        store.setAsideNewer()?.let { return it }
+        return when (val r = store.restore(name)) {
+            is LoadResult.Ok -> {
+                val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
+                profile = migrated.withCashAccount()
+                cached = null
+                // Замечание после записи (дневная копия) это не отказ: профиль уже восстановлен,
+                // но человеку сказать надо, иначе он не узнает, что копии дня нет (`B-467`).
+                saveError = r.notice
+                loadError = null
+                loadNewerVersion = null
+                wizardOpen = false
+                tab = Tab.MONEY
+                // Миграция сама запишет профиль и обновит виджет; без неё файл уже заменён копией.
+                if (migrated != r.profile) update(migrated) else onSaved()
+                null
+            }
+            is LoadResult.Failed -> r.reason
+            LoadResult.Empty -> "копия пуста"
         }
-        is LoadResult.Failed -> r.reason
-        LoadResult.Empty -> "копия пуста"
     }
 
     /**
@@ -627,8 +694,11 @@ class AppState(
      * не создаёт: профиль собирается из того же черновика целиком, с теми же номерами счетов.
      */
     fun openAfterWizard(p: Profile): String? {
-        // Новый профиль это новая база: номер прежнего ему не достаётся.
-        store.adopt("", MAIN_PROFILE)
+        // Новый профиль это новая база: номер прежнего ему не достаётся, имя выбирается из свободных.
+        // Прежний профиль к этому времени уже сохранён копией под своим именем, поэтому обычно
+        // свободно именно «Основной» (`B-518`).
+        val name = store.freeProfileName()
+        store.adopt("", name)
         val outcome = persist(p)
         if (outcome is SaveOutcome.Failed) {
             saveError = outcome.message
@@ -637,9 +707,9 @@ class AppState(
         profile = p
         cached = null
         applySaveMessage(outcome)
-        profileName = MAIN_PROFILE
+        // Имя выбрано до записи: в файле оно уже лежит вместе с данными.
+        profileName = name
         profileId = store.currentProfileId()
-        store.adopt(profileId, MAIN_PROFILE)
         wizardOpen = false
         // Профиль появился: знакомство больше не показывается, видны обычные вкладки.
         introOpen = false
@@ -668,18 +738,29 @@ class AppState(
         return null
     }
 
-    /** «Начать заново» на экране ошибки чтения: профиля нет, мастер начинается с первого шага. */
-    fun startFresh() {
-        profileName = MAIN_PROFILE
+    /**
+     * «Начать заново» на экране ошибки чтения: профиля нет, мастер начинается с первого шага.
+     * Файл более новой схемы перед этим откладывается рядом под именем `profile.json.newer` (`B-470`).
+     */
+    fun startFresh(): String? {
+        store.setAsideNewer()?.let {
+            saveError = it
+            return it
+        }
+        // Имя нового профиля свободное: «Основной», «Основной 2» ... (`B-518`).
+        val name = store.freeProfileName()
+        profileName = name
         profileId = ""
-        store.adopt("", MAIN_PROFILE)
+        store.adopt("", name)
         profile = null
         cached = null
         loadError = null
+        loadNewerVersion = null
         saveError = null
         WizardDraftStore.reset()
         wizardOpen = true
         tab = Tab.MONEY
+        return null
     }
 
     fun openWizard() {
@@ -716,6 +797,28 @@ class AppState(
     fun applyObservations(list: List<Observation>) {
         if (list.isEmpty()) return
         edit { p -> p.copy(observations = p.observations + list) }
+    }
+
+    /**
+     * Одна сверка на дату: старый набор этой даты заменяется новым.
+     *
+     * Слова владельца 12.12: повторная сверка в тот же день затирает прошлое значение, а сохранение
+     * подтверждает значения всех счетов на странице. Правка прошлой даты пересчитывает всё после неё,
+     * поэтому снимки закрытых частей, которые закончились не раньше этой даты, убираются: при следующем
+     * расчёте они создадутся заново по новым числам.
+     *
+     * [rates] это курсы, введённые в строках валютных счетов (решение владельца 12.12, `B-463`).
+     * Они ложатся в историю тем же сохранением, что и остатки: либо записалось всё, либо ничего,
+     * иначе сверка могла бы посчитать остаток по курсу, которого нет на диске.
+     */
+    fun replaceObservations(date: Date, list: List<Observation>, rates: List<Rate> = emptyList()) {
+        if (list.isEmpty()) return
+        edit { p ->
+            p.copy(
+                observations = p.observations.filterNot { it.date == date } + list,
+                closedParts = p.closedParts.filterNot { it.end >= date },
+            ).withRates(rates)
+        }
     }
 
     /**
@@ -756,11 +859,13 @@ class AppState(
             asOf: Date,
             drafts: DraftStore = MemoryDraftStore(),
             draftStamp: () -> String = { asOf.toString() },
+            onSaved: () -> Unit = {},
         ): AppState = when (val r = store.load()) {
             is LoadResult.Ok -> {
-                val migrated = r.profile.migrateBillsToSeries().repairedCardsAndGoals()
+                val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
                 val state = AppState(
-                    store, asOf, migrated.withCashAccount(), notice = r.notice, drafts = drafts, draftStamp = draftStamp,
+                    store, asOf, migrated.withCashAccount(), notice = r.notice, drafts = drafts,
+                    draftStamp = draftStamp, onSaved = onSaved,
                 ).also {
                     it.backupSource = r.backupName
                     // Подпись и номер приехали из файла: после перезапуска открыт тот же профиль.
@@ -772,11 +877,12 @@ class AppState(
             }
             is LoadResult.Empty ->
                 AppState(
-                    store, asOf, null, drafts = drafts, draftStamp = draftStamp,
+                    store, asOf, null, drafts = drafts, draftStamp = draftStamp, onSaved = onSaved,
                 )
             is LoadResult.Failed ->
                 AppState(
-                    store, asOf, null, loadError = r.reason, drafts = drafts, draftStamp = draftStamp,
+                    store, asOf, null, loadError = r.reason, newerVersion = r.newerVersion,
+                    drafts = drafts, draftStamp = draftStamp, onSaved = onSaved,
                 )
         }
     }

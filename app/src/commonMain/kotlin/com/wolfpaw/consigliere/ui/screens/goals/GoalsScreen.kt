@@ -140,6 +140,12 @@ fun GoalsScreen(state: AppState) {
     // «Сейчас» внутри плана: за концом горизонта смотреть нечего, но и пустым экран не становится.
     val nowYm = plan.lastOrNull { it.ym <= state.asOf.ym }?.ym ?: plan.first().ym
     val today = state.asOf.ym
+    // Месяц выбирает карточка «Деньги месяца», и тот же месяц называют карточки ниже (слова владельца 12.12, `B-484`):
+    // в декабре на цели 0 ₽, сумма февраля в декабре не пишется.
+    var pickedMonth by remember(nowYm) { mutableStateOf(nowYm) }
+    val viewYm = plan.firstOrNull { it.ym == pickedMonth }?.ym ?: nowYm
+    // Досрочка каждого кредита за выбранный месяц берётся из графика движка: второго расчёта нет.
+    val prepayMonth = remember(engine, viewYm) { prepayByLoan(engine, viewYm) }
     val capital = remember(engine) { engine.capital }
     // Остаток долга берётся на сегодня, а не на конец месяца: 5-го числа он еще старый, 20-го уже новый.
     val debts = remember(engine, state.asOf) { debtLines(engine, state.asOf) }
@@ -190,6 +196,8 @@ fun GoalsScreen(state: AppState) {
         MonthMoneyCard(
             state = state,
             nowYm = nowYm,
+            selected = viewYm,
+            onMonth = { pickedMonth = it },
             onStrategy = { strategySheet = true },
             onRemainder = { remainderSheet = true },
         )
@@ -241,6 +249,11 @@ fun GoalsScreen(state: AppState) {
                         },
                         close = item.date,
                         prepayDay = profile.prepayDay,
+                        prepayMonth = prepayMonth,
+                        on = state.asOf,
+                        schedule = engine.schedule,
+                        engine = engine,
+                        onRefinance = { refinance = it },
                         onOpen = { queueSheet = item.queue },
                     )
                 }
@@ -251,6 +264,8 @@ fun GoalsScreen(state: AppState) {
                         lines = debts.filter { it.loan !in profile.loanQueues.flatMap { q -> q.loans }.toSet() },
                         lastClose = item.date,
                         on = state.asOf,
+                        viewYm = viewYm,
+                        prepayMonth = prepayMonth,
                         schedule = engine.schedule,
                         engine = engine,
                         onOpen = { prepay = true },
@@ -539,10 +554,19 @@ private fun QueueBlock(
     lines: List<DebtLine>,
     close: YearMonth?,
     prepayDay: Int,
+    /** Досрочка каждого кредита за выбранный месяц: «в этом месяце» значит выбранный (`B-484`). */
+    prepayMonth: Map<LoanId, Kop>,
+    on: Date,
+    schedule: List<LoanMonth>,
+    engine: Engine,
+    onRefinance: (LoanId) -> Unit,
     onOpen: () -> Unit,
 ) {
+    // Раскрыт один договор за раз, как в общей карточке долгов: строка кредита открывает
+    // договор с историей платежей (`B-473`).
+    var openKey by remember { mutableStateOf<String?>(null) }
     val total = Kop(lines.sumOf { it.debt.v })
-    val monthly = Kop(lines.sumOf { it.monthly.v })
+    val monthly = Kop(lines.sumOf { monthPrepayOf(it, prepayMonth).v })
     val own = queue.monthly
     val note = (if (own != null) {
         rubRoundText(own) + " ₽ в месяц"
@@ -573,12 +597,17 @@ private fun QueueBlock(
             lineHeight = 18.sp,
         )
         lines.forEachIndexed { index, line ->
+            val open = openKey == line.key
             MoneyRow(
                 label = (index + 1).toString() + " · " + line.name,
-                value = if (line.monthly.v > 0L) rubRoundText(line.monthly) + " ₽" else NO_VALUE,
+                value = if (monthPrepayOf(line, prepayMonth).v > 0L) rubRoundText(monthPrepayOf(line, prepayMonth)) + " ₽" else NO_VALUE,
                 tag = "goals-queue-loan-" + line.key,
                 caption = line.note,
+                onClick = { openKey = if (open) null else line.key },
             )
+            if (open) {
+                DebtDetail(line, on, schedule, engine, onRefinance = onRefinance)
+            }
         }
         MoneyRow(
             "досрочка в этом месяце",
@@ -590,7 +619,7 @@ private fun QueueBlock(
             value = close?.let { monthTitle(it.m) + " " + it.y } ?: NO_VALUE,
             tag = "goals-queue-close-" + queue.id,
         )
-        KitLabel("Нажмите, чтобы изменить состав, сумму в месяц и порядок внутри группы.")
+        KitLabel("Нажмите на кредит, чтобы увидеть договор и историю платежей. Нажатие на карточку вне строк открывает состав, сумму и порядок группы.")
     }
 }
 
@@ -607,6 +636,10 @@ private fun DebtsBlock(
     lines: List<DebtLine>,
     lastClose: YearMonth?,
     on: Date,
+    /** Месяц, за который карточка называет досрочку (слова владельца 12.12, `B-484`). */
+    viewYm: YearMonth,
+    /** Досрочка каждого кредита за [viewYm]: её считает график движка. */
+    prepayMonth: Map<LoanId, Kop>,
     schedule: List<LoanMonth>,
     engine: Engine,
     onOpen: () -> Unit,
@@ -622,6 +655,7 @@ private fun DebtsBlock(
     val total = Kop(lines.sumOf { it.debt.v })
     val start = Kop(lines.sumOf { it.from.v })
     val strategy = strategyOf(profile.strategy)
+    val monthly = Kop(lines.sumOf { monthPrepayOf(it, prepayMonth).v })
     val gantt = remember(lines, schedule, on) { debtGantt(schedule, lines, on.ym) }
 
     // Вся карточка открывает досрочку, а не только заголовок (слова владельца 05.12). Строки
@@ -643,16 +677,7 @@ private fun DebtsBlock(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            noteOverride ?: when {
-                profile.goalMonthly.v > 0L ->
-                    "на цели " + rubRoundText(profile.goalMonthly) + "\u00A0₽ в месяц, из них досрочка по порядку, " +
-                        prepayDayText(profile.prepayDay) + " · " + strategy.title
-                // Режим остатка месяца (FIN-REMAINDER): суммы в месяц нет, но досрочка есть.
-                // До волны 195 карточка в этом режиме писала «досрочки нет».
-                hasPrepay(profile) ->
-                    "в досрочку весь остаток месяца, " + prepayDayText(profile.prepayDay) + " · " + strategy.title
-                else -> "досрочки нет, платежи по графику · " + strategy.title
-            },
+            noteOverride ?: debtsNoteWords(viewYm, monthly, profile.prepayDay, strategy.title, hasPrepay(profile)),
             Modifier
                 .fillMaxWidth()
                 .testTag("goals-debts-note")
@@ -684,12 +709,22 @@ private fun DebtsBlock(
         if (gantt != null) DebtGanttChart(gantt)
         // Две задачи разведены: очередь отвечает «кому и сколько», прогноз «когда закроется».
         KitLabel("Очередь досрочки: кому и сколько уйдёт в этом месяце.")
+        // Регулярная досрочка ниже минимума банка не платится и копится: это тоже «перенесено» (`B-478`).
+        val carriedMonth = schedule.firstOrNull { it.ym == on.ym }?.carryOver ?: Kop(0)
+        if (carriedMonth.v > 0L) {
+            KitRow(
+                "Перенесено на следующий месяц",
+                Modifier.testTag("goals-prepay-carry"),
+                value = rubRoundText(carriedMonth) + "\u00A0₽",
+            )
+            KitLabel("Досрочка меньше своего минимума банка в этом месяце не платится: она ждёт следующего.")
+        }
         val shown = if (listOpen) lines else lines.take(1)
         shown.forEachIndexed { index, line ->
             val open = openKey == line.key
             MoneyRow(
                 label = (index + 1).toString() + " · " + line.name,
-                value = if (line.monthly.v > 0L) rubRoundText(line.monthly) + " ₽" else NO_VALUE,
+                value = if (monthPrepayOf(line, prepayMonth).v > 0L) rubRoundText(monthPrepayOf(line, prepayMonth)) + " ₽" else NO_VALUE,
                 tag = "goals-debt-" + line.key,
                 caption = line.note,
                 onClick = { openKey = if (open) null else line.key },
@@ -897,15 +932,21 @@ private fun DebtDetail(
             value = if (line.payment.v > 0L) rubRoundText(line.payment) + "\u00A0₽ в месяц" else "по условиям карты",
         )
         KitRow("остаток на " + dayMonth(on), value = rubRoundText(line.debt) + "\u00A0₽")
-        // Банк не принял часть суммы: деньги ждут этот кредит, а не уходят другому.
-        val waiting = line.loan?.let { id -> schedule.firstOrNull { it.ym == on.ym }?.queueLeft?.get(id) } ?: Kop(0)
+        // Банк не принял часть суммы: деньги ждут этот кредит, а не уходят другому (`B-478`).
+        // Это и деньги очереди, и разовая досрочка ниже своего минимума: слово у обоих одно.
+        val monthNow = schedule.firstOrNull { it.ym == on.ym }
+        val waiting = line.loan?.let { id ->
+            val queue = monthNow?.queueLeft?.get(id) ?: Kop(0)
+            val once = monthNow?.onceLeft?.get(id) ?: Kop(0)
+            Kop(queue.v + once.v)
+        } ?: Kop(0)
         if (waiting.v > 0L) {
             KitRow(
-                "ждёт банка",
-                Modifier.testTag("goals-debt-wait-" + line.key),
+                "Перенесено",
+                Modifier.testTag("goals-debt-carry-" + line.key),
                 value = rubRoundText(waiting) + "\u00A0₽",
             )
-            KitLabel("Меньше своего минимума банк частичную досрочку не принимает: эта сумма ждёт тот же кредит в следующем месяце.")
+            KitLabel("Меньше своего минимума банк досрочку не принимает: эта сумма переносится на следующий месяц.")
         }
         KitRow(
             "закроется",
@@ -1191,6 +1232,35 @@ internal fun debtLines(engine: Engine, on: Date): List<DebtLine> {
     return loans
         .filter { it.debt.v > 0L || (it.from.v > 0L && it.closeAt != null && it.closeAt >= now) }
         .sortedBy { it.rank }
+}
+
+/** Досрочка каждого кредита за месяц [ym]: числа из графика движка, второго расчёта нет. */
+internal fun prepayByLoan(engine: Engine, ym: YearMonth): Map<LoanId, Kop> =
+    engine.profile.loans.associate { it.id to engine.prepayOf(ym, it.id) }
+
+/** Сколько кредит получает за выбранный месяц: без своего числа строка не остаётся. */
+private fun monthPrepayOf(line: DebtLine, prepayMonth: Map<LoanId, Kop>): Kop =
+    line.loan?.let { prepayMonth[it] } ?: line.monthly
+
+/**
+ * Подпись блока долгов: сколько на цели за выбранный месяц.
+ *
+ * Слова владельца 12.12 (`B-484`): «Строку на цели показывать только на рассматриваемый месяц
+ * (зачем в таблице декабря писать про сумму на цели февраля?)». Поэтому «в месяц» из подписи ушло,
+ * вместо него назван месяц, и в декабре стоит 0 ₽, а сумма февраля в декабре не пишется.
+ */
+internal fun debtsNoteWords(
+    month: YearMonth,
+    monthly: Kop,
+    prepayDay: Int,
+    strategy: String,
+    hasPrepay: Boolean,
+): String = when {
+    monthly.v > 0L -> "на цели в " + monthIn(month) + " " + rubRoundText(monthly) + "\u00A0₽, досрочка по порядку, " +
+        prepayDayText(prepayDay) + " · " + strategy
+    // Режим остатка месяца (FIN-REMAINDER): суммы в месяц нет, но досрочка есть.
+    hasPrepay -> "на цели в " + monthIn(month) + " 0\u00A0₽ · " + strategy
+    else -> "досрочки нет, платежи по графику · " + strategy
 }
 
 // ---------------------------------------------------------------------------------------------

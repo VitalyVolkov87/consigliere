@@ -96,6 +96,11 @@ fun MoneyField(
     label: String,
     tag: String,
     hint: String? = null,
+    /**
+     * Действие внутри рамки справа: календарь, стрелка или сброс. Поле остаётся текстовым,
+     * отдельной кнопки рядом нет (слова владельца 12.12, `B-517`).
+     */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         KitLabel(label)
@@ -109,9 +114,14 @@ fun MoneyField(
                 textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Big.sp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    // Место под значок освобождается всегда: текст не заезжает под него.
+                    .padding(end = if (trailing == null) 0.dp else Kit.Touch)
                     .testTag(tag)
                     .semantics { contentDescription = label },
             )
+            if (trailing != null) {
+                Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
+            }
         }
         if (hint != null) Text(hint, color = Kit.Muted, fontSize = KitType.Small.sp)
     }

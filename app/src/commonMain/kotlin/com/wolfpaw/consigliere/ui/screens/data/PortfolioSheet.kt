@@ -108,7 +108,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
     ExplainSheet(if (existing == null) "Новый портфель" else existing.name, onClose) {
         if (tools.isEmpty()) {
             KitLabel("Сначала добавьте вложение: портфель это доли вложений.")
-            EditButton("Понятно", "portfolio-no-tools", Modifier.fillMaxWidth()) { onClose() }
+            EditButton("Понятно", "portfolio-no-tools", Modifier.fillMaxWidth(), secondary = true) { onClose() }
         } else {
             KitLabel("Сумма и доли на дату. Базовый год считается по доходности, которую вы задали вложениям.")
 
@@ -188,6 +188,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
                     "Перевести",
                     "portfolio-transfer",
                     Modifier.fillMaxWidth(),
+                    secondary = true,
                     talk = "Перевести на брокерский счёт",
                 ) {
                     transferOpen = true
@@ -228,7 +229,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
                     transferHint?.let { EditHint(it) }
                     EditNote("Перевод двигает свободные деньги и остатки счетов. Капитал от него не меняется: деньги остаются у вас.")
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EditButton("Перевести", "portfolio-transfer-save", Modifier.weight(1f)) {
+                        EditButton("Перевести", "portfolio-transfer-save", Modifier.weight(1f), secondary = true) {
                             transferHint = transferToBroker(state, existing, sourceId, transferAmount, state.asOf)
                             if (transferHint == null) onClose()
                         }

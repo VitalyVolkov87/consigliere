@@ -121,10 +121,36 @@ internal fun RowScope.WizardChoice(
     /** Полное имя для диктора, когда на кнопке стоит короткое (`B-315`). */
     talk: String? = null,
     onClick: () -> Unit,
+) = ChoiceBody(Modifier.weight(1f), title, selected, tag, icon, hint, talk, onClick)
+
+/**
+ * Тот же выбор во всю ширину. Нужен там, где название вида длинное: в половину ряда
+ * «Дифференцированный» не влезал и обрезался многоточием, а решать по обрезанному слову нельзя.
+ */
+@Composable
+internal fun WizardChoiceWide(
+    title: String,
+    selected: Boolean,
+    tag: String,
+    icon: KitIcon,
+    hint: String? = null,
+    talk: String? = null,
+    onClick: () -> Unit,
+) = ChoiceBody(Modifier.fillMaxWidth(), title, selected, tag, icon, hint, talk, onClick)
+
+@Composable
+private fun ChoiceBody(
+    modifier: Modifier,
+    title: String,
+    selected: Boolean,
+    tag: String,
+    icon: KitIcon,
+    hint: String?,
+    talk: String?,
+    onClick: () -> Unit,
 ) {
     Row(
-        Modifier
-            .weight(1f)
+        modifier
             .heightIn(min = 56.dp)
             .background(
                 if (selected) Kit.Selected else Kit.SurfaceHigh,

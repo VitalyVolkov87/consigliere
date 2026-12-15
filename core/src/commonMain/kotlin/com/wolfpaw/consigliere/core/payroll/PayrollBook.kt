@@ -18,10 +18,14 @@ import com.wolfpaw.consigliere.core.time.ProductionCalendar
 /*
  * Зарплата как подсистема (FIN-SALARY, FIN-ADVANCE-NDFL, FIN-NDFL-YEAR, FIN-NDFL-YEAR-TOPUP, FIN-VACATION-PAY,
  * FIN-SICK, FIN-OVERSTRIKE): листки по месяцам, выплаты по датам, годовые базы НДФЛ и средний заработок.
+ * Дни среднего заработка считаются точной дробью (решение владельца 12.12, `B-488`): общий знаменатель
+ * 28 × 29 × 30 × 31 делится на дни любого месяца, поэтому 29,3 × отработанные / дни месяца не округляется.
  *
  * Годовой НДФЛ считается по дате выплаты (ст. 223 п. 2 НК): каждая выплата облагается с накопленной базы года,
  * а не с собственного прироста. Поэтому без книги, которая знает все выплаты года по порядку, листок посчитать нельзя.
  */
+private const val COMMON_MONTH_DAYS = 755_160L
+
 class PayrollBook(
     val cal: ProductionCalendar,
     val startMonth: YearMonth,
@@ -309,22 +313,25 @@ class PayrollBook(
         }
         val months = generateSequence(v.start.ym.prev()) { it.prev() }.take(12).toList()
         var earned = 0L
-        var hundredths = 0L
+        var dayNum = 0L
         val start = job.startedAt
         for (m in months) {
             if (start != null && m < start.ym) continue
             earned += earnedFor(job, m, v).v
             val counted = m.dates().count { d -> (start == null || d >= start) && !otherLeave(job, d, v) }
-            hundredths += divRound(2930L * counted, m.days.toLong())
+            dayNum += 2930L * counted * (COMMON_MONTH_DAYS / m.days)
         }
-        if (earned > 0 && hundredths > 0) return Kop(divRound(earned * 100, hundredths)) to AvgBasis.PERIOD
+        if (earned > 0 && dayNum > 0) return Kop(divRound(earned * 100 * COMMON_MONTH_DAYS, dayNum)) to AvgBasis.PERIOD
         // П. 8: дни месяца отпуска до его начала, отработанные на самом деле.
         val m = v.start.ym
         val worked = m.dates().count { d -> d < v.start && (start == null || d >= start) && !otherLeave(job, d, v) }
         val pay = Payroll(
             cal, job.terms, job.startedAt, v.start, sch = WorkSchedule(job.mode, job.hourly, job.cycle),
         ).month(m, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime, weekendWork = job.weekendWork).gross
-        if (pay.v > 0 && worked > 0) return Kop(divRound(pay.v * 100, divRound(2930L * worked, m.days.toLong()))) to AvgBasis.MONTH
+        if (pay.v > 0 && worked > 0) {
+            val dayNum = 2930L * worked * (COMMON_MONTH_DAYS / m.days)
+            return Kop(divRound(pay.v * 100 * COMMON_MONTH_DAYS, dayNum)) to AvgBasis.MONTH
+        }
         // П. 9: от оклада на начало отпуска с районным коэффициентом и северной надбавкой.
         return Kop(divRound(termsAt(job.terms, v.start).fullMonthly().v * 10, 293L)) to AvgBasis.SALARY
     }

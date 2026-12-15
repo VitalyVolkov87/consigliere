@@ -291,9 +291,6 @@ fun termsAt(history: List<JobTerms>, d: Date): JobTerms =
 /** Начислено за полный месяц: оклад плюс районный коэффициент и северная надбавка. */
 fun JobTerms.fullMonthly(): Kop = salary + salary.of(districtBp) + salary.of(northBp)
 
-/** Ставка в час по окладу и норме часов месяца: 50 000 при норме 176 → 284,09. */
-fun hourlyRateOf(salary: Kop, normHours: Int): Kop = Kop(divRound(salary.v, maxOf(1, normHours).toLong()))
-
 /**
  * Расчёт по одной записи условий: короткая форма [Payroll] для месяца без истории условий.
  * [sch] это график, [rate] это ставка в час, [watchDaily] это надбавка за день вахты.

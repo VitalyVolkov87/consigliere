@@ -38,26 +38,45 @@ internal fun annualReportHtml(profile: Profile, plan: List<MonthBudget>, year: I
     } else {
         html.append("<h2>Месяцы</h2><table><tr><th>Месяц</th><th>Вид</th><th>Начало</th><th>Доходы</th>")
         html.append("<th>Обязательства</th><th>Жизнь</th><th>Конец</th></tr>")
-        var start = 0L
-        var income = 0L
-        var obligations = 0L
-        var life = 0L
-        var end = 0L
+        // Итоги раздельные: сложить факт с планом значило бы выдать прогноз за уже случившееся,
+        // а на экране отчёта и в выгрузке эти два итога стоят отдельно (`B-476`).
+        var factStart = 0L
+        var factIncome = 0L
+        var factObligations = 0L
+        var factLife = 0L
+        var factEnd = 0L
+        var planStart = 0L
+        var planIncome = 0L
+        var planObligations = 0L
+        var planLife = 0L
+        var planEnd = 0L
         months.forEach { m ->
-            start += m.moneyStart.v
-            income += m.incomeSum.v
-            obligations += m.obligationSum.v
-            life += m.level.v
-            end += m.moneyEnd.v
+            if (m.ym <= asOf.ym) {
+                factStart += m.moneyStart.v
+                factIncome += m.incomeSum.v
+                factObligations += m.obligationSum.v
+                factLife += m.level.v
+                factEnd += m.moneyEnd.v
+            } else {
+                planStart += m.moneyStart.v
+                planIncome += m.incomeSum.v
+                planObligations += m.obligationSum.v
+                planLife += m.level.v
+                planEnd += m.moneyEnd.v
+            }
             html.append("<tr><td>").append(cap(monthTitle(m.ym.m))).append(" ").append(m.ym.y).append("</td>")
             html.append("<td>").append(if (m.ym <= asOf.ym) "факт" else "план").append("</td>")
             html.append(moneyCell(m.moneyStart)).append(moneyCell(m.incomeSum))
             html.append(moneyCell(m.obligationSum)).append(moneyCell(m.level)).append(moneyCell(m.moneyEnd))
             html.append("</tr>")
         }
-        html.append("<tr class=\"total\"><td>Итого</td>")
-        html.append(moneyCell(Kop(start))).append(moneyCell(Kop(income)))
-        html.append(moneyCell(Kop(obligations))).append(moneyCell(Kop(life))).append(moneyCell(Kop(end)))
+        html.append("<tr class=\"total\"><td>Итого факт</td>")
+        html.append(moneyCell(Kop(factStart))).append(moneyCell(Kop(factIncome)))
+        html.append(moneyCell(Kop(factObligations))).append(moneyCell(Kop(factLife))).append(moneyCell(Kop(factEnd)))
+        html.append("</tr>")
+        html.append("<tr class=\"total\"><td>Итого план</td>")
+        html.append(moneyCell(Kop(planStart))).append(moneyCell(Kop(planIncome)))
+        html.append(moneyCell(Kop(planObligations))).append(moneyCell(Kop(planLife))).append(moneyCell(Kop(planEnd)))
         html.append("</tr></table>")
     }
 

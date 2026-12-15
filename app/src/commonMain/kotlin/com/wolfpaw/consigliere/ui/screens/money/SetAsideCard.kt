@@ -35,6 +35,15 @@ import com.wolfpaw.consigliere.ui.kit.KitTitle
 internal fun setAsideColor(k: Kop) = if (k.v < 0L) Kit.Danger else Kit.Green
 
 /**
+ * Цвет строки месяца: тонкий месяц говорит спокойно.
+ *
+ * Красное в этой строке было бы тем же предупреждением, которое владелец просил убрать
+ * (`B-527`): число взятое из запаса само по себе не беда, пока запаса хватает.
+ */
+internal fun setAsideLineColor(m: SetAsideMonth) =
+    if (m.setAside.v < 0L) Kit.Text else setAsideColor(m.setAside)
+
+/**
  * Строка-вход: «Доход, нужно, отложено» и число месяца, которое человек видит на экране.
  * Нажатие открывает лист с причиной и таблицей по месяцам.
  */
@@ -42,10 +51,10 @@ internal fun setAsideColor(k: Kop) = if (k.v < 0L) Kit.Danger else Kit.Green
 internal fun SetAsideLine(plan: List<MonthBudget>, ym: YearMonth, onOpen: () -> Unit) {
     val view = remember(plan, ym) { setAsideView(plan, ym) } ?: return
     KitRow(
-        "Отложено и почему",
+        setAsideRowLabel(view.month),
         Modifier.testTag("money-set-aside"),
-        value = setAsideSigned(view.month.setAside) + " \u203A",
-        valueColor = setAsideColor(view.month.setAside),
+        value = setAsideRowValue(view.month),
+        valueColor = setAsideLineColor(view.month),
         onClick = onOpen,
     )
 }

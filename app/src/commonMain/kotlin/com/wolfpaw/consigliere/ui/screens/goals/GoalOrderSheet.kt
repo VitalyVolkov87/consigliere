@@ -25,9 +25,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.goal.GoalRoad
 import com.wolfpaw.consigliere.core.goal.monthsWord
+import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.LoanQueue
 import com.wolfpaw.consigliere.core.model.goalOrderOn
@@ -106,9 +109,12 @@ fun GoalOrderSheet(
                     KitTitle("Вне очереди")
                     KitLabel("Кредит вне очереди в цели не входит: его платёж считается в обязательных.")
                     unqueued.forEach { loan ->
+                        // Остаток берётся у движка на сегодня и до копейки: в профиле лежит число
+                        // с прошлой сверки, а округление до рублей расходилось с карточкой кредита (`B-474`).
+                        val left = loanLeftOn(state.engine, loan, state.asOf)
                         MoneyRow(
                             label = loan.name,
-                            value = com.wolfpaw.consigliere.ui.kit.rubRoundText(loan.balance) + "\u00A0₽",
+                            value = rubText(left) + " ₽",
                             tag = "order-unqueued-" + loan.id.v,
                         )
                     }
@@ -297,6 +303,16 @@ internal fun StepActionsSheet(
 }
 
 /**
+ * Остаток кредита на сегодня для листов цели (`B-474`): считает движок, и до копейки.
+ *
+ * В профиле лежит остаток с прошлой сверки, а не на сегодня, и раньше он ещё округлялся до рублей:
+ * карточка кредита показывала 840 121,91, а «Порядок целей» 887 807. Движка нет (профиль ещё
+ * не посчитан) - остаётся число из профиля, чтобы экран не был пустым.
+ */
+internal fun loanLeftOn(engine: Engine?, loan: Loan, asOf: Date): Kop =
+    engine?.loanBalanceOn(loan.id, asOf) ?: loan.balance
+
+/**
  * Форма очереди: имя и кредиты галочками (дизайн v4, лист «Очередь кредитов»).
  *
  * Порядок кредитов внутри очереди это порядок галочек: кто выше, тот гасится первым.
@@ -341,7 +357,9 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
                     }
                     Column(Modifier.weight(1f)) {
                         KitLabel(loan.name, color = Kit.Text)
-                        KitLabel(com.wolfpaw.consigliere.ui.kit.rubRoundText(loan.balance) + "\u00A0₽ остаток")
+                        // Остаток на сегодня до копейки: 840 121,91 вместо округлённых 887 807 (`B-474`).
+                        val left = loanLeftOn(state.engine, loan, state.asOf)
+                        KitLabel(rubText(left) + " ₽ остаток")
                     }
                     if (loan.id in picked) {
                         val place = picked.indexOf(loan.id)

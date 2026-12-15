@@ -118,7 +118,7 @@ private const val MinBarWindowMonths = 6
 /** Окно столбиков: не больше года. Дальше столбик становится тоньше подписи под ним. */
 private const val MaxBarWindowMonths = 12
 
-/** Поле диаграммы по высоте. Даты стоят вне его, денежной оси нет. */
+/** Поле диаграммы по высоте. Даты стоят вне его, денежная ось подписана слева. */
 private val PlotField = 116.dp
 
 /** Просвет между шкалой рублей и полем. */
@@ -233,6 +233,9 @@ internal const val WATERFALL_LIFE = "Жизнь"
 /** Конец месяца: последний столбик водопада. */
 internal const val WATERFALL_END = "Конец месяца"
 
+/** Конец периода месяца: последний столбик водопада выбранной части (`B-503`). */
+internal const val WATERFALL_PERIOD_END = "Конец периода"
+
 /**
  * Водопад периода: начало с доходами, шаги, жизнь и конец.
  *
@@ -245,10 +248,12 @@ internal class Waterfall(
     val steps: List<WaterfallStep>,
     val life: Long,
     /**
-     * Резерв конца месяца: обязательные платежи следующего месяца (решение владельца 02.12,
-     * пункт 15, ответ «А»). Из этих денег уже нельзя тратить: они обещаны.
+     * Резерв конца месяца: отложенное месяца, то есть остаток минус ровная жизнь (решение владельца
+     * 02.12, пункт 15). Это сглаживание с жирного месяца на тонкий, а не платежи следующего месяца.
      */
     val reserve: Long = 0L,
+    /** Имя последнего столбика: «Конец месяца» для месяца, «Конец периода» для части (`B-503`). */
+    val endName: String = WATERFALL_END,
 ) {
     /** Деньги на конец периода: начало плюс шаги минус жизнь. */
     val end: Long get() = start + steps.sumOf { it.delta } - life
@@ -284,7 +289,7 @@ internal fun waterfallBars(w: Waterfall): List<WaterfallBar> {
     level -= w.life
     // Конец месяца делится на «можно тратить» и «резерв»: человек не должен решить, что весь
     // столбик это свободные деньги (решение владельца 02.12, пункт 15). Резерв не больше остатка.
-    out += WaterfallBar(WATERFALL_END, 0L, level, Kit.Violet, true, reserve = w.reserve.coerceIn(0L, maxOf(0L, level)))
+    out += WaterfallBar(w.endName, 0L, level, Kit.Violet, true, reserve = w.reserve.coerceIn(0L, maxOf(0L, level)))
     return out
 }
 
@@ -408,13 +413,33 @@ internal fun waterfallPeak(bars: List<WaterfallBar>): Long {
 }
 
 /**
- * Самое крупное число графика: по нему выбирается единица шкалы, одна на ось, столбики и заголовок.
+ * Самое крупное число графика: по нему выбирается единица шкалы, одна на ось, подписи и заголовок.
  *
- * Водопад и столбики считают пик по-разному, а единица должна быть одна: иначе ось была бы в тысячах,
- * а подписи столбиков в миллионах.
+ * Водопад, столбики и линии считают пик по-разному, а единица должна быть одна: иначе ось была бы
+ * в тысячах, а подписи столбиков в миллионах.
  */
 internal fun chartPeak(content: ChartContent): Long =
-    content.waterfall?.let { waterfallPeak(waterfallBars(it)) } ?: barsPeak(content.series)
+    content.waterfall?.let { waterfallPeak(waterfallBars(it)) } ?: seriesPeak(content.series, content.bars)
+
+/**
+ * Самое крупное значение ряда: по нему выбирается единица шкалы.
+ *
+ * Столбики складываются, поэтому у них берётся сумма положительных частей месяца. Линии не
+ * складываются: у капитала одна уходит в минус (−5 380 058,26), другая в плюс (долг 5 541 933,69).
+ * Сумма положительных частей двух линий по 700 000 дала бы 1 400 000 и перевела бы поле в миллионы
+ * там, где все подписи ещё в тысячах. Поэтому у линии пик это самое крупное значение по модулю:
+ * тогда ряд только из минуса тоже получает тысячи и миллионы.
+ */
+internal fun seriesPeak(series: List<Series>, bars: Boolean): Long {
+    if (bars) return barsPeak(series)
+    var peak = 0L
+    series.forEach { row ->
+        row.values.forEach { v ->
+            if (v != null && abs(v) > peak) peak = abs(v)
+        }
+    }
+    return peak
+}
 
 /** Число с разрядами через узкий неразрывный пробел и типографским минусом. */
 private fun grouped(value: Long): String {
@@ -432,6 +457,10 @@ private const val ThousandKop = 1_000_000L
  * Делитель подписи столбика: сколько копеек стоит единица подписи. Рубли у мелких полей, тысячи
  * рублей от десяти тысяч, миллионы от миллиона. Решает самое крупное значение данных, а не шаг
  * сетки: иначе 950 000 ₽ при верхе шкалы 1 000 000 подписались бы миллионом и стали бы «1».
+ *
+ * Слова владельца 12.12 (`B-513`): миллионы, когда самая мелкая подпись не меньше 100 тыс. ₽,
+ * а самая крупная больше миллиона. При пяти отметках это одно и то же: шаг оси у миллиона
+ * не меньше 250 тыс., а верх шкалы больше миллиона только у поля, у которого и данные больше.
  */
 internal fun barDivisor(peak: Long): Long = when {
     abs(peak) >= MillionKop -> 100_000_000L
@@ -439,10 +468,13 @@ internal fun barDivisor(peak: Long): Long = when {
     else -> 100L
 }
 
-/** Единица подписей столбиков: называется один раз над полем, а не у каждого столбика. */
+/**
+ * Единица подписей графика: словами, рядом с кнопкой сворачивания (решение владельца 12.12, `B-513`).
+ * «₽» у мелкого поля, «тыс. руб.» от десяти тысяч, «млн руб.» от миллиона рублей.
+ */
 internal fun barUnit(peak: Long): String = when (barDivisor(peak)) {
-    100_000_000L -> "млн\u00A0₽"
-    100_000L -> "тыс.\u00A0₽"
+    100_000_000L -> "млн\u00A0руб."
+    100_000L -> "тыс.\u00A0руб."
     else -> "₽"
 }
 
@@ -459,7 +491,7 @@ internal fun axisLabels(scale: PlotScale, peak: Long): List<String> {
     return scale.ticks.map { grouped(it / divisor) }
 }
 
-/** Единица подписей графика для заголовка: «₽», «тыс. ₽» или «млн ₽». */
+/** Единица подписей графика для кнопки сворачивания: «₽», «тыс. руб.» или «млн руб.». */
 internal fun chartUnit(peak: Long): String = barUnit(peak)
 
 /**
@@ -685,7 +717,7 @@ private fun summaryOf(
     val row = capital[m.ym]
     return when (kind) {
         PlanChartKind.LIFE -> "сейчас " + rub(m.level.v) + " по месяцам"
-        PlanChartKind.WATERFALL -> "доход " + rub(m.incomeSum.v) + " · жизнь " + rub(m.level.v)
+        PlanChartKind.WATERFALL -> "доход " + rub(m.incomeSum.v) + " · жизнь " + rub(m.lifeLimit.v)
         PlanChartKind.DEBT -> row?.let { "долг " + rub(it.debt.v) } ?: "нет данных о долге"
         PlanChartKind.CAPITAL -> row?.let { "капитал " + rub(it.capital.v) } ?: "нет данных о капитале"
         PlanChartKind.INCOME -> "за месяц " + rub(m.incomeSum.v)
@@ -736,7 +768,7 @@ internal fun chartContent(
     return when (kind) {
         // Столбик это уровень своего месяца: между датами значение не тянется линией и не сглаживается.
         PlanChartKind.LIFE -> ChartContent(
-            series = listOf(Series(plan.map { it.level.v }, Kit.Green, "Жизнь", money(plan[at].level.v))),
+            series = listOf(Series(plan.map { it.lifeLimit.v }, Kit.Green, "Жизнь", money(plan[at].lifeLimit.v))),
             bars = true,
         )
         PlanChartKind.WATERFALL -> {
@@ -746,7 +778,7 @@ internal fun chartContent(
                 series = if (w == null) emptyList() else listOf(
                     Series(emptyList(), Kit.Violet, "Начало с доходами", money(w.start)),
                     Series(emptyList(), Kit.Green, "Жизнь", signedMoney(-w.life)),
-                    Series(emptyList(), Kit.Violet, "Конец месяца", money(w.end)),
+                    Series(emptyList(), Kit.Violet, w.endName, money(w.end)),
                 ),
             )
         }
@@ -842,7 +874,7 @@ internal fun waterfallOf(plan: List<MonthBudget>, selected: YearMonth, partIndex
         month.correctionByPart.filterKeys { d -> before.any { it.contains(d) } }.values.sumOf { it.v }
     val incomes = if (part == null) month.income else month.income.filter { part.contains(it.date) }
     val obligations = if (part == null) month.obligations else month.obligations.filter { part.contains(it.date) }
-    val life = if (part == null) month.level.v else part.allotted.v
+    val life = if (part == null) month.lifeLimit.v else part.allotted.v
     val transferMove = if (part == null) {
         month.transferDelta.v
     } else {
@@ -884,7 +916,10 @@ internal fun waterfallOf(plan: List<MonthBudget>, selected: YearMonth, partIndex
     // Раньше сюда шли обязательные платежи следующего месяца, и с таблицей это расходилось.
     // Отрицательное отложенное не рисуется: это не резерв, а заём из будущих месяцев.
     val reserve = if (part == null) (month.remainder.v - month.level.v).coerceAtLeast(0L) else 0L
-    return Waterfall(start, steps, life, reserve)
+    return Waterfall(
+        start, steps, life, reserve,
+        endName = if (part == null) WATERFALL_END else WATERFALL_PERIOD_END,
+    )
 }
 
 private fun step(name: String, delta: Long, color: Color): WaterfallStep? =
@@ -971,9 +1006,10 @@ private fun DrawScope.drawGrid(scale: PlotScale, fieldH: Float) {
 }
 
 /**
- * Диаграмма по времени: поле прокручивается вбок, даты под полем. Денежной оси нет: каждая часть
- * столбика подписана своим числом, а единица названа один раз над полем. Окно три года, на узком
- * экране меньше: тогда подписи дат читаются, а кегль не мельчает.
+ * Диаграмма по времени: поле прокручивается вбок, даты под полем. Денежная ось слева подписана
+ * сокращённо, а единица названа один раз рядом с кнопкой сворачивания: каждая часть столбика тоже
+ * подписана своим числом. Окно три года, на узком экране меньше: тогда подписи дат читаются,
+ * а кегль не мельчает.
  */
 @Composable
 private fun TimePlot(
@@ -992,7 +1028,7 @@ private fun TimePlot(
     val scale = remember(series, bars, density.fontScale) {
         seriesScale(series, bars, axisTicksCount(PlotField, density.fontScale))
     }
-    val peak = barsPeak(series)
+    val peak = seriesPeak(series, bars)
     val divisor = barDivisor(peak)
     val labelStyle = TextStyle(fontSize = barLabelSp(density.fontScale).sp)
     val tickTexts = remember(scale, peak) { axisLabels(scale, peak) }
@@ -1383,8 +1419,9 @@ private fun WaterfallView(data: Waterfall, stateWords: String) {
                             }
                         }
                         .semantics {
-                            contentDescription = (pickedName?.let { "Водопад месяца, выбран шаг " + it }
-                                ?: "Водопад месяца. Касание выбирает шаг") + ", " + stateWords
+                            val place = if (data.endName == WATERFALL_END) "Водопад месяца" else "Водопад периода"
+                            contentDescription = (pickedName?.let { place + ", выбран шаг " + it }
+                                ?: place + ". Касание выбирает шаг") + ", " + stateWords
                         }
                         .testTag("plan-waterfall"),
                 ) {
@@ -1422,7 +1459,7 @@ private fun WaterfallView(data: Waterfall, stateWords: String) {
             bars.getOrNull(picked)?.let { StepRow(it, rowSize, true) }
             // Конец месяца и резерв стоят всегда, как в макете: это итог водопада, а не легенда.
             Text(
-                waterfallEndText(bars.last().to, bars.last().reserve),
+                waterfallEndText(bars.last().to, bars.last().reserve, bars.last().name),
                 Modifier.fillMaxWidth().padding(top = 4.dp).testTag("plan-waterfall-end"),
                 color = Kit.Text,
                 fontSize = rowSize,
@@ -1456,7 +1493,7 @@ private fun StepRow(bar: WaterfallBar, size: TextUnit, picked: Boolean) {
 /** Подпись столбика: у начала и конца короткая, полное имя с суммой стоит в строке под полем. */
 private fun shortBarName(bar: WaterfallBar): String = when (bar.name) {
     WATERFALL_START -> "Начало"
-    WATERFALL_END -> "Конец"
+    WATERFALL_END, WATERFALL_PERIOD_END -> "Конец"
     else -> bar.name
 }
 
@@ -1527,8 +1564,8 @@ private fun Bar(
  * Числа приходят из тех же столбиков, что нарисованы: второй раз ничего не считается.
  * Резерв показывается только когда он есть: ноль не сообщение.
  */
-internal fun waterfallEndText(end: Long, reserve: Long): String =
-    "Конец месяца " + money(end) + if (reserve > 0L) " · в том числе резерв " + money(reserve) else ""
+internal fun waterfallEndText(end: Long, reserve: Long, name: String = WATERFALL_END): String =
+    name + " " + money(end) + if (reserve > 0L) " · в том числе резерв " + money(reserve) else ""
 
 /**
  * Строка экономии под графиком долгов: «экономия 578 003 ₽ · на 34 мес. раньше».

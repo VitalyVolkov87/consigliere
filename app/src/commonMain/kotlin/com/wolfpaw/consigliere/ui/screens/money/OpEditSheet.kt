@@ -428,7 +428,7 @@ internal fun EditNameField(value: String, onValueChange: (String) -> Unit, descr
     )
 }
 
-/** Кнопка листа правки: основная кобальтовая, красная для удаления и тихая для отказа. */
+/** Кнопка листа правки: основная кобальтовая, вторичная серая, красная для удаления и тихая для отказа. */
 @Composable
 internal fun EditButton(
     text: String,
@@ -436,6 +436,8 @@ internal fun EditButton(
     modifier: Modifier,
     danger: Boolean = false,
     plain: Boolean = false,
+    /** Вторая и следующие кнопки листа: серая, чтобы не спорить с главной (`B-405`). */
+    secondary: Boolean = false,
     /** Подпись для озвучивания, если на кнопке теперь коротко, а смысл длиннее (`B-85`). */
     talk: String = text,
     onClick: () -> Unit,
@@ -447,6 +449,7 @@ internal fun EditButton(
             KitButton(
                 text,
                 Modifier.fillMaxWidth().testTag(tag),
+                secondary = secondary,
                 danger = danger,
                 fullWidth = true,
                 description = talk,

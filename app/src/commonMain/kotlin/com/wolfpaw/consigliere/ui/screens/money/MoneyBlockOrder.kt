@@ -29,10 +29,11 @@ internal fun moneyBlocks(
     confirm: Boolean = false,
 ): List<MoneyBlock> = buildList {
     add(MoneyBlock.METRICS)
-    if (spend) add(MoneyBlock.SPEND)
     add(MoneyBlock.WARN)
     if (tips) add(MoneyBlock.TIPS)
     if (level) add(MoneyBlock.LEVEL)
     if (confirm) add(MoneyBlock.CONFIRM)
+    // «Категории трат» стоят прямо над лентой «Декабрь по дням» (слова владельца 09.12, `B-409`).
+    if (spend) add(MoneyBlock.SPEND)
     add(MoneyBlock.FEED)
 }

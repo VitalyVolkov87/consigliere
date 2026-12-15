@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.data.BackupInfo
 import com.wolfpaw.consigliere.data.BackupPolicy
+import com.wolfpaw.consigliere.data.NEWER_FILE_NAME
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -64,8 +65,14 @@ fun LoadErrorScreen(state: AppState) {
         BackupPolicy.freshFirst(all.map { it.name }).mapNotNull { name -> all.firstOrNull { it.name == name } }
     }
     var confirmFresh by remember { mutableStateOf(false) }
+    var confirmRestore by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var freshProblem by remember { mutableStateOf<String?>(null) }
     val actions = loadErrorActions(backups.isNotEmpty())
+    // Файл более новой схемы сначала откладывается после подтверждения (`B-470`).
+    fun restore(name: String) {
+        if (state.loadNewerVersion != null) confirmRestore = name else problem = state.restoreBackup(name)
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -101,6 +108,14 @@ fun LoadErrorScreen(state: AppState) {
                             "Файл, который не читается, приложение не удаляет."
                     },
                 )
+                state.loadNewerVersion?.let { version ->
+                    KitLabel(
+                        "Файл сделан более новой версией приложения: схема " + version +
+                            ". Чтобы начать заново или восстановить копию, приложение отложит его рядом " +
+                            "под именем " + NEWER_FILE_NAME + ": файл не удаляется.",
+                        Modifier.testTag("load-error-newer-note"),
+                    )
+                }
                 // Две кнопки встают рядом, когда есть что восстанавливать; на узком экране
                 // и при крупном шрифте вторая переходит строкой, а не теряет слово.
                 FlowRow(
@@ -116,7 +131,7 @@ fun LoadErrorScreen(state: AppState) {
                                 secondary = !action.primary,
                                 description = "Восстановить самую свежую копию: " +
                                     backupWords(backups.first().savedAt),
-                            ) { problem = state.restoreBackup(backups.first().name) }
+                            ) { restore(backups.first().name) }
                         } else {
                             KitButton(
                                 action.label,
@@ -126,6 +141,17 @@ fun LoadErrorScreen(state: AppState) {
                             ) { confirmFresh = true }
                         }
                     }
+                }
+                freshProblem?.let { text ->
+                    KitText(
+                        "Не получилось: $text",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("load-error-fresh-problem"),
+                        color = Kit.Danger,
+                        size = KitType.Label,
+                        lineHeight = KitType.NoteLine,
+                    )
                 }
             }
 
@@ -139,7 +165,7 @@ fun LoadErrorScreen(state: AppState) {
                 } else {
                     KitLabel("Копия заменит профиль целиком. Возьмите ту, что ближе к нужному дню.")
                     backups.forEach { info ->
-                        BackupRow(info) { problem = state.restoreBackup(info.name) }
+                        BackupRow(info) { restore(info.name) }
                     }
                 }
                 problem?.let { text ->
@@ -158,17 +184,39 @@ fun LoadErrorScreen(state: AppState) {
         }
 
         if (confirmFresh) {
+            val newer = state.loadNewerVersion
             KitConfirm(
                 tag = "load-error-fresh-dialog",
                 title = "Начать профиль заново?",
-                sub = "Данные из файла не попадут в новый профиль. Старый файл приложение не удаляет.",
+                sub = "Данные из файла не попадут в новый профиль. Старый файл приложение не удаляет." +
+                    if (newer != null) " Файл новой схемы отложится рядом под именем " + NEWER_FILE_NAME + "." else "",
                 // «Начать» одним словом: «Начать заново» в половину ширины не влезает,
                 // а KitButton держит одну строку (B-85). Вопрос целиком стоит в заголовке.
                 confirmText = "Начать",
                 confirmTag = "load-error-fresh-confirm",
                 cancelTag = "load-error-fresh-cancel",
                 onCancel = { confirmFresh = false },
-                onConfirm = { state.startFresh() },
+                onConfirm = {
+                    freshProblem = state.startFresh()
+                    confirmFresh = false
+                },
+            )
+        }
+
+        confirmRestore?.let { name ->
+            KitConfirm(
+                tag = "load-error-newer-restore-dialog",
+                title = "Восстановить копию?",
+                sub = "Файл более новой версии отложится рядом под именем " + NEWER_FILE_NAME +
+                    " и не удалится.",
+                confirmText = "Восстановить",
+                confirmTag = "load-error-newer-restore-confirm",
+                cancelTag = "load-error-newer-restore-cancel",
+                onCancel = { confirmRestore = null },
+                onConfirm = {
+                    confirmRestore = null
+                    problem = state.restoreBackup(name)
+                },
             )
         }
     }

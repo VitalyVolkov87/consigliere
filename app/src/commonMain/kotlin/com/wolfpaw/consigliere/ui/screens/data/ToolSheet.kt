@@ -350,8 +350,9 @@ private fun saveTool(
     }
     if (manual == null) return "Сумма не разобрана: пишите 50 000 или 50000,50."
     // Вложенное на счёте это стоимость: без счёта ей не к чему привязываться.
+    // Формула одна на модель и лист (`B-485`): второй расчёт не заводится.
     val value = if (quantity > 0L && price != null) {
-        com.wolfpaw.consigliere.core.Kop(com.wolfpaw.consigliere.core.divRound(quantity * price.v, 1000))
+        InvestmentTool.positionValue(quantity, price)
     } else {
         manual
     }

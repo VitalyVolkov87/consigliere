@@ -555,7 +555,8 @@ private fun IntroFooter(
                 Modifier.fillMaxWidth().testTag("intro-import"),
                 description = "Загрузить готовый профиль из файла, не проходя мастер",
             ) { onImport() }
-            FileTransfer.message?.takeIf { it.isNotBlank() }?.let { message ->
+            // Сообщение забирается и очищается: иначе оно всплывало здесь после чужого действия (`B-493`).
+            remember { FileTransfer.takeMessage() }?.takeIf { it.isNotBlank() }?.let { message ->
                 KitText(message, color = Kit.Muted, size = KitType.Label)
             }
         }

@@ -1,6 +1,7 @@
-package com.wolfpaw.consigliere.ui.wizard
+﻿package com.wolfpaw.consigliere.ui.wizard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,52 +27,67 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.data.draft.DraftAccount
+import com.wolfpaw.consigliere.ui.screens.data.diffPaymentsLine
+import com.wolfpaw.consigliere.data.draft.DraftBalance
 import com.wolfpaw.consigliere.data.draft.DraftLoan
 import com.wolfpaw.consigliere.data.draft.DraftLoanMode
 import com.wolfpaw.consigliere.data.draft.WizardDraft
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconButton
+import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.accountKinds
+import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.title
+import com.wolfpaw.consigliere.ui.screens.money.CARD_AVAILABLE_LABEL
+import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 
 /**
- * Шаги мастера по порядку, как в документе «Мастер»: сначала источники дохода и работа, потом график,
- * оклад, премии, дни выплат, расчётный листок и подработка, затем платежи и кредиты, а последним
- * «Сколько денег сейчас». Десять шагов и итог: у итога свой экран 1.22 без счётчика.
+ * Шаги мастера: главный маршрут и шаги ветки.
  *
- * Любой шаг проходится пустым: нажал «Пропустить» и поехал, а пустое поле значит «не задано», а не ошибку.
+ * Слова владельца 12.12 (`B-516`): первый шаг это источники дохода и работа, каждая новая работа ведёт
+ * по отдельной ветке, после ветки человек возвращается к списку. Поэтому графика, оклада, премий,
+ * дат выплат и листка в общем потоке нет: они живут в ветке типа ([branchRoute]). Главный маршрут:
+ * список источников, счета, кредиты и итог.
+ *
+ * Любой шаг проходится пустым: в ветке «Пропустить» закрывает ветку, в главном маршруте раздел.
+ * Пустое поле значит «не задано», а не ошибку.
  */
 enum class WizardStep(val title: String) {
     INCOMES("Источники дохода и работа"),
+    KIND("Название и тип"),
     SCHEDULE("График работы"),
     SALARY("Оклад и надбавки"),
+    RATE("Ставка в час"),
     BONUSES("Премии"),
     PAYDAYS("Даты выплат"),
     WITHHOLDINGS("Расчётный листок"),
-    // Счета спрашиваются до подработки и до кредитов (решение владельца 30.11, `B-157`): иначе доход
-    // и кредит заводятся без счёта, а счёт становится обязательным везде (`B-156`).
+    INCOME("Сумма и день"),
+    TAX("Ставка налога"),
+    PENSION("Пенсия"),
+    // Счета спрашиваются до кредитов (решение владельца 30.11, `B-157`): иначе кредит заводится
+    // без счёта, а счёт становится обязательным везде (`B-156`).
     ACCOUNTS("Сколько денег сейчас"),
-    EXTRA("Подработка"),
     LOANS("Кредиты и карты"),
     RESULT("Итог"),
     ;
 
     /**
-     * Пропускается любой шаг, и «Пропустить» стоит рядом с «Дальше» на каждом: роль кнопки не прячется
-     * за главной (замечание 1.19). Пропуск раздела оставляет пустую коллекцию, а не ошибку.
+     * Пропускается любой шаг, и «Пропустить» стоит рядом с «Дальше»: роль кнопки не прячется
+     * за главной (замечание 1.19). Пропуск оставляет пустую коллекцию, а не ошибку.
      */
     val skippable: Boolean get() = this != RESULT
 }
@@ -91,7 +107,8 @@ enum class WizardStep(val title: String) {
 @Composable
 fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> Unit) {
     val draft = WizardDraftStore.draft
-    val step = WizardStep.entries[WizardDraftStore.step.coerceIn(0, WizardStep.entries.size - 1)]
+    val route = WizardDraftStore.route
+    val step = WizardDraftStore.current
 
     // У итога своя прокрутка и своя кнопка «Открыть»: общий каркас мастера ему не нужен (1.22).
     if (step == WizardStep.RESULT) {
@@ -100,7 +117,7 @@ fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> 
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = Kit.ScreenPad)) {
-        Header(step, state.hasProfile, onCancel)
+        Header(step, route, state.hasProfile, onCancel)
         // fill = false: короткий шаг больше не оставляет 500 dp пустоты между полями и кнопкой,
         // нижняя панель встаёт сразу за содержимым (ревью 28.11, пункт 7).
         Column(
@@ -117,22 +134,39 @@ fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> 
                 WizardNote(reason, Modifier.fillMaxWidth().testTag("wizard-draft-error"), color = Kit.Warn)
             }
             when (step) {
-                WizardStep.INCOMES -> IncomeStep(draft)
-                WizardStep.SCHEDULE -> ScheduleStep(draft)
-                WizardStep.SALARY -> SalaryStep(draft, state.asOf)
-                WizardStep.BONUSES -> BonusStep(draft)
-                WizardStep.PAYDAYS -> PaydaysStep(draft)
-                WizardStep.WITHHOLDINGS -> PayslipStep(draft, state.asOf)
-                WizardStep.EXTRA -> ExtraIncomeStep(draft, state.asOf)
-                WizardStep.LOANS -> LoansStep(draft)
+                WizardStep.INCOMES -> IncomeStep(draft, state.asOf)
+                WizardStep.KIND -> WizardDraftStore.branchAt?.let { at ->
+                    draft.jobs.getOrNull(at)?.let { KindStep(at, it) }
+                }
+
+                WizardStep.SCHEDULE -> WizardDraftStore.branchAt?.let { at -> ScheduleStep(draft, at) }
+                WizardStep.SALARY -> WizardDraftStore.branchAt?.let { at -> SalaryStep(draft, state.asOf, at) }
+                WizardStep.RATE -> WizardDraftStore.branchAt?.let { at ->
+                    draft.jobs.getOrNull(at)?.let { RateStep(at, it) }
+                }
+
+                WizardStep.BONUSES -> WizardDraftStore.branchAt?.let { at -> BonusStep(draft, at) }
+                WizardStep.PAYDAYS -> WizardDraftStore.branchAt?.let { at -> PaydaysStep(draft, at) }
+                WizardStep.WITHHOLDINGS -> WizardDraftStore.branchAt?.let { at -> PayslipStep(draft, state.asOf, at) }
+                WizardStep.INCOME -> WizardDraftStore.branchAt?.let { at ->
+                    draft.jobs.getOrNull(at)?.let { IncomeBranchStep(at, it, draft.accounts) }
+                }
+
+                WizardStep.TAX -> WizardDraftStore.branchAt?.let { at ->
+                    draft.jobs.getOrNull(at)?.let { TaxStep(at, it) }
+                }
+
+                WizardStep.PENSION -> WizardDraftStore.branchAt?.let { at ->
+                    draft.jobs.getOrNull(at)?.let { PensionStep(at, it, draft.accounts) }
+                }
+
+                WizardStep.LOANS -> LoansStep(draft, state.asOf)
                 WizardStep.ACCOUNTS -> MoneyStep(draft, state.asOf)
                 WizardStep.RESULT -> Unit
             }
             // Полная формулировка «Пропустить» стоит последней в теле шага, прямо над панелью:
             // подпись на кнопке короткая (решение владельца 28.11, `B-85`).
-            step.section()?.let { section ->
-                WizardNote(skipNote(section), Modifier.fillMaxWidth().testTag("wizard-skip-note"))
-            }
+            WizardNote(skipNote(step), Modifier.fillMaxWidth().testTag("wizard-skip-note"))
             Spacer(Modifier.height(8.dp))
         }
         Footer(step)
@@ -141,14 +175,15 @@ fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Header(step: WizardStep, canClose: Boolean, onClose: () -> Unit) {
+private fun Header(step: WizardStep, route: List<WizardStep>, canClose: Boolean, onClose: () -> Unit) {
     val section = step.section()
-    val part = step.part()
-    val index = part?.steps?.indexOf(step) ?: 0
+    val index = route.indexOf(step).coerceAtLeast(0)
+    val ticks = route.filter { it != WizardStep.RESULT }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         // «Назад» кругом 48 dp и «Закрыть» стоят своей строкой над названиями разделов: возврат
         // и закрытие не отбирают у них ширину (ревью 28.11, пункты 2 и 5; дефект D10, волна 64).
-        val canGoBack = WizardDraftStore.step > 0
+        // В ветке «Назад» с первого шага возвращает к списку, поэтому кнопка видна и там.
+        val canGoBack = WizardDraftStore.branchAt != null || WizardDraftStore.step > 0
         if (canGoBack || canClose) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (canGoBack) {
@@ -182,15 +217,19 @@ private fun Header(step: WizardStep, canClose: Boolean, onClose: () -> Unit) {
             }
         }
         Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            // В ветке видно, чью ветку человек проходит: название работы или источника.
+            WizardDraftStore.branchAt?.let { at ->
+                WizardDraftStore.draft.jobs.getOrNull(at)?.let { job -> KitLabel(jobTitle(job, at)) }
+            }
             KitTitle(step.title)
-            // Счётчик считает шаги раздела, а не всего мастера: «1 из 6», как в макете владельца.
-            step.counter()?.let { KitLabel("Шаг $it") }
+            // Счётчик считает шаги текущего маршрута: «1 из 3» в главном, «2 из 6» в ветке оклада.
+            counterOf(route, step)?.let { KitLabel("Шаг $it") }
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            part?.steps?.forEachIndexed { i, _ ->
+            ticks.forEachIndexed { i, _ ->
                 Box(
                     Modifier
                         .weight(1f)
@@ -212,12 +251,12 @@ private fun Header(step: WizardStep, canClose: Boolean, onClose: () -> Unit) {
  */
 @Composable
 private fun Footer(step: WizardStep) {
-    val section = step.section()
+    val inBranch = step.isBranchStep()
     Column(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        wizardFooterButtons(step).forEach { command ->
+        wizardFooterButtons(step, WizardDraftStore.lastInBranch).forEach { command ->
             val skip = command == WizardFooterButton.SKIP
             WizardButton(
                 text = command.label,
@@ -225,9 +264,23 @@ private fun Footer(step: WizardStep) {
                 modifier = Modifier.fillMaxWidth(),
                 primary = !skip,
                 wide = true,
-                description = if (skip) "Пропустить раздел «" + section?.title.orEmpty() + "»" else command.label,
+                description = when (command) {
+                    WizardFooterButton.SKIP -> if (inBranch) {
+                        "Пропустить ветку источника"
+                    } else {
+                        "Пропустить раздел «" + step.section()?.title.orEmpty() + "»"
+                    }
+
+                    WizardFooterButton.DONE -> "Готово: вернуться к списку источников"
+                    WizardFooterButton.NEXT -> command.label
+                },
             ) {
-                if (skip) WizardDraftStore.skipSection() else WizardDraftStore.next()
+                when (command) {
+                    WizardFooterButton.SKIP -> WizardDraftStore.skipSection()
+                    // «Готово» и «Дальше» ведут себя по маршруту: на последнем шаге ветки next()
+                    // закрывает ветку и возвращает к списку источников (слова владельца 12.12).
+                    WizardFooterButton.DONE, WizardFooterButton.NEXT -> WizardDraftStore.next()
+                }
             }
         }
     }
@@ -282,67 +335,47 @@ private fun ResultStep(draft: WizardDraft, asOf: Date, onDone: (Profile) -> Stri
 /**
  * Последний шаг: сколько денег сейчас.
  *
- * Здесь же точка отсчёта и общая сумма на жизнь: раньше деньги спрашивались первым шагом, но без доходов
- * и обязательств сумма ничего не значит. Счета идут ниже: если остатки по ним введены, деньги считаются
- * по остаткам, а не общей суммой (решение владельца 22.11).
+ * Здесь же точка отсчёта и деньги на начало: раньше деньги спрашивались первым шагом, но без доходов
+ * и обязательств сумма ничего не значит. Общей суммы на все счета нет: деньги на начало это сумма
+ * остатков на счетах (слова владельца 13.12, `B-524`), а счёт «Наличные» шаг предлагает сам.
  */
 @Composable
 private fun MoneyStep(draft: WizardDraft, asOf: Date) {
-    val date = draft.startOn(asOf)
+    val month = draft.startOn(asOf).ym
     WizardNote(
         "Сколько у вас сейчас на картах, в кошельке и на вкладах. Кредитки и кредиты уже добавлены на прошлом шаге.",
     )
+    // Слова владельца 12.12: точка отсчёта только месяцем, план начинается с 1 числа.
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         KitIconButton(
             KitIcon.LEFT,
-            "Днём раньше",
-            Modifier.testTag("wizard-date-prev"),
-        ) { WizardDraftStore.change { it.copy(startDate = dateText(date.plusDays(-1))) } }
-        WizardField(
-            label = "Точка отсчёта",
-            value = draft.startDate,
-            tag = "wizard-date",
-            placeholder = dateText(asOf),
-            modifier = Modifier.weight(1f),
-        ) { v -> WizardDraftStore.change { it.copy(startDate = v) } }
-        KitIconButton(
-            KitIcon.RIGHT,
-            "Днём позже",
-            Modifier.testTag("wizard-date-next"),
-        ) { WizardDraftStore.change { it.copy(startDate = dateText(date.plusDays(1))) } }
+            "Месяц раньше",
+            Modifier.testTag("wizard-month-prev"),
+        ) { WizardDraftStore.change { it.copy(startDate = dateText(month.prev().first)) } }
+        Column(Modifier.weight(1f)) {
+            KitLabel("Точка отсчёта")
+            KitTitle(monthTitle(month.m) + " " + month.y, Modifier.testTag("wizard-month"))
+        }
+        if (month < asOf.ym) {
+            KitIconButton(
+                KitIcon.RIGHT,
+                "Месяц позже",
+                Modifier.testTag("wizard-month-next"),
+            ) { WizardDraftStore.change { it.copy(startDate = dateText(month.next().first)) } }
+        }
     }
-    WizardLink("Сегодня", "wizard-date-today") {
-        WizardDraftStore.change { it.copy(startDate = dateText(asOf)) }
+    WizardLink("Текущий месяц", "wizard-month-today") {
+        WizardDraftStore.change { it.copy(startDate = dateText(asOf.ym.first)) }
     }
-    WizardNote("Дата может быть любой, в том числе в прошлом: план пересчитается от неё. По умолчанию сегодня.")
-    WizardField(
-        label = "Деньги на начало",
-        value = draft.money,
-        tag = "wizard-money",
-        numeric = true,
-        big = true,
-        suffix = "₽",
-        placeholder = "125 000",
-    ) { v -> WizardDraftStore.change { it.copy(money = moneyInput(v)) } }
-    WizardNote("Одна сумма на все счета. Можно пропустить: тогда деньги на начало будут нулевыми, а план посчитается по расходам.")
-    // Счёт можно сохранить и поправить позже: кнопка подтверждает, что остаток учтён в деньгах на начало.
-    var savedAccount by remember { mutableStateOf<Int?>(null) }
+    WizardNote("План начнётся с 1 числа выбранного месяца. Месяц может быть в прошлом: тогда приложение предложит заполнить остатки за прошедшие месяцы.")
+    WizardNote(
+        "Напишите остаток на каждом счёте: деньги на начало это их сумма. Можно пропустить: " +
+            "тогда деньги на начало будут нулевыми, а план посчитается по расходам.",
+    )
     draft.accounts.forEachIndexed { i, account ->
-        AccountCard(
-            i,
-            account,
-            saved = savedAccount == i,
-            onSaved = {
-                savedAccount = i
-                // Слова владельца 09.12 (`B-397`): остаток подтверждённого счёта сам входит
-                // в общую сумму денег на счетах, ждать ручной правки поля не нужно.
-                val freeSum = accountsMoney(draft.accounts)
-                if (freeSum.v > 0L) {
-                    WizardDraftStore.change { d -> d.copy(money = moneyInput(rubText(freeSum))) }
-                }
-            },
-        )
+        AccountCard(i, account, removable = draft.accounts.size > 1)
     }
+    MonthHistoryBlock(draft, asOf)
     KitButton(
         "Добавить счёт",
         Modifier.testTag("wizard-account-add"),
@@ -351,49 +384,92 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
         icon = KitIcon.PLUS,
     ) {
         WizardDraftStore.change { it.copy(accounts = it.accounts + DraftAccount()) }
-        savedAccount = null
     }
     val money = draft.summary(asOf)
-    // Суммы по счетам и в верхнем поле должны сходиться. Если человек ввёл счета на 70, а сверху 100,
-    // приложение говорит, что 30 не разложены, и предлагает добавить счёт или наличные (слова владельца 04.12).
-    val freeSum = accountsMoney(draft.accounts)
-    val typed = parseKop(draft.money)
-    val balancesEntered = draft.accounts.any { !it.savings && parseKop(it.balance).v != 0L }
-    if (balancesEntered) {
-        KitLabel("По остаткам на счетах: " + rubText(freeSum) + " ₽")
+    KitLabel(
+        "Деньги на начало: " + rubText(money.profile.startMoney) + " ₽ по остаткам на счетах",
+        Modifier.fillMaxWidth().testTag("wizard-money-total"),
+    )
+}
+
+/** Остатки на 1-е число месяцев после точки отсчёта: слова владельца 12.12. */
+@Composable
+private fun MonthHistoryBlock(draft: WizardDraft, asOf: Date) {
+    val start = draft.startOn(asOf).ym
+    if (start >= asOf.ym || draft.accounts.isEmpty()) return
+    val months = ArrayList<YearMonth>()
+    var m = start.next()
+    while (m <= asOf.ym) {
+        months += m
+        m = m.next()
     }
-    val gapWords = moneyGapWords(typed, freeSum, balancesEntered)
-    if (gapWords != null) {
-        WizardNote(gapWords, Modifier.fillMaxWidth().testTag("wizard-money-gap"), color = Kit.Warn)
-    } else {
-        KitLabel(
-            "Деньги на начало: " + rubText(money.profile.startMoney) + " ₽" +
-                if (money.moneyFromAccounts) " (по остаткам на каждом счёте)" else " (общей суммой)",
+    if (months.isEmpty()) return
+    WizardNote(
+        "Остатки на 1-е число за прошедшие месяцы. Заполните те, что знаете: разница с соседним месяцем " +
+            "покажет расходы месяца. Пустое поле значит «не знаю».",
+    )
+    months.forEach { ym ->
+        val key = ym.toString()
+        val filled = draft.accounts.count { a -> a.history.any { it.ym == key && it.amount.isNotBlank() } }
+        var open by remember(key, start) { mutableStateOf(ym == months.first()) }
+        KitCard(Modifier.fillMaxWidth().testTag("wizard-month-card-" + key)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .accessibleClick({ open = !open }, "Остатки на 1 " + monthTitle(ym.m).lowercase() + " " + ym.y)
+                    .testTag("wizard-month-open-" + key),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    KitTitle(monthTitle(ym.m) + " " + ym.y)
+                    KitLabel(
+                        if (filled > 0) "Заполнено счетов: " + filled + " из " + draft.accounts.size else "Не заполнено",
+                    )
+                }
+                KitIconView(if (open) KitIcon.UP else KitIcon.DOWN, Kit.Muted, 18.dp)
+            }
+            if (open) {
+                draft.accounts.forEachIndexed { i, a ->
+                    WizardField(
+                        label = a.name.ifBlank { "Счёт " + (i + 1) },
+                        value = a.history.firstOrNull { it.ym == key }?.amount.orEmpty(),
+                        tag = "wizard-month-" + key + "-acc-" + i,
+                        numeric = true,
+                        suffix = "₽",
+                        placeholder = "0",
+                    ) { v -> setHistory(i, ym, v) }
+                }
+            }
+        }
+    }
+}
+
+/** Правка остатка одного счёта на 1-е число: пустое поле убирает запись. */
+private fun setHistory(index: Int, ym: YearMonth, value: String) {
+    val key = ym.toString()
+    WizardDraftStore.change { d ->
+        d.copy(
+            accounts = d.accounts.mapIndexed { i, a ->
+                if (i != index) {
+                    a
+                } else {
+                    val rest = a.history.filterNot { it.ym == key }
+                    val next = if (value.isBlank()) rest else rest + DraftBalance(key, value)
+                    a.copy(history = next.sortedBy { it.ym })
+                }
+            },
         )
     }
 }
 
 /**
- * Что сказать, если общая сумма и остатки на счетах разошлись.
- *
- * Слова владельца 04.12: «если человек введёт счета и карты на 70 рублей, вверху введёт общий
- * остаток 100, система не предлагает указать ещё один счёт или наличные». Возвращает null,
- * когда сходится или когда одна из сумм не введена.
+ * Карточка счёта на шаге денег. Остаток пишется в сумму сразу: отдельной кнопки подтверждения
+ * больше нет, потому что деньги на начало это сумма остатков (слова владельца 13.12, `B-524`).
+ * Последний счёт убрать нельзя: без него человеку некуда вписать деньги.
  */
-internal fun moneyGapWords(typed: Kop, onAccounts: Kop, balancesEntered: Boolean): String? {
-    if (!balancesEntered || typed.v <= 0L || typed == onAccounts) return null
-    val gap = if (typed.v > onAccounts.v) typed.v - onAccounts.v else onAccounts.v - typed.v
-    return if (typed.v > onAccounts.v) {
-        "В поле " + rubText(typed) + " ₽, а на счетах " + rubText(onAccounts) + " ₽. " +
-            "Не разложено " + rubText(Kop(gap)) + " ₽: добавьте ещё счёт или наличные."
-    } else {
-        "На счетах " + rubText(onAccounts) + " ₽, а в поле " + rubText(typed) + " ₽. " +
-            "Проверьте, не забыт ли счёт: разница " + rubText(Kop(gap)) + " ₽."
-    }
-}
-
 @Composable
-private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = false, onSaved: () -> Unit = {}) {
+private fun AccountCard(index: Int, account: DraftAccount, removable: Boolean) {
     val card = account.kind == Account.Kind.CREDIT_CARD
     Column(
         Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
@@ -401,8 +477,10 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             KitLabel("Счёт ${index + 1}", Modifier.weight(1f))
-            WizardLink("Убрать", "wizard-account-remove-$index", color = Kit.Muted) {
-                WizardDraftStore.change { it.withoutAccount(index) }
+            if (removable) {
+                WizardLink("Убрать", "wizard-account-remove-$index", color = Kit.Muted) {
+                    WizardDraftStore.change { it.withoutAccount(index) }
+                }
             }
         }
         // Вид счёта это только «где лежат деньги»: накопления отдельной галочкой ниже.
@@ -474,7 +552,7 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
             }
             WizardNote(
                 "У карты свои деньги это переплата сверх долга, обычно 0. " +
-                    "Свободный лимит считается как лимит минус долг и в свои деньги не входит.",
+                    CARD_AVAILABLE_LABEL + " считается как лимит минус долг и в свои деньги не входит.",
             )
             if (parseKop(account.debt).v > parseKop(account.limit).v && parseKop(account.limit).v > 0L) {
                 WizardNote("Долг больше лимита: проверьте числа из приложения банка.", color = Kit.Warn)
@@ -499,14 +577,14 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 WizardField(
-                    label = "Минимум, %",
+                    label = "Минимум, % долга",
                     value = account.minPct,
                     tag = "wizard-account-min-pct-$index",
                     numeric = true,
                     modifier = Modifier.weight(1f),
                 ) { v -> WizardDraftStore.change { d -> d.withAccount(index) { it.copy(minPct = percentInput(v)) } } }
                 WizardField(
-                    label = "Минимум, ₽",
+                    label = "Не ниже суммы",
                     value = account.minFixed,
                     tag = "wizard-account-min-fixed-$index",
                     numeric = true,
@@ -514,6 +592,9 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
                     modifier = Modifier.weight(1f),
                 ) { v -> WizardDraftStore.change { d -> d.withAccount(index) { it.copy(minFixed = moneyInput(v)) } } }
             }
+            WizardNote(
+                "Минимальный платёж это процент от долга, но не ниже суммы. Оба поля пусты: платёж не считается, долг не уменьшается.",
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 WizardField(
                     label = "День выписки",
@@ -534,30 +615,15 @@ private fun AccountCard(index: Int, account: DraftAccount, saved: Boolean = fals
             }
             WizardNote("Минимальный платёж входит в обязательства месяца, а проценты считаются по ставке после льготы.")
         }
-        val ready = account.name.isNotBlank() && (card || account.balance.isNotBlank())
-        KitButton(
-            "Сохранить счёт",
-            Modifier.testTag("wizard-account-save-" + index),
-            secondary = true,
-            enabled = ready,
-        ) { onSaved() }
-        if (saved) {
-            WizardNote(
-                "Счёт сохранён: остаток " + rubText(parseKop(account.balance)) + " ₽ учтён в деньгах на начало.",
-                Modifier.testTag("wizard-account-saved-" + index),
-                color = Kit.Green,
-            )
-        } else if (!ready) {
-            WizardNote("Название и остаток нужны, чтобы сохранить счёт.")
-        }
     }
 }
 
 /** Шаг «Кредиты и карты»: остаток, ставка, платёж и день. */
 @Composable
-private fun LoansStep(draft: WizardDraft) {
+private fun LoansStep(draft: WizardDraft, asOf: Date) {
+    val startYm = draft.startOn(asOf).ym
     WizardNote("Если кредитов нет, нажмите «Пропустить».")
-    draft.loans.forEachIndexed { i, loan -> LoanCard(i, loan) }
+    draft.loans.forEachIndexed { i, loan -> LoanCard(i, loan, startYm) }
     WizardLink("Добавить кредит", "wizard-loan-add", color = Kit.Accent) {
         WizardDraftStore.change { it.copy(loans = it.loans + DraftLoan()) }
     }
@@ -565,7 +631,7 @@ private fun LoansStep(draft: WizardDraft) {
 }
 
 @Composable
-private fun LoanCard(index: Int, loan: DraftLoan) {
+private fun LoanCard(index: Int, loan: DraftLoan, startYm: YearMonth) {
     val annuity = loan.kind == PaymentKind.ANNUITY
     val byTerm = loan.mode == DraftLoanMode.TERM
     val noPayment = !byTerm && annuity && parseKop(loan.balance).v > 0L && parseKop(loan.payment).v == 0L
@@ -604,8 +670,9 @@ private fun LoanCard(index: Int, loan: DraftLoan) {
             }
         }
         KitLabel("Вид платежа")
-        WizardChips {
-            WizardChoice(
+        // Во всю ширину: слово «Дифференцированный» в половину ряда не влезало и обрезалось.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            WizardChoiceWide(
                 title = "Аннуитет",
                 selected = annuity,
                 tag = "wizard-loan-kind-$index-annuity",
@@ -614,7 +681,7 @@ private fun LoanCard(index: Int, loan: DraftLoan) {
             ) {
                 WizardDraftStore.change { d -> d.withLoan(index) { it.copy(kind = PaymentKind.ANNUITY) } }
             }
-            WizardChoice(
+            WizardChoiceWide(
                 title = "Дифференцированный",
                 selected = !annuity,
                 tag = "wizard-loan-kind-$index-diff",
@@ -718,6 +785,15 @@ private fun LoanCard(index: Int, loan: DraftLoan) {
             if (!annuity && loan.termMonths.isBlank()) {
                 WizardNote("Дифференцированному платежу нужен срок в месяцах.", color = Kit.Warn)
             }
+        }
+        // Те же два числа, что увидит план: считает график движка, а не экран.
+        // Строка стоит вне выбора «как задан кредит»: она нужна обоим способам.
+        val firstLast = loan.diffPayments(startYm)
+        if (firstLast != null) {
+            KitLabel(
+                diffPaymentsLine(firstLast.first, firstLast.second),
+                Modifier.testTag("wizard-loan-first-last-$index"),
+            )
         }
     }
 }

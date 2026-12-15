@@ -312,6 +312,64 @@ fun goalRoad(
     return GoalRoad(statuses, roads)
 }
 
+/** Прогноз одной цели: когда наберётся и сколько будет к сроку (`B-540`). */
+data class GoalForecast(
+    /** Сколько взносов до набора суммы. Ноль значит уже набрано или взноса нет. */
+    val months: Int,
+    /** Месяц набора суммы; null значит при таком взносе и бюджете не набрать. */
+    val finish: YearMonth?,
+    /** Сколько будет отложено к концу месяца [until], если срок задан. */
+    val atUntil: Kop?,
+)
+
+/**
+ * Прогноз одной цели по месяцам (`B-540`).
+ *
+ * В каждом месяце цель получает не больше своего взноса [monthly] и не больше суммы на цели [budget]
+ * этого месяца: бюджет приходит из движка уже с ростом (`GoalGrowth`). Срок [until] не обрывает взнос,
+ * а только спрашивает, сколько наберётся к этому месяцу. Больше [maxMonths] месяцев не считаем.
+ */
+fun goalForecast(
+    need: Kop,
+    saved: Kop,
+    monthly: Kop,
+    from: YearMonth,
+    until: YearMonth?,
+    maxMonths: Int = 600,
+    budget: (YearMonth) -> Kop,
+): GoalForecast {
+    val left = (need.v - saved.v).coerceAtLeast(0L)
+    if (left <= 0L) {
+        return GoalForecast(0, from, until?.let { Kop(minOf(saved.v, need.v)) })
+    }
+    if (monthly.v <= 0L) {
+        return GoalForecast(0, null, until?.let { Kop(saved.v.coerceAtLeast(0L)) })
+    }
+    var acc = 0L
+    var months = 0
+    var finish: YearMonth? = null
+    var atUntil: Kop? = null
+    if (until != null && until < from) atUntil = Kop(saved.v.coerceAtLeast(0L))
+    var ym = from
+    val limit = maxMonths.coerceAtLeast(1)
+    var step = 0
+    while (step < limit) {
+        if (finish != null && (until == null || atUntil != null || ym > until)) break
+        if (finish == null) {
+            val room = (left - acc).coerceAtLeast(0L)
+            val give = minOf(monthly.v.coerceAtLeast(0L), budget(ym).v.coerceAtLeast(0L), room)
+            acc += give
+            months++
+            if (acc >= left) finish = ym
+        }
+        if (until != null && ym == until) atUntil = Kop(saved.v + acc)
+        ym = ym.plusMonths(1)
+        step++
+    }
+    if (until != null && atUntil == null) atUntil = Kop(saved.v + acc)
+    return GoalForecast(months, finish, atUntil)
+}
+
 /** Название срока словами: 1 месяц, 3 месяца, 6 месяцев. */
 fun monthsWord(n: Int): String {
     val ten = n % 100

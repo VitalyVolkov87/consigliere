@@ -152,7 +152,7 @@ class MoneyView(
      * (B-436). Сам уровень остаётся в [month] и в таблице плана.
      */
     val monthLife: Kop
-        get() = if (parts.isEmpty()) month.level else Kop(parts.indices.sumOf { parts[it].allotted.v })
+        get() = month.lifeLimit
 
     /** Потрачено за месяц записями и поправками сверки. */
     val spentMonth: Kop get() = Kop(parts.indices.sumOf { spent(it).v })
@@ -182,7 +182,7 @@ class MoneyView(
     /** Счета, которые ни разу не сверяли: их число может быть старым, но оно входит в [ownMoney]. */
     val unchecked: List<AccountEstimate> get() = estimates.filter { it.unchecked && !it.rateMissing }
 
-    /** Свободный лимит карт: сколько можно потратить с кредитных карт, это не доход и не капитал. */
+    /** Доступно по картам: сколько банк даёт в долг по картам, это не доход и не капитал. */
     val freeCredit: Kop
         get() = if (estimates.isNotEmpty()) {
             Kop(estimates.sumOf { it.freeCredit.v })
@@ -199,7 +199,7 @@ class MoneyView(
      */
     val withoutRate: List<AccountEstimate> get() = estimates.filter { it.rateMissing }
 
-    /** Долг по кредитным картам: показывается минусом, это не свободный лимит. */
+    /** Долг по кредитным картам: показывается минусом, это не доступное по картам. */
     val creditDebt: Kop
         get() = if (estimates.isNotEmpty()) {
             Kop(estimates.sumOf { it.rubDebt.v })
@@ -207,7 +207,7 @@ class MoneyView(
             Kop(ownAccounts.sumOf { it.debt.v })
         }
 
-    /** Можно расплатиться: свои деньги плюс свободный лимит. */
+    /** Можно расплатиться: свои деньги плюс доступное по картам. */
     val canPayNow: Kop get() = ownMoney + freeCredit
 
     /** Обязательства не покрываются даже при нулевой жизни. */

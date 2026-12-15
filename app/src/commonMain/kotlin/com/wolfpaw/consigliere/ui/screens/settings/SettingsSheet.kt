@@ -76,6 +76,11 @@ fun SettingsSheet(
      */
     showHeader: Boolean = true,
 ) {
+    // Сообщение переноса файла живёт до ухода с экрана: на чужом экране оно не всплывает (`B-493`).
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { com.wolfpaw.consigliere.ui.FileTransfer.message = null }
+    }
+
     var note by remember { mutableStateOf<String?>(null) }
     var lockAsk by remember { mutableStateOf<String?>(null) }
     // Форма «ставка с даты»: день, новое число и своё сообщение об ошибке.
@@ -148,7 +153,7 @@ fun SettingsSheet(
                         lineHeight = 18.sp,
                     )
                 }
-                KitButton("Применить", Modifier.fillMaxWidth().testTag("key-rate-save"), fullWidth = true) {
+                KitButton("Применить", Modifier.fillMaxWidth().testTag("key-rate-save"), secondary = true, fullWidth = true) {
                     val bp = parseBpText(typed)
                     if (bp == null) {
                         problem = "Нужно число процентов, например 16 или 16,5"
@@ -218,7 +223,7 @@ fun SettingsSheet(
                             lineHeight = 18.sp,
                         )
                     }
-                    KitButton("Сохранить", Modifier.fillMaxWidth().testTag("key-rate-new-save"), fullWidth = true) {
+                    KitButton("Сохранить", Modifier.fillMaxWidth().testTag("key-rate-new-save"), secondary = true, fullWidth = true) {
                         val bp = parseBpText(rateTyped)
                         if (bp == null) {
                             rateProblem = "Нужно число процентов, например 16 или 16,5"
@@ -269,7 +274,7 @@ fun SettingsSheet(
                         lineHeight = 18.sp,
                     )
                 }
-                KitButton("Применить", Modifier.fillMaxWidth().testTag("inflation-save"), fullWidth = true) {
+                KitButton("Применить", Modifier.fillMaxWidth().testTag("inflation-save"), secondary = true, fullWidth = true) {
                     val bp = parseBpText(typed)
                     if (bp == null) {
                         problem = "Нужно число процентов, например 4 или 4,5"
@@ -371,7 +376,7 @@ fun SettingsSheet(
                             lineHeight = 18.sp,
                         )
                     }
-                    KitButton("Сохранить", Modifier.fillMaxWidth().testTag("deduction-used-save"), fullWidth = true) {
+                    KitButton("Сохранить", Modifier.fillMaxWidth().testTag("deduction-used-save"), secondary = true, fullWidth = true) {
                         val sum = if (usedText.isBlank()) {
                             com.wolfpaw.consigliere.core.Kop(0)
                         } else {
@@ -522,25 +527,6 @@ fun SettingsSheet(
                     }
                 }
             }
-        }
-    }
-
-    @Composable
-    fun restorePreview(name: String) {
-        val preview = remember(name) { state.peekBackup(name) }
-        when (preview) {
-            is com.wolfpaw.consigliere.data.LoadResult.Ok -> KitLabel(backupSummary(preview.profile))
-            is com.wolfpaw.consigliere.data.LoadResult.Failed -> Text(
-                "Копия не читается: " + preview.reason,
-                color = Kit.Danger,
-                fontSize = KitType.Label.sp,
-                lineHeight = 18.sp,
-            )
-            com.wolfpaw.consigliere.data.LoadResult.Empty -> Text(
-                "Копия пуста: восстанавливать нечего.",
-                color = Kit.Warn,
-                fontSize = KitType.Label.sp,
-            )
         }
     }
 

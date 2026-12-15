@@ -42,7 +42,13 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
  * Никаких советов и оценок «хорошо или плохо»: только числа и подписи.
  */
 @Composable
-fun ReportSheet(state: AppState, onClose: () -> Unit) {
+fun ReportSheet(
+state: AppState, onClose: () -> Unit) {
+    // Сообщение переноса файла живёт до ухода с экрана: на чужом экране оно не всплывает (`B-493`).
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { com.wolfpaw.consigliere.ui.FileTransfer.message = null }
+    }
+
     val engine = state.engine ?: return
     val profile = state.profile ?: return
     var year by remember { mutableStateOf(state.asOf.y) }
@@ -169,7 +175,8 @@ fun ReportSheet(state: AppState, onClose: () -> Unit) {
                 }
                 KitButton(
                     text = "Выгрузить операции",
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("report-ops"), fullWidth = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("report-ops"),
+                    secondary = true, fullWidth = true,
                 ) {
                     when {
                         exportOps == null ->
@@ -183,7 +190,8 @@ fun ReportSheet(state: AppState, onClose: () -> Unit) {
                 KitLabel("Отчёт для печати: одна страница, открывается в браузере для печати или PDF.")
                 KitButton(
                     text = "Печать",
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("report-html"), fullWidth = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("report-html"),
+                    secondary = true, fullWidth = true,
                 ) {
                     // Одна страница HTML: открывается в браузере, оттуда печать или сохранение в PDF.
                     if (exportHtml == null) {

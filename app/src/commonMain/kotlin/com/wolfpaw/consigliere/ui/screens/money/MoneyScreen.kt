@@ -165,6 +165,14 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     var slipOf by remember { mutableStateOf<Pair<com.wolfpaw.consigliere.core.model.JobId, com.wolfpaw.consigliere.core.YearMonth>?>(null) }
     // Кнопка «плюс» на виджете просит записать трату (B-48): лист открывается сразу, без хождения
     // по экрану. Просьба одноразовая: снимается, как только лист открыт.
+    // Кнопка «Сверить» в карточке карты и счёта просит тот же список «На счетах», что блок сумм
+    // и строка сверки (`B-462`): отдельного листа сверки нет с волны 221.
+    LaunchedEffect(state.reconcileOpen) {
+        if (state.reconcileOpen) {
+            state.reconcileOpen = false
+            accountsOpen = true
+        }
+    }
     LaunchedEffect(state.recordRequest) {
         if (!state.recordRequest) return@LaunchedEffect
         state.recordSpendTaken()
@@ -237,21 +245,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 .mapValues { (_, rows) -> Kop(rows.sumOf { it.amount.v }) }
         }
         // Слова владельца 09.12: «Категории трат» стоят прямо над лентой «Декабрь по дням».
+        // Порядок блоков задаёт одна функция: экран его не переставляет (`B-505`).
         val blocks = moneyBlocks(
             spend = spend != null,
             tips = tips.isNotEmpty(),
             level = now.levelAboveCapacity && !now.short,
             confirm = now.pending.isNotEmpty(),
-        ).let { list ->
-            // Блок «Категории трат» стоит прямо над заголовком ленты «Декабрь по дням»:
-            // сначала категории, потом сами записи.
-            if (MoneyBlock.SPEND !in list) list else {
-                val rest = list.filter { it != MoneyBlock.SPEND }.toMutableList()
-                val at = rest.indexOf(MoneyBlock.FEED).let { if (it < 0) rest.size else it }
-                rest.add(at, MoneyBlock.SPEND)
-                rest
-            }
-        }
+        )
         // Сколько строк стоит до ленты: по этому числу прокрутка находит новую запись.
         val feedHeaderItems = (if (showBlank) 1 else 0) +
             (if (state.backupSource != null) 1 else 0) +
@@ -333,6 +333,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     MoneyBlock.WARN -> MonthWarnBlock(
                         cards = warnCards(
                             setAside = setAsideForWarn,
+                            // Свои деньги решают, красное это или спокойная строка (`B-527`):
+                            // сумму берёт движок из остатков счетов, экран её не считает.
+                            ownMoney = now.ownMoney,
                             shorts = monthShorts,
                             // Обеспеченность считает движок: доход ИЛИ перевод, в том числе
                             // по расписанию (слова владельца 05.12, `B-313`).
@@ -1007,16 +1010,18 @@ private fun androidx.compose.foundation.layout.RowScope.Segment(
  * Суммы главного: три числа всегда, без сворачивания.
  *
  * Решение владельца 03.12: «Верни отображение трех сумм на главном экране». Свернуть надо было
- * верхнюю информацию в окне сверки на «Плане», а не этот блок: свои деньги, свободный лимит карт
+ * верхнюю информацию в окне сверки на «Плане», а не этот блок: свои деньги, доступно по картам
  * и накопления это три разные величины, и складывать их нельзя.
  */
 /**
- * Подпись свободного лимита карт одна на всё приложение (решение владельца 03.12, `B-284`).
+ * Подпись лимита карты одна на всё приложение (решения владельца 03.12 и 12.12, `B-284`, `B-496`).
  *
- * До волны 160 одна и та же величина называлась двумя словами: в строке крупного шрифта
- * свободным лимитом карт, в трёх суммах кредитным. Владелец выбрал второе.
+ * `[СЛОВА]` 12.12, вопрос В8 ревью: «Вариант В, «Доступно по картам» везде». До волны 245 одно
+ * и то же число называлось двумя словами: на главном и в сверке одним, в карточке карты и в мастере
+ * другим. Число при этом одно: лимит карты минус долг, переплата в него не входит и своим деньгам
+ * оно не равно. Прежних двух слов в коде экранов нет: их держит `CardAvailableLabelTest`.
  */
-internal const val CREDIT_LIMIT_LABEL: String = "Кредитный лимит"
+internal const val CARD_AVAILABLE_LABEL: String = "Доступно по картам"
 
 @Composable
 private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
@@ -1041,14 +1046,14 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
             // подпись слева, число справа, как в остальных строках приложения.
             MetricLine(KitIcon.CASH, "Свои деньги", now.ownMoney)
             MetricDivider()
-            MetricLine(KitIcon.CARD, CREDIT_LIMIT_LABEL, now.freeCredit)
+            MetricLine(KitIcon.CARD, CARD_AVAILABLE_LABEL, now.freeCredit)
             MetricDivider()
             MetricLine(KitIcon.TARGET, "Накопления", now.savings)
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Metric(Modifier.weight(1f), KitIcon.CASH, "Свои деньги", now.ownMoney)
                 VerticalDivider()
-                Metric(Modifier.weight(1f), KitIcon.CARD, CREDIT_LIMIT_LABEL, now.freeCredit)
+                Metric(Modifier.weight(1f), KitIcon.CARD, CARD_AVAILABLE_LABEL, now.freeCredit)
                 VerticalDivider()
                 Metric(Modifier.weight(1f), KitIcon.TARGET, "Накопления", now.savings)
             }
@@ -1073,7 +1078,8 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
         if (missing.isNotEmpty()) {
             Text(
                 "Валютные счета ждут курс: " + missing.joinToString(", ") { foreignAmount(it) } +
-                    ". В рубли они попадут, когда появится курс; он вводится в «Данных», раздел «Валюты и курсы».",
+                    ". В рубли они попадут, когда появится курс; его можно вписать в строке счёта при сверке " +
+                    "или в «Данных», раздел «Валюты и курсы».",
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).testTag("now-rate-missing"),
                 color = Kit.Warn,
                 fontSize = KitType.Caption.sp,
@@ -1195,14 +1201,9 @@ internal fun metricsTalk(
     savings: com.wolfpaw.consigliere.core.Kop,
     last: com.wolfpaw.consigliere.core.Date?,
 ): String = "Сверить остатки. Свои деньги " + rubAmount(own) +
-    ". " + CREDIT_LIMIT_LABEL + " " + rubAmount(credit) +
+    ". " + CARD_AVAILABLE_LABEL + " " + rubAmount(credit) +
     ". Накопления " + rubAmount(savings) + ". " + reconcileStamp(last)
 
-/** Строка включённого сценария на главном: название и кнопка в «План». */
-internal const val SCENARIO_ON_TITLE: String = "Сценарий включён"
-
-/** Кнопка строки: одно слово, полная формулировка в названии (правило 28.11, `B-85`). */
-internal const val SCENARIO_ON_BUTTON: String = "Открыть"
 
 
 /**

@@ -40,6 +40,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -145,7 +147,9 @@ internal class PlanRow(
     val capital: Kop,
 ) {
     val income: Kop get() = month.incomeSum
-    val life: Kop get() = month.level
+
+    /** Жизнь месяца это сумма лимитов частей (`B-498`), а без частей уровень месяца. */
+    val life: Kop get() = month.lifeLimit
 
     /** Обязательные платежи: кредиты и платежи по счетам. Досрочка и цели сюда не входят (`B-121`). */
     val setAside: Kop get() = Kop(loans.v + bills.v)
@@ -590,7 +594,7 @@ private fun PlanHead(layout: PlanLayout, scroll: ScrollState) {
         Row(Modifier.width(layout.numbersViewport).planDivider().horizontalScroll(scroll)) {
             Row(Modifier.width(layout.numbersContent).padding(end = TablePad)) {
                 layout.columns.forEachIndexed { index, column ->
-                    HeadCell(column.title, layout.widths[index], layout.headSize, column.tag)
+                    HeadCell(column.title, layout.widths[index], layout.headSize, column.tag, column.talk)
                 }
             }
         }
@@ -672,7 +676,7 @@ private class PartLine(
 )
 
 /** Копейки части месяца: из них печатаются ячейки. */
-private class PartSums(
+internal class PartSums(
     val income: Long,
     val loans: Long,
     val bills: Long,
@@ -690,11 +694,16 @@ private class PartSums(
  * Складываемые колонки печатаются с подгонкой ([fitPartsText]): сумма ячеек частей равна числу месяца.
  * Считаются они в копейках, подгонка живёт только в печати.
  */
-private fun partLines(row: PlanRow, today: Date): List<PartLine> {
-    val month = row.month
+/**
+ * Суммы по частям месяца: доход и обязательства своего отрезка, жизнь части, её изменение и резерв.
+ *
+ * Считается один раз и для таблицы, и для проверки: конец последней части обязан совпасть
+ * с деньгами на конец месяца (`B-499`).
+ */
+internal fun partSums(month: MonthBudget): List<PartSums> {
     if (month.parts.isEmpty()) return emptyList()
     var balance = month.moneyStart.v
-    val sums = month.parts.map { part ->
+    return month.parts.map { part ->
         val income = month.income.filter { part.contains(it.date) }.sumOf { it.amount.v }
         val obligations = month.obligations.filter { part.contains(it.date) }
         fun sum(prefix: String) = obligations.filter { it.ref.startsWith(prefix) }.sumOf { it.amount.v }
@@ -703,10 +712,21 @@ private fun partLines(row: PlanRow, today: Date): List<PartLine> {
         val prepay = sum("prepay:")
         val goals = sum("goal:")
         val life = part.allotted.v
-        val delta = income - obligations.sumOf { it.amount.v } - life
+        // Те же три статьи, что у месяца (`B-501`): переводы, свои деньги карты и поправка сверки.
+        // Без них конец части не сходился с месяцем: 14 000 и 24 000 при месяце 15 000 (`B-499`).
+        val transfers = month.transfers.filter { part.contains(it.date) }.sumOf { it.free.v }
+        val own = month.ownGains.filter { part.contains(it.date) }.sumOf { it.amount.v }
+        val correction = month.correctionByPart[part.start]?.v ?: 0L
+        val delta = income - obligations.sumOf { it.amount.v } - life + transfers + own + correction
         balance += delta
         PartSums(income, loans, bills, prepay, goals, life, delta, balance)
     }
+}
+
+private fun partLines(row: PlanRow, today: Date): List<PartLine> {
+    val month = row.month
+    if (month.parts.isEmpty()) return emptyList()
+    val sums = partSums(month)
     // Печать по колонкам: целое берётся из строки месяца, иначе подгонять не к чему.
     fun fit(values: List<Kop>, column: PlanColumn): List<String> =
         row.value(column)?.let { fitPartsText(values, it) } ?: values.map { rubRoundText(it) }
@@ -751,13 +771,12 @@ private fun partLabel(start: Date, end: Date): String =
  */
 internal fun fitPartsText(values: List<Kop>, whole: Kop): List<String> {
     val rubles = values.map { rubRoundValue(it) }.toMutableList()
-    var rest = rubRoundValue(whole) - rubles.sum()
-    var i = 0
-    while (rest != 0L && i < rubles.size) {
-        val step = if (rest > 0L) 1L else -1L
-        rubles[i] += step
-        rest -= step
-        i += 1
+    val rest = rubRoundValue(whole) - rubles.sum()
+    // Рубль подгонки идёт в самую крупную часть, а не в первую по порядку: часть с нулём
+    // печаталась как «1 ₽», и человек видел деньги там, где их не было (`B-500`).
+    if (rest != 0L && rubles.isNotEmpty()) {
+        val biggest = values.indices.maxByOrNull { kotlin.math.abs(values[it].v) } ?: 0
+        rubles[biggest] += rest
     }
     return rubles.map { rublesText(it) }
 }
@@ -818,11 +837,19 @@ private fun Modifier.planDivider(): Modifier = drawWithContent {
     drawRect(color = Kit.Line, size = Size(1.dp.toPx(), size.height))
 }
 
+/**
+ * Заголовок колонки: на экране сокращение ради ширины, диктору полное слово (`B-491`).
+ * «Обязат.» без точек читается как обрубок, поэтому подпись для озвучки приходит отдельно.
+ */
 @Composable
-private fun HeadCell(text: String, width: Dp, size: TextUnit, tag: String) {
+private fun HeadCell(text: String, width: Dp, size: TextUnit, tag: String, talk: String = text) {
     Text(
         text,
-        modifier = Modifier.width(width).padding(end = CellGap).testTag(tag),
+        modifier = Modifier
+            .width(width)
+            .padding(end = CellGap)
+            .testTag(tag)
+            .semantics { if (talk != text) contentDescription = talk },
         color = Kit.Muted,
         fontSize = size,
         fontWeight = FontWeight.Medium,
@@ -1021,15 +1048,35 @@ private fun shortMonthName(m: Int): String = listOf(
     "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
 )[(m - 1).coerceIn(0, 11)]
 
+/**
+ * Как озвучка называет строку: месяц с годом или только год (`B-482`).
+ *
+ * У года части месяца к нему не относятся, и «Январь 2026» звучало как январь, а не как весь год.
+ */
+internal fun talkTitle(ym: YearMonth, isYear: Boolean): String =
+    if (isYear) ym.y.toString() else monthTitle(ym.m) + " " + ym.y
+
+/**
+ * Что озвучка обещает по нажатию. У года раскрывать нечего: он только называет год словами,
+ * а не зовёт нажать (`B-482`).
+ */
+internal fun talkTail(isYear: Boolean, expanded: Boolean): String = when {
+    isYear -> "Год: суммы месяцев и остатки на конец года."
+    expanded -> "Нажмите, чтобы свернуть части месяца."
+    else -> "Нажмите, чтобы раскрыть части месяца."
+}
+
 /** Что прочитает человек и озвучка: вся строка таблицы словами выбранного набора. */
 private fun rowDescription(row: PlanRow, columns: List<PlanColumn>, current: Boolean, expanded: Boolean): String {
     val head = if (current) "Текущий месяц " else ""
-    val tail = if (expanded) "Нажмите, чтобы свернуть части месяца." else "Нажмите, чтобы раскрыть части месяца."
+    // У года нет частей месяца: это и есть признак строки года.
+    val isYear = row.month.parts.isEmpty()
+    val tail = talkTail(isYear, expanded)
     val values = columns
         .filter { it != PlanColumn.MONTH }
         .joinToString(", ") { column ->
             val value = row.value(column)
             column.talk + " " + if (value == null) "нет данных" else rubRoundText(value) + " рублей"
         }
-    return head + monthTitle(row.month.ym.m) + " " + row.month.ym.y + ": " + values + ". " + tail
+    return head + talkTitle(row.month.ym, isYear) + ": " + values + ". " + tail
 }

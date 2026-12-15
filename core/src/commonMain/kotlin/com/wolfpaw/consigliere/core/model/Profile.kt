@@ -1,5 +1,6 @@
-package com.wolfpaw.consigliere.core.model
+﻿package com.wolfpaw.consigliere.core.model
 
+import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
@@ -107,7 +108,7 @@ data class Account(
      */
     val holdsFreeMoney: Boolean get() = !savings && kind != Kind.CREDIT_CARD
 
-    /** Свободный лимит: сколько можно потратить с кредитной карты. */
+    /** Сколько можно взять в долг по карте, лимит минус долг. На экране это «Доступно по картам» (`B-496`). */
     val free: Kop get() = if (kind == Kind.CREDIT_CARD) Kop((limit.v - debt.v).coerceAtLeast(0)) else Kop(0)
 
     /** Чистые деньги счёта: свои минус долг. */
@@ -177,9 +178,16 @@ data class Rate(val on: Date, val currency: String, val ppm: Long) {
 @Serializable
 data class BankLine(val amount: Kop, val until: Date, val min: Boolean = false)
 
-/** Как считается льготный период. */
+/**
+ * Как считается льготный период карты.
+ *
+ * `MONTHS`: месяцы прибавляются к дате покупки, 25 декабря и 3 месяца это 25 марта.
+ * `MONTH_FIRST`: месяц покупки считается первым, льгота кончается последним днём N-го месяца,
+ * 25 декабря и 3 месяца это 28 февраля. Правило выбирается у каждой карты (`B-495`).
+ * `STATEMENT` и `PURCHASE` считают дни от ближайшей выписки и от дня покупки.
+ */
 @Serializable
-enum class GraceMode { MONTHS, STATEMENT, PURCHASE }
+enum class GraceMode { MONTHS, MONTH_FIRST, STATEMENT, PURCHASE }
 
 /** Изменение условий карты с даты: ставка после льготы, минимальный платёж, условия снятия. */
 @Serializable
@@ -195,7 +203,7 @@ data class CardChange(
 @Serializable
 data class CardTerms(
     val mode: GraceMode = GraceMode.MONTHS,
-    /** Длина льготы: месяцы для [GraceMode.MONTHS], дни для STATEMENT и PURCHASE. */
+    /** Длина льготы: месяцы для MONTHS и MONTH_FIRST, дни для STATEMENT и PURCHASE. */
     val grace: Int = 0,
     val statementDay: Int = 1,
     /** Ставка после льготы, процентов годовых. */
@@ -962,6 +970,12 @@ data class Withholding(
 enum class IncomeKind(val label: String) {
     SELF_EMPLOYED("Самозанятость"),
     CONTRACT("Договор ГПХ"),
+    /** Оплата за результат: сумму заранее не знает никто, табель и аванс не спрашиваются. */
+    PIECEWORK("Сдельная"),
+    /** Индивидуальный предприниматель: свой налоговый режим, ставку человек задаёт сам. */
+    IP("ИП"),
+    /** Авторские: гонорар за произведение или изобретение. */
+    ROYALTY("Авторские"),
     RENT("Аренда"),
     ALLOWANCE("Пособие"),
     OTHER("Другое"),
@@ -970,14 +984,9 @@ enum class IncomeKind(val label: String) {
 /**
  * Что от диапазона «от и до» идёт в план: минимум, средняя, максимум или своё число.
  *
- * По умолчанию минимум: осторожный план берёт нижнюю границу (свойство 2.14), а человек выбирает
- * оценку сам и видит её числом. Когда суммы не бывает разной ([IncomeSource.amountTo] пусто),
- * выбор ни на что не влияет.
- *
- * Своя сумма (решение владельца 29.11, `B-100`) стоит рядом с тремя оценками: человек ждёт 12 000,
- * хотя заказы бывают от 8 000 до 15 000. Она не обязана попадать в границы: ожидание может быть
- * и больше прежнего максимума. Своё число не введено, значит берётся нижняя граница, и выбор ни на что
- * не влияет, как при одной сумме.
+ * Диапазон больше не спрашивается (решение владельца 12.12, `B-483`, `B-512`): сумма одна, и её задаёт
+ * человек. Тип остался ради файлов, записанных до этой правки: у такого дохода в плане по-прежнему стоит
+ * выбранная оценка, и прошлое не пересчитывается. Новый доход пишется одной суммой.
  */
 @Serializable
 enum class IncomeEstimate(val label: String) {
@@ -988,11 +997,13 @@ enum class IncomeEstimate(val label: String) {
 }
 
 /**
- * Сумма, которая идёт в план: одна сумма или выбранная оценка диапазона.
+ * Сумма, которая идёт в план: одна сумма или выбранная оценка старого диапазона.
  *
  * Функция одна на модель и интерфейс: лист доходов показывает ту же цифру, что попадёт в план,
  * и второго расчёта на экране нет. Середина округляется половиной от нуля: 25 000,01 и 25 000,02
  * дают 25 000,02. Своё число [own] берётся как есть; пустое даёт осторожную нижнюю границу.
+ *
+ * Новый доход идёт одной суммой, поэтому оценка для него не считается: диапазона у него нет.
  */
 fun plannedIncome(amount: Kop, amountTo: Kop?, estimate: IncomeEstimate, own: Kop? = null): Kop {
     val to = amountTo ?: return amount
@@ -1005,13 +1016,26 @@ fun plannedIncome(amount: Kop, amountTo: Kop?, estimate: IncomeEstimate, own: Ko
 }
 
 /**
+ * Сколько остаётся на руки с суммы [sum] при ставке [taxBp]: налог округляется до целого рубля (FIN-MONEY).
+ *
+ * Одна функция на модель и мастер: карточка фриланса показывает «на руки» тем же счётом, что и план,
+ * и второго расчёта на экране нет. 80 000 под 4 процента дают налог 3 200 и на руки 76 800.
+ */
+fun netAfterTax(sum: Kop, taxBp: Bp): Kop {
+    val raw = divRound(sum.v * taxBp.v, 10_000)
+    val tax = divRound(raw, 100) * 100
+    return Kop(sum.v - tax)
+}
+
+/**
  * Источник дохода, который не является работой: у него нет табеля, отпускных и больничных.
  *
  * Сумма приходит в свой день месяца. Налог удерживается ставкой [taxBp] (НПД 4 процента = 400 bp),
  * потому что человек получает уже за вычетом налога. Работа остаётся [Job]: там бухгалтерский расчёт.
  *
- * Сумма бывает разной: тогда [amount] это нижняя граница, [amountTo] верхняя, а в план идёт выбранная
- * [estimate]. Диапазон хранится отдельно от оценки и не теряется.
+ * Сумма одна: примерная сумма в месяц. Диапазон «от и до» ([amountTo], [estimate], [ownAmount])
+ * остался только у файлов, записанных до 12.12: у такого дохода в план идёт выбранная оценка,
+ * а правка на экране оставляет ту же сумму одной. Новых диапазонов не появляется.
  */
 @Serializable
 data class IncomeSource(
@@ -1056,12 +1080,7 @@ data class IncomeSource(
      * в копейках и дополнительно округляется до целого рубля (FIN-MONEY): 26 042 под 4 процента
      * дают налог 1 042 и на руки 25 000.
      */
-    fun net(): Kop {
-        val sum = planned()
-        val raw = divRound(sum.v * taxBp.v, 10_000)
-        val tax = divRound(raw, 100) * 100
-        return Kop(sum.v - tax)
-    }
+    fun net(): Kop = netAfterTax(planned(), taxBp)
 }
 
 /**
@@ -1422,18 +1441,32 @@ fun Profile.withCashAccount(): Profile {
 }
 
 /**
- * Исправление ошибки ввода, которую нашёл владелец 07.12: сумма на цели жила в двух полях.
+ * Сумма на цели, которая на самом деле была досрочкой, возвращается в досрочку.
  *
- * Раньше здесь же молча обнулялись «свои деньги» карты, если `balance == limit - debt`.
- * Это правило не отличает ошибку ввода от настоящей переплаты: лимит 100 000, долг 60 000
- * и свои 40 000 дают то же равенство. Поэтому автопочинка убрана: профиль загружается как есть,
- * подозрение показывается человеку ([cardOwnSuspects]), а исправление делает он сам
- * ([withCardOwnZero]). Прошлое не переписывается: старые наблюдения остаются, новое добавляется.
+ * До 12.12 загрузка подставляла `goalsBudget` из досрочки (`prepay`). Сумма записывалась в профиль
+ * при следующем сохранении, и стратегия целей уводила её в подушку с текущего месяца, хотя досрочка
+ * задана с [Profile.prepayFrom]. Слова владельца 12.12: 30 000 начинают отдаваться в феврале 2027
+ * и сначала кредитам. Если сумма равна досрочке и месяц её начала не задан, это след автоподстановки:
+ * `goalsBudget` убирается, и деньги снова идут досрочкой. Всё остальное остаётся как есть.
  */
-fun Profile.repairedCardsAndGoals(): Profile {
-    if (demo) return this
-    if (goalsBudget == null && prepay.v > 0L) return copy(goalsBudget = prepay)
-    return this
+fun Profile.prepayNotGoal(): Profile {
+    if (goalsFrom != null) return this
+    if (goalsBudget == null || goalsBudget != prepay) return this
+    return copy(goalsBudget = null)
+}
+
+/**
+ * История курсов с новыми записями: запись на ту же дату и валюту заменяет прежнюю, а не добавляет
+ * вторую (это исправление, а не вторая история). Порядок тот же, что на экране валют: по дате и коду.
+ *
+ * Так сверка кладёт курс, введённый в строке валютного счёта, в историю на дату сверки
+ * (решение владельца 12.12, `B-463`): запись одна на день и валюту, повтор затирает прежнюю.
+ */
+fun Profile.withRates(fresh: List<Rate>): Profile {
+    if (fresh.isEmpty()) return this
+    val replaced = fresh.map { Currencies.code(it.currency) to it.on }.toSet()
+    val kept = rates.filterNot { Currencies.code(it.currency) to it.on in replaced }
+    return copy(rates = (kept + fresh).sortedWith(compareBy({ it.on }, { it.currency })))
 }
 
 /**
@@ -1696,10 +1729,17 @@ data class InvestmentTool(
      * Стоимость вложения в валюте счёта: количество на текущую цену, а без позиции сумма руками.
      * Это то, что лежит в деньгах счёта сейчас.
      */
-    val value: Kop get() = if (hasPosition) {
-        Kop(com.wolfpaw.consigliere.core.divRound(quantityMilli * price!!.v, 1000))
-    } else {
-        amount
+    val value: Kop get() = if (hasPosition) positionValue(quantityMilli, price!!) else amount
+
+    companion object {
+        /**
+         * Стоимость позиции: количество в тысячных долях на цену (`B-485`).
+         *
+         * Одна формула на модель и лист: раньше лист считал её своей строкой, и правка модели
+         * не доходила до экрана.
+         */
+        fun positionValue(quantityMilli: Long, price: Kop): Kop =
+            Kop(com.wolfpaw.consigliere.core.divRound(quantityMilli * price.v, 1000))
     }
 
     /** Вложено при покупке: количество на цену покупки, а без позиции та же сумма. */

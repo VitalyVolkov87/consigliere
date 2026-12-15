@@ -77,9 +77,12 @@ internal sealed interface WarnCard {
  * [fundedAccounts] это счета, которым план приносит деньги: доход или перевод ([Engine.fundedAccounts]).
  * Счёт вне этого множества получает карточку «платежи без прихода» вместо минуса.
  * [payByAccount] это обязательные платежи месяца по счетам: число для такой карточки.
+ * [ownMoney] это свои деньги на сегодня ([MoneyView.ownMoney]): ими решается, попадёт ли
+ * отложенное в ленту. Минус, который они покрывают, делом не считается (`B-527`).
  */
 internal fun warnCards(
     setAside: Kop,
+    ownMoney: Kop,
     shorts: List<AccountShort>,
     fundedAccounts: Set<AccountId>,
     payByAccount: Map<AccountId, Kop>,
@@ -88,7 +91,7 @@ internal fun warnCards(
     shorts.filter { it.account in fundedAccounts }
         .sortedBy { it.date.y * 10000 + it.date.m * 100 + it.date.d }
         .forEach { add(WarnCard.Short(it)) }
-    if (setAsideWarns(setAside)) add(WarnCard.SetAside(setAside))
+    if (setAsideWarns(setAside, ownMoney)) add(WarnCard.SetAside(setAside))
     if (!unbound.empty) add(WarnCard.Unbound(unbound))
     // Ответ владельца 05.12, пункт 6В: платежи без прихода стоят в ленте предупреждений последними,
     // а не первой карточкой главного. Срочное дело месяца важнее напоминания о переводе.

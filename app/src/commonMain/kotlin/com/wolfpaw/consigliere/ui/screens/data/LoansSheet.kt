@@ -40,12 +40,12 @@ import com.wolfpaw.consigliere.core.debt.graceLast
 import com.wolfpaw.consigliere.core.debt.differentiatedPayment
 import com.wolfpaw.consigliere.core.debt.monthlyPaymentAt
 import com.wolfpaw.consigliere.core.debt.notSkipping
+import com.wolfpaw.consigliere.core.debt.loanMonthInterest
 import com.wolfpaw.consigliere.core.debt.runAlone
 import com.wolfpaw.consigliere.core.debt.skipsFrom
 import com.wolfpaw.consigliere.core.debt.skipping
 import com.wolfpaw.consigliere.core.debt.withGrace
 import com.wolfpaw.consigliere.core.debt.withoutGrace
-import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
@@ -164,6 +164,7 @@ private fun LoanCard(loan: Loan, asOf: Date, left: Kop, accounts: List<Account>,
         val hint = payoffHint(
             loan.balance, rate, payment, loan.day, asOf.ym, loan.skipsFrom(asOf.ym),
             loan.kind, loan.termMonths, loan.graceFrom, loan.graceMonths,
+            startsOn = loan.startsOn,
         )
         KitLabel(paymentLine(loan, rate, asOf))
         if (loan.kind == PaymentKind.DIFFERENTIATED) {
@@ -286,7 +287,7 @@ private fun LoanForm(
     val typedTerm = termText.trim().toIntOrNull()?.coerceIn(0, 600) ?: 0
     val hint = remember(
         balanceText, rateText, paymentText, termText, dayText, kind, state.asOf,
-        savedSkips, savedGraceFrom, savedGraceMonths,
+        savedSkips, savedGraceFrom, savedGraceMonths, loan?.startsOn,
     ) {
         val rest = parseRubText(balanceText)
         val bp = if (rateText.isBlank()) Bp(0) else parseBp(rateText)?.let { Bp(it.coerceIn(0, 10_000)) }
@@ -295,7 +296,7 @@ private fun LoanForm(
         if (rest != null && bp != null) {
             payoffHint(
                 rest, bp, pay, day, state.asOf.ym, savedSkips, kind, typedTerm,
-                savedGraceFrom, savedGraceMonths,
+                savedGraceFrom, savedGraceMonths, startsOn = loan?.startsOn,
             )
         } else {
             null
@@ -971,7 +972,7 @@ private fun LoanForm(
  * У аннуитета платёж не больше процентов за месяц значит, что остаток не уменьшается: говорим словами.
  * У дифференцированного платёж не задаётся, поэтому такой проверки нет, а срок задаёт человек.
  */
-private class PayoffHint(
+internal class PayoffHint(
     val end: String?,
     val over: Kop,
     val problem: String?,
@@ -981,7 +982,7 @@ private class PayoffHint(
     val last: Kop = Kop(0),
 )
 
-private fun payoffHint(
+internal fun payoffHint(
     balance: Kop,
     rateBp: Bp,
     payment: Kop,
@@ -992,11 +993,22 @@ private fun payoffHint(
     termMonths: Int = 0,
     graceFrom: YearMonth? = null,
     graceMonths: Int = 0,
+    startsOn: Date? = null,
 ): PayoffHint {
     if (kind == PaymentKind.DIFFERENTIATED && termMonths < 1) {
         return PayoffHint(null, Kop(0), "Введите срок: без него дифференцированный платёж не считается.")
     }
-    val monthInterest = Kop(divRound(balance.v * rateBp.v, 120_000L))
+    val probe = Loan(
+        LoanId("probe"), "проверка", balance, rateBp, payment, day.coerceIn(1, 31),
+        startsOn = startsOn,
+        skipMonths = skipMonths.sorted(),
+        kind = kind,
+        termMonths = termMonths,
+        graceFrom = graceFrom,
+        graceMonths = graceMonths,
+    )
+    // Проценты месяца берутся у ядра: у кредита, открытого не в день платежа, они по дням (`B-485`).
+    val monthInterest = loanMonthInterest(probe, balance, from)
     if (kind == PaymentKind.ANNUITY && balance.v > 0L && payment.v <= monthInterest.v) {
         return PayoffHint(
             end = null,
@@ -1005,14 +1017,6 @@ private fun payoffHint(
                 "\u00A0₽. С таким платежом остаток не уменьшается, кредит не закроется.",
         )
     }
-    val probe = Loan(
-        LoanId("probe"), "проверка", balance, rateBp, payment, day.coerceIn(1, 31),
-        skipMonths = skipMonths.sorted(),
-        kind = kind,
-        termMonths = termMonths,
-        graceFrom = graceFrom,
-        graceMonths = graceMonths,
-    )
     val run = runAlone(probe, from)
     val end = run.end
         ?: return PayoffHint(

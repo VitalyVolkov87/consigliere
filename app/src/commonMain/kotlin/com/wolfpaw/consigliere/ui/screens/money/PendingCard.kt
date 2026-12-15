@@ -53,11 +53,14 @@ internal fun PendingCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            KitTitle("Ждут подтверждения")
+            // Заголовок уступает ширину счётчику: на 320 dp счётчик ломался на «1 строк» и «а» (`B-521`).
+            KitTitle("Ждут подтверждения", Modifier.weight(1f))
             KitText(
-                rows.size.toString() + " " + countWord(rows.size, "строка", "строки", "строк"),
+                pendingCountLabel(rows.size),
                 color = Kit.Muted,
                 size = KitType.Label,
+                maxLines = 1,
+                softWrap = false,
             )
         }
         KitLabel(
@@ -69,6 +72,14 @@ internal fun PendingCard(
         }
     }
 }
+
+/**
+ * Счётчик строк одной строкой: число и слово разделены неразрывным пробелом (`B-521`).
+ *
+ * На 320 dp обычный пробел позволял разорвать «1 строка» на «1 строк» и «а» под ним.
+ */
+internal fun pendingCountLabel(n: Int): String =
+    n.toString() + " " + countWord(n, "строка", "строки", "строк")
 
 @Composable
 private fun PendingRow(

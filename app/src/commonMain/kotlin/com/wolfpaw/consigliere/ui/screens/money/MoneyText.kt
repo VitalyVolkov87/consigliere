@@ -146,10 +146,30 @@ internal fun cardPayHint(limit: CardPayLimit): String? = when {
 internal fun cardOwnLabel(money: CardMoney, currency: String): String? =
     if (money.own.v == 0L) null else "Свои деньги на карте: " + moneyText(money.own.v, currency)
 
-/** «Доступно с карты 105 471 ₽, из них кредит 100 000 ₽»: свои деньги кредитом не считаются. */
+/**
+ * «Доступно по картам 100 000 ₽»: лимит минус долг, свои деньги сюда не входят (`B-520`).
+ * Так карточка счёта называет лимит карты; свои деньги стоят рядом отдельным полем.
+ */
+internal fun cardLimitLabel(money: CardMoney, currency: String): String =
+    CARD_AVAILABLE_LABEL + " " + moneyText(money.freeLimit.v, currency)
+
+/**
+ * «Можно потратить с карты 105 471 ₽, из них кредит 100 000 ₽»: свои деньги кредитом не считаются.
+ * Это не лимит карты (`B-529`, ответ владельца 13.12, вариант Б): лимит называется «Доступно по картам».
+ */
+internal const val CARD_SPENDABLE_LABEL: String = "Можно потратить с карты"
+
 internal fun cardAvailableLabel(money: CardMoney, currency: String): String =
-    "Доступно с карты " + moneyText(money.available.v, currency) +
+    CARD_SPENDABLE_LABEL + " " + moneyText(money.available.v, currency) +
         ", из них кредит " + moneyText(money.credit.v, currency)
+
+/**
+ * «Погасить весь кредит: 421 410,68 ₽»: сумма закрытия с процентами по фактическим дням (`B-477`).
+ *
+ * Число приходит из движка (`Engine.closeSumOn`), здесь только слова: второго расчёта нет.
+ */
+internal fun loanCloseLabel(sum: Kop, currency: String): String =
+    "Погасить весь кредит: " + moneyText(sum.v, currency)
 
 /**
  * Что будет с деньгами карты от траты: «Из 6 471 ₽: свои 5 471 ₽, в долг 1 000 ₽». Свои уходят первыми,

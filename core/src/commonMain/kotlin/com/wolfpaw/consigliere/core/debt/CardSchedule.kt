@@ -28,6 +28,11 @@ import com.wolfpaw.consigliere.core.model.of
  * [overpaid]: сколько погашения ушло сверх долга в эту дату. Это не платёж и не долг: излишек становится
  * своими деньгами на карте ([CardMoney.own]), поэтому в [payment] и [debtAfter] его нет.
  */
+/** Покупка по карте. [cash] - снятие наличных или перевод с карты: своя ставка и комиссия. */
+data class CardPurchase(val date: Date, val amount: Kop, val cash: Boolean = false) {
+    init { require(amount.v > 0) { "покупка должна быть положительной: $amount" } }
+}
+
 data class CardRow(
     val date: Date,
     val payment: Kop,
@@ -71,14 +76,15 @@ data class CashDraw(val date: Date, val body: Kop, val fee: Kop = Kop(0)) {
  *   и после льготы, поэтому платежей внутри льготы нет: платить нечего, банк ждёт;
  * - обязательный платёж = `max(долг × minPct, minFixed) + проценты`, но не больше остатка долга
  *   (`min(owed, …)`) - долг закрывается и тогда, когда минимум больше остатка;
- * - проценты по дням: `остаток × rateBp / 10000 × дни / 365`, округление половины от нуля до копейки
+ * - проценты по дням: `остаток × rateBp / 10000 × дни / дни года`, 365 или 366, округление половины от нуля до копейки
  *   (`divRound`) один раз на отрезок; дни считаются от прошлого платежа, для первого - от начала начисления.
  *   Ставка отрезка - `rateOn` дня платежа, то есть смена ставки с даты видна со следующего платежа;
  * - строка банка с `min = true` задаёт сумму платежа: она применяется к последнему дню [CardTerms.minDay]
  *   не позже своего срока [com.wolfpaw.consigliere.core.model.BankLine.until] и не больше остатка долга.
  *   Проценты при этом начисляются как обычно: строка задаёт платёж, а не отменяет проценты;
  * - льгота: пока она идёт, проценты не начисляются (0). Режимы: [GraceMode.MONTHS] - `grace` календарных
- *   месяцев от [from]; [GraceMode.STATEMENT] - от дня выписки первого месяца плюс `grace` дней;
+ *   месяцев от [from]; [GraceMode.MONTH_FIRST] - месяц покупки первый, до конца N-го месяца;
+ *   [GraceMode.STATEMENT] - от дня выписки первого месяца плюс `grace` дней;
  *   [GraceMode.PURCHASE] - от [from] плюс `grace` дней;
  * - разовые погашения [extras] гасят основной долг в свою дату: процент за отрезок считается до этой даты,
  *   с этой даты - на уменьшенный остаток. Сама разовая сумма в [CardRow.principal] не попадает
@@ -97,7 +103,7 @@ data class CashDraw(val date: Date, val body: Kop, val fee: Kop = Kop(0)) {
  *   и округляются до копейки один раз на строку. Ставка снятия ноль значит прежнее поведение:
  *   долга снятия нет, лишних процентов и строк тоже.
  *
- * Допущения, которых требует отсутствие истории покупок (в расчёте с покупками - `cardRun` - их нет):
+ * Допущения графика без истории покупок (старый движок с покупками удалён, `B-464`):
  * - льгота отсчитывается от [from], а не от дня покупки: другого дня у нас нет;
  * - льгота это отсрочка и процентов, и платежа: пока она идёт, обязательного платежа в графике нет,
  *   поэтому первая строка - первый день [CardTerms.minDay] после конца льготы. Долг за это время не меняется;
@@ -162,10 +168,14 @@ fun cardSchedule(
             )
         }
     // Покупки: долг растёт в свой день по обычной ставке карты. Порядок погашения ниже: сначала долг
-    // из выписки банка, потом записанные покупки, последним снятие (как в `cardRun`, `Card.kt`).
+    // из выписки банка, потом записанные покупки, последним снятие.
     val buys = purchases
         .filter { !it.cash && it.date >= from && it.date <= until }
         .sortedBy { it.date }
+    // Покупки, у которых есть срок льготы, идут группами по этому сроку: к нему их тело платится целиком,
+    // иначе льгота потеряна и банк начислит проценты за весь срок (решение владельца 13.12, `B-535`).
+    val slots = LinkedHashMap<Date?, BuySlot>()
+    buys.forEach { p -> slots.getOrPut(purchaseDeadline(card, p.date)) { BuySlot(purchaseDeadline(card, p.date), 0L) } }
     val graceAt = draws.firstOrNull { it.start > it.date }?.start
 
     if (debt.v <= 0L && draws.isEmpty() && prepays.isEmpty() && buys.isEmpty()) return emptyList()
@@ -184,7 +194,7 @@ fun cardSchedule(
     var cashSince = from
     var interest = 0L
     var cashUnpaid = 0L
-    var cashNum = 0L
+    val cashNum = HashMap<Int, Long>()
     var draw = 0
     var prepay = 0
     var buy = 0
@@ -224,14 +234,52 @@ fun cardSchedule(
         return (x - take) to toBought
     }
 
+    /**
+     * Погасить [x] тела записанных покупок: сначала покупки со сроком льготы, раньше срок - раньше платёж.
+     * Возвращает, сколько ушло в покупки. Нужно, чтобы срок льготы платил тело, а не минимум.
+     */
+    fun reduceBought(x: Long): Long {
+        var left = x
+        slots.values
+            .filter { it.left > 0L }
+            .sortedWith(compareBy({ it.deadline == null }, { it.deadline?.epochDay ?: 0L }))
+            .forEach { slot ->
+                val take = minOf(left, slot.left)
+                if (take > 0L) {
+                    slot.left -= take
+                    bought -= take
+                    owed -= take
+                    left -= take
+                }
+            }
+        return x - left
+    }
+
+    /** Тело покупок, у которых срок льготы наступил к дню [day] включительно. */
+    fun dueBought(day: Date): Long = slots.values
+        .filter { it.left > 0L }
+        .filter { slot -> val dl = slot.deadline; dl != null && dl <= day }
+        .sumOf { it.left }
+
+    /** Ближайший срок льготы раньше дня [day]: такой день платит тело сам, до дня платежа. */
+    fun soonestDeadline(day: Date): Date? = slots.values
+        .filter { it.left > 0L }
+        .mapNotNull { slot -> slot.deadline?.takeIf { it < day } }
+        .minOrNull()
+
     /** Начислить проценты до дня [t]: обычные с дня [since], по снятию с дня [cashSince]. */
     fun accrueTo(t: Date) {
         if (t > since) {
-            interest += interestOf(Kop((owed - open).coerceAtLeast(0L)), card.rateOn(next), days(since, t))
+            interest += interestOf(Kop((owed - open).coerceAtLeast(0L)), card.rateOn(next), since, t)
             since = t
         }
         if (t > cashSince) {
-            if (accruing > 0L) cashNum += accruing * card.cashRateOn(next).v * days(cashSince, t)
+            if (accruing > 0L) {
+                val rate = card.cashRateOn(next).v
+                byYearLength(cashSince, t) { length, d ->
+                    cashNum[length] = (cashNum[length] ?: 0L) + accruing * rate * d.toLong()
+                }
+            }
             cashSince = t
         }
     }
@@ -268,6 +316,7 @@ fun cardSchedule(
             val grow = buys[buy].amount.v
             owed += grow
             bought += grow
+            slots[purchaseDeadline(card, buys[buy].date)]?.let { it.left += grow }
             buy++
         }
         if (!graceDone && graceAt == at) {
@@ -282,7 +331,7 @@ fun cardSchedule(
         // платится весь долг. Покупка или снятие в тот же день в долг уже вошли: человек платит после них.
         if (closeIdx < closes.size && closes[closeIdx] == at) {
             val cashPart = cashInterestOf(cashNum).v
-            cashNum = 0L
+            cashNum.clear()
             if (cashPart > 0L) {
                 interest += cashPart
                 cashUnpaid += cashPart
@@ -333,6 +382,52 @@ fun cardSchedule(
         }
     }
 
+    /**
+     * Строка платежа в день [at]: проценты к этому дню и тело, которого требует день.
+     * [bodyDue] это тело покупок со сроком льготы: оно платится первым, до общего порядка погашения.
+     */
+    fun payRow(at: Date, bodyDue: Long) {
+        accrueTo(at)
+        val cashPart = cashInterestOf(cashNum).v
+        cashNum.clear()
+        interest += cashPart
+        cashUnpaid += cashPart
+        val total = owed + interest
+        val line = lines[at]
+        // Строка банка задаёт платёж как есть: она бывает и меньше процентов, тогда проценты не покрыты.
+        val minimum = if (line != null) {
+            line
+        } else {
+            maxOf(Kop(owed).of(card.minPctOn(at)).v, card.minFixedOn(at).v) + interest
+        }
+        // Срок льготы сильнее минимума: покупку надо закрыть в срок, иначе проценты за весь срок.
+        val due = minOf(total, maxOf(minimum, if (bodyDue > 0L) interest + bodyDue else 0L))
+        // Погашение тела не бывает отрицательным: платёж меньше процентов сначала гасит проценты,
+        // а непокрытый остаток процентов остаётся отдельным компонентом и переходит на следующую строку.
+        val interestPaid = minOf(due, interest)
+        var principal = due - interestPaid
+        // Сначала покрываются проценты за покупки, потом за снятие: снятие гасится последним.
+        val otherUnpaid = interest - cashUnpaid
+        val cashPaid = minOf(cashUnpaid, (interestPaid - otherUnpaid).coerceAtLeast(0L))
+        val paidBought = if (bodyDue > 0L) reduceBought(minOf(principal, bodyDue)) else 0L
+        principal -= paidBought
+        val tail = if (principal > 0L) reduce(principal).second else 0L
+        rows += CardRow(
+            date = at,
+            payment = Kop(due),
+            interest = Kop(interestPaid),
+            principal = Kop(due - interestPaid),
+            debtAfter = Kop(owed),
+            uncovered = Kop(interest - interestPaid),
+            cashInterest = Kop(cashPaid),
+            cashBody = Kop(accruing),
+            purchasePaid = Kop(paidBought + tail),
+        )
+        cashUnpaid -= cashPaid
+        interest -= interestPaid
+    }
+
+
     while (owed > 0L || draw < draws.size || prepay < prepays.size || buy < buys.size || !graceDone) {
         if (next > until || rows.size >= MAX_ROWS) break
         // Снятия, покупки и разовые погашения не позже дня платежа: процент за отрезок считается до их дня.
@@ -350,9 +445,31 @@ fun cardSchedule(
             }
         }
 
+        // Срок льготы раньше дня платежа: тело покупки платится в свой срок, иначе льгота потеряна.
+        val deadline = soonestDeadline(next)
+        if (deadline != null) {
+            while (true) {
+                val at = eventAt(deadline, inclusive = true) ?: break
+                processAt(at)
+                if (owed == 0L) {
+                    rows += close(at)
+                    if (draw >= draws.size && buy >= buys.size && prepay >= prepays.size) {
+                        rows += leftovers()
+                        return rows
+                    }
+                }
+            }
+            if (owed > 0L) payRow(deadline, dueBought(deadline))
+            // Что не влезло в платёж срока, теряет льготу и дальше гасится как обычный долг:
+            // иначе срок в прошлом остался бы в очереди навсегда.
+            slots.values.filter { slot -> val dl = slot.deadline; dl != null && dl <= deadline && slot.left > 0L }
+                .forEach { it.deadline = null }
+            continue
+        }
+
         accrueTo(next)
         val cashPart = cashInterestOf(cashNum).v
-        cashNum = 0L
+        cashNum.clear()
         interest += cashPart
         cashUnpaid += cashPart
         // Долга пока нет: платить нечего, строку не пишем, ждём снятия или платежа.
@@ -361,40 +478,38 @@ fun cardSchedule(
             continue
         }
 
-        val total = owed + interest
-        val line = lines[next]
-        val due = if (line != null) {
-            minOf(total, line)
-        } else {
-            minOf(total, maxOf(Kop(owed).of(card.minPctOn(next)).v, card.minFixedOn(next).v) + interest)
-        }
-        // Погашение тела не бывает отрицательным: платёж меньше процентов сначала гасит проценты,
-        // а непокрытый остаток процентов остаётся отдельным компонентом и переходит на следующую строку.
-        val interestPaid = minOf(due, interest)
-        val principal = due - interestPaid
-        // Сначала покрываются проценты за покупки, потом за снятие: снятие гасится последним.
-        val otherUnpaid = interest - cashUnpaid
-        val cashPaid = minOf(cashUnpaid, (interestPaid - otherUnpaid).coerceAtLeast(0L))
-        val paidBought = reduce(principal).second
-        rows += CardRow(
-            date = next,
-            payment = Kop(due),
-            interest = Kop(interestPaid),
-            principal = Kop(principal),
-            debtAfter = Kop(owed),
-            uncovered = Kop(interest - interestPaid),
-            cashInterest = Kop(cashPaid),
-            cashBody = Kop(accruing),
-            purchasePaid = Kop(paidBought),
-        )
-        cashUnpaid -= cashPaid
-        interest -= interestPaid
+        payRow(next, dueBought(next))
         next = paymentDay(card.minDay, after = next)
     }
     // Долг закрыт, а погашения после этого дня ещё есть: они тоже становятся своими деньгами на карте.
     if (owed == 0L) rows += leftovers()
     return rows
 }
+
+/**
+ * Срок льготы покупки [purchase] по условиям карты [card]; null значит, что льготы нет.
+ *
+ * Месяц покупки считается первым (решение владельца, `B-495`): покупка 05.12 при льготе три месяца
+ * закрывается 28 февраля. От выписки: ближайшая выписка плюс дни. От покупки: дата покупки плюс дни.
+ * Одна функция на график карты и на симулятор: второго правила срока быть не должно.
+ */
+fun purchaseDeadline(card: CardTerms, purchase: Date): Date? = when {
+    card.grace <= 0 -> null
+    card.mode == GraceMode.MONTHS || card.mode == GraceMode.MONTH_FIRST -> {
+        var ym = purchase.ym
+        repeat(card.grace - 1) { ym = ym.next() }
+        ym.last
+    }
+    card.mode == GraceMode.STATEMENT -> {
+        val onStatement = purchase.ym.day(card.statementDay)
+        val statement = if (onStatement >= purchase) onStatement else purchase.ym.next().day(card.statementDay)
+        statement.plusDays(card.grace.toLong())
+    }
+    else -> purchase.plusDays(card.grace.toLong())
+}
+
+/** Группа покупок с одним сроком льготы: сколько тела осталось погасить к этому сроку. */
+private class BuySlot(var deadline: Date?, var left: Long)
 
 /** Снятие внутри графика: день записи, рост долга, доля под ставку снятия и день начала её счёта. */
 private class CashMove(val date: Date, val rise: Long, val bearing: Long, val start: Date)
@@ -403,8 +518,25 @@ private class CashMove(val date: Date, val rise: Long, val bearing: Long, val st
 /** Предел графика: 2400 платежей это 200 лет. Дальше расчёт не нужен, а вечный цикл недопустим. */
 private const val MAX_ROWS = 2400
 
-/** Знаменатель годовой ставки: 100 процентов в базисных пунктах умножить на 365 дней (FIN-MONEY, карта без 366). */
-private const val YEAR = 10_000L * 365L
+/** Длина года в днях: 365 или 366. */
+private fun yearLength(year: Int): Int = if (Date.isLeap(year)) 366 else 365
+
+/**
+ * Разбить отрезок [from, to) на куски с одной длиной года: соседние годы одной длины идут одним куском,
+ * чтобы округление было одно (2026 и 2027 дают 365, 2028 даёт 366, решение владельца 12.12, `B-487`).
+ */
+private inline fun byYearLength(from: Date, to: Date, block: (length: Int, days: Int) -> Unit) {
+    var d = from
+    while (d < to) {
+        val length = yearLength(d.y)
+        var next = minOf(to, Date(d.y + 1, 1, 1))
+        while (next < to && yearLength(next.y) == length) {
+            next = minOf(to, Date(next.y + 1, 1, 1))
+        }
+        block(length, days(d, next))
+        d = next
+    }
+}
 
 /**
  * Первый день, когда льгота уже не действует: льгота занимает `[from, конец)`.
@@ -414,6 +546,12 @@ private fun graceCut(card: CardTerms, from: Date): Date? {
     if (card.grace <= 0) return null
     return when (card.mode) {
         GraceMode.MONTHS -> from.plusMonths(card.grace)
+        // Месяц покупки первый: льгота кончается последним днём N-го месяца (`B-495`).
+        GraceMode.MONTH_FIRST -> {
+            var ym = from.ym
+            repeat(card.grace - 1) { ym = ym.next() }
+            ym.last
+        }
         GraceMode.STATEMENT -> {
             val statement = if (card.statementDay >= from.d) from.ym.day(card.statementDay) else from.ym.next().day(card.statementDay)
             statement.plusDays(card.grace.toLong())
@@ -444,15 +582,20 @@ private fun paymentDay(minDay: Int, after: Date): Date {
 /** Дни между датами; отрицательных не бывает: разовое погашение раньше начала начисления считается на начале. */
 private fun days(from: Date, to: Date): Int = maxOf(0, (to.epochDay - from.epochDay).toInt())
 
-/** Проценты за [days] дней на остаток [bal]: остаток × ставка / 10000 × дни / 365, округление до копейки одно. */
-private fun interestOf(bal: Kop, rateBp: Bp, days: Int): Long =
-    if (bal.v <= 0L || rateBp.v <= 0 || days <= 0) 0L else divRound(bal.v * rateBp.v * days.toLong(), YEAR)
+/** Проценты за отрезок [from, to) на остаток [bal]: остаток × ставка / 10000 × дни / дни года, округление по длине года. */
+private fun interestOf(bal: Kop, rateBp: Bp, from: Date, to: Date): Long {
+    if (bal.v <= 0L || rateBp.v <= 0 || to <= from) return 0L
+    var sum = 0L
+    byYearLength(from, to) { length, d -> sum += divRound(bal.v * rateBp.v * d.toLong(), 10_000L * length) }
+    return sum
+}
 
 /**
- * Проценты по снятию из копилки «тело × ставка × дни»: делитель 365 и одно округление до копейки.
- * Одна формула на строку графика и на долг между строками.
+ * Проценты по снятию из копилки «тело × ставка × дни»: числитель накоплен по длине года, каждый кусок
+ * делится на свои дни, округление одно на кусок.
  */
-internal fun cashInterestOf(numerator: Long): Kop = Kop(divRound(numerator, YEAR))
+internal fun cashInterestOf(parts: Map<Int, Long>): Kop =
+    Kop(parts.entries.sumOf { (length, numerator) -> divRound(numerator, 10_000L * length) })
 
 /**
  * Строки банка с `min = true` по дню платежа: сумма строки применяется к последнему дню

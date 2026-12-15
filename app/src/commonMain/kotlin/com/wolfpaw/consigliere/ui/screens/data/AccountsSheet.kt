@@ -35,8 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.cashback.cashbackMonth
 import com.wolfpaw.consigliere.core.engine.unboundOf
+import com.wolfpaw.consigliere.core.fmtMoney
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
@@ -69,8 +71,8 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.title
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.bpText
-import com.wolfpaw.consigliere.ui.screens.money.cardAvailableLabel
-import com.wolfpaw.consigliere.ui.screens.money.cardOwnLabel
+import com.wolfpaw.consigliere.ui.screens.money.CARD_AVAILABLE_LABEL
+import com.wolfpaw.consigliere.ui.screens.money.cardLimitLabel
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 
 /**
@@ -120,7 +122,7 @@ fun AccountsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) 
                 KitLabel("Ни одного счёта: деньги считаются общей суммой, заводить счёт необязательно.")
             }
             accountKinds.forEach { kind ->
-                group(kind, profile.accounts.filter { it.kind == kind }) { editing = it }
+                group(state, kind, profile.accounts.filter { it.kind == kind }) { editing = it }
             }
 
             message?.let {
@@ -145,8 +147,25 @@ fun AccountsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) 
     }
 }
 
+/**
+ * Сумма счёта в его валюте: у рублёвого счёта «₽», у счёта в чужой валюте свой знак и копейки.
+ * Раньше список счетов писал валютный остаток с рублём: 1 000 $ выглядели как 1 000 ₽ (`B-463`).
+ */
+internal fun amountInCurrency(minor: Kop, currency: String): String =
+    if (Currencies.code(currency) == Currencies.rub.code) rubText(minor) + "\u00A0₽"
+    else fmtMoney(minor.v, currency)
+
+/**
+ * Долг счёта на сегодня (`B-475`): у карты его считает движок, у остальных он и есть остаток.
+ *
+ * В профиле у карты лежит долг с прошлой сверки, а покупки и платежи с тех пор его меняют.
+ * Список «На счетах» показывал 94 529 там, где карточка карты и главный уже видели 0.
+ */
+internal fun accountDebtOn(engine: Engine?, acc: Account, asOf: com.wolfpaw.consigliere.core.Date): Kop =
+    if (acc.kind == Account.Kind.CREDIT_CARD) engine?.cardDebtOn(acc, asOf) ?: acc.debt else acc.debt
+
 @Composable
-private fun ColumnScope.group(kind: Account.Kind, list: List<Account>, open: (String) -> Unit) {
+private fun ColumnScope.group(state: AppState, kind: Account.Kind, list: List<Account>, open: (String) -> Unit) {
     if (list.isEmpty()) return
     KitCard {
         Row(
@@ -158,10 +177,14 @@ private fun ColumnScope.group(kind: Account.Kind, list: List<Account>, open: (St
             KitTitle(kind.title)
         }
         list.forEach { acc ->
+            // Сумма в валюте счёта: у долларового счёта рядом знак доллара, а не рубля.
             val money = if (acc.kind == Account.Kind.CREDIT_CARD) {
-                "${rubText(acc.balance)}\u00A0₽ · долг ${rubText(acc.debt)}\u00A0₽"
+                // Долг на сегодня считает движок: в профиле лежит число с прошлой сверки,
+                // и список показывал 94 529 там, где карточка карты уже видела 0 (`B-475`).
+                val debt = accountDebtOn(state.engine, acc, state.asOf)
+                amountInCurrency(acc.balance, acc.currency) + " · долг " + amountInCurrency(debt, acc.currency)
             } else {
-                "${rubText(acc.balance)}\u00A0₽"
+                amountInCurrency(acc.balance, acc.currency)
             }
             // Ставка видна списком: человек ищет, почему по счёту капают проценты (`B-35`).
             val right = if (acc.rateBp.v > 0) money + " · " + bpText(acc.rateBp) + "%" else money
@@ -244,6 +267,8 @@ internal fun AccountForm(
     var debt by remember { mutableStateOf(account?.debt?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var limit by remember { mutableStateOf(account?.limit?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var grace by remember { mutableStateOf(account?.card?.grace?.toString() ?: "0") }
+    // Правило льготы выбирается у каждой карты (`B-495`): месяц покупки первый или дата плюс месяцы.
+    var graceMode by remember { mutableStateOf(account?.card?.mode ?: GraceMode.MONTHS) }
     var rate by remember { mutableStateOf(account?.card?.rateBp?.let { com.wolfpaw.consigliere.ui.screens.money.bpText(it) } ?: "0") }
     var minPct by remember { mutableStateOf(account?.card?.minPctBp?.let { com.wolfpaw.consigliere.ui.screens.money.bpText(it) } ?: "0") }
     var minFixed by remember { mutableStateOf(account?.card?.minFixed?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
@@ -292,7 +317,7 @@ internal fun AccountForm(
         val base = account?.card
         val terms = if (credit) {
             CardTerms(
-                mode = base?.mode ?: GraceMode.MONTHS,
+                mode = graceMode,
                 grace = grace.trim().toIntOrNull()?.coerceIn(0, 120) ?: 0,
                 statementDay = (statementDay.trim().toIntOrNull() ?: 1).coerceIn(1, 31),
                 minDay = (minDay.trim().toIntOrNull() ?: 25).coerceIn(1, 31),
@@ -372,8 +397,8 @@ internal fun AccountForm(
             }
             KitLabel("Суммы счёта в валюте счёта: остаток, долг и лимит.")
 
-            // У карты остаток это переплата сверх долга, а не свободный лимит. Свободный лимит
-            // показан ниже строкой «доступно»: это разные числа, и путать их нельзя.
+            // У карты остаток это переплата сверх долга, а не лимит минус долг. Лимит показан
+            // ниже строкой «Доступно по картам»: это разные числа, и путать их нельзя.
             Field(
                 if (kind == Account.Kind.CREDIT_CARD) "Свои деньги (переплата)" else "Остаток своих денег",
                 balance,
@@ -381,8 +406,8 @@ internal fun AccountForm(
             ) { balance = it }
             if (kind == Account.Kind.CREDIT_CARD) {
                 KitLabel(
-                    "Обычно здесь 0. Это только сумма сверх долга, а не остаток до лимита. " +
-                        "Доступно до лимита считается как лимит минус долг.",
+                    "Обычно здесь 0. Это только сумма сверх долга, а не то, что доступно по картам. " +
+                        CARD_AVAILABLE_LABEL + " считается как лимит минус долг.",
                 )
             }
             Field("Ставка на остаток, % годовых", savedRate, "account-rate") { savedRate = it }
@@ -399,16 +424,43 @@ internal fun AccountForm(
                 }
                 if (onCard != null) {
                     val (card, money) = onCard
-                    cardOwnLabel(money, card.currency)?.let { KitLabel(it) }
-                    KitLabel(cardAvailableLabel(money, card.currency))
+                    KitLabel(cardLimitLabel(money, card.currency))
                 }
                 Field("Долг по карте", debt, "account-debt") { debt = it }
+                // Поле хранит то, что записано, а карточка и главный показывают долг по плану на сегодня.
+                // Когда числа разные, человек видит оба и не думает, что одно из них ошибка (`B-475`).
+                onCard?.let { (card, _) ->
+                    val plan = accountDebtOn(state.engine, card, state.asOf)
+                    if (plan.v != card.debt.v) {
+                        KitLabel(
+                            "На сегодня по плану " + rubText(plan) + " ₽: покупки и платежи уже учтены.",
+                            Modifier.testTag("account-debt-plan"),
+                        )
+                    }
+                }
                 Field("Лимит карты", limit, "account-limit") { limit = it }
                 KitTitle("Условия карты")
                 Field("Ставка после льготы, % годовых", rate, "card-rate") { rate = it }
                 Field("Льгота, месяцев", grace, "card-grace") { grace = it }
+                KitLabel("Как считается льгота")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KitChip("От даты покупки", graceMode == GraceMode.MONTHS, tag = "card-grace-date") {
+                        graceMode = GraceMode.MONTHS
+                    }
+                    KitChip("Месяц покупки первый", graceMode == GraceMode.MONTH_FIRST, tag = "card-grace-month") {
+                        graceMode = GraceMode.MONTH_FIRST
+                    }
+                }
+                KitLabel(
+                    "От даты покупки: 25 декабря и льгота 3 месяца это 25 марта. " +
+                        "Месяц покупки первый: льгота кончается 28 февраля.",
+                )
                 Field("Минимум, % от долга", minPct, "card-min-pct") { minPct = it }
-                Field("Минимум, сумма", minFixed, "card-min-fixed") { minFixed = it }
+                Field("Не ниже суммы, ₽", minFixed, "card-min-fixed") { minFixed = it }
+                KitLabel(
+                    "Минимальный платёж это процент от долга, но не ниже суммы. Оба поля пусты: " +
+                        "платёж не считается, долг не уменьшается.",
+                )
                 Field("День выписки", statementDay, "card-statement-day") { statementDay = it }
                 Field("День платежа", minDay, "card-min-day") { minDay = it }
                 KitLabel("Проценты считаются по дням от долга. Пока идёт льгота, процентов нет.")
@@ -434,7 +486,7 @@ internal fun AccountForm(
                 Field("День выплаты", cashbackDay, "cashback-day") { cashbackDay = it }
                 KitButton(
                     if (cashbackCatsOpen) "Свернуть" else "Категории",
-                    Modifier.fillMaxWidth().testTag("cashback-categories"), fullWidth = true,
+                    Modifier.fillMaxWidth().testTag("cashback-categories"), secondary = true, fullWidth = true,
                 ) { cashbackCatsOpen = !cashbackCatsOpen }
                 if (cashbackCatsOpen) {
                     KitLabel("Повышенный процент по категории. Пустое поле или ноль значат базовый процент.")
@@ -472,7 +524,9 @@ internal fun AccountForm(
                     fullWidth = true,
                 ) {
                     onClose()
+                    // Сверка живёт списком «На счетах» на главном: кнопка ведёт туда, а не в пустоту.
                     state.reconcileOpen = true
+                    state.tab = com.wolfpaw.consigliere.ui.Tab.MONEY
                 }
             }
             KitButton(if (isNew) "Добавить" else "Сохранить", Modifier.fillMaxWidth().testTag("account-save"), fullWidth = true) {
@@ -498,7 +552,7 @@ internal fun AccountForm(
                 if (account!!.kind == Account.Kind.CASH) {
                     KitLabel("Счёт «Наличные» создаётся автоматически и не удаляется: без него трата не к чему привязать.")
                 } else {
-                    KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), fullWidth = true) { onDelete(account) }
+                    KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), danger = true, fullWidth = true) { onDelete(account) }
                 }
             }
         }
@@ -635,11 +689,10 @@ private fun AccountColorRow(selected: Int, onPick: (Int) -> Unit) {
         )
         AccountMarkColors.forEachIndexed { index, color ->
             val number = index + 1
+            // Кружок цвета остаётся 28 dp, область нажатия 48 dp (`B-491`): палец не целится в точку.
             Box(
                 Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(color)
+                    .size(48.dp)
                     .clickable { onPick(number) }
                     .testTag("account-color-" + number)
                     .semantics {
@@ -647,8 +700,16 @@ private fun AccountColorRow(selected: Int, onPick: (Int) -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (selected == number) {
-                    Text("✓", color = Kit.OnCobalt, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(color),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected == number) {
+                        Text("✓", color = Kit.OnCobalt, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

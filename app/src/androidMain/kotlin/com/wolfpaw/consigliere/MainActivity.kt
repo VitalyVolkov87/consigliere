@@ -122,7 +122,9 @@ class MainActivity : ComponentActivity() {
             // не трогает финансовые данные (требование 61).
             drafts = FileDraftStore(dataDir),
             draftStamp = { LocalDateTime.now().format(STAMP_FORMAT) },
-
+            // Виджет читает файл профиля: после каждой записи он должен показывать новые числа,
+            // а не те, что были при последнем запуске приложения (`B-502`).
+            onSaved = { BalanceWidget.refresh(this) },
         )
         // Что просил виджет: запись траты открывается сразу после запуска (B-48).
         takeStartRequest(intent)

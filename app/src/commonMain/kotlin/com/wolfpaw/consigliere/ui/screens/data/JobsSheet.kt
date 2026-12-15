@@ -148,7 +148,13 @@ fun JobsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
 private fun JobCard(job: Job, accounts: List<Account>, open: () -> Unit) {
     val last = job.terms.last()
     val payLine = buildList {
-        add("оклад " + rubText(last.salary) + "\u00A0₽ · аванс " + last.advanceDay + ", зарплата " + last.salaryDay + " числа")
+        add(
+            if (job.hourly && last.hourlyRate.v > 0L) {
+                "ставка " + rubText(last.hourlyRate) + "\u00A0₽ в час · выплаты " + last.advanceDay + " и " + last.salaryDay + " числа"
+            } else {
+                "оклад " + rubText(last.salary) + "\u00A0₽ · аванс " + last.advanceDay + ", зарплата " + last.salaryDay + " числа"
+            },
+        )
         decSalaryLine(last.decSalaryDay).takeIf { it.isNotEmpty() }?.let { add(it) }
     }.joinToString(" · ")
     val end = job.endedOn
@@ -205,6 +211,12 @@ private fun JobForm(
 
     var name by remember { mutableStateOf(job?.name.orEmpty()) }
     var salary by remember { mutableStateOf(last?.salary?.let { rubText(it) }.orEmpty()) }
+    // Почасовая работа: ставка в час вместо оклада. Поля уже есть в модели и в расчёте зарплаты,
+    // лист их не спрашивал, поэтому почасовую из мастера нельзя было ни увидеть, ни поправить.
+    var hourly by remember { mutableStateOf(job?.hourly ?: false) }
+    var hourlyRate by remember {
+        mutableStateOf(last?.hourlyRate?.takeIf { it.v > 0L }?.let { rubText(it) }.orEmpty())
+    }
     var district by remember { mutableStateOf(last?.districtBp?.let { factorText(it) } ?: "1") }
     var north by remember { mutableStateOf(last?.northBp?.let { percentText(it) }.orEmpty()) }
     var advanceDay by remember { mutableStateOf((last?.advanceDay ?: 25).toString()) }
@@ -273,6 +285,13 @@ private fun JobForm(
 
         if (hasMinus(salary)) problems.add("Оклад не может быть отрицательным.")
         val money = parseRubText(salary) ?: Kop(0)
+        if (hasMinus(hourlyRate)) problems.add("Ставка в час не может быть отрицательной.")
+        val hourlyKop = parseRubText(hourlyRate) ?: Kop(0)
+        if (hourly && hourlyRate.isNotBlank() && hourlyKop.v <= 0L) {
+            problems.add("Ставка в час больше нуля: иначе работе нечего дать плану.")
+        }
+        if (!hourly && salary.isBlank()) problems.add("Впишите оклад в месяц.")
+        if (hourly && hourlyRate.isBlank()) problems.add("Впишите ставку в час.")
 
         val districtBp = parseFactorBp(district)
         when {
@@ -369,7 +388,8 @@ private fun JobForm(
         val previous = oldTerms.lastOrNull()
         val candidate = (previous ?: JobTerms(from = startDate ?: asOf, salary = Kop(0))).copy(
             from = previous?.from ?: (startDate ?: asOf),
-            salary = money,
+            salary = if (hourly) Kop(0) else money,
+            hourlyRate = if (hourly) hourlyKop else Kop(0),
             districtBp = Bp(districtBp ?: 0),
             northBp = Bp(northBp ?: 0),
             advanceDay = advanceDayValue ?: 25,
@@ -431,7 +451,7 @@ private fun JobForm(
                 indexMonthValue == null ->
                     problems.add(indexMonthProblem(indexMonth) ?: "Месяц это число от 1 до 12 и год: например 03.2027.")
                 previous == null -> problems.add("Индексация нужна работе с историей условий.")
-                money != previous.salary -> problems.add(
+                !hourly && money != previous.salary -> problems.add(
                     "В способе «Процентом с месяца» новый оклад не вводят: его считает процент. " +
                         "Верните прежний оклад или выберите «Суммой с даты».",
                 )
@@ -475,6 +495,7 @@ private fun JobForm(
                 weekendWork = weekend,
                 startedAt = startDate,
                 endedOn = endDate,
+                hourly = hourly,
                 mode = mode,
                 cycle = cycle,
                 seniorityMonths = seniorityTotal,
@@ -489,6 +510,7 @@ private fun JobForm(
                 weekendWork = weekend,
                 startedAt = startDate,
                 endedOn = endDate,
+                hourly = hourly,
                 mode = mode,
                 cycle = cycle,
                 seniorityMonths = seniorityTotal,
@@ -565,13 +587,33 @@ private fun JobForm(
                 }
 
                 EditLabel("Оплата")
-                JobField(
-                    label = if (last != null) "Оклад в месяц, ₽ · с " + longDate(last.from) else "Оклад в месяц, ₽",
-                    value = salary,
-                    tag = "job-salary",
-                    description = "Оклад в месяц",
-                    numeric = true,
-                ) { salary = moneyInput(it) }
+                // Два вида оплаты (слова владельца 12.12, `B-523`): оклад с табелем или ставка в час.
+                // Расчёт умел почасовую и раньше (`Job.hourly`, `JobTerms.hourlyRate`), но поля для неё не было.
+                ChoiceChips(
+                    options = listOf(false, true),
+                    selected = hourly,
+                    label = { if (it) "Ставка в час" else "Оклад" },
+                    tag = { if (it) "job-pay-hourly" else "job-pay-salary" },
+                    onPick = { hourly = it },
+                )
+                if (hourly) {
+                    JobField(
+                        label = "Ставка в час, ₽",
+                        value = hourlyRate,
+                        tag = "job-hourly-rate",
+                        description = "Ставка в час",
+                        numeric = true,
+                    ) { hourlyRate = moneyInput(it) }
+                    EditNote("Норму часов берём из графика работы: пятидневка, смены или вахта.")
+                } else {
+                    JobField(
+                        label = if (last != null) "Оклад в месяц, ₽ · с " + longDate(last.from) else "Оклад в месяц, ₽",
+                        value = salary,
+                        tag = "job-salary",
+                        description = "Оклад в месяц",
+                        numeric = true,
+                    ) { salary = moneyInput(it) }
+                }
                 JobField(
                     "Районный коэффициент",
                     district,
@@ -579,7 +621,7 @@ private fun JobForm(
                     "Районный коэффициент, множитель",
                     numeric = true,
                 ) { district = numberInput(it) }
-                EditNote("Множитель: 1,2 значит надбавка 20% к окладу.")
+                EditNote("Множитель: 1,2 значит надбавка 20% к начислению.")
                 JobField(
                     "Северная надбавка, %",
                     north,
@@ -1103,7 +1145,10 @@ private fun TermRow(title: String, value: String, tag: String) {
 
 /** Строка истории условий: «50 000 ₽ · районный 1,2 · северная 16%». */
 private fun termsLine(term: JobTerms): String {
-    val parts = mutableListOf("оклад " + rubText(term.salary) + "\u00A0₽")
+    val parts = mutableListOf(
+        if (term.salary.v == 0L && term.hourlyRate.v > 0L) "ставка " + rubText(term.hourlyRate) + "\u00A0₽ в час"
+        else "оклад " + rubText(term.salary) + "\u00A0₽",
+    )
     if (term.districtBp.v > 0) parts.add("районный " + factorText(term.districtBp))
     if (term.northBp.v > 0) parts.add("северная " + percentText(term.northBp) + "%")
     parts.add(term.advanceDay.toString() + " и " + term.salaryDay + " числа")

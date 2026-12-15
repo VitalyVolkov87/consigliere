@@ -81,7 +81,9 @@ fun WithholdingsSheet(state: AppState, onClose: () -> Unit) {
                 KitLabel("Удержаний нет. Это нормально: тогда зарплата приходит целиком.")
             } else {
                 KitCard {
-                    KitTitle("Из выплат")
+                    KitTitle("Из заработка и пенсии")
+                    // База удержания определена владельцем 14.12 (`B-538`): заработок и пенсия.
+                    KitLabel("Считается с аванса, зарплаты, премий, больничных, отпускных и пенсии. Аренда, кэшбэк и проценты по вкладу в базу не входят.")
                     profile.withholdings.forEach { w ->
                         val how = when {
                             w.shareBp.v > 0 && w.amount.v > 0 -> com.wolfpaw.consigliere.ui.screens.money.bpText(w.shareBp) + " % и " + rubText(w.amount) + "\u00A0₽"
@@ -159,7 +161,7 @@ private fun WithholdingForm(
                 }
             }
             if (wh != null) {
-                KitButton("Удалить", Modifier.fillMaxWidth().testTag("withhold-delete"), fullWidth = true) { onDelete(wh) }
+                KitButton("Удалить", Modifier.fillMaxWidth().testTag("withhold-delete"), danger = true, fullWidth = true) { onDelete(wh) }
             }
         }
     }

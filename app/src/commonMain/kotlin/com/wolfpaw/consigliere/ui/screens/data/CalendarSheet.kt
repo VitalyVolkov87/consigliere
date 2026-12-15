@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -93,7 +94,7 @@ fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
             slots.chunked(7).forEach { week ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     week.forEach { d ->
-                        if (d == null) Box(Modifier.weight(1f).size(44.dp)) else DayCell(state, engine, job, d)
+                        if (d == null) Box(Modifier.weight(1f).heightIn(min = 48.dp)) else DayCell(state, engine, job, d)
                     }
                 }
             }
@@ -152,7 +153,7 @@ private fun androidx.compose.foundation.layout.RowScope.DayCell(
     Box(
         Modifier
             .weight(1f)
-            .size(44.dp)
+            .heightIn(min = 48.dp)
             .background(bg, RoundedCornerShape(10.dp))
             .clickable {
                 val next = if (edit == null) !worked else null

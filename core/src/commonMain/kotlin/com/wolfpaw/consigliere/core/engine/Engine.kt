@@ -1,15 +1,17 @@
-package com.wolfpaw.consigliere.core.engine
+﻿package com.wolfpaw.consigliere.core.engine
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.*
+import com.wolfpaw.consigliere.core.goal.GoalForecast
 import com.wolfpaw.consigliere.core.goal.GoalMonthMoney
 import com.wolfpaw.consigliere.core.goal.GoalMove
 import com.wolfpaw.consigliere.core.goal.GoalPartNeed
 import com.wolfpaw.consigliere.core.goal.GoalRoad
 import com.wolfpaw.consigliere.core.goal.GoalStepKind
 import com.wolfpaw.consigliere.core.goal.GoalStepNeed
+import com.wolfpaw.consigliere.core.goal.goalForecast
 import com.wolfpaw.consigliere.core.goal.goalRoad
 import com.wolfpaw.consigliere.core.goal.monthsWord
 import com.wolfpaw.consigliere.core.goal.savingsForecast
@@ -89,6 +91,37 @@ data class Cushion(
 
     /** Сколько нужно: своя сумма сильнее расчёта по сроку. */
     val need: Kop get() = if (custom) ownSum!! else calculated
+}
+
+/**
+ * База удержания: только те доходы, с которых удерживают по исполнительному листу.
+ *
+ * Ответ владельца 14.12 (`B-538`, вариант Б): заработок и приравненные выплаты, то есть аванс,
+ * зарплата, премии, больничные и отпускные, плюс пенсия. Аренда, кэшбэк, проценты по вкладу
+ * и налоговый вычет в базу не входят: это не заработок.
+ *
+ * Числа владельца: месяц с авансом 50 000, зарплатой 50 000, пенсией 30 000, арендой 20 000,
+ * кэшбэком 500 и процентами 2 000 при листе на 25 процентов даёт базу 130 000 и удержание 32 500,
+ * а не 38 125 со всех доходов.
+ */
+fun withholdingBase(incomes: List<Income>): List<Income> =
+    incomes.filter { it.amount.v > 0L && withheldFromIncome(it.ref) }
+
+/**
+ * С какого дохода удерживают по исполнительному листу (ответ владельца 14.12, `B-538`, вариант Б).
+ *
+ * Заработок и приравненные к нему выплаты: аванс, зарплата, премии, больничные, отпускные. Плюс пенсия.
+ * Аренда, кэшбэк, проценты по вкладу, налоговый вычет и разовые доходы в базу не входят:
+ * это не заработок, и удерживать с них по листу нельзя.
+ */
+fun withheldFromIncome(ref: String): Boolean = when {
+    ref.startsWith("advance:") -> true
+    ref.startsWith("salary:") -> true
+    ref.startsWith("bonus:") -> true
+    ref.startsWith("sick:") -> true
+    ref.startsWith("vacation:") -> true
+    ref.startsWith("pension:") -> true
+    else -> false
 }
 
 /**
@@ -183,10 +216,23 @@ data class MonthBudget(
      * а не собирают остаток в последнюю часть (`B-274`). Схема файла не меняется: это расчёт.
      */
     val correctionByPart: Map<Date, Kop> = emptyMap(),
+    /**
+     * Поправка сверки за месяц целиком: сколько денег месяц получил или потерял из-за сверки остатков.
+     *
+     * Входит в остаток месяца рядом с доходами, переводами и своими деньгами карты. Лист «из чего
+     * состоит сумма» называет её отдельной строкой, иначе сложение не сходится (`B-501`).
+     */
+    val moneyDelta: Kop = Kop(0),
 ) {
     val incomeSum: Kop get() = Kop(income.sumOf { it.amount.v })
     val obligationSum: Kop get() = Kop(obligations.sumOf { it.amount.v })
     val remainder: Kop get() = plan.remainder
+
+    /**
+     * Жизнь месяца для экранов: сумма лимитов частей, а если частей нет, уровень (`B-436`, `B-498`).
+     * После переноса перерасхода части урезаны, и тратить можно их сумму, а не уровень.
+     */
+    val lifeLimit: Kop get() = if (parts.isEmpty()) plan.life else Kop(parts.sumOf { it.allotted.v })
 
     /**
      * Обязательные платежи месяца для подушки: счета, кредиты и карты (решение владельца 29.11, `B-152`).
@@ -427,6 +473,28 @@ class Engine(
     fun prepayOf(ym: YearMonth, id: LoanId): Kop =
         schedule.firstOrNull { it.ym == ym }?.prepayOf(id) ?: Kop(0)
 
+    /**
+     * Сумма полного погашения кредита [id] в день [d] (`B-477`, ответ владельца 12.12, вариант А).
+     *
+     * Это тело долга и проценты по фактическим дням, без месячной 1/12 (`B-449`). Считается тем же
+     * графиком, что план: к плану добавляется разовая полная досрочка этого дня, а потолок досрочки
+     * по деньгам снят: сумма закрытия от денег человека не зависит, её платят целиком. Второго
+     * расчёта процентов нет, и экран не может разойтись с планом.
+     */
+    fun closeSumOn(id: LoanId, d: Date): Kop {
+        if (profile.loans.none { it.id == id }) return Kop(0)
+        val probe = com.wolfpaw.consigliere.core.debt.OncePrepay(
+            id = "close-probe",
+            date = d,
+            loan = id,
+            full = true,
+        )
+        val base = remainderPass.prepay
+        val plan = base.copy(once = base.once + probe, cap = emptyMap())
+        return loanSchedule(profile.loans, months, plan)
+            .firstOrNull { it.ym == d.ym }?.prepayOf(id) ?: Kop(0)
+    }
+
     val prepayCompare: PrepayCompare by lazy {
         var count = months.size
         var result = compareAt(count)
@@ -597,6 +665,29 @@ class Engine(
     fun forecast(from: YearMonth): List<ForecastPoint> = Forecast.points(capital, from)
 
     /**
+     * Прогноз цели для листа правки (`B-540`): число берётся у движка с учётом роста суммы на цели.
+     *
+     * Сумма на цели месяца это своя сумма плюс её рост по режиму [Profile.growth]; взнос цели
+     * ограничен её месячным взносом [monthly]. Без своей суммы на цели движок живёт по прежнему
+     * правилу (каждая цель берёт свой взнос), и рост не действует.
+     */
+    fun goalForecast(
+        need: Kop,
+        saved: Kop,
+        monthly: Kop,
+        from: YearMonth = asOf.ym,
+        until: YearMonth? = null,
+    ): GoalForecast {
+        val base = profile.goalsBudget
+        val budget: (YearMonth) -> Kop = if (base == null) {
+            { monthly }
+        } else {
+            { ym -> Kop(minOf(monthly.v, grownBudget(ym, schedule).v)) }
+        }
+        return goalForecast(need, saved, monthly, from, until, maxMonths = MAX_MONTHS) { ym -> budget(ym) }
+    }
+
+    /**
      * Четыре шага пути к свободе на месяц [from] (`B-34`): долги, подушка, миллион, проценты.
      *
      * [cushionNeed] и [monthlyOutflow] это подушка и расход месяца с экрана «Цели»: второго числа
@@ -719,8 +810,9 @@ class Engine(
      * ставка налога хранится у источника (НПД 4 процента, НДФЛ 13 процентов). Имя по умолчанию берётся
      * из вида: аренду, заведённую без названия, видно как «Аренда», а не как «Доход».
      *
-     * Когда сумма бывает разной, в план идёт выбранная оценка диапазона ([IncomeSource.planned]),
-     * а не нижняя граница: 8 000 - 15 000 со средней дают 11 500.
+     * Сумма одна: примерная сумма в месяц, одна выплата в свой день. У файла, записанного до 12.12,
+     * сумма бывала разной, и в план идёт выбранная оценка диапазона ([IncomeSource.planned]):
+     * 8 000 - 15 000 со средней дают 11 500. Прошлое не пересчитывается.
      */
     private fun sourceIncomes(ym: YearMonth): List<Income> = profile.incomes
         .filter { it.active(ym) && it.planned().v > 0L }
@@ -783,8 +875,8 @@ class Engine(
      * Налог с доходов сверх работы: приходит отдельной строкой 28-го числа следующего месяца,
      * как НПД. Доход показывается полной суммой, налог уходит из денег отдельно (4.15).
      *
-     * Налог считается с той же суммы, что идёт в план: при диапазоне 8 000 - 15 000 и средней
-     * это 460 с 11 500, а не 320 с нижней границы.
+     * Налог считается с той же суммы, что идёт в план: у старого дохода с диапазоном 8 000 - 15 000
+     * и средней это 460 с 11 500, а не 320 с нижней границы.
      */
     private fun sourceTaxes(ym: YearMonth): List<Obligation> {
         val previous = ym.prev()
@@ -1028,7 +1120,7 @@ class Engine(
     fun withholdingLines(ym: YearMonth): List<WithholdLine> {
         val active = profile.withholdings.filter { it.active(ym) }
         if (active.isEmpty()) return emptyList()
-        val payments = incomes(ym).filter { it.amount.v > 0L }
+        val payments = withholdingBase(incomes(ym))
         if (payments.isEmpty()) return emptyList()
         val fixedLeft = active.associateTo(LinkedHashMap()) { it.id to it.amount.v }
         val out = ArrayList<WithholdLine>()
@@ -1335,7 +1427,7 @@ class Engine(
 
     /**
      * Деньги карты на дату: долг, свои деньги и лимит. Доступное к трате считается в одном месте
-     * ([CardMoney.available]): свободный лимит плюс свои деньги.
+     * ([CardMoney.available]): кредит плюс свои деньги.
      */
     fun cardMoneyOn(account: Account, d: Date): CardMoney =
         CardMoney(debt = cardDebtOn(account, d), own = cardOwnOn(account, d), limit = account.limit).netted()
@@ -1445,7 +1537,7 @@ class Engine(
 
     /**
      * Проценты между последней строкой графика и днём [d] (`B-446`): на обычный долг [other] по ставке
-     * карты [CardPlan.rateOn] и на тело снятия [body] по ставке снятия [CardPlan.cashRateOn].
+     * карты [CardTerms.rateBp] на день и на тело снятия [body] по ставке снятия [CardTerms.cashRateBp].
      *
      * Дни считаются как в графике: день движения входит, день расчёта нет. Ставка одна на отрезок,
      * округление одно на отрезок; формула и делитель те же, что в графике ([cashInterestOf]), поэтому
@@ -1472,12 +1564,22 @@ class Engine(
         var accruing = body
         var rest = other
         var at = anchor
-        var cashNum = 0L
-        var restNum = 0L
+        val cashNum = HashMap<Int, Long>()
+        val restNum = HashMap<Int, Long>()
         // Льгота не даёт процентов на обычный долг: счёт дней открывается с её конца.
         val graceEnd = cardGraceEnd(card, profile.startDate)?.epochDay
-        fun restDays(from: Date, to: Date): Int =
-            maxOf(0L, to.epochDay - maxOf(from.epochDay, graceEnd ?: from.epochDay)).toInt()
+        // Числитель копится по длине года: соседние годы одной длины идут вместе (365 или 366, `B-487`).
+        fun addDays(target: HashMap<Int, Long>, from: Date, to: Date, perDay: Long, after: Long?) {
+            if (perDay == 0L) return
+            var day = from
+            while (day < to) {
+                if (after == null || day.epochDay >= after) {
+                    val length = if (Date.isLeap(day.y)) 366 else 365
+                    target[length] = (target[length] ?: 0L) + perDay
+                }
+                day = day.plusDays(1)
+            }
+        }
         // Снятие в льготу сначала только сидит в долге, а счёт дней открывает отдельным событием.
         val moves = ArrayList<CashTail>()
         val firstDay = anchor == profile.startDate
@@ -1498,8 +1600,8 @@ class Engine(
             .forEach { (date, sum) -> moves += CashTail(date, sum.v, CashMoveKind.PAY) }
         moves.sortWith(compareBy({ it.date }, { it.kind == CashMoveKind.PAY }))
         moves.forEach { move ->
-            restNum += rest * rate * restDays(at, move.date)
-            cashNum += accruing * cashRate * daysBetween(at, move.date)
+            addDays(restNum, at, move.date, rest * rate, graceEnd)
+            addDays(cashNum, at, move.date, accruing * cashRate, null)
             at = move.date
             when (move.kind) {
                 CashMoveKind.DRAW -> {
@@ -1522,13 +1624,10 @@ class Engine(
                 }
             }
         }
-        restNum += rest * rate * restDays(at, d)
-        cashNum += accruing * cashRate * daysBetween(at, d)
+        addDays(restNum, at, d, rest * rate, graceEnd)
+        addDays(cashNum, at, d, accruing * cashRate, null)
         return cashInterestOf(restNum) + cashInterestOf(cashNum)
     }
-
-    /** Дни между датами без отрицательных: день снятия входит, день расчёта нет. */
-    private fun daysBetween(from: Date, to: Date): Int = maxOf(0L, to.epochDay - from.epochDay).toInt()
 
     /**
      * Минимальные платежи по кредитным картам. Долг карты это обязательство, а не пожелание:
@@ -2279,7 +2378,18 @@ class Engine(
         val levels = levelsFor(capacityBase)
         // План без поправок сверки: нужен сверке как прогноз, чтобы не было замкнутого круга.
         val basePlan = buildPlan(levels, capacityBase, { Kop(0) }, withCarry = false, monthFlows, emptyMap())
-        val rec = reconcile(profile, basePlan)
+        // Слова владельца 12.12: сегодняшний платёж без подтверждения ещё не прошёл. Сверка не должна
+        // считать его списанным, иначе неизменившийся счёт даст мнимый доход на сумму платежа.
+        val pending = if (asOf.ym in months) {
+            val income = computeIncomes(asOf.ym)
+                .filter { it.date == asOf && !facts.containsKey(it.ref to it.date) }
+            val obligations = computeObligations(asOf.ym, sched, strategy?.goalsByMonth)
+                .filter { it.date == asOf && !facts.containsKey(it.ref to it.date) }
+            (income.map { it.ref to it.date } + obligations.map { it.ref to it.date }).toSet()
+        } else {
+            emptySet()
+        }
+        val rec = reconcile(profile, basePlan, pending)
         // Сверка не меняет норму месяца: она уменьшает остаток, а не доступные свободные деньги.
         // Ёмкость без поправок остаётся и в итоговом плане, поправка идёт только в деньги.
         val finalPlan = buildPlan(levels, capacityBase, { ym -> rec.moneyDelta(ym) }, withCarry = true, monthFlows, rec.correctionByPart)
@@ -2392,6 +2502,7 @@ class Engine(
                 transfers = flow.transfers,
                 ownGains = ownGains(ym),
                 correctionByPart = corrections.filterKeys { it.ym == ym },
+                moneyDelta = delta(ym),
             )
             money = planMonth.moneyEnd
         }

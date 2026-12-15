@@ -59,19 +59,28 @@ import kotlinx.coroutines.launch
  * при пороге 4,5 и не годится, `DangerDeep` даёт 4,59 в тёмной и 7,97 в светлой.
  */
 
-/** Предупреждает только минус: плюс это «откладываем», ноль молчит. */
-internal fun setAsideWarns(k: Kop): Boolean = k.v < 0L
+/**
+ * Предупреждает только минус, которого не покрывают свои деньги.
+ *
+ * `[СЛОВА]` владелец 13.12 (`B-527`, вариант Б): «не показывать красное предупреждение, когда свои
+ * деньги на счетах покрывают отложенное», красное только когда своих денег меньше отложенного.
+ * Свои деньги это остатки свободных счетов и наличных без накоплений и кредитного лимита
+ * ([MoneyView.ownMoney]): с защищённого счёта взять нельзя, и покрытием он не считается.
+ * Ровно столько же это не «меньше»: красного нет.
+ */
+internal fun setAsideWarns(setAside: Kop, ownMoney: Kop): Boolean =
+    setAside.v < 0L && ownMoney.v < -setAside.v
 
 /**
- * Сколько предупреждений: минус отложенного одно, каждый счёт с нехваткой своё, записи без счёта
- * ещё одно на все (решение владельца 30.11, `B-156`).
+ * Сколько предупреждений: минус отложенного, не покрытый своими деньгами, одно; каждый счёт
+ * с нехваткой своё; записи без счёта ещё одно на все (решение владельца 30.11, `B-156`).
  */
-internal fun warnCount(setAside: Kop, shorts: List<AccountShort>, unbound: Unbound): Int =
-    (if (setAsideWarns(setAside)) 1 else 0) + shorts.size + (if (unbound.empty) 0 else 1)
+internal fun warnCount(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: Unbound): Int =
+    (if (setAsideWarns(setAside, ownMoney)) 1 else 0) + shorts.size + (if (unbound.empty) 0 else 1)
 
 /** Есть ли о чём предупреждать. */
-internal fun warnsExist(setAside: Kop, shorts: List<AccountShort>, unbound: Unbound): Boolean =
-    warnCount(setAside, shorts, unbound) > 0
+internal fun warnsExist(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: Unbound): Boolean =
+    warnCount(setAside, ownMoney, shorts, unbound) > 0
 
 /** Название блока: число стоит справа числом, а не словом в названии (решение 01.12, `B-213`). */
 internal const val WARN_TITLE: String = "Предупреждения"

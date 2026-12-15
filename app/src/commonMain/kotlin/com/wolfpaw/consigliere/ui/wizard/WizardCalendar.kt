@@ -88,10 +88,12 @@ internal fun WizardCalendarCard(draft: WizardDraft, asOf: Date, engine: Engine) 
 private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
     var jobAt by remember { mutableStateOf(0) }
     var production by remember { mutableStateOf(false) }
-    if (draft.jobs.size > 1 && !production) {
+    // Отметки календаря касаются работы с табелем: у доходов и пенсии его нет (слова владельца 12.12, `B-523`).
+    val jobs = draft.tabledJobs()
+    if (jobs.size > 1 && !production) {
         KitLabel("Работа")
         WizardChips {
-            draft.jobs.forEachIndexed { index, job ->
+            jobs.forEach { (index, job) ->
                 KitChip(
                     text = job.name.trim().ifBlank { "Работа ${index + 1}" },
                     selected = jobAt == index,

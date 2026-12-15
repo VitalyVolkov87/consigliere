@@ -104,7 +104,7 @@ fun RefinanceSheet(state: AppState, initial: LoanId? = null, onClose: () -> Unit
                 Text(it, Modifier.fillMaxWidth().testTag("refi-error"), color = Kit.Danger, fontSize = KitType.Label.sp)
             }
 
-            KitButton("Сравнить", Modifier.fillMaxWidth().testTag("refi-compare"), fullWidth = true) {
+            KitButton("Сравнить", Modifier.fillMaxWidth().testTag("refi-compare"), secondary = true, fullWidth = true) {
                 val built = buildOffer(dateText, rateText, monthsText, feeText, insuranceText, monthly)
                 if (loanId == null || built == null) {
                     error = "Проверьте дату, ставку, срок и суммы"

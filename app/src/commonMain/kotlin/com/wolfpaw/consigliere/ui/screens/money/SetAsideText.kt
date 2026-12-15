@@ -18,6 +18,19 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 /** Сумма со знаком: «+92 562,46 ₽», «−104 419,44 ₽», «0 ₽». Знак говорит, куда идут деньги. */
 internal fun setAsideSigned(k: Kop): String = if (k.v > 0L) "+" + rubText(k) + "\u00A0₽" else rubText(k) + "\u00A0₽"
 
+/**
+ * Подпись строки отложенного.
+ *
+ * Тонкий месяц называет, откуда деньги: `[СЛОВА]` владельца 13.12 (`B-527`, вариант Б)
+ * «месяц берёт из запаса 2 553,77 ₽». Сберегающий месяц оставляет прежние слова.
+ */
+internal fun setAsideRowLabel(m: SetAsideMonth): String =
+    if (m.setAside.v < 0L) "Месяц берёт из запаса" else "Отложено и почему"
+
+/** Значение строки: в тонком месяце сумма без знака, направление уже сказано словами. */
+internal fun setAsideRowValue(m: SetAsideMonth): String =
+    if (m.setAside.v < 0L) rubAmount(Kop(-m.setAside.v)) else setAsideSigned(m.setAside)
+
 /** Имя месяца в строке таблицы: «декабрь 2026». Год нужен: план идёт на годы вперёд. */
 internal fun setAsideMonthName(ym: YearMonth): String = monthTitle(ym.m) + " " + ym.y
 

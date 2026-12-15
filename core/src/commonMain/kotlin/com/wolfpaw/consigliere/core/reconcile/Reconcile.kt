@@ -70,7 +70,8 @@ data class ReconcileResult(
  * Сверка остатков: единственное, что говорит, сколько денег на самом деле (FIN-SELF-EXECUTING).
  *
  * Порядок работы:
- * 1. Наблюдения разбираются по возрастанию даты, каждое по своему счёту.
+ * 1. Наблюдения разбираются по возрастанию даты наборами: все счета одного дня считаются от одних
+ *    и тех же денег и остатков (`B-514`). Внутри дня повторная запись одного счёта правит его число.
  * 2. Ожидание считается от общей суммы, а не от остатка отдельного счёта (FIN-MONEY-AGGREGATE).
  *    Деньги плана на день наблюдения это начало месяца плюс доходы до дня минус обязательства до дня
  *    минус жизнь, израсходованная по плану до дня (в части `allotted × прошедшие дни / дни части`,
@@ -87,7 +88,12 @@ data class ReconcileResult(
  * [baseline] это план без поправок сверки, из него берётся прогноз. Считать прогноз от уже поправленного плана
  * нельзя: получится замкнутый круг, поэтому поправки применяются вторым проходом.
  */
-fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
+fun reconcile(
+    profile: Profile,
+    baseline: List<MonthBudget>,
+    /** Сегодняшние строки без подтверждения: они ещё не прошли и денег не двигают. */
+    pending: Set<Pair<String, Date>> = emptySet(),
+): ReconcileResult {
     if (profile.observations.isEmpty() || baseline.isEmpty()) return ReconcileResult()
 
     val months = baseline.sortedBy { it.ym }
@@ -95,7 +101,7 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
     val horizon = months.last().ym.last
     val accounts = profile.accounts
     val byId = accounts.associateBy { it.id }
-    val moves = accountMoves(profile, months)
+    val moves = accountMoves(profile, months, pending)
 
     val entries = ArrayList<ReconcileEntry>()
     val errors = ArrayList<String>()
@@ -111,92 +117,116 @@ fun reconcile(profile: Profile, baseline: List<MonthBudget>): ReconcileResult {
 
     // Две сверки одного счёта в один день хранятся отдельно, поэтому порядок задаёт ещё и день ввода.
     val ordered = profile.observations.sortedWith(compareBy({ it.date }, { it.recordedAt }, { it.id.v }))
-    for (obs in ordered) {
-        val acc = byId[obs.account]
-        if (acc == null) {
-            errors += "Остаток от ${obs.date} не учтён: счёта «${obs.account}» больше нет в профиле."
-            continue
-        }
-        if (obs.date < profile.startDate) {
-            errors += "Остаток от ${obs.date} не учтён: он раньше точки отсчёта ${profile.startDate}."
-            continue
-        }
-        if (obs.date > horizon) {
-            errors += "Остаток от ${obs.date} не учтён: он позже последнего дня плана $horizon."
-            continue
-        }
-
+    var next = 0
+    while (next < ordered.size) {
+        // Один день это один набор (`B-514`): все счета, названные в этот день, оцениваются от одних
+        // и тех же денег и одних и тех же остатков. По очереди разница второго счёта считалась
+        // от уже сдвинутых денег: сверка 60 000 и 90 000 при плане 137 500 давала 132 500 вместо 135 000,
+        // то есть введённые остатки кончались на 2 500 ₽ меньше, чем есть на самом деле.
+        val day = ordered[next].date
         // Чистая оценка каждого счёта в рублях: последний известный остаток по курсу на дату сверки
         // плюс привязанные движения. Валюта счёта и деньги плана встречаются только здесь.
-        val base = baseOn(profile, accounts, known, seenOn, obs.date, moves)
+        val dayBase = baseOn(profile, accounts, known, seenOn, day, moves)
         // Деньги плана на день наблюдения уже с поправками, записанными этим вызовом выше.
-        val money = planMoneyOn(months, obs.date, byMonth)
-        val expected = estimatesOn(accounts, money, base)[obs.account] ?: 0L
-        // Свои деньги карты это переплата, долг живёт отдельно. Сверка долга не двигает кэш:
-        // деньги на карте не появились и не исчезли от того, что человек назвал долг заново.
-        val observedOwn = obs.balance.v
-        val observed = rateFor(profile.rates, acc.currency, obs.date).rub(observedOwn).v
-        val delta = observed - expected
-        // Без прошлой сверки отсчёт начинается с самого дня наблюдения: иначе первая сверка через
-        // полгода получала «где прошло больше дней» и уезжала в январь, а деньги месяца оставались.
-        val since = seenOn[obs.account] ?: obs.date
-        val choice = partFor(months, since, obs.date)
-        val card = acc.kind == Account.Kind.CREDIT_CARD
+        val dayMoney = planMoneyOn(months, day, byMonth, pending)
+        val dayEstimates = estimatesOn(accounts, dayMoney, dayBase.rub, dayBase.noRate)
+        // Что человек уже назвал этим днём по этому счёту: вторая запись того же дня правит
+        // первое число, а не считается от сдвинутых денег.
+        val statedToday = LinkedHashMap<AccountId, Long>()
+        while (next < ordered.size && ordered[next].date == day) {
+            val obs = ordered[next]
+            next += 1
+            val acc = byId[obs.account]
+            if (acc == null) {
+                errors += "Остаток от ${obs.date} не учтён: счёта «${obs.account}» больше нет в профиле."
+                continue
+            }
+            if (obs.date < profile.startDate) {
+                errors += "Остаток от ${obs.date} не учтён: он раньше точки отсчёта ${profile.startDate}."
+                continue
+            }
+            if (obs.date > horizon) {
+                errors += "Остаток от ${obs.date} не учтён: он позже последнего дня плана $horizon."
+                continue
+            }
 
-        if (!card && delta != 0L && choice.covered > 1) {
-            questions += ReconcileQuestion(
+            // Ожидание берётся из оценок начала дня: соседний счёт этого дня его уже не сдвинул.
+            val expected = statedToday[obs.account] ?: dayEstimates[obs.account] ?: 0L
+            // Свои деньги карты это переплата, долг живёт отдельно. Сверка долга не двигает кэш:
+            // деньги на карте не появились и не исчезли от того, что человек назвал долг заново.
+            val observedOwn = obs.balance.v
+            // Курса на дату нет вовсе: рублёвого эквивалента у остатка нет, и разницы тоже. Один к одному
+            // не считается (`FIN-RATE`): иначе сверка валютного счёта рождала бы деньги из воздуха
+            // (находка P1-3 ревью 12.12, `B-463`). Остаток всё равно запоминается: он живёт в валюте счёта
+            // и станет деньгами, когда появится курс.
+            val observed = if (obs.account in dayBase.noRate) 0L else rateFor(profile.rates, acc.currency, obs.date).rub(observedOwn).v
+            val delta = observed - expected
+            // Без прошлой сверки отсчёт начинается с самого дня наблюдения: иначе первая сверка через
+            // полгода получала «где прошло больше дней» и уезжала в январь, а деньги месяца оставались.
+            val since = seenOn[obs.account] ?: obs.date
+            val choice = partFor(months, since, obs.date)
+            val card = acc.kind == Account.Kind.CREDIT_CARD
+
+            if (!card && delta != 0L && choice.covered > 1) {
+                questions += ReconcileQuestion(
+                    date = obs.date,
+                    suggestedPart = choice.part.start,
+                    text = "Разница ${fmtRub(Kop(delta))}\u00A0₽ по счёту «${acc.name}» с $since записана в часть " +
+                        "с ${choice.part.start}: в ней прошло больше дней, чем в соседних. Если это не та часть, " +
+                        "отвечать не нужно, сохранение не блокируется",
+                )
+            }
+
+            val kind = when {
+                acc.savings -> {
+                    // Накопления живут отдельным котлом: ни жизнь, ни деньги месяца их не касаются.
+                    savingsDelta += delta
+                    ReconcileEntry.Kind.SAVINGS
+                }
+                delta > 0L -> {
+                    // Лишние деньги сначала возвращают недостачу этой же части, остаток идёт в доход месяца.
+                    // В деньгах месяца разница целиком: после сверки они обязаны дойти до введённого остатка.
+                    // Возврат в часть объясняет состав части и второй раз в деньги не попадает (FIN-UNKNOWN-SPEND).
+                    val shortage = -(byPart[choice.part.start] ?: 0L).coerceAtMost(0L)
+                    if (!card) {
+                        addByPart(byPart, choice.part.start, minOf(delta, shortage))
+                        byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
+                    }
+                    addByMonth(byMonth, choice.part.start.ym, delta)
+                    ReconcileEntry.Kind.INCOME
+                }
+                else -> {
+                    // Недостача это трата «Без категории» этой части и минус в деньгах её месяца.
+                    // У карты так бывает только переплата: уменьшилась переплата, но это не расход
+                    // на жизнь. В расход части карта не входит, иначе правка своих денег выглядела
+                    // как трата (ошибка владельца 07.12).
+                    if (!card) {
+                        addByPart(byPart, choice.part.start, delta)
+                        byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
+                    }
+                    addByMonth(byMonth, choice.part.start.ym, delta)
+                    ReconcileEntry.Kind.SPEND
+                }
+            }
+
+            // В known остаток живёт в валюте счёта: следующий расчёт пересчитает его по своему курсу.
+            known[obs.account] = observedOwn
+            seenOn[obs.account] = obs.date
+            // Остаток, уже названный этим днём: повторная запись того же дня считается от него, а не от
+            // сдвинутых одним набором денег. Сумма разниц дня та же, что и у одной записи на счёт.
+            statedToday[obs.account] = observed
+            // Счёт без курса в итог не входит: рублёвой разницы у него нет, а нулевая строка врёт о сверке.
+            if (obs.account in dayBase.noRate) continue
+            entries += ReconcileEntry(
+                account = obs.account,
                 date = obs.date,
-                suggestedPart = choice.part.start,
-                text = "Разница ${fmtRub(Kop(delta))}\u00A0₽ по счёту «${acc.name}» с $since записана в часть " +
-                    "с ${choice.part.start}: в ней прошло больше дней, чем в соседних. Если это не та часть, " +
-                    "отвечать не нужно, сохранение не блокируется",
+                expected = Kop(expected),
+                observed = Kop(observed),
+                delta = Kop(delta),
+                partStart = choice.part.start,
+                kind = kind,
             )
         }
-
-        val kind = when {
-            acc.savings -> {
-                // Накопления живут отдельным котлом: ни жизнь, ни деньги месяца их не касаются.
-                savingsDelta += delta
-                ReconcileEntry.Kind.SAVINGS
-            }
-            delta > 0L -> {
-                // Лишние деньги сначала возвращают недостачу этой же части, остаток идёт в доход месяца.
-                // В деньгах месяца разница целиком: после сверки они обязаны дойти до введённого остатка.
-                // Возврат в часть объясняет состав части и второй раз в деньги не попадает (FIN-UNKNOWN-SPEND).
-                val shortage = -(byPart[choice.part.start] ?: 0L).coerceAtMost(0L)
-                if (!card) {
-                    addByPart(byPart, choice.part.start, minOf(delta, shortage))
-                    byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
-                }
-                addByMonth(byMonth, choice.part.start.ym, delta)
-                ReconcileEntry.Kind.INCOME
-            }
-            else -> {
-                // Недостача это трата «Без категории» этой части и минус в деньгах её месяца.
-                // У карты так бывает только переплата: уменьшилась переплата, но это не расход
-                // на жизнь. В расход части карта не входит, иначе правка своих денег выглядела
-                // как трата (ошибка владельца 07.12).
-                if (!card) {
-                    addByPart(byPart, choice.part.start, delta)
-                    byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
-                }
-                addByMonth(byMonth, choice.part.start.ym, delta)
-                ReconcileEntry.Kind.SPEND
-            }
-        }
-
-        // В known остаток живёт в валюте счёта: следующий расчёт пересчитает его по своему курсу.
-        known[obs.account] = observedOwn
-        seenOn[obs.account] = obs.date
-        entries += ReconcileEntry(
-            account = obs.account,
-            date = obs.date,
-            expected = Kop(expected),
-            observed = Kop(observed),
-            delta = Kop(delta),
-            partStart = choice.part.start,
-            kind = kind,
-        )
     }
 
     return ReconcileResult(

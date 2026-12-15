@@ -45,8 +45,9 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
     val current = state.profileName
     var name by remember { mutableStateOf("") }
     var hint by remember { mutableStateOf<String?>(null) }
-    // Все профили кроме текущего: текущий показан первой строкой с пометкой «открыт».
-    var others by remember { mutableStateOf(state.profiles().filter { it.name != current }) }
+    // Все профили папки. Скрытия по имени нет: копия с именем текущего профиля это другой профиль,
+    // и терять её из списка нельзя (`B-518`). Открытый профиль показан первой строкой.
+    var others by remember { mutableStateOf(state.otherProfiles()) }
     // Редактирование имени: текущего профиля или копии из списка.
     var editing by remember { mutableStateOf<String?>(null) }
     var editText by remember { mutableStateOf("") }
@@ -62,7 +63,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
     var restoring by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
-        others = state.profiles().filter { it.name != state.profileName }
+        others = state.otherProfiles()
         val all = state.backups()
         backups = BackupPolicy.freshFirst(all.map { it.name }).mapNotNull { n -> all.firstOrNull { it.name == n } }
     }
@@ -227,16 +228,17 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
 
             KitCard {
                 KitTitle("Новый профиль с нуля")
-                KitLabel("Текущий останется в списке. Мастер соберёт второй профиль заново.")
+                KitLabel("Текущий останется в списке копией под свободным именем. Мастер соберёт второй профиль заново.")
                 KitButton(
                     "Создать новый",
                     Modifier.testTag("profile-new"),
                     danger = true,
                     fullWidth = true,
                 ) {
-                    // Текущий остаётся копией в списке. Отказ записи останавливает создание:
+                    // Текущий остаётся копией под свободным именем («Основной 2», если «Основной» занят):
+                    // замены здесь нет, поэтому и подтверждения нет. Отказ записи останавливает создание:
                     // иначе мастер затёр бы несохранённую базу.
-                    val problem = state.saveProfileAs(state.profileName, replace = true)
+                    val problem = state.saveProfileCopy()
                     if (problem != null) {
                         hint = problem
                     } else {
@@ -250,7 +252,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
             KitCard {
                 KitTitle("Резервные копии")
                 if (backups.isEmpty()) {
-                    KitLabel("Копий пока нет: они делаются при первом сохранении за день.")
+                    KitLabel("Копий пока нет: они делаются при сохранении.")
                 } else {
                     KitLabel("Копии делаются автоматически при сохранении. Восстановление заменяет профиль целиком.")
                     val shown = if (allBackups) backups else backups.take(4)
