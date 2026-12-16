@@ -12,10 +12,8 @@ import com.wolfpaw.consigliere.core.goal.GoalRoad
 import com.wolfpaw.consigliere.core.goal.GoalStepKind
 import com.wolfpaw.consigliere.core.goal.GoalStepNeed
 import com.wolfpaw.consigliere.core.mulDiv
-import com.wolfpaw.consigliere.core.goal.goalForecast
 import com.wolfpaw.consigliere.core.goal.goalRoad
 import com.wolfpaw.consigliere.core.goal.monthsWord
-import com.wolfpaw.consigliere.core.goal.savingsForecast
 import com.wolfpaw.consigliere.core.invest.PortfolioMoney
 import com.wolfpaw.consigliere.core.payroll.Income
 import com.wolfpaw.consigliere.core.payroll.PayrollBook
@@ -35,6 +33,7 @@ import com.wolfpaw.consigliere.core.debt.queueOrder
 import com.wolfpaw.consigliere.core.debt.PrepayCompare
 import com.wolfpaw.consigliere.core.debt.comparePrepay
 import com.wolfpaw.consigliere.core.debt.withoutRegular
+import com.wolfpaw.consigliere.core.debt.loanEndMonth
 import com.wolfpaw.consigliere.core.debt.loanSchedule
 import com.wolfpaw.consigliere.core.debt.plusMonths
 import com.wolfpaw.consigliere.core.plan.LevelChange
@@ -681,29 +680,6 @@ class Engine(
     fun forecast(from: YearMonth): List<ForecastPoint> = Forecast.points(capital, from)
 
     /**
-     * Прогноз цели для листа правки (`B-540`): число берётся у движка с учётом роста суммы на цели.
-     *
-     * Сумма на цели месяца это своя сумма плюс её рост по режиму [Profile.growth]; взнос цели
-     * ограничен её месячным взносом [monthly]. Без своей суммы на цели движок живёт по прежнему
-     * правилу (каждая цель берёт свой взнос), и рост не действует.
-     */
-    fun goalForecast(
-        need: Kop,
-        saved: Kop,
-        monthly: Kop,
-        from: YearMonth = asOf.ym,
-        until: YearMonth? = null,
-    ): GoalForecast {
-        val base = profile.goalsBudget
-        val budget: (YearMonth) -> Kop = if (base == null) {
-            { monthly }
-        } else {
-            { ym -> Kop(minOf(monthly.v, grownBudget(ym, schedule).v)) }
-        }
-        return goalForecast(need, saved, monthly, from, until, maxMonths = MAX_MONTHS) { ym -> budget(ym) }
-    }
-
-    /**
      * Четыре шага пути к свободе на месяц [from] (`B-34`): долги, подушка, миллион, проценты.
      *
      * [cushionNeed] и [monthlyOutflow] это подушка и расход месяца с экрана «Цели»: второго числа
@@ -1062,13 +1038,13 @@ class Engine(
      * Правило одно: сумма на цели идёт по порядку ступеней, остаток закрывшейся ступени достаётся
      * следующей в том же месяце, на жизнь остаток не уходит.
      *
-     * Порядок ступеней берётся из профиля ([goalOrderOn]); подушка и накопления стоят в нём всегда.
-     * Подушка считается как обязательные плюс жизнь за срок либо своей суммой. Накопления живут
-     * в двух режимах: знаю сумму или знаю дату.
+     * В порядке только активные цели ленты ([goalOrderOn], схема 59). Неактивные цели денег
+     * не получают. Подушка считается как обязательные плюс жизнь за срок либо своей суммой.
+     * Накопления живут в двух режимах: знаю сумму или знаю дату.
      */
     val goalRoad: GoalRoad by lazy {
         if ((profile.goalsBudget?.v ?: 0L) > 0L) {
-            return@lazy strategyRoad(remainderPass, remainderPass.queueSchedule)
+            return@lazy strategyRoad(remainderPass)
         }
         val from = profile.goalsFrom ?: asOf.ym
         val months = plan.filter { it.ym >= from }
@@ -1086,9 +1062,16 @@ class Engine(
             val cushionSaved = Kop(minOf(onAccounts.v, cushion.need.v).coerceAtLeast(0L))
             val savingsSaved = Kop((onAccounts.v - cushionSaved.v).coerceAtLeast(0L))
             val need: (String, YearMonth) -> GoalStepNeed? = { key, ym ->
-                goalStepNeedAt(key, ym, from, cushionSaved, savingsSaved)
+                goalStepNeedAt(key, ym, cushionSaved, savingsSaved)
             }
-            goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth, goalCutsByMonth(months.map { it.ym }))
+            val nowNeed: (String) -> GoalStepNeed? = { key ->
+                goalNowNeed(key, cushionSaved, savingsSaved, plan, schedule)
+            }
+            goalRoad(
+                months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth,
+                goalCutsByMonth(months.map { it.ym }), today = asOf.ym, nowNeed = nowNeed,
+                endAt = { key -> if (key.startsWith("queue:")) queueEndAt(key, schedule) else null },
+            )
         }
     }
 
@@ -1101,44 +1084,92 @@ internal fun Engine.baseStrategy(): StrategyPlan? {
         return StrategyPlan(emptyMap(), goals)
     }
 
-    /** Накопления на начало стратегии: счета с галочкой, без плана и капитала. */
-internal fun Engine.savingsAtStart(from: YearMonth): Kop {
-        val day = from.day(1)
-        return Kop(
-            profile.accounts.filter { it.savings }.sumOf { a ->
-                rateFor(profile.rates, a.currency, day).rub(a.balance.v).v
-            },
-        )
-    }
+    /** Деньги накопительных счетов на дату: в рублях по курсу этой даты. */
+internal fun Engine.savingsOn(date: Date): Kop = Kop(
+        profile.accounts.filter { it.savings }.sumOf { a ->
+            rateFor(profile.rates, a.currency, date).rub(a.balance.v).v
+        },
+    )
 
-    /** Дорога от базового прохода: очередь и цели делят одну сумму, отдельной досрочки нет. */
-internal fun Engine.strategyRoad(base: RemainderPass, queueSchedule: List<LoanMonth>): GoalRoad {
+    /** Дорога от базового прохода: цель досрочного погашения и цели делят одну сумму, отдельной досрочки нет. */
+/** План досрочки для стратегии: только адресные суммы очередей, без снежного кома и остатка. */
+internal fun Engine.planUsedForStrategy(strategy: StrategyPlan): PrepayPlan = prepay.copy(
+    monthly = Kop(0),
+    // Сумма очереди идёт адресно: общий остаток выключен, иначе она утечёт постороннему.
+    remainder = emptyMap(),
+    assigned = strategy.queueByDebt,
+    cap = emptyMap(),
+    skip = emptySet(),
+    // Освободившиеся платежи распределяет дорога целей (прирост суммы на цели),
+    // а не снежный ком графика: иначе одни и те же деньги ушли бы дважды.
+    snowball = false,
+)
+
+internal fun Engine.strategyRoad(base: RemainderPass): GoalRoad {
         val from = profile.goalsFrom ?: asOf.ym
-        val months = base.plan.filter { it.ym >= from }.map { m ->
-            val (freed, closed) = if (profile.growth == GoalGrowth.NONE) {
-                Kop(0) to Kop(0)
-            } else {
-                freedAndClosed(m.ym, base.schedule)
+        // Карты месяцев вместо поиска по списку: freedAndClosed и нужда кредитов зовутся на каждый месяц.
+        val baseRows = baseSchedule.associateBy { it.ym }
+        val actualRows = base.schedule.associateBy { it.ym }
+        fun freedOf(ym: YearMonth): Pair<Kop, Kop> {
+            if (profile.growth == GoalGrowth.NONE) return Kop(0) to Kop(0)
+            val bm = baseRows[ym] ?: return Kop(0) to Kop(0)
+            val am = actualRows[ym] ?: return Kop(0) to Kop(0)
+            var freed = 0L
+            var closed = 0L
+            profile.loans.forEach { l ->
+                val b = bm.row(l.id)
+                val a = am.row(l.id)
+                val bp = b?.pay?.v ?: 0L
+                val ap = a?.pay?.v ?: 0L
+                if (bp > ap) freed += bp - ap
+                if (b != null && a != null && b.balance.v > 0L && a.balance.v == 0L) closed += bp
             }
+            return Kop(freed) to Kop(closed)
+        }
+        val months = base.plan.filter { it.ym >= from }.map { m ->
+            val (freed, closed) = freedOf(m.ym)
             GoalMonthMoney(m.ym, m.incomeSum, m.mustPay, m.level, freed, closed)
         }
         if (months.isEmpty()) return GoalRoad(emptyList(), emptyList())
-        val onAccounts = savingsAtStart(from)
+        val onAccounts = savingsOn(asOf)
         val count = profile.cushionMonths.coerceAtLeast(0)
         val own = profile.cushionOwn?.takeIf { it.v > 0L }
+        // Нужда подушки на сегодня: по ней же делим счета на подушку и накопления.
         val cushionNeed = own ?: Kop(
-            base.plan.filter { it.ym >= from && it.ym < from.plusMonths(count) }
+            base.plan.filter { it.ym >= asOf.ym && it.ym < asOf.ym.plusMonths(count) }
                 .sumOf { it.mustPay.v + it.level.v },
         )
         val cushionSaved = Kop(minOf(onAccounts.v, cushionNeed.v).coerceAtLeast(0L))
         val savingsSaved = Kop((onAccounts.v - cushionSaved.v).coerceAtLeast(0L))
+        // Одна и та же нужда ступени за месяц считается один раз: дорога спрашивает её дважды.
+        val cache = HashMap<String, GoalStepNeed?>()
         val need: (String, YearMonth) -> GoalStepNeed? = { key, ym ->
-            goalStepNeedAt(key, ym, from, cushionSaved, savingsSaved, base.plan, queueSchedule)
+            val k = key + ":" + ym.y * 12 + ym.m
+            if (cache.containsKey(k)) cache[k] else {
+                val v = goalStepNeedAt(key, ym, cushionSaved, savingsSaved, base.plan, base.schedule, capacityMode = true)
+                cache[k] = v
+                v
+            }
         }
-        return goalRoad(months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth, goalCutsByMonth(months.map { it.ym }))
+        val nowNeed: (String) -> GoalStepNeed? = { key ->
+            goalNowNeed(key, cushionSaved, savingsSaved, base.plan, base.schedule)
+        }
+        return goalRoad(
+            months, profile.goalOrderOn(), need, profile.goalsBudget, profile.growth,
+            goalCutsByMonth(months.map { it.ym }), today = asOf.ym, nowNeed = nowNeed,
+            endAt = { key -> if (key.startsWith("queue:")) queueEndAt(key, base.schedule) else null },
+        )
     }
 
-    /** Движение дороги становится обязательством плана: цель, подушка или накопления. */
+/** Месяц, когда закрыты все кредиты цели досрочного погашения по графику [sched]. */
+internal fun Engine.queueEndAt(key: String, sched: List<LoanMonth>): YearMonth? {
+    val queue = profile.loanQueues.firstOrNull { "queue:" + it.id == key } ?: return null
+    return queue.loans.mapNotNull { id ->
+        profile.loans.firstOrNull { it.id == id }?.let { loanEndMonth(sched, it) }
+    }.maxOrNull()
+}
+
+/** Движение дороги становится обязательством плана: цель, подушка или накопления. */
 internal fun Engine.goalMoveObligation(move: GoalMove): Obligation {
         val goal = profile.goals.firstOrNull { "goal:" + it.id.v == move.step }
         val day = if (goal != null) goal.day else 1
@@ -1151,15 +1182,21 @@ internal fun Engine.goalMoveObligation(move: GoalMove): Obligation {
         return Obligation(move.ym.day(day), title, move.amount, move.step, goal?.account)
     }
 
-    /** Сколько нужно ступени [key] в месяце [ym]: цена цели, остаток кредитов, подушка или накопления. */
+    /**
+     * Огромная нужда накоплений «знаю дату»: цель без суммы берёт всё, что даёт дорога, до срока.
+     * Триллион рублей в копейках: больше любого возможного бюджета и суммы без переполнения.
+     */
+    private val DATED_SAVINGS_NEED: Kop = Kop(1_000_000_000_000_000L)
+
+    /** Сколько нужно ступени [key] в месяце [ym]: остаток кредитов, цена цели, подушка или накопления. */
 internal fun Engine.goalStepNeedAt(
         key: String,
         ym: YearMonth,
-        from: YearMonth,
         cushionSaved: Kop,
         savingsSaved: Kop,
         planForNeed: List<MonthBudget> = plan,
         schedForNeed: List<LoanMonth> = schedule,
+        capacityMode: Boolean = false,
     ): GoalStepNeed? = when {
         key == "cushion" -> {
             val count = profile.cushionMonths.coerceAtLeast(0)
@@ -1181,51 +1218,58 @@ internal fun Engine.goalStepNeedAt(
             val mode = profile.savingsMode
             val target = profile.savingsTarget?.takeIf { it.v > 0L }
             val until = profile.savingsUntil
-            val open = when (mode) {
-                SavingsMode.SUM -> target == null
-                SavingsMode.DATE -> until == null
+            when {
+                mode == SavingsMode.SUM && target == null -> null
+                mode == SavingsMode.DATE && until == null -> null
+                mode == SavingsMode.SUM -> GoalStepNeed(
+                    key = key,
+                    kind = GoalStepKind.SAVINGS,
+                    title = "Накопления",
+                    parts = listOf(GoalPartNeed(key, "Накопления", target ?: Kop(0), savingsSaved)),
+                )
+                else -> {
+                    // «Знаю дату»: копит без суммы, сколько даст дорога, до месяца срока включительно.
+                    val need = if (ym <= until!!) DATED_SAVINGS_NEED else Kop(0)
+                    GoalStepNeed(
+                        key = key,
+                        kind = GoalStepKind.SAVINGS,
+                        title = "Накопления",
+                        parts = listOf(GoalPartNeed(key, "Накопления", need, savingsSaved)),
+                        until = until,
+                    )
+                }
             }
-            val forecast = savingsForecast(
-                mode = mode,
-                saved = savingsSaved,
-                monthly = profile.goalsBudget ?: Kop(0),
-                from = from,
-                until = until,
-                target = target,
-            )
-            val need = when (mode) {
-                SavingsMode.SUM -> target ?: Kop(0)
-                SavingsMode.DATE -> forecast.atDate ?: savingsSaved
-            }
-            GoalStepNeed(
-                key = key,
-                kind = GoalStepKind.SAVINGS,
-                title = "Накопления",
-                parts = listOf(GoalPartNeed(key, "Накопления", need, savingsSaved)),
-                open = open,
-            )
         }
 
         key.startsWith("queue:") -> {
             val queue = profile.loanQueues.firstOrNull { "queue:" + it.id == key } ?: return null
-            // Порядок внутри группы задаёт сама группа: состав или своя стратегия (`B-403`).
-            // Деньги всё равно уходят только её кредитам: адресат берётся из этой же ступени.
-            val parts = queueOrder(queue, profile.loans).mapNotNull { id ->
-                val loan = profile.loans.firstOrNull { it.id == id } ?: return@mapNotNull null
-                if (loan.closedOn?.let { it <= from.last } == true) return@mapNotNull null
-                if (loan.startsOn?.let { it > from.last } == true) return@mapNotNull null
-                GoalPartNeed(id.v, loan.name, loanBalanceOn(id, from.last, schedForNeed), Kop(0))
+            val parts = if (capacityMode) {
+                // Стратегия: цена части это остаток долга до досрочки этого месяца по графику
+                // текущего прохода (остаток после платежа плюс досрочка, применённая в этом месяце).
+                val month = schedForNeed.firstOrNull { it.ym == ym }
+                queueOrder(queue, profile.loans).mapNotNull { id ->
+                    val loan = profile.loans.firstOrNull { it.id == id } ?: return@mapNotNull null
+                    val row = month?.row(id) ?: return@mapNotNull null
+                    val capacity = Kop((row.balance.v + row.prepay.v).coerceAtLeast(0L))
+                    if (capacity.v <= 0L) return@mapNotNull null
+                    GoalPartNeed(id.v, loan.name, capacity, Kop(0))
+                }
+            } else {
+                // Кредит входит в цель с месяца своего старта и выходит, когда долг закрыт: остаток
+                // берётся на конец месяца [ym] по графику.
+                queueOrder(queue, profile.loans).mapNotNull { id ->
+                    val loan = profile.loans.firstOrNull { it.id == id } ?: return@mapNotNull null
+                    val balance = loanBalanceOn(id, ym.last, schedForNeed)
+                    if (balance.v <= 0L) return@mapNotNull null
+                    GoalPartNeed(id.v, loan.name, balance, Kop(0))
+                }
             }
             if (parts.isEmpty()) {
                 null
             } else {
                 GoalStepNeed(
-                    key = key,
-                    kind = GoalStepKind.QUEUE,
-                    title = queue.name,
-                    parts = parts,
-                    // Своя сумма группы режет её, остаток месяца уходит следующей ступени.
-                    monthly = queue.monthly?.takeIf { it.v > 0L },
+                    key = key, kind = GoalStepKind.QUEUE, title = queue.name, parts = parts,
+                    capacity = capacityMode,
                 )
             }
         }
@@ -1237,12 +1281,87 @@ internal fun Engine.goalStepNeedAt(
                 kind = GoalStepKind.GOAL,
                 title = goal.name,
                 parts = listOf(GoalPartNeed(key, goal.name, profile.goalNeed(goal), goal.savedTotal())),
-                monthly = goal.monthly.takeIf { it.v > 0L },
             )
         }
 
         else -> null
     }
+
+/** Остаток кредита на сегодня так же, как в карточке кредитов: до старта видна сумма договора. */
+internal fun Engine.loanDebtToday(loan: Loan, sched: List<LoanMonth> = schedule): Kop =
+    if (loan.startsOn != null && asOf < loan.startsOn) loan.balance else loanBalanceOn(loan.id, asOf, sched)
+
+/** Числа ступени [key] на сегодня: экран и статусы показывают их, а не числа начала дороги. */
+internal fun Engine.goalNowNeed(
+    key: String,
+    cushionSaved: Kop,
+    savingsSaved: Kop,
+    planForNeed: List<MonthBudget> = plan,
+    schedForNeed: List<LoanMonth> = schedule,
+): GoalStepNeed? = when {
+    key == "cushion" -> {
+        val count = profile.cushionMonths.coerceAtLeast(0)
+        val own = profile.cushionOwn?.takeIf { it.v > 0L }
+        val need = own ?: Kop(
+            planForNeed.filter { it.ym >= asOf.ym && it.ym < asOf.ym.plusMonths(count) }
+                .sumOf { it.mustPay.v + it.level.v },
+        )
+        val title = "Подушка на " + count + " " + monthsWord(count)
+        GoalStepNeed(
+            key = key,
+            kind = GoalStepKind.CUSHION,
+            title = title,
+            parts = listOf(GoalPartNeed(key, title, need, cushionSaved)),
+        )
+    }
+
+    key == "savings" -> {
+        val mode = profile.savingsMode
+        val target = profile.savingsTarget?.takeIf { it.v > 0L }
+        val until = profile.savingsUntil
+        when {
+            mode == SavingsMode.SUM && target == null -> null
+            mode == SavingsMode.DATE && until == null -> null
+            mode == SavingsMode.SUM -> GoalStepNeed(
+                key = key,
+                kind = GoalStepKind.SAVINGS,
+                title = "Накопления",
+                parts = listOf(GoalPartNeed(key, "Накопления", target ?: Kop(0), savingsSaved)),
+            )
+            else -> GoalStepNeed(
+                key = key,
+                kind = GoalStepKind.SAVINGS,
+                title = "Накопления",
+                parts = listOf(GoalPartNeed(key, "Накопления", DATED_SAVINGS_NEED, savingsSaved)),
+                until = until,
+            )
+        }
+    }
+
+    key.startsWith("queue:") -> {
+        val queue = profile.loanQueues.firstOrNull { "queue:" + it.id == key } ?: return null
+        val parts = queueOrder(queue, profile.loans).mapNotNull { id ->
+            val loan = profile.loans.firstOrNull { it.id == id } ?: return@mapNotNull null
+            val debt = loanDebtToday(loan, schedForNeed)
+            if (debt.v <= 0L) return@mapNotNull null
+            GoalPartNeed(id.v, loan.name, debt, Kop(0))
+        }
+        // Пустая очередь сегодня (все кредиты закрыты) остаётся ступенью со статусом «набрано».
+        GoalStepNeed(key = key, kind = GoalStepKind.QUEUE, title = queue.name, parts = parts)
+    }
+
+    key.startsWith("goal:") -> {
+        val goal = profile.goals.firstOrNull { "goal:" + it.id.v == key } ?: return null
+        GoalStepNeed(
+            key = key,
+            kind = GoalStepKind.GOAL,
+            title = goal.name,
+            parts = listOf(GoalPartNeed(key, goal.name, profile.goalNeed(goal), goal.savedTotal())),
+        )
+    }
+
+    else -> null
+}
 
     /**
      * Один проход расчёта: график, переводы, сверка и план, плюс остаток месяца и просьба политики.
@@ -1272,8 +1391,6 @@ internal fun Engine.goalStepNeedAt(
         val converged: Boolean = true,
         /** Движения стратегии, по которым построены план и график. */
         val strategy: StrategyPlan? = null,
-        /** Базовый график без стратегии: по нему очередь считает остаток долга. */
-        val queueSchedule: List<LoanMonth> = emptyList(),
     )
 
     /** Обязательства и переводы одного месяца: из них считается и план, и остаток. */
@@ -1311,25 +1428,45 @@ internal fun Engine.goalStepNeedAt(
         if ((profile.goalsBudget?.v ?: 0L) > 0L) {
             val base = baseStrategy() ?: return@lazy pass(emptyMap(), null, null, reason)
             val basePass = pass(emptyMap(), null, null, null, base)
-            val queueSchedule = basePass.schedule
             var current = basePass
-            var strategy = StrategyPlan(emptyMap(), emptyMap())
+            // Первый проход всегда применяет дорогу хотя бы раз: если в ленте нет активных целей
+            // или сумма на цели ноль, обязательства «Цели» из базового прохода не остаются.
+            var strategy: StrategyPlan? = null
             var count = 1
+            var converged = false
+            fun strategyOf(road: GoalRoad): StrategyPlan = StrategyPlan(
+                queueByMonth = road.queueByMonth(),
+                goalsByMonth = road.goalsByMonth().mapValues { (_, moves) -> moves.map { goalMoveObligation(it) } },
+                queueByDebt = road.queueAssignments().mapValues { (_, byPart) ->
+                    byPart.mapKeys { (id, _) -> LoanId(id) }
+                },
+            )
             while (count < MAX_REMAINDER_PASSES) {
-                val road = strategyRoad(current, queueSchedule)
-                val next = StrategyPlan(
-                    queueByMonth = road.queueByMonth(),
-                    goalsByMonth = road.goalsByMonth().mapValues { (_, moves) -> moves.map { goalMoveObligation(it) } },
-                    queueByDebt = road.queueAssignments().mapValues { (_, byPart) ->
-                        byPart.mapKeys { (id, _) -> LoanId(id) }
-                    },
-                )
-                if (next == strategy) break
-                strategy = next
-                current = pass(emptyMap(), null, null, null, strategy)
+                // Внутренний добор: график пересчитывается без полного плана, пока раскладка
+                // по целям досрочного погашения не перестанет меняться при том же плане.
+                var fast = current
+                var s = strategy
+                var inner = 0
+                while (inner < MAX_REMAINDER_PASSES) {
+                    val road = strategyRoad(fast)
+                    val next = strategyOf(road)
+                    if (next == s) break
+                    s = next
+                    fast = fast.copy(schedule = loanSchedule(profile.loans, months, planUsedForStrategy(next)))
+                    inner++
+                }
+                val refined = s ?: strategyOf(strategyRoad(current))
+                val nextPass = pass(emptyMap(), null, null, null, refined)
+                val after = strategyOf(strategyRoad(nextPass))
+                if (after == refined) {
+                    converged = true
+                    return@lazy nextPass.copy(passes = count, converged = true)
+                }
+                strategy = refined
+                current = nextPass
                 count++
             }
-            return@lazy current.copy(passes = count, converged = true, queueSchedule = queueSchedule)
+            return@lazy current.copy(passes = count, converged = converged)
         }
         if (reason != null) return@lazy pass(emptyMap(), null, null, reason)
         var requested = emptyMap<YearMonth, Kop>()
@@ -1355,14 +1492,7 @@ internal fun Engine.goalStepNeedAt(
         // Остаток как досрочка идёт в график только по политике PREPAY: в накопления он уходит переводом.
         val toDebt = if (profile.remainderPolicy == RemainderPolicy.PREPAY) requested else emptyMap()
         val planUsed = if (strategy != null) {
-            prepay.copy(
-                monthly = Kop(0),
-                // Сумма очереди идёт адресно: общий остаток выключен, иначе она утечёт постороннему.
-                remainder = emptyMap(),
-                assigned = strategy.queueByDebt,
-                cap = emptyMap(),
-                skip = emptySet(),
-            )
+            planUsedForStrategy(strategy)
         } else {
             effectivePrepay.copy(remainder = toDebt)
         }
@@ -1375,7 +1505,7 @@ internal fun Engine.goalStepNeedAt(
         val cover = coverTransfers(obligationsOfPlan)
         // Снежный ком выключен, а освободившиеся платежи идут в накопления (ответ владельца 05.12):
         // платёж закрытого кредита перекладывается на счёт накоплений, капитал не меняется.
-        val freedToSavings = if (!profile.snowball && profile.freedToSavings) {
+        val freedToSavings = if (strategy == null && !profile.snowball && profile.freedToSavings) {
             savingsTransfers(
                 sched.associate { it.ym to it.freed },
                 savingsTarget(profile),
@@ -2100,7 +2230,7 @@ internal fun Engine.goalStepNeedAt(
          * а деньги меняют следующий месяц, поэтому проходов больше одного. Двенадцать это запас:
          * на живых данных сходится за два-три.
          */
-        const val MAX_REMAINDER_PASSES = 12
+        const val MAX_REMAINDER_PASSES = 24
 
         fun monthsFrom(from: YearMonth, count: Int): List<YearMonth> {
             val out = ArrayList<YearMonth>(count)

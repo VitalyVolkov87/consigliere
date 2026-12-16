@@ -12,10 +12,8 @@ import com.wolfpaw.consigliere.core.goal.GoalRoad
 import com.wolfpaw.consigliere.core.goal.GoalStepKind
 import com.wolfpaw.consigliere.core.goal.GoalStepNeed
 import com.wolfpaw.consigliere.core.mulDiv
-import com.wolfpaw.consigliere.core.goal.goalForecast
 import com.wolfpaw.consigliere.core.goal.goalRoad
 import com.wolfpaw.consigliere.core.goal.monthsWord
-import com.wolfpaw.consigliere.core.goal.savingsForecast
 import com.wolfpaw.consigliere.core.invest.PortfolioMoney
 import com.wolfpaw.consigliere.core.payroll.Income
 import com.wolfpaw.consigliere.core.payroll.PayrollBook
@@ -60,10 +58,11 @@ import com.wolfpaw.consigliere.core.rateFor
     /**
      * Обязательства целей месяца.
      *
-     * Без своей суммы на цели все цели получают свой взнос, как раньше. Со своей суммой
-     * (`goalsBudget`, дизайн v4, `B-340`) сумма делится по порядку целей: первая берёт свой
-     * взнос, следующая получает остаток, и больше суммы на цели за месяц не уходит.
-     * Это `B-360`: план больше не вычитает 90 000, когда человек задал 70 000.
+     * Без своей суммы на цели все активные цели получают свой взнос, как раньше. Со своей суммой
+     * (`goalsBudget`, дизайн v4, `B-340`) сумма делится по порядку активных целей: первая берёт
+     * нужное, следующая получает остаток, и больше суммы на цели за месяц не уходит.
+     * Это `B-360`: план больше не вычитает 90 000, когда человек задал 70 000. Схема 59: суммы
+     * внутри целей не задаются, поэтому взнос цели (поле `monthly`) здесь не ограничивает.
      */
 internal fun Engine.goalObligations(ym: YearMonth, sched: List<LoanMonth> = schedule): List<Obligation> {
         val budget = profile.goalsBudget ?: return goalObligationsOld(ym)
@@ -73,12 +72,12 @@ internal fun Engine.goalObligations(ym: YearMonth, sched: List<LoanMonth> = sche
         if (ym < from) return goalObligationsOld(ym)
         val order = profile.goalOrderOn()
         val ordered = order.mapNotNull { key -> profile.goals.firstOrNull { "goal:" + it.id.v == key } }
-        val rest = profile.goals.filter { g -> ordered.none { it.id == g.id } }
         var left = grownBudget(ym, sched).v
         return buildList {
-            (ordered + rest).forEach { g ->
-                if (left <= 0L || ym > g.until) return@forEach
-                val amount = minOf(g.monthly.v, goalLeft(g, ym), left)
+            ordered.forEach { g ->
+                if (left <= 0L) return@forEach
+                val need = (profile.goalNeed(g).v - g.savedTotal().v).coerceAtLeast(0L)
+                val amount = minOf(need, left)
                 if (amount <= 0L) return@forEach
                 add(Obligation(ym.day(g.day), "Цель: " + g.name, Kop(amount), "goal:" + g.id, g.account))
                 left -= amount
@@ -112,17 +111,20 @@ internal fun Engine.freedAndClosed(ym: YearMonth, sched: List<LoanMonth>): Pair<
         return Kop(freed) to Kop(closed)
     }
 
-    /** Прежние взносы целей: каждый получает свой месячный взнос. */
-internal fun Engine.goalObligationsOld(ym: YearMonth): List<Obligation> = profile.goals
-        .filter { it.monthly.v > 0L && ym >= profile.startMonth && ym <= it.until }
-        .mapNotNull { g ->
-            val amount = if (g.target.v <= 0L) g.monthly else Kop(minOf(g.monthly.v, goalLeft(g, ym)))
-            if (amount.v <= 0L) {
-                null
-            } else {
-                Obligation(ym.day(g.day), "Цель: ${g.name}", amount, "goal:${g.id}", g.account)
+    /** Прежние взносы целей: каждая активная цель получает свой месячный взнос. */
+internal fun Engine.goalObligationsOld(ym: YearMonth): List<Obligation> {
+        val active = profile.goalOrderOn().toSet()
+        return profile.goals
+            .filter { "goal:" + it.id.v in active && it.monthly.v > 0L && ym >= profile.startMonth && ym <= it.until }
+            .mapNotNull { g ->
+                val amount = if (g.target.v <= 0L) g.monthly else Kop(minOf(g.monthly.v, goalLeft(g, ym)))
+                if (amount.v <= 0L) {
+                    null
+                } else {
+                    Obligation(ym.day(g.day), "Цель: ${g.name}", amount, "goal:${g.id}", g.account)
+                }
             }
-        }
+    }
 
     /**
      * Сколько осталось отложить по цели на начало месяца [ym]: сумма цели минус уже отложенное и взносы прошлых
@@ -326,3 +328,36 @@ internal fun Engine.coverTransfers(obligationsByMonth: Map<YearMonth, List<Oblig
         internal data class Anchor(val money: Long, val date: Date, val includesDay: Boolean)
     }
 
+/**
+ * Прогноз цели, которую добавляют в конец ленты: когда наберётся и сколько будет к сроку.
+ *
+ * Считает по остатку суммы на цели месяца ([GoalRoadMonth.left]): верхние ступени забирают своё,
+ * цель в конце получает остаток. Второго расчёта денег нет, числа те же, что у дороги.
+ */
+fun Engine.goalEndForecast(
+    need: Kop,
+    saved: Kop,
+    until: YearMonth? = null,
+    from: YearMonth = asOf.ym,
+): GoalForecast {
+    val left = (need.v - saved.v).coerceAtLeast(0L)
+    if (left <= 0L) {
+        return GoalForecast(0, from, until?.let { Kop(minOf(saved.v, need.v)) })
+    }
+    val months = goalRoad.months.filter { it.ym >= from }
+    var acc = 0L
+    var finish: YearMonth? = null
+    var atUntil: Kop? = null
+    var monthCount = 0
+    for (m in months) {
+        if (finish == null) {
+            val room = (left - acc).coerceAtLeast(0L)
+            acc += minOf(m.left.v, room)
+            monthCount++
+            if (acc >= left) finish = m.ym
+        }
+        if (until != null && m.ym == until) atUntil = Kop(saved.v + acc)
+    }
+    if (until != null && atUntil == null) atUntil = Kop(saved.v + acc)
+    return GoalForecast(monthCount, finish, atUntil)
+}

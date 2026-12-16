@@ -17,6 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.SavingsMode
+import com.wolfpaw.consigliere.core.model.goalOrderOn
+import com.wolfpaw.consigliere.core.model.withGoalInFeed
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.rubText
@@ -66,6 +68,7 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
     var accountsOpen by remember { mutableStateOf(false) }
     var toolsOpen by remember { mutableStateOf(false) }
     var portfoliosOpen by remember { mutableStateOf(false) }
+    var feedProblem by remember { mutableStateOf<String?>(null) }
 
     if (newAccount) {
         AccountForm(
@@ -95,6 +98,25 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
 
     ExplainSheet("Накопления", onClose) {
         KitLabel("Здесь всё, куда можно откладывать: счёт, вклад, акции, биткоин.")
+        val inFeed = "savings" in profile.goalOrderOn()
+        val configured = when (profile.savingsMode) {
+            SavingsMode.SUM -> profile.savingsTarget?.v?.let { it > 0L } == true
+            SavingsMode.DATE -> profile.savingsUntil != null
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            KitCheck(on = inFeed, tag = "savings-in-feed", talk = "Накопления в ленте") {
+                if (!inFeed && !configured) {
+                    feedProblem = "Сначала задайте сумму или дату цели накоплений."
+                } else {
+                    feedProblem = null
+                    state.edit { p -> p.withGoalInFeed("savings", !inFeed) }
+                }
+            }
+            KitLabel("В ленте", color = Kit.Text)
+        }
+        feedProblem?.let {
+            KitLabel(it, Modifier.fillMaxWidth().testTag("savings-in-feed-problem"), color = Kit.Danger)
+        }
         SavingsGoalBlock(state)
 
         SavingsRow(

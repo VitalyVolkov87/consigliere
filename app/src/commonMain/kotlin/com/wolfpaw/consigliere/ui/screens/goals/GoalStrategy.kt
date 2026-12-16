@@ -288,13 +288,14 @@ internal fun StepStatusLine(state: AppState, key: String?) {
         com.wolfpaw.consigliere.core.goal.GoalStatus.QUEUED -> "в очереди"
         com.wolfpaw.consigliere.core.goal.GoalStatus.DONE -> "набрано"
     }
-    val left = if (step.status == com.wolfpaw.consigliere.core.goal.GoalStatus.DONE) {
-        ""
-    } else {
-        " · осталось " + rubText(step.left) + " ₽"
+    val atDate = step.atDate
+    val left = when {
+        step.status == com.wolfpaw.consigliere.core.goal.GoalStatus.DONE -> ""
+        // Накопления «знаю дату»: показываем, сколько накопится к сроку по платежам дороги.
+        atDate != null -> " · к сроку " + rubText(atDate) + " ₽"
+        else -> " · осталось " + rubText(step.left) + " ₽"
     }
-    // У очереди статус относится к очереди, а не ко всей карточке долгов: называем её словами.
-    val head = if (key.startsWith("queue:")) "Очередь «" + step.title + "»: " else ""
+    val head = if (key.startsWith("queue:")) "Цель «" + step.title + "»: " else ""
     KitLabel(
         head + status + left,
         Modifier.testTag("goals-step-status").semantics { contentDescription = "Статус " + status },

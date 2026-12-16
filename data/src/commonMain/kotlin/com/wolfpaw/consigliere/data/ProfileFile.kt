@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.data
 
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.legacyActiveGoalOrder
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -248,11 +249,15 @@ object ProfileCodec {
      * Схема 58 добавила правило льготы карты «месяц покупки первый» (`B-495`). Файлы схемы 57
      * читаются: у их карт правило прежнее, «дата плюс месяцы», деньги не меняются. Номер поднят
      * по той же причине: новое значение перечисления пишется именем.
+     * Схема 59 сменила смысл `goalOrder`: это список активных целей в ленте, а не только порядок.
+     * Файлы схем 51-58 читаются: при чтении в `goalOrder` остаются только настроенные цели
+     * (решение владельца 16.12, ответы 1А и 2А). Номер поднят, потому что старый APK прочитал бы
+     * новый файл по-старому и показал бы в ленте цели, которых там нет.
      */
-    const val SCHEMA = 58
+    const val SCHEMA = 59
 
     /** Прошлая схема читается без потерь: новые поля имеют значения по умолчанию. */
-    const val SCHEMA_BEFORE = 57
+    const val SCHEMA_BEFORE = 58
 
     /**
      * Самая старая схема, которую эта версия читает. Схемы 51-58 отличаются от текущей только
@@ -285,7 +290,14 @@ object ProfileCodec {
         if (version != null && version !in SCHEMA_MIN..SCHEMA) {
             throw SchemaMismatchException(version, SCHEMA)
         }
-        return json.decodeFromString(ProfileFile.serializer(), text)
+        val file = json.decodeFromString(ProfileFile.serializer(), text)
+        // Схема 59: в goalOrder остаются только активные (настроенные) цели, прежний порядок
+        // фильтруется по правилу миграции из модели профиля.
+        return if (version != null && version < 59) {
+            file.copy(profile = file.profile.copy(goalOrder = file.profile.legacyActiveGoalOrder()))
+        } else {
+            file
+        }
     }
 }
 

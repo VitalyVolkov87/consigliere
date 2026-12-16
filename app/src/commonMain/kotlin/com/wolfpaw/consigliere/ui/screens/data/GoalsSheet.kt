@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.Engine
+import com.wolfpaw.consigliere.core.engine.goalEndForecast
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Goal
@@ -40,6 +41,8 @@ import com.wolfpaw.consigliere.core.model.GoalId
 import com.wolfpaw.consigliere.core.model.GoalOp
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.goalNeedAt
+import com.wolfpaw.consigliere.core.model.goalOrderOn
+import com.wolfpaw.consigliere.core.model.withGoalInFeed
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCheck
@@ -88,117 +91,14 @@ fun GoalsSheet(
     state: AppState,
     onClose: () -> Unit,
     openGoal: Goal? = null,
-    /** Вход «Добавить цель» открывает форму сразу, а не список целей с подушкой (`B-404`). */
+    /** Вход «Добавить цель» открывает форму новой цели. */
     addNew: Boolean = false,
 ) {
-    val profile = state.profile ?: return
-    var adding by remember { mutableStateOf(addNew) }
-    // С ленты карточка цели открывает сразу свою форму: одним касанием, а не списком (04.12).
-    var editing by remember(openGoal) { mutableStateOf<Goal?>(openGoal) }
-    var message by remember { mutableStateOf<String?>(null) }
-    val now = state.asOf.ym
-
-    if (adding || editing != null) {
-        GoalForm(
-            state = state,
-            goal = editing,
-            onClose = { adding = false; editing = null },
-            onDeleted = { name -> message = "Цель «" + name + "» удалена, взнос больше не вычитается из плана." },
-        )
+    if (openGoal == null && !addNew) {
+        onClose()
         return
     }
-
-    ExplainSheet("Цели", onClose) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            if (profile.goals.isEmpty()) {
-                KitLabel("Своих целей пока нет: кредиты и досрочка уже в плане.")
-            } else {
-                GoalsTotal(profile.goals)
-                // Ближайшая цель сверху (решение владельца 03.12, пункт 6Б): порядок заведения
-                // не должен прятать то, что наступит раньше.
-                goalsByLastDate(profile.goals).forEach { g ->
-                    GoalCard(
-                        goal = g,
-                        profile = profile,
-                        now = now,
-                        open = { editing = g },
-                    )
-                }
-                KitLabel(
-                    "Уже есть это сумма цели минус взносы за месяцы от текущего до последнего включительно.",
-                )
-            }
-
-            message?.let { text ->
-                Text(
-                    text,
-                    Modifier.fillMaxWidth().testTag("goals-message"),
-                    color = Kit.Accent,
-                    fontSize = KitType.Label.sp,
-                    lineHeight = 18.sp,
-                )
-            }
-
-            KitButton("Добавить цель", Modifier.fillMaxWidth().testTag("goals-add"), fullWidth = true) { adding = true }
-            KitLabel("Взнос цели это обязательство плана: он уже вычтен из суммы на жизнь.")
-
-            CushionCard(state)
-        }
-    }
-}
-
-/** Итог списка: «3 цели · 12 000 в месяц». */
-@Composable
-private fun GoalsTotal(goals: List<Goal>) {
-    val total = Kop(goals.sumOf { it.monthly.v })
-    Text(
-        goalWord(goals.size) + " · " + rubText(total) + "\u00A0₽ в месяц",
-        Modifier.fillMaxWidth().testTag("goals-total").semantics {
-            contentDescription = goalWord(goals.size) + ", " + rubText(total) + " рублей в месяц"
-        },
-        color = Kit.Text,
-        fontSize = KitType.Emphasis.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
-}
-
-/** Карточки целей по последней дате: ближайшая сверху, при равной дате порядок заведения. */
-internal fun goalsByLastDate(goals: List<Goal>): List<Goal> =
-    goals.sortedWith(compareBy<Goal> { it.until.y * 12 + it.until.m })
-
-/** Одна цель списком: название, сколько нужно, сколько уже есть, взнос, срок и счёт. */
-@Composable
-private fun GoalCard(goal: Goal, profile: Profile, now: YearMonth, open: () -> Unit) {
-    val account = accountName(profile.accounts, goal.account)
-    val already = alreadyOf(goal, now)
-    val pricesLine = goalPricesLine(
-        goal.target,
-        profile.goalNeed(goal),
-        profile.goalPricesOn(goal),
-        goal.until,
-        profile.inflation,
-    )
-    KitCard(
-        modifier = Modifier.testTag("goals-card-" + goal.id.v),
-        onClick = open,
-        talk = "Цель " + goal.name + ", открыть",
-    ) {
-        KitTitle(goal.name)
-        KitRow("нужно всего", value = if (goal.target.v > 0L) rubText(goal.target) + "\u00A0₽" else "без суммы")
-        KitRow("уже есть", value = if (goal.target.v > 0L) rubText(already) + "\u00A0₽" else "без суммы")
-        if (goal.ops.isNotEmpty()) {
-            KitRow(
-                "взносы в журнале",
-                value = goal.ops.size.toString() + " · " + rubText(Kop(goal.ops.sumOf { it.amount.v })) + "\u00A0₽",
-            )
-        }
-        KitRow("в месяц", value = rubText(goal.monthly) + "\u00A0₽")
-        KitRow("последний месяц", value = monthTitle(goal.until.m) + " " + goal.until.y + ", " + goal.day + " числа")
-        KitRow("счёт", value = account ?: "без счёта")
-        if (pricesLine.isNotEmpty()) {
-            KitLabel(pricesLine, Modifier.testTag("goals-card-prices-" + goal.id.v))
-        }
-    }
+    GoalForm(state = state, goal = openGoal, onClose = onClose)
 }
 
 /**
@@ -226,10 +126,17 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
     var typed by remember(own) { mutableStateOf(own?.let { rubText(it) } ?: "") }
     var problem by remember { mutableStateOf<String?>(null) }
 
+    val inFeed = "cushion" in profile.goalOrderOn()
     KitCard(Modifier.testTag("cushion-card")) {
         // В листе заголовок «Подушка» уже стоит сверху: второй такой же внутри карточки не нужен.
         if (showTitle) KitTitle("Подушка на " + profile.cushionMonths + " месяцев жизни")
         KitLabel("Деньги на случай потери дохода: счета, кредиты и карты плюс жизнь без новых поступлений.")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            KitCheck(on = inFeed, tag = "cushion-in-feed", talk = "Подушка в ленте") {
+                state.edit { p -> p.withGoalInFeed("cushion", !inFeed) }
+            }
+            KitLabel("В ленте", color = Kit.Text)
+        }
         KitLabel("Срок подушки", Modifier.testTag("cushion-months-label"))
         // Слова владельца 09.12: случайные 2, 3, 6, 7, 12 убраны. Срок выбирается шагом,
         // от 1 до 24 месяцев: любое число, а не набор.
@@ -336,7 +243,7 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
         if (savings.v > 0L) {
             MoneyRow("уже на накоплениях", rubText(savings) + " ₽", tag = "cushion-savings")
         }
-        KitLabel("Включается галочкой «Подушка» в «Блоках». Куда идут излишки месяца, решает «Остаток месяца».")
+        KitLabel("Галочка «В ленте» ставит подушку в порядок целей и в распределение суммы на цели.")
     }
 }
 
@@ -362,7 +269,6 @@ private fun GoalForm(
     state: AppState,
     goal: Goal?,
     onClose: () -> Unit,
-    onDeleted: (String) -> Unit,
 ) {
     val profile = state.profile ?: return
     val engine = state.engine ?: return
@@ -373,7 +279,6 @@ private fun GoalForm(
     var name by remember(key) { mutableStateOf(goal?.name ?: "") }
     var needText by remember(key) { mutableStateOf(goal?.target?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "") }
     var savedText by remember(key) { mutableStateOf(goal?.let { goalAlreadyText(it, now) } ?: "") }
-    var monthlyText by remember(key) { mutableStateOf(goal?.monthly?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "") }
     var untilText by remember(key) { mutableStateOf(goal?.let { monthText(it.until) } ?: "") }
     var dayText by remember(key) { mutableStateOf((goal?.day ?: DEFAULT_DAY).toString()) }
     var accountId by remember(key) { mutableStateOf(goal?.account) }
@@ -382,7 +287,6 @@ private fun GoalForm(
 
     val need = parseRubText(needText) ?: Kop(0)
     val saved = parseRubText(savedText) ?: Kop(0)
-    val monthly = parseRubText(monthlyText) ?: Kop(0)
     val until = parseMonthText(untilText)
     val free = profile.accounts.filter { !it.savings }
     val savingsTied = accountId?.let { id -> profile.accounts.firstOrNull { it.id == id }?.savings } == true
@@ -391,7 +295,6 @@ private fun GoalForm(
         val title = name.trim()
         val target = parseRubText(needText) ?: Kop(0)
         val alreadyHave = parseRubText(savedText) ?: Kop(0)
-        val contribution = parseRubText(monthlyText) ?: Kop(0)
         val month = parseMonthText(untilText)
         val day = dayText.trim().toIntOrNull()
 
@@ -404,23 +307,22 @@ private fun GoalForm(
             error = "Название не может быть пустым."
             return null
         }
-        if (isNegative(needText) || isNegative(savedText) || isNegative(monthlyText)) {
+        if (isNegative(needText) || isNegative(savedText)) {
             error = "Суммы не могут быть отрицательными."
             return null
         }
         if ((needText.isNotBlank() && parseRubText(needText) == null) ||
-            (savedText.isNotBlank() && parseRubText(savedText) == null) ||
-            (monthlyText.isNotBlank() && parseRubText(monthlyText) == null)
+            (savedText.isNotBlank() && parseRubText(savedText) == null)
         ) {
             error = "Сумма не разобрана: пишите 12 000 или 12000,50."
             return null
         }
-        if (target.v > 0L && alreadyHave.v > target.v) {
-            error = "Уже есть больше, чем нужно: " + rubText(alreadyHave) + "\u00A0₽ против " + rubText(target) + "\u00A0₽."
+        if (target.v <= 0L) {
+            error = "Впишите, сколько нужно: без суммы цель не откладывается."
             return null
         }
-        if (contribution.v <= 0L) {
-            error = "Взнос в месяц должен быть больше нуля, иначе цель не откладывается."
+        if (target.v > 0L && alreadyHave.v > target.v) {
+            error = "Уже есть больше, чем нужно: " + rubText(alreadyHave) + "\u00A0₽ против " + rubText(target) + "\u00A0₽."
             return null
         }
         if (day == null || day !in 1..31) {
@@ -439,24 +341,20 @@ private fun GoalForm(
             error = "На накопления цель не привязать: с защищённого счёта платить нельзя, выберите свободный счёт."
             return null
         }
-        if (month == null && target.v <= 0L) {
-            error = "Без суммы нужен месяц окончания: иначе взнос считается бессрочным."
-            return null
-        }
-
-        // Срок по взносу считается у движка с учётом роста суммы на цели (`B-540`).
-        val finish = month ?: engine.goalForecast(
-            need = target, saved = alreadyHave, monthly = contribution, from = now, until = null,
+        // Срок по дороге считает движок: новая цель получает остаток суммы на цели после верхних ступеней.
+        val finish = month ?: engine.goalEndForecast(
+            need = target, saved = alreadyHave, from = now,
         ).finish
         if (finish == null) {
-            error = "При таком взносе сумма не наберётся: впишите месяц окончания или поднимите взнос."
+            error = "По текущему порядку ленты сумма не наберётся: впишите месяц окончания или поднимите сумму на цели."
             return null
         }
 
         return Goal(
             id = goal?.id ?: nextGoalId(profile.goals),
             name = title,
-            monthly = contribution,
+            // Сумм внутри цели нет (схема 59): поле осталось от старых файлов.
+            monthly = goal?.monthly ?: Kop(0),
             until = finish,
             day = day,
             account = accountId,
@@ -472,6 +370,15 @@ private fun GoalForm(
 
     ExplainSheet(if (isNew) "Новая цель" else "Цель", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            if (goal != null) {
+                val inFeed = "goal:" + goal.id.v in profile.goalOrderOn()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    KitCheck(on = inFeed, tag = "goal-in-feed", talk = "Цель в ленте") {
+                        state.edit { p -> p.withGoalInFeed("goal:" + goal.id.v, !inFeed) }
+                    }
+                    KitLabel("В ленте", color = Kit.Text)
+                }
+            }
             Field("Название", name, "goal-name", "Название цели") { name = it }
 
             Field("Сколько нужно, ₽", needText, "goal-target", "Сколько нужно, сумма цели") { needText = it }
@@ -494,7 +401,7 @@ private fun GoalForm(
                         rubText(Kop(goal.ops.sumOf { it.amount.v })) + "\u00A0₽, их вводить сюда не надо.",
                 )
             }
-            Field("Взнос в месяц, ₽", monthlyText, "goal-monthly", "Взнос в месяц") { monthlyText = it }
+            EditNote("Взнос идёт из суммы на цели по порядку ленты: отдельного взноса у цели нет.")
 
             Field(
                 "Месяц окончания",
@@ -535,7 +442,7 @@ private fun GoalForm(
                 GoalOpsHistory(state, goal, profile.accounts)
             }
 
-            GoalPreview(engine = engine, need = need, saved = saved, monthly = monthly, until = until, now = now)
+            GoalPreview(engine = engine, need = need, saved = saved, until = until, now = now)
 
             error?.let { text ->
                 Text(
@@ -553,7 +460,9 @@ private fun GoalForm(
                     if (built != null) {
                         state.edit { p ->
                             if (isNew) {
+                                // Новая цель сразу встаёт в конец ленты.
                                 p.copy(goals = p.goals + built)
+                                    .withGoalInFeed("goal:" + built.id.v, true)
                             } else {
                                 p.copy(goals = p.goals.map { if (it.id == built.id) built else it })
                             }
@@ -579,9 +488,11 @@ private fun GoalForm(
             cancelTag = "goal-delete-cancel",
             onCancel = { askDelete = false },
             onConfirm = {
-                state.edit { p -> p.copy(goals = p.goals.filterNot { it.id == removing.id }) }
+                state.edit { p ->
+                    p.copy(goals = p.goals.filterNot { it.id == removing.id })
+                        .withGoalInFeed("goal:" + removing.id.v, false)
+                }
                 askDelete = false
-                onDeleted(removing.name)
                 onClose()
             },
         )
@@ -597,7 +508,6 @@ private fun GoalPreview(
     engine: Engine,
     need: Kop,
     saved: Kop,
-    monthly: Kop,
     until: YearMonth?,
     now: YearMonth,
 ) {
@@ -606,50 +516,38 @@ private fun GoalPreview(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (need.v <= 0L) {
-            EditNote("Цель без суммы: считается только взнос.")
+            EditNote("Впишите сумму цели: без суммы цель не откладывается.")
             return@Column
         }
         val left = Kop((need.v - saved.v).coerceAtLeast(0L))
         if (left.v <= 0L) {
-            EditNote("Сумма уже набрана: взнос остаётся обязательством, пока цель не закрыта.")
+            EditNote("Сумма уже набрана.")
             return@Column
         }
-        if (monthly.v <= 0L) {
-            EditNote("Осталось накопить " + rubText(left) + "\u00A0₽. Впишите взнос, и приложение скажет месяц.")
-            return@Column
-        }
-        // Число берётся у движка с учётом роста суммы на цели (`B-540`), лист его не считает.
-        val forecast = engine.goalForecast(
-            need = need, saved = saved, monthly = monthly, from = now, until = until,
-        )
+        // Прогноз берётся у движка по дороге: новая цель встаёт в конец ленты и получает остаток.
+        val forecast = engine.goalEndForecast(need = need, saved = saved, until = until, from = now)
         val finish = forecast.finish
         if (finish == null) {
-            EditNote("С таким взносом и бюджетом на цели сумма не наберётся.")
+            EditNote("По текущему порядку ленты сумма не наберётся: поднимите сумму на цели в карточке «Деньги месяца».")
         } else {
             Text(
-                "Наберётся к " + monthName(finish.m) + " " + finish.y,
+                "Если цель в конце ленты: наберётся к " + monthName(finish.m) + " " + finish.y,
                 Modifier.testTag("goal-preview-finish"),
                 color = Kit.Accent,
                 fontSize = KitType.Body.sp,
             )
-            EditNote("До цели " + monthsWord(forecast.months) + " и " + rubText(left) + "\u00A0₽ к накоплению.")
+            EditNote("Осталось накопить " + rubText(left) + "\u00A0₽. Порядок цели меняется в «Порядке целей».")
         }
         if (until != null) {
             val monthsInTerm = monthsUntil(now, until)
             if (monthsInTerm <= 0) {
                 EditHint("Срок уже прошёл: месяц окончания не может быть раньше текущего.")
             } else {
-                val needPerMonth = forecast.monthlyToMakeIt ?: return@Column
-                EditNote(
-                    "До срока " + monthsWord(monthsInTerm) + ". Чтобы уложиться, нужно " +
-                        rubText(needPerMonth) + "\u00A0₽ в месяц.",
-                )
-                // «Уже есть» это факт, его никто не пересчитывает. Проверяем только, хватит ли взносов до срока.
                 val willHave = forecast.atUntil ?: saved
                 if (need.v > 0L && willHave.v < need.v) {
                     EditHint(
                         "К сроку наберётся " + rubText(willHave) + "\u00A0₽ из " + rubText(need) +
-                            "\u00A0₽. Увеличьте взнос или отодвиньте месяц.",
+                            "\u00A0₽. Сдвиньте срок или поднимите сумму на цели.",
                     )
                 }
             }

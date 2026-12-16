@@ -36,7 +36,9 @@ import com.wolfpaw.consigliere.core.goal.monthsWord
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.LoanQueue
+import com.wolfpaw.consigliere.core.model.goalKeyExists
 import com.wolfpaw.consigliere.core.model.goalOrderOn
+import com.wolfpaw.consigliere.core.model.withGoalInFeed
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -58,8 +60,8 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitlePrepositional
 import kotlin.math.roundToInt
 
 /**
- * Лист «Порядок целей» (дизайн v4, экран 3): ступени сверху вниз, свои цели и очереди
- * добавляются и удаляются, подушка и накопления стоят всегда и только настраиваются.
+ * Лист «Порядок целей»: активные ступени сверху вниз в порядке денег. Убрать ступень из ленты
+ * можно действиями справа; добавить цель можно кнопкой «Добавить цель».
  *
  * Порядок это деньги: он задаёт, какая ступень берёт сумму на цели первой. Поэтому запись идёт
  * одним списком ключей `queue:<id>`, `goal:<id>`, `cushion`, `savings` в поле `goalOrder`.
@@ -73,15 +75,14 @@ fun GoalOrderSheet(
     val profile = state.profile ?: return
     val order = profile.goalOrderOn()
     var queueEdit by remember { mutableStateOf<LoanQueue?>(null) }
-    var queueNew by remember { mutableStateOf(false) }
     var actions by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
 
-    if (queueNew || queueEdit != null) {
+    if (queueEdit != null) {
         QueueForm(
             state = state,
             queue = queueEdit,
-            onClose = { queueNew = false; queueEdit = null },
+            onClose = { queueEdit = null },
         )
         return
     }
@@ -110,8 +111,8 @@ fun GoalOrderSheet(
             val unqueued = profile.loans.filter { loan -> profile.loanQueues.none { loan.id in it.loans } }
             if (unqueued.isNotEmpty()) {
                 KitCard(Modifier.fillMaxWidth().testTag("order-unqueued")) {
-                    KitTitle("Вне очереди")
-                    KitLabel("Кредит вне очереди в цели не входит: его платёж считается в обязательных.")
+                    KitTitle("Вне целей досрочного погашения")
+                    KitLabel("Кредит вне цели в ленту не входит: его платёж идёт по графику в обязательных.")
                     unqueued.forEach { loan ->
                         // Остаток берётся у движка на сегодня и до копейки: в профиле лежит число
                         // с прошлой сверки, а округление до рублей расходилось с карточкой кредита (`B-474`).
@@ -129,12 +130,6 @@ fun GoalOrderSheet(
             KitButton("Добавить цель", Modifier.fillMaxWidth().testTag("order-add-goal"), fullWidth = true) {
                 onAddGoal()
             }
-            KitButton(
-                "Очередь кредитов",
-                Modifier.fillMaxWidth().testTag("order-add-queue"),
-                secondary = true,
-                fullWidth = true,
-            ) { queueNew = true }
         }
     }
 }
@@ -195,7 +190,7 @@ internal fun stepTitleOf(state: AppState, key: String): String {
         key == "cushion" -> "Подушка на " + profile.cushionMonths + " " + monthsWord(profile.cushionMonths)
         key == "savings" -> "Накопления"
         key.startsWith("queue:") ->
-            profile.loanQueues.firstOrNull { "queue:" + it.id == key }?.name ?: "Очередь кредитов"
+            profile.loanQueues.firstOrNull { "queue:" + it.id == key }?.name ?: "Досрочное погашение"
 
         key.startsWith("goal:") -> {
             val id = key.removePrefix("goal:")
@@ -206,28 +201,15 @@ internal fun stepTitleOf(state: AppState, key: String): String {
     }
 }
 
-/**
- * Сумма ступени в месяц: сколько она получает в первом месяце с деньгами.
- *
- * Своё ограничение ступени сильнее: у цели оно задаётся человеком, поэтому оно и называется.
- * У очереди кредитов и подушки ограничения нет, и тогда берётся первое вхождение дороги:
- * так человек видит, сколько ступень забирает сейчас, а не обещание.
- */
-internal fun stepMonthlyOf(road: GoalRoad?, key: String): Kop? {
-    val step = road?.step(key) ?: return null
-    step.monthly?.let { return it }
-    val first = road.months.firstOrNull { m -> m.moves.any { it.step == key } } ?: return null
-    return Kop(first.moves.filter { it.step == key }.sumOf { it.amount.v })
-}
-
-/** Подпись строки порядка числами: сумма в месяц и дата закрытия. */
+/** Подпись строки порядка числами: остаток на сегодня и дата закрытия по дороге. */
 internal fun orderStepWords(road: GoalRoad?, key: String): String {
-    val monthly = stepMonthlyOf(road, key)
-    val money = if (monthly == null) "пока не получает" else rubText(monthly) + "\u00A0₽ в месяц"
-    val date = road?.step(key)?.closedAt
+    val step = road?.step(key)
+    if (step == null) return "пока не получает · дата не считается"
+    if (step.status == com.wolfpaw.consigliere.core.goal.GoalStatus.DONE) return "набрано"
+    val date = step.closedAt
         ?.let { "закроется в " + monthTitlePrepositional(it.m) + " " + it.y }
         ?: "дата не считается"
-    return money + " · " + date
+    return "осталось " + rubText(step.left) + " ₽ · " + date
 }
 
 /**
@@ -275,7 +257,7 @@ internal fun OrderStepCard(
 }
 
 /**
- * Меню действий ступени: «Выше», «Ниже», «Убрать из порядка» у цели и «Кредиты очереди» у очереди.
+ * Меню действий ступени: «Выше», «Ниже», «Кредиты цели» у цели досрочного погашения и «Убрать из ленты».
  *
  * Действия диктора те же: «Поднять выше» и «Опустить ниже» есть и на самой ручке.
  */
@@ -298,25 +280,17 @@ internal fun StepActionsSheet(
             if (index >= 0 && index < order.lastIndex) {
                 KitRow("Ниже", Modifier.testTag("order-action-down"), onClick = { move(state, order, index, 1) })
             }
-            when {
-                key.startsWith("goal:") -> KitRow(
-                    "Убрать из порядка",
-                    Modifier.testTag("order-action-drop"),
-                    onClick = {
-                        state.edit { p ->
-                            p.copy(goalOrder = order.filter { it != key })
-                        }
-                        onClose()
-                    },
-                )
-
-                key.startsWith("queue:") -> if (onQueue != null) {
-                    KitRow("Кредиты очереди", Modifier.testTag("order-action-queue"), onClick = onQueue)
-                }
-
-                key == "cushion" -> KitLabel("Подушка стоит в порядке всегда: её меняют срок и сумма.")
-                key == "savings" -> KitLabel("Накопления стоят в порядке всегда: их настраивают в своём листе.")
+            if (key.startsWith("queue:") && onQueue != null) {
+                KitRow("Кредиты цели", Modifier.testTag("order-action-queue"), onClick = onQueue)
             }
+            KitRow(
+                "Убрать из ленты",
+                Modifier.testTag("order-action-drop"),
+                onClick = {
+                    state.edit { p -> p.withGoalInFeed(key, false) }
+                    onClose()
+                },
+            )
         }
     }
 }
@@ -332,36 +306,45 @@ internal fun loanLeftOn(engine: Engine?, loan: Loan, asOf: Date): Kop =
     engine?.loanBalanceOn(loan.id, asOf) ?: loan.balance
 
 /**
- * Форма очереди: имя и кредиты галочками (дизайн v4, лист «Очередь кредитов»).
+ * Форма цели «Досрочное погашение»: имя, список кредитов и порядок внутри (схема 59, `B-555`).
  *
- * Порядок кредитов внутри очереди это порядок галочек: кто выше, тот гасится первым.
- * Суммы считает движок, форма только пишет выбор.
+ * Одну и ту же цель можно добавить в ленту несколько раз, каждый раз с другим списком кредитов.
+ * Кредит входит только в одну такую цель: выбранный здесь, он переносится из другой. Своей суммы
+ * в месяц у цели нет, деньги приходят из общей суммы на цели по порядку ленты.
  */
 @Composable
 internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    var name by remember(queue?.id) { mutableStateOf(queue?.name ?: "") }
+    var name by remember(queue?.id) { mutableStateOf(queue?.name ?: "Досрочное погашение") }
     var picked by remember(queue?.id) { mutableStateOf(queue?.loans.orEmpty()) }
-    // Своя сумма и своя стратегия группы (решение владельца 09.12, `B-403`).
-    var monthlyText by remember(queue?.id) {
-        mutableStateOf(queue?.monthly?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
-    }
     var strategy by remember(queue?.id) { mutableStateOf(queue?.strategy) }
     var problem by remember { mutableStateOf<String?>(null) }
+    val inFeed = queue != null && ("queue:" + queue.id) in profile.goalOrderOn()
 
-    ExplainSheet(if (queue == null) "Новая очередь" else "Очередь кредитов", onClose) {
+    ExplainSheet(if (queue == null) "Новая цель досрочного погашения" else "Досрочное погашение", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            if (queue != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    KitCheck(on = inFeed, tag = "queue-in-feed", talk = "Цель досрочного погашения в ленте") {
+                        state.edit { p -> p.withGoalInFeed("queue:" + queue.id, !inFeed) }
+                    }
+                    KitLabel("В ленте", color = Kit.Text)
+                }
+            }
             KitField(
                 "Название",
                 name,
                 { text -> name = text; problem = null },
-                placeholder = "Потребительские кредиты",
+                placeholder = "Досрочное погашение",
                 tag = "queue-name",
             )
             if (profile.loans.isEmpty()) {
                 KitLabel("Кредитов пока нет: они заводятся в «Данных».")
             }
             profile.loans.forEach { loan ->
+                val other = profile.loanQueues.firstOrNull { q ->
+                    q.id != queue?.id && loan.id in q.loans
+                }
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -369,39 +352,30 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
                     KitCheck(
                         on = loan.id in picked,
                         tag = "queue-loan-" + loan.id.v,
-                        talk = "Кредит «" + loan.name + "» в очереди",
+                        talk = "Кредит «" + loan.name + "» в цели",
                     ) {
                         picked = if (loan.id in picked) picked - loan.id else picked + loan.id
                         problem = null
                     }
                     Column(Modifier.weight(1f)) {
                         KitLabel(loan.name, color = Kit.Text)
-                        // Остаток на сегодня до копейки: 840 121,91 вместо округлённых 887 807 (`B-474`).
                         val left = loanLeftOn(state.engine, loan, state.asOf)
-                        KitLabel(rubText(left) + " ₽ остаток")
+                        KitLabel(rubText(left) + " ₽ остаток")
+                        if (other != null && loan.id !in picked) {
+                            KitLabel("сейчас в цели «" + other.name + "»: при выборе перейдёт сюда")
+                        }
                     }
                     if (loan.id in picked) {
                         val place = picked.indexOf(loan.id)
                         if (place > 0) {
-                            KitQuietButton("Выше", Modifier.testTag("queue-loan-up-" + loan.id.v), description = "Поднять кредит в очереди") {
+                            KitQuietButton("Выше", Modifier.testTag("queue-loan-up-" + loan.id.v), description = "Поднять кредит в цели") {
                                 picked = picked.toMutableList().also { it.remove(loan.id); it.add(place - 1, loan.id) }
                             }
                         }
                     }
                 }
             }
-            KitTitle("Своя сумма в месяц")
-            KitField(
-                "Сумма",
-                monthlyText,
-                { text -> monthlyText = text; problem = null },
-                unit = "₽",
-                numeric = true,
-                placeholder = "сколько даст дорога",
-                tag = "queue-monthly",
-            )
-            KitLabel("Пусто значит группа берёт всё, что осталось до следующей ступени. Своя сумма режет группу: остаток месяца уходит следующей ступени, а не висит здесь.")
-            KitTitle("Порядок внутри группы")
+            KitTitle("Порядок внутри цели")
             KitChipFlow {
                 queueStrategyOptions.forEach { option ->
                     KitChip(
@@ -414,50 +388,47 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
             KitLabel(queueStrategyHint(strategy))
 
             problem?.let { KitLabel(it, Modifier.fillMaxWidth().testTag("queue-problem"), color = Kit.Danger) }
-            KitButton("Сохранить очередь", Modifier.fillMaxWidth().testTag("queue-save"), fullWidth = true) {
+            KitButton("Сохранить цель", Modifier.fillMaxWidth().testTag("queue-save"), fullWidth = true) {
                 val title = name.trim()
                 if (title.isEmpty()) {
-                    problem = "Название очереди не может быть пустым."
+                    problem = "Название цели не может быть пустым."
                     return@KitButton
                 }
                 if (picked.isEmpty()) {
-                    problem = "Выберите хотя бы один кредит: пустая очередь не показывается."
-                    return@KitButton
-                }
-                if (monthlyText.isNotBlank() && (parseRubText(monthlyText) == null || monthlyText.contains('-'))) {
-                    problem = "Сумма не разобрана: пишите 30 000 или 30000,50."
+                    problem = "Выберите хотя бы один кредит: без кредитов цель не нужна."
                     return@KitButton
                 }
                 val id = queue?.id ?: nextQueueId(profile.loanQueues)
-                val monthly = parseRubText(monthlyText)?.takeIf { it.v > 0L }
-                val next = LoanQueue(id, title, picked, monthly = monthly, strategy = strategy)
+                val next = LoanQueue(id, title, picked, monthly = null, strategy = strategy)
                 state.edit { p ->
-                    val others = p.loanQueues.filterNot { it.id == id }
-                    val queues = others + next
-                    // Новая очередь встаёт в конец порядка, а не в начало: человек сам поднимет её выше.
-                    val order = p.goalOrderOn().let { list ->
-                        if ("queue:" + id in list) list else list + ("queue:" + id)
+                    // Кредит входит только в одну цель досрочного погашения: из других он уходит,
+                    // а цель без единого кредита больше не показывается и удаляется.
+                    val others = p.loanQueues.filterNot { it.id == id }.mapNotNull { q ->
+                        if (q.loans.none { it in picked }) q else {
+                            val rest = q.loans.filterNot { it in picked }
+                            if (rest.isEmpty()) null else q.copy(loans = rest)
+                        }
                     }
-                    p.copy(loanQueues = queues, goalOrder = order)
+                    val updated = p.copy(loanQueues = others + next)
+                    val withFeed = if (queue == null) updated.withGoalInFeed("queue:" + id, true) else updated
+                    withFeed.copy(goalOrder = withFeed.goalOrder.filter { withFeed.goalKeyExists(it) })
                 }
                 onClose()
             }
             if (queue != null) {
                 KitButton(
-                    "Удалить очередь",
+                    "Удалить цель",
                     Modifier.fillMaxWidth().testTag("queue-delete"),
                     secondary = true,
                     fullWidth = true,
                 ) {
                     state.edit { p ->
-                        p.copy(
-                            loanQueues = p.loanQueues.filterNot { it.id == queue.id },
-                            goalOrder = p.goalOrder.filterNot { it == "queue:" + queue.id },
-                        )
+                        p.copy(loanQueues = p.loanQueues.filterNot { it.id == queue.id })
+                            .withGoalInFeed("queue:" + queue.id, false)
                     }
                     onClose()
                 }
-                KitLabel("Кредиты остаются в «Данных»: они просто выходят из целей.")
+                KitLabel("Кредиты остаются в «Данных»: они просто выходят из целей досрочного погашения.")
             }
         }
     }

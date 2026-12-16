@@ -49,6 +49,8 @@ data class GoalMonthMoney(
     /** Сумма на цели: своя из настроек или свободные минус жизнь. Отрицательной не бывает. */
     fun budget(fixed: Kop?, growth: GoalGrowth = GoalGrowth.NONE): Kop {
         if (fixed == null) return Kop((free.v - life.v).coerceAtLeast(0L))
+        // Ноль значит «на цели ничего не распределяем»: прирост к нулю не прибавляется.
+        if (fixed.v <= 0L) return Kop(0)
         val add = when (growth) {
             GoalGrowth.NONE -> 0L
             GoalGrowth.FREED -> freed.v
@@ -72,19 +74,25 @@ data class GoalPartNeed(
 )
 
 /**
- * Ступень порядка: очередь кредитов, своя цель, подушка или накопления.
+ * Ступень порядка: цель досрочного погашения, своя цель, подушка или накопления.
  *
- * [monthly] это взнос ступени в месяц, если человек его ограничил. null значит «сколько даст бюджет».
- * У очереди кредитов и подушки ограничения нет: сумма идёт по порядку.
+ * Сумм внутри целей нет (решение владельца 16.12, 3А): сумма одна на экране «Цели».
+ * [until] задан только у накоплений в режиме «знаю дату»: до какого месяца копить без суммы.
  */
 data class GoalStepNeed(
     val key: String,
     val kind: GoalStepKind,
     val title: String,
     val parts: List<GoalPartNeed>,
-    val monthly: Kop? = null,
     /** Цель ступени не задана: она стоит в порядке и ждёт настройки, а не считается набранной. */
     val open: Boolean = false,
+    val until: YearMonth? = null,
+    /**
+     * Цена части это остаток долга на этот месяц, а не постоянная сумма цели: у цели досрочного
+     * погашения нужда приходит из графика на каждый месяц, поэтому накопленные платежи из неё
+     * не вычитаются второй раз.
+     */
+    val capacity: Boolean = false,
 )
 
 /** Один платёж месяца: какая ступень, какая её часть и сколько. */
@@ -134,13 +142,14 @@ data class GoalStepResult(
     val title: String,
     val need: Kop,
     val saved: Kop,
-    val monthly: Kop?,
     val paid: Kop,
     val closedAt: YearMonth?,
     val status: GoalStatus,
     val parts: List<GoalPartResult>,
     /** Цель ступени не задана: экран предлагает настроить, а не показывает «набрано». */
     val open: Boolean = false,
+    /** Накопления «знаю дату»: сколько накопится к сроку по платежам дороги. null в других режимах. */
+    val atDate: Kop? = null,
 ) {
     /** Сколько ещё нужно собрать: нужное минус уже отложенное. Это число человек видит в карточке. */
     val left: Kop get() = Kop((need.v - saved.v).coerceAtLeast(0L))
@@ -197,9 +206,13 @@ data class GoalRoad(
 /**
  * Считает дорогу.
  *
- * [order] это порядок ступеней. Ключ, которого нет в [need], пропускается: пустая очередь
- * не показывается и место на дороге не занимает. [fixedBudget] это своя сумма на цели;
- * null значит «свободные минус жизнь».
+ * [order] это порядок ступеней (схема 59: только активные цели). Ключ, которого нет в [need],
+ * пропускается: пустая очередь не показывается и место на дороге не занимает. [fixedBudget] это
+ * своя сумма на цели; null значит «свободные минус жизнь».
+ *
+ * [today] это месяц, на который экран смотрит «сейчас»: от него считаются статусы и остатки.
+ * [nowNeed] задаёт числа ступени на сегодня (долг на дату, нужда подушки на сегодня); null значит
+ * взять числа из [need] на месяц [today].
  */
 fun goalRoad(
     months: List<GoalMonthMoney>,
@@ -212,6 +225,10 @@ fun goalRoad(
      * `B-399`). Поправка уменьшает бюджет своего месяца и не трогает соседние.
      */
     cuts: Map<YearMonth, Kop> = emptyMap(),
+    today: YearMonth? = null,
+    nowNeed: ((String) -> GoalStepNeed?)? = null,
+    /** Месяц закрытия ступени по графику: у цели досрочного погашения он точнее оценки дороги. */
+    endAt: ((String) -> YearMonth?)? = null,
 ): GoalRoad {
     val paid = HashMap<String, Long>()
     val closedParts = HashMap<String, YearMonth>()
@@ -239,40 +256,53 @@ fun goalRoad(
                 val step = need(key, m.ym) ?: continue
                 firstNeed.putIfAbsent(key, step)
                 lastNeed[key] = step
-                var stepLeft = 0L
-                for (part in step.parts) {
-                    stepLeft += (part.need.v - part.saved.v - (paid[part.key] ?: 0L)).coerceAtLeast(0L)
+                fun partLeftNow(part: GoalPartNeed): Long {
+                    val used = if (step.capacity) 0L else (paid[part.key] ?: 0L)
+                    return (part.need.v - part.saved.v - used).coerceAtLeast(0L)
                 }
+                var stepLeft = 0L
+                for (part in step.parts) stepLeft += partLeftNow(part)
                 if (stepLeft <= 0L) continue
                 var give = minOf(left, stepLeft)
-                step.monthly?.let { give = minOf(give, it.v) }
                 if (give <= 0L) continue
                 for (part in step.parts) {
                     if (give <= 0L) break
-                    val partLeft = (part.need.v - part.saved.v - (paid[part.key] ?: 0L)).coerceAtLeast(0L)
+                    val partLeft = partLeftNow(part)
                     if (partLeft <= 0L) continue
                     val take = minOf(give, partLeft)
                     paid[part.key] = (paid[part.key] ?: 0L) + take
                     give -= take
                     left -= take
                     moves += GoalMove(step.key, part.key, part.title, m.ym, Kop(take))
-                    if (paid[part.key]!! >= part.need.v - part.saved.v) closedParts[part.key] = m.ym
+                    if (step.capacity) {
+                        // Остаток долга выбран целиком: кредит закрыт в этом месяце.
+                        if (take >= partLeft) closedParts[part.key] = m.ym
+                    } else if (paid[part.key]!! >= part.need.v - part.saved.v) {
+                        closedParts[part.key] = m.ym
+                    }
                 }
             }
         }
         roads += GoalRoadMonth(m.ym, m.free, m.life, budget, moves)
     }
 
-    // Ступени в порядке: те, что встретились хоть раз. Нужное число берётся из последнего месяца,
-    // где ступень была: цена цели к её месяцу растёт, и экран должен видеть последнюю.
-    // Первый месяц дороги: «набрано» значит собрано уже сейчас, а не за весь горизонт плана.
+    // Числа ступени это то, что нужно сегодня: долг на дату, цена цели в сегодняшних деньгах,
+    // подушка на ближайший срок. Если сегодня раньше дороги, берём первый месяц, позже конца - последний.
     val firstYm = roads.firstOrNull()?.ym
+    val lastYm = roads.lastOrNull()?.ym
+    val todayYm = today ?: firstYm
     val steps = ArrayList<GoalStepResult>()
     for (key in order) {
-        val s = firstNeed[key] ?: continue
-        // Числа ступени это то, что нужно сейчас: долг на сегодня, цена цели в её месяце,
-        // подушка на ближайший срок. Прошлые месяцы их не уменьшают.
-        val parts = s.parts.map { p ->
+        val now = nowNeed?.invoke(key)
+        val s = firstNeed[key] ?: now ?: continue
+        val snap: GoalStepNeed = when {
+            now != null -> now
+            todayYm == null || firstYm == null -> s
+            todayYm < firstYm -> firstNeed[key] ?: s
+            lastYm != null && todayYm > lastYm -> lastNeed[key] ?: s
+            else -> need(key, todayYm) ?: s
+        }
+        var parts = snap.parts.map { p ->
             GoalPartResult(
                 key = p.key,
                 title = p.title,
@@ -282,24 +312,43 @@ fun goalRoad(
                 closedAt = closedParts[p.key],
             )
         }
-        val needSum = Kop(parts.sumOf { it.need.v })
+        var needSum = Kop(parts.sumOf { it.need.v })
         val savedSum = Kop(parts.sumOf { it.saved.v })
         val paidSum = Kop(parts.sumOf { it.paid.v })
-        val done = !s.open && parts.all { it.left.v <= 0L } &&
-            (firstYm == null || parts.all { it.closedAt != null && it.closedAt <= firstYm })
+        var closedAt = parts.mapNotNull { it.closedAt }.maxOrNull()
+        var atDate: Kop? = null
+        val until = s.until
+        if (until != null && s.kind == GoalStepKind.SAVINGS) {
+            // «Знаю дату»: к сроку на счёте будет отложенное плюс платежи дороги по срок включительно.
+            val byDate = Kop(
+                savedSum.v + roads.filter { it.ym <= until }
+                    .sumOf { m -> m.moves.filter { it.step == key }.sumOf { it.amount.v } },
+            )
+            atDate = byDate
+            needSum = byDate
+            closedAt = until
+            parts = listOf(GoalPartResult(key, s.title, byDate, savedSum, paidSum, until))
+        }
+        val roadClosedAt = endAt?.invoke(key) ?: closedAt
+        // Факт: цель уже набрана (отложено не меньше нужного) или долг закрыт. План: дорога
+        // закрывает ступень не позже сегодняшнего месяца.
+        val factDone = !s.open && until == null && parts.all { (it.need.v - it.saved.v) <= 0L }
+        val roadDone = until == null && roadClosedAt != null && todayYm != null && roadClosedAt <= todayYm
+        val dateDone = until != null && todayYm != null && until <= todayYm
+        val done = !s.open && (factDone || roadDone || dateDone)
         steps += GoalStepResult(
             key = key,
             kind = s.kind,
             title = s.title,
             need = needSum,
             saved = savedSum,
-            monthly = s.monthly,
             paid = paidSum,
             // Месяц закрытия это прогноз: он нужен экрану и у ступени, которая ещё в очереди.
-            closedAt = parts.mapNotNull { it.closedAt }.maxOrNull(),
+            closedAt = roadClosedAt,
             status = if (done) GoalStatus.DONE else GoalStatus.QUEUED,
             parts = parts,
             open = s.open,
+            atDate = atDate,
         )
     }
     val firstOpen = steps.indexOfFirst { it.status != GoalStatus.DONE }
@@ -313,74 +362,15 @@ fun goalRoad(
     return GoalRoad(statuses, roads)
 }
 
-/** Прогноз одной цели: когда наберётся и сколько будет к сроку (`B-540`). */
+/** Прогноз цели по дороге: сколько месяцев до набора, месяц набора и сколько будет к сроку. */
 data class GoalForecast(
-    /** Сколько взносов до набора суммы. Ноль значит уже набрано или взноса нет. */
+    /** Сколько месяцев прошло от [from] до месяца набора; ноль значит уже набрано. */
     val months: Int,
-    /** Месяц набора суммы; null значит при таком взносе и бюджете не набрать. */
+    /** Месяц набора суммы; null значит по порядку ленты сумма не набирается. */
     val finish: YearMonth?,
-    /** Сколько будет отложено к концу месяца [until], если срок задан. */
+    /** Сколько будет отложено к месяцу [until] включительно, если срок задан. */
     val atUntil: Kop?,
-    /**
-     * Равномерный взнос, который набирает сумму к сроку [until] включительно: остаток поровну
-     * по месяцам с округлением вверх до копейки. null без срока, после срока или когда сумма уже
-     * набрана: советовать взнос нечего.
-     */
-    val monthlyToMakeIt: Kop?,
 )
-
-/**
- * Прогноз одной цели по месяцам (`B-540`).
- *
- * В каждом месяце цель получает не больше своего взноса [monthly] и не больше суммы на цели [budget]
- * этого месяца: бюджет приходит из движка уже с ростом (`GoalGrowth`). Срок [until] не обрывает взнос,
- * а только спрашивает, сколько наберётся к этому месяцу. Больше [maxMonths] месяцев не считаем.
- */
-fun goalForecast(
-    need: Kop,
-    saved: Kop,
-    monthly: Kop,
-    from: YearMonth,
-    until: YearMonth?,
-    maxMonths: Int = 600,
-    budget: (YearMonth) -> Kop,
-): GoalForecast {
-    val left = (need.v - saved.v).coerceAtLeast(0L)
-    if (left <= 0L) {
-        return GoalForecast(0, from, until?.let { Kop(minOf(saved.v, need.v)) }, null)
-    }
-    if (monthly.v <= 0L) {
-        return GoalForecast(0, null, until?.let { Kop(saved.v.coerceAtLeast(0L)) }, null)
-    }
-    var acc = 0L
-    var months = 0
-    var finish: YearMonth? = null
-    var atUntil: Kop? = null
-    if (until != null && until < from) atUntil = Kop(saved.v.coerceAtLeast(0L))
-    var ym = from
-    val limit = maxMonths.coerceAtLeast(1)
-    var step = 0
-    while (step < limit) {
-        if (finish != null && (until == null || atUntil != null || ym > until)) break
-        if (finish == null) {
-            val room = (left - acc).coerceAtLeast(0L)
-            val give = minOf(monthly.v.coerceAtLeast(0L), budget(ym).v.coerceAtLeast(0L), room)
-            acc += give
-            months++
-            if (acc >= left) finish = ym
-        }
-        if (until != null && ym == until) atUntil = Kop(saved.v + acc)
-        ym = ym.plusMonths(1)
-        step++
-    }
-    if (until != null && atUntil == null) atUntil = Kop(saved.v + acc)
-    // Равномерный взнос, чтобы успеть к сроку: остаток делится на месяцы до срока включительно.
-    val monthlyToMakeIt: Kop? = until?.let { u ->
-        val monthsInTerm = (u.y - from.y) * 12 + (u.m - from.m) + 1
-        if (monthsInTerm > 0) Kop(ceilDiv(left, monthsInTerm.toLong())) else null
-    }
-    return GoalForecast(months, finish, atUntil, monthlyToMakeIt)
-}
 
 /** Название срока словами: 1 месяц, 3 месяца, 6 месяцев. */
 fun monthsWord(n: Int): String {
@@ -410,68 +400,4 @@ fun cushionNeed(months: List<GoalMonthMoney>, count: Int): Kop =
 fun cushionSum(perMonth: Kop, months: Int, own: Kop?): Kop {
     if (own != null && own.v > 0L) return own
     return Kop(perMonth.v.coerceAtLeast(0L) * months.coerceAtLeast(0))
-}
-
-/** Накопления: в режиме суммы считается дата, в режиме даты считается сумма. */
-data class SavingsForecast(
-    val mode: SavingsMode,
-    val saved: Kop,
-    val monthly: Kop,
-    val target: Kop?,
-    val until: YearMonth?,
-    val months: Int,
-    val paid: Kop,
-    val left: Kop,
-    val closeAt: YearMonth?,
-    val atDate: Kop?,
-)
-
-/**
- * Прогноз накоплений в двух режимах (ответ владельца 05.12, `B-345`).
- *
- * «Знаю сумму»: [target] задана, считается [closeAt]. «Знаю дату»: [until] задана, считается
- * [atDate] (сколько будет на счёте к концу месяца цели). [from] это первый месяц, в котором
- * приходит взнос.
- */
-fun savingsForecast(
-    mode: SavingsMode,
-    saved: Kop,
-    monthly: Kop,
-    from: YearMonth,
-    until: YearMonth?,
-    target: Kop?,
-): SavingsForecast {
-    if (mode == SavingsMode.DATE) {
-        val months = until?.let { countMonths(from, it) } ?: 0
-        val paid = Kop(monthly.v.coerceAtLeast(0L) * months)
-        return SavingsForecast(
-            mode = mode,
-            saved = saved,
-            monthly = monthly,
-            target = target,
-            until = until,
-            months = months,
-            paid = paid,
-            left = Kop(0),
-            closeAt = null,
-            atDate = Kop(saved.v + paid.v),
-        )
-    }
-    val goal = target ?: Kop(0)
-    val left = Kop((goal.v - saved.v).coerceAtLeast(0L))
-    if (left.v <= 0L) {
-        return SavingsForecast(mode, saved, monthly, target, until, 0, Kop(0), Kop(0), from, null)
-    }
-    if (monthly.v <= 0L) {
-        return SavingsForecast(mode, saved, monthly, target, until, 0, Kop(0), left, null, null)
-    }
-    val months = ((left.v + monthly.v - 1L) / monthly.v).toInt()
-    val closeAt = from.plusMonths(months - 1)
-    return SavingsForecast(mode, saved, monthly, target, until, months, left, left, closeAt, null)
-}
-
-/** Сколько месяцев от [from] до [to] включительно. Раньше начала значит ноль. */
-private fun countMonths(from: YearMonth, to: YearMonth): Int {
-    val diff = (to.y - from.y) * 12 + (to.m - from.m) + 1
-    return diff.coerceAtLeast(0)
 }

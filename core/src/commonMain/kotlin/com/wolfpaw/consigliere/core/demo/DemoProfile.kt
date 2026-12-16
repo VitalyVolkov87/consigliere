@@ -103,8 +103,12 @@ fun trainingProfile(start: Date = Date(2026, 11, 1)): Profile = Profile(
         Goal(
             GoalId("demo-vacation"), "Отпуск", monthly = rub(7_000),
             until = YearMonth(start.y + (start.m + 7) / 12, (start.m + 7) % 12 + 1), day = 10,
+            // Схема 59: цель в ленте задана суммой 56 000 (восемь месяцев по 7 000),
+            // сама цель добавлена в ленту, а не появляется в ней сама.
+            target = rub(56_000),
         ),
     ),
+    goalOrder = listOf("goal:demo-vacation"),
     // Лента учебного примера живёт в текущем месяце, а не в ноябре 2026: человек ставит
     // приложение в любой день и должен сразу увидеть записи, а не пустой экран.
     ops = listOf(

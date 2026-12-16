@@ -12,10 +12,8 @@ import com.wolfpaw.consigliere.core.goal.GoalRoad
 import com.wolfpaw.consigliere.core.goal.GoalStepKind
 import com.wolfpaw.consigliere.core.goal.GoalStepNeed
 import com.wolfpaw.consigliere.core.mulDiv
-import com.wolfpaw.consigliere.core.goal.goalForecast
 import com.wolfpaw.consigliere.core.goal.goalRoad
 import com.wolfpaw.consigliere.core.goal.monthsWord
-import com.wolfpaw.consigliere.core.goal.savingsForecast
 import com.wolfpaw.consigliere.core.invest.PortfolioMoney
 import com.wolfpaw.consigliere.core.payroll.Income
 import com.wolfpaw.consigliere.core.payroll.PayrollBook
