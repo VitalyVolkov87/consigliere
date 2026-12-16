@@ -56,14 +56,24 @@ import com.wolfpaw.consigliere.core.rateFor
 data class Obligation(val date: Date, val title: String, val amount: Kop, val ref: String, val account: AccountId? = null)
 
 /**
- * Постоянный платёж месяца: счёт, кредит или карта. Только они входят в подушку (`B-152`).
+ * Платёж по счёту или повторяющаяся трата: в таблице плана это столбец «Платежи».
  *
- * Вид обязательства задаёт ключ: `bill:` счета, `loan:` кредиты, `card:` и `card-cash:` карты.
- * Разовые траты (`oneoff:`), досрочка (`prepay:`), цели (`goal:`) и налоги (`tax:`, `tax-interest:`,
- * `topup:`) это не постоянные платежи: без дохода человек их не платит.
+ * Коммуналка после перевода счетов в серии хранится серией траты (`series:`), а не счётом (`bill:`).
+ * Признак один на таблицу, раскрытие месяца, водопад и подушку, иначе коммуналка 10 000 пропадает
+ * из «Платежей» и «Обязательных» (слова владельца 17.12).
+ */
+fun Obligation.isBillLike(): Boolean = ref.startsWith("bill:") || ref.startsWith("series:")
+
+/**
+ * Постоянный платёж месяца: счёт, повторяющаяся трата, кредит или карта. Только они входят
+ * в подушку (`B-152`).
+ *
+ * Вид обязательства задаёт ключ: `bill:` счёта, `series:` повторяющаяся трата, `loan:` кредиты,
+ * `card:` и `card-cash:` карты. Разовые траты (`oneoff:`), досрочка (`prepay:`), цели (`goal:`)
+ * и налоги (`tax:`, `tax-interest:`, `topup:`) это не постоянные платежи: без дохода человек их не платит.
  */
 private fun Obligation.isMustPay(): Boolean =
-    ref.startsWith("bill:") || ref.startsWith("loan:") ||
+    isBillLike() || ref.startsWith("loan:") ||
         ref.startsWith("card:") || ref.startsWith("card-cash:")
 
 /** Один месяц подушки: обязательные платежи ([MonthBudget.mustPay]) и жизнь месяца. */
@@ -2194,6 +2204,10 @@ internal fun Engine.goalNowNeed(
             observations = profile.observations,
             transfers = transfers.filter { it.date.ym == mb.ym },
             shorts = accountShorts,
+            reconcileSpends = reconciliation.spendByDay
+                .filterKeys { it.ym == mb.ym }
+                .map { ReconcileSpend(it.key, it.value) }
+                .sortedBy { it.date },
         )
     }
 

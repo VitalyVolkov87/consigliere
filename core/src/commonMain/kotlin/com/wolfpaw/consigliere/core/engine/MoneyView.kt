@@ -14,11 +14,16 @@ enum class FlowKind { INCOME, PAYMENT, PREPAY, GOAL, SPEND }
 /** Что показывает блок периода: остаток у открытого, экономию или перерасход у закрытого. */
 enum class PeriodResult { LEFT, ECONOMY, OVERSHED }
 
-/** Строка дня в ленте: плановая строка плана или запись человека. */
+/** Строка дня в ленте: плановая строка плана, запись человека или трата, найденная сверкой. */
 sealed interface DayRow {
     data class Planned(val flow: Flow) : DayRow
     data class Recorded(val op: Op) : DayRow
+    /** Недостача, обнаруженная сверкой в этот день: трата «Без категории» положительной суммой. */
+    data class Reconciled(val date: Date, val amount: Kop) : DayRow
 }
+
+/** Трата «Без категории», найденная сверкой: день наблюдения и положительная сумма недостачи. */
+data class ReconcileSpend(val date: Date, val amount: Kop)
 
 /**
  * Плановая строка месяца: доход или обязательство. [planned] - исполняется по плану без участия человека
@@ -74,6 +79,8 @@ class MoneyView(
      * Экран показывает те, что попадают в его месяц и часть: остальные ждут своего месяца.
      */
     val shorts: List<AccountShort> = emptyList(),
+    /** Недостачи сверки этого месяца по дням: из них в ленте дня появляется трата «Без категории». */
+    val reconcileSpends: List<ReconcileSpend> = emptyList(),
 ) {
     val parts: List<MonthPart> get() = month.parts
     val isPast: Boolean get() = ym < today.ym
@@ -221,11 +228,13 @@ class MoneyView(
         flows.filter { it.date == d && it.kind == FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
         flows.filter { it.date == d && it.kind != FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
         opsOn(d).forEach { add(DayRow.Recorded(it)) }
+        reconcileSpends.filter { it.date == d }.forEach { add(DayRow.Reconciled(it.date, it.amount)) }
     }
 
-    /** Дни месяца, о которых есть что показать: записи, плановые строки, сегодня. */
+    /** Дни месяца, о которых есть что показать: записи, план, сверка, сегодня. */
     val days: List<Date>
-        get() = (flows.map { it.date } + ops.map { it.date } + listOfNotNull(today.takeIf { it.ym == ym }))
+        get() = (flows.map { it.date } + ops.map { it.date } + reconcileSpends.map { it.date } +
+            listOfNotNull(today.takeIf { it.ym == ym }))
             .distinct()
             .sorted()
 

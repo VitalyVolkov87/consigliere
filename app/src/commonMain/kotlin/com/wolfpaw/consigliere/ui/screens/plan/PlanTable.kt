@@ -58,6 +58,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.CapitalMonth
 import com.wolfpaw.consigliere.core.engine.MonthBudget
+import com.wolfpaw.consigliere.core.engine.isBillLike
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.rubRoundText
@@ -714,7 +715,7 @@ internal fun partSums(month: MonthBudget): List<PartSums> {
         val obligations = month.obligations.filter { part.contains(it.date) }
         fun sum(prefix: String) = obligations.filter { it.ref.startsWith(prefix) }.sumOf { it.amount.v }
         val loans = sum("loan:")
-        val bills = sum("bill:")
+        val bills = obligations.filter { it.isBillLike() }.sumOf { it.amount.v }
         val prepay = sum("prepay:")
         val goals = sum("goal:")
         val life = part.allotted.v
@@ -1030,7 +1031,7 @@ internal fun planRows(plan: List<MonthBudget>, capital: Map<YearMonth, CapitalMo
     PlanRow(
         month = month,
         loans = sumByRef(month, "loan:"),
-        bills = sumByRef(month, "bill:"),
+        bills = sumByRef(month, "bill:", "series:"),
         prepay = sumByRef(month, "prepay:"),
         goals = sumByRef(month, "goal:"),
         debt = row?.debt ?: Kop(0),
@@ -1039,9 +1040,13 @@ internal fun planRows(plan: List<MonthBudget>, capital: Map<YearMonth, CapitalMo
     )
 }
 
-/** Сумма обязательств месяца по виду ссылки: `loan:`, `bill:`, `prepay:`, `goal:`. */
-private fun sumByRef(month: MonthBudget, prefix: String): Kop =
-    Kop(month.obligations.filter { it.ref.startsWith(prefix) }.sumOf { it.amount.v })
+/**
+ * Сумма обязательств месяца по видам ссылок: `loan:`, `bill:`, `prepay:`, `goal:`.
+ * У «Платежей» два вида: счёт (`bill:`) и повторяющаяся трата (`series:`), иначе коммуналка
+ * серией пропадает из столбца (слова владельца 17.12).
+ */
+private fun sumByRef(month: MonthBudget, vararg prefixes: String): Kop =
+    Kop(month.obligations.filter { o -> prefixes.any { o.ref.startsWith(it) } }.sumOf { it.amount.v })
 
 /** Ключ месяца для раскрытия и для testTag: «2026-11». */
 internal fun monthKey(ym: YearMonth): String = "plan-month-" + ym.y + "-" + ym.m

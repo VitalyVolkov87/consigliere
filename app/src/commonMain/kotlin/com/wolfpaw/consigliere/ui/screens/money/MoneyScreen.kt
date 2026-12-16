@@ -1471,8 +1471,50 @@ private fun FeedLineView(
         // Снятие видно двумя строками: наличные и комиссия это два разных числа.
         is FeedLine.RecordedCash -> CashOpLine(line.op, line.line, first = line.first, profile = profile) { onOp(line.op) }
 
+        // Недостача, найденная сверкой, это трата «Без категории» того дня (слова владельца 17.12).
+        is FeedLine.Reconciled -> ReconciledLine(line.date, line.amount)
+
         // Пустой месяц говорит словами: заголовок дня без записей ничего не объясняет (B-79).
         is FeedLine.Nothing -> KitEmpty(line.words, Modifier.testTag("money-feed-empty"))
+    }
+}
+
+/**
+ * Строка траты, найденной сверкой: «Без категории» на дне сверки, сумма как расход.
+ *
+ * Слова владельца 17.12: трата, найденная при сверке, должна стоять в ленте «Декабрь по дням»
+ * на своём дне. Сумма уже входит в расход части через поправку сверки, строка только показывает её.
+ */
+@Composable
+private fun ReconciledLine(date: Date, amount: Kop) {
+    val money = moneyText(kotlin.math.abs(amount.v), com.wolfpaw.consigliere.core.Currencies.rub.code)
+    val talk = "Без категории, сверка, −" + money
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = talk }
+            .padding(vertical = 7.dp)
+            .testTag("money-reconciled-" + date),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(32.dp)
+                .background(Kit.Warn.copy(alpha = 0.14f), RoundedCornerShape(Kit.Radius)),
+            contentAlignment = Alignment.Center,
+        ) {
+            CategoryIcon(categoryGlyph(""), categoryColor(""), 18.dp, label = "Без категории")
+        }
+        Column(Modifier.weight(1f)) {
+            Text("Без категории", color = Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("сверка · " + dateLabel(date), color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            "−" + money,
+            color = Kit.Danger,
+            fontSize = KitType.Emphasis.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 

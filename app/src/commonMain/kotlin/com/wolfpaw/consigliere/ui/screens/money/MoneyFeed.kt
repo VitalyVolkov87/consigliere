@@ -37,6 +37,9 @@ sealed interface FeedLine {
     /** Запись человека одной строкой. Снятие наличных распадается на две, см. [RecordedCash]. */
     data class Recorded(val op: Op) : FeedLine
 
+    /** Трата «Без категории», найденная сверкой в этот день: недостача [amount] на дату [date]. */
+    data class Reconciled(val date: Date, val amount: Kop) : FeedLine
+
     /** Строка снятия наличных: полученные деньги и комиссия банка отдельными числами. */
     data class RecordedCash(val op: Op, val line: CashLine, val first: Boolean) : FeedLine
 
@@ -60,12 +63,15 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
     val to = now.ym.last
     // Месяц без записей и без плана говорит словами: заголовок сегодняшнего дня с чертой
     // и пустотой под ним ничего не объясняет (B-79).
-    if (now.ops.none { it.date in from..to } && now.flows.none { it.date in from..to }) {
+    if (now.ops.none { it.date in from..to } && now.flows.none { it.date in from..to } &&
+        now.reconcileSpends.none { it.date in from..to }
+    ) {
         return listOf(FeedLine.Nothing(nothingWords(now)))
     }
     val days = (
         now.ops.filter { it.date in from..to }.map { it.date } +
             now.flows.filter { it.date in from..to }.map { it.date } +
+            now.reconcileSpends.filter { it.date in from..to }.map { it.date } +
             listOfNotNull(now.today.takeIf { it in from..to })
         ).distinct().sorted()
     // В прошедшем месяце сворачивать нечего: там вся история. В текущем сворачиваем до тех пор,
@@ -77,13 +83,15 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
     val opDays = now.ops.mapTo(HashSet()) { it.date }
     val past = if (collapsed) days.filter { it < now.today && it in opDays } else emptyList()
     val pastDays = past.toSet()
-    val pastOps = now.ops.count { it.date in pastDays }
+    // Свёрнутая строка прошедших дней считает и ростки сверки: недостача это тоже трата дня.
+    val pastReconciled = now.reconcileSpends.filter { it.date in pastDays }
+    val pastOps = now.ops.count { it.date in pastDays } + pastReconciled.size
     val lines = ArrayList<FeedLine>(days.size + now.ops.size)
     if (past.isNotEmpty() && pastOps > 0) {
         // Свёрнутая строка прошедших дней складывает рубли, а не суммы разных валют.
         val spent = now.ops
             .filter { it.date in pastDays && it.amount.v < 0L }
-            .sumOf { -it.rubEquivalent(now.ownAccounts).v }
+            .sumOf { -it.rubEquivalent(now.ownAccounts).v } + pastReconciled.sumOf { it.amount.v }
         lines += FeedLine.PastCollapsed(past.first(), past.last(), pastOps, Kop(spent))
     }
     // Раскрытые прошедшие дни получают свою строку «свернуть»: вернуть свёрнутый вид можно без прокрутки вверх.
@@ -95,6 +103,7 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
             when (row) {
                 is DayRow.Planned -> lines += FeedLine.Planned(row.flow)
                 is DayRow.Recorded -> lines += recordLines(row.op)
+                is DayRow.Reconciled -> lines += FeedLine.Reconciled(row.date, row.amount)
             }
         }
     }

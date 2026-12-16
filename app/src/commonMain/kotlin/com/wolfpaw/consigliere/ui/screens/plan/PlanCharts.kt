@@ -64,6 +64,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.CapitalMonth
 import com.wolfpaw.consigliere.core.engine.MonthBudget
+import com.wolfpaw.consigliere.core.engine.isBillLike
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.fmtRub
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -891,10 +892,12 @@ internal fun waterfallOf(plan: List<MonthBudget>, selected: YearMonth, partIndex
         gainsIn + explained + if (part === month.parts.last()) unexplained else 0L
     }
     fun sum(prefix: String) = obligations.filter { it.ref.startsWith(prefix) }.sumOf { it.amount.v }
-    val named = sum("loan:") + sum("bill:") + sum("prepay:") + sum("goal:")
+    // Платежи это счёт и повторяющаяся трата: коммуналка серией не прячется в «Прочее».
+    val bills = obligations.filter { it.isBillLike() }.sumOf { it.amount.v }
+    val named = sum("loan:") + bills + sum("prepay:") + sum("goal:")
     val steps = listOfNotNull(
         step("Кредиты", -sum("loan:"), Kit.Danger),
-        step("Платежи", -sum("bill:"), Kit.Muted),
+        step("Платежи", -bills, Kit.Muted),
         step("Досроч.", -sum("prepay:"), Kit.Accent),
         step("Цели", -sum("goal:"), Kit.Violet),
         step("Прочее", -(obligations.sumOf { it.amount.v } - named), Kit.Warn),

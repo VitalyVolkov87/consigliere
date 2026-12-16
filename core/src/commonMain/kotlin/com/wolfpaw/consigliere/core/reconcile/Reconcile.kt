@@ -59,6 +59,12 @@ data class ReconcileResult(
     val savingsDelta: Kop = Kop(0),
     val questions: List<ReconcileQuestion> = emptyList(),
     val errors: List<String> = emptyList(),
+    /**
+     * Недостачи, обнаруженные сверкой, по дням: дата наблюдения и положительная сумма траты
+     * «Без категории», которая добавилась к поправке части именно в этот день. Из этого лента
+     * «Декабрь по дням» показывает трату на дне сверки, а не только в объяснении части.
+     */
+    val spendByDay: Map<Date, Kop> = emptyMap(),
 ) {
     /** Разница по месяцу с учётом всех наблюдений. */
     fun moneyDelta(ym: YearMonth): Kop = moneyDeltaByMonth[ym] ?: Kop(0)
@@ -109,6 +115,7 @@ fun reconcile(
     val byMonth = LinkedHashMap<YearMonth, Long>()
     val byPart = LinkedHashMap<Date, Long>()
     val byPartThrough = LinkedHashMap<Date, Date>()
+    val spendByDay = LinkedHashMap<Date, Long>()
     var savingsDelta = 0L
 
     // Последняя сверка по счёту: чистый остаток и день, на конец которого он известен.
@@ -235,7 +242,12 @@ fun reconcile(
         // части независимо от того, какой счёт обработан первым. Поправка части остаётся тратой
         // «Без категории» только в минусе: лишние деньги сверх недостачи становятся доходом месяца.
         for (partStart in dayParts) {
-            val nextCorrection = minOf(0L, (byPart[partStart] ?: 0L) + (dayPartDeltas[partStart] ?: 0L))
+            val prev = byPart[partStart] ?: 0L
+            val nextCorrection = minOf(0L, prev + (dayPartDeltas[partStart] ?: 0L))
+            // Насколько недостача части выросла именно этим днём: положительные разницы того же дня
+            // её уже погасили, а погашение прошлой недостачи тратой дня не считается.
+            val added = maxOf(0L, -nextCorrection) - maxOf(0L, -prev)
+            if (added > 0L) spendByDay[day] = (spendByDay[day] ?: 0L) + added
             if (nextCorrection == 0L) {
                 byPart.remove(partStart)
                 byPartThrough.remove(partStart)
@@ -254,6 +266,7 @@ fun reconcile(
         savingsDelta = Kop(savingsDelta),
         questions = questions,
         errors = errors,
+        spendByDay = spendByDay.filterValues { it > 0L }.mapValues { Kop(it.value) },
     )
 }
 
