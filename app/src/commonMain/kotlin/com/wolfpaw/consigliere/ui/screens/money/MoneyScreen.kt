@@ -107,7 +107,8 @@ import com.wolfpaw.consigliere.ui.screens.data.Section
  * строка сверки, рекомендация, «Что будет, если» и лента месяца по дням.
  *
  * Период открывается нажатием на правую колонку карточки: тогда сверху появляются чипы периодов
- * и шкала выплат, а карточка показывает только выбранный период.
+ * и шкала выплат, а карточка показывает только выбранный период. Лента записей при этом всегда
+ * идёт за весь месяц целиком (слова владельца 16.12): период её не сужает.
  *
  * Настроек в шапке нет: они живут в «Данных» (решение владельца 29.11, `B-119`).
  * Из прошлого месяца возвращает значок «К текущему месяцу» в той же шапке: стрелками по одному
@@ -216,7 +217,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         Box(Modifier.weight(1f)) {
         // Лента ленивая (B-17): строки показывает LazyColumn, поэтому месяц с тысячами записей
         // собирает только видимые строки. Порядок строк и вид экрана при этом не меняются.
-        val feed = moneyFeed(now, sel, pastOpen)
+        val feed = moneyFeed(now, pastOpen)
         val showBlank = state.profile?.let { isBlankProfile(it) } == true
         // Отчёт по тратам периода считается здесь один раз: он же решает, стоять ли карточке.
         val engine = state.engine
@@ -367,7 +368,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         },
                         onEdit = { f -> flowInfo = f },
                     )
-                    MoneyBlock.FEED -> FeedHead(now, sel, onSearch = { searchOpen = true })
+                    MoneyBlock.FEED -> FeedHead(now, onSearch = { searchOpen = true })
                 }
             }
             items(feed) { line ->
@@ -1337,13 +1338,16 @@ private fun TipsCard(tips: List<String>) {
     }
 }
 
+/**
+ * Заголовок ленты месяца: всегда месяц целиком, даже когда в карточке выбран период.
+ * «Декабрь по дням» отвечает ленте транзакций за весь месяц (слова владельца 16.12).
+ */
+internal fun feedTitle(now: MoneyView): String =
+    titleCase(monthTitle(now.ym.m)) + " по дням"
+
 @Composable
-private fun FeedHead(now: MoneyView, sel: Int?, onSearch: () -> Unit) {
-    val title = if (sel != null && sel in now.parts.indices) {
-        dayRange(now.parts[sel].start, now.parts[sel].end) + " по дням"
-    } else {
-        titleCase(monthTitle(now.ym.m)) + " по дням"
-    }
+private fun FeedHead(now: MoneyView, onSearch: () -> Unit) {
+    val title = feedTitle(now)
     // На 320 dp и шрифте 2,0 заголовок и «+ Операция» в одну строку не влезают: заголовок
     // рвался слева, а кнопка справа. Тогда кнопка остаётся со значком, а название встаёт строкой выше.
     val stacked = com.wolfpaw.consigliere.ui.kit.fontStepOf(

@@ -84,31 +84,34 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                         " ₽ в месяц. Сумма задаётся в одном месте, в стратегии, и делится по порядку ступеней." +
                         " Отдельное поле суммы здесь не нужно.",
                 )
+            } else if (profile.goalsBudget?.v == 0L) {
+                KitLabel(
+                    "На цели стоит 0 ₽: по сумме досрочки нет. Задайте сумму в стратегии «Цели» " +
+                        "или включите остаток месяца в досрочку ниже.",
+                )
             } else {
                 KitLabel(
                     "Сумма на цели пока не введена. Задайте её в стратегии «Цели»: досрочка это часть этой суммы, " +
                         "а не отдельное поле.",
                 )
             }
-            if (profile.goalsBudget == null) {
-                ChoiceRow(
-                    title = "Остаток месяца в досрочку",
-                    hint = "сверх жизни и платежей, запас прошлых месяцев не трогаем",
-                    selected = rest,
-                    tag = "prepay-mode-rest",
-                ) { rest = !rest }
-                // Два режима не работают одновременно: сумма на цели уже говорит, куда идут деньги.
-                // Человек должен видеть это здесь, а не искать, почему остаток не сработал.
-                val goalSum = profile.goalsBudget ?: com.wolfpaw.consigliere.core.Kop(0)
-                if (rest && goalSum.v > 0L) {
-                    KitLabel(
-                        "Сумма на цели " + com.wolfpaw.consigliere.ui.kit.rubText(goalSum) +
-                            " ₽ уже распределяет деньги месяца. Пока она больше нуля, остаток месяца " +
-                            "не работает. Поставьте 0 на цели, чтобы включить.",
-                        Modifier.testTag("prepay-rest-blocked"),
-                        color = Kit.Warn,
-                    )
-                }
+            ChoiceRow(
+                title = "Остаток месяца в досрочку",
+                hint = "сверх жизни и платежей, запас прошлых месяцев не трогаем",
+                selected = rest,
+                tag = "prepay-mode-rest",
+            ) { rest = !rest }
+            // Два режима не работают одновременно: сумма на цели уже говорит, куда идут деньги.
+            // Человек должен видеть это здесь, а не искать, почему остаток не сработал.
+            val goalSum = profile.goalsBudget ?: com.wolfpaw.consigliere.core.Kop(0)
+            if (rest && goalSum.v > 0L) {
+                KitLabel(
+                    "Сумма на цели " + com.wolfpaw.consigliere.ui.kit.rubText(goalSum) +
+                        " ₽ уже распределяет деньги месяца. Пока она больше нуля, остаток месяца " +
+                        "не работает. Поставьте 0 на цели, чтобы включить.",
+                    Modifier.testTag("prepay-rest-blocked"),
+                    color = Kit.Warn,
+                )
             }
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }
             KitLabel("Общий день досрочки. У кредита можно задать свой день в его карточке.")

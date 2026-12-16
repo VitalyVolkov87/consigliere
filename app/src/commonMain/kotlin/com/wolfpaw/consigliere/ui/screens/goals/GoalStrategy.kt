@@ -38,7 +38,7 @@ import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
-import com.wolfpaw.consigliere.ui.screens.money.parseRubText
+import com.wolfpaw.consigliere.ui.screens.money.parseRubSumText
 
 /**
  * Лист «Стратегия» (дизайн v4, экран 2): с какого месяца, сумма на цели, прирост, порядок, досрочка.
@@ -77,7 +77,9 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
     // Деньги и потолок считаются на выбранный месяц начала, а не на сегодняшний (`B-471`).
     val month = strategyMonth(engine, from, state.currentMonth)
     var budgetText by remember {
-        mutableStateOf(profile.goalMonthly.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
+        // Ноль показывается нулём: пустое поле значит «по расчёту», и спутать их нельзя.
+        val own = profile.goalsBudget ?: profile.prepay.takeIf { it.v > 0L }
+        mutableStateOf(own?.let { rubText(it) } ?: "")
     }
     var dayText by remember { mutableStateOf(profile.prepayDay.toString()) }
     var growth by remember { mutableStateOf(profile.growth) }
@@ -111,11 +113,11 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
     val must = month?.mustPay ?: Kop(0)
     val free = month?.free ?: Kop(0)
     val spend = month?.level ?: Kop(0)
-    val typed = parseRubText(budgetText)
-    val refuse = when {
-        budgetText.isBlank() -> null
-        typed == null -> "Сумма не разобрана: пишите 70 000 или 70000,50."
-        else -> pinRefusal(typed, free)
+    val field = parseGoalBudgetField(budgetText)
+    val refuse = when (field) {
+        GoalBudgetField.Empty -> null
+        GoalBudgetField.Bad -> "Сумма не разобрана: пишите 70 000 или 70000,50."
+        is GoalBudgetField.Set -> pinRefusal(field.amount, free)
     }
 
     ExplainSheet("Стратегия", onClose) {
@@ -163,13 +165,18 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
             )
             when {
                 refuse != null -> KitLabel(refuse, Modifier.fillMaxWidth(), color = Kit.Danger)
-                typed != null -> KitLabel(
-                    "На свободные траты остаётся " + rubText(Kop(free.v - typed.v)) + "\u00A0₽.",
+                field is GoalBudgetField.Set -> KitLabel(
+                    if (field.amount.v == 0L) {
+                        "На цели ничего: на свободные траты остаётся " + rubText(free) + "\u00A0₽."
+                    } else {
+                        "На свободные траты остаётся " + rubText(Kop(free.v - field.amount.v)) + "\u00A0₽."
+                    },
                     Modifier.testTag("strategy-spend-left"),
                 )
                 else -> road.months.firstOrNull { it.ym == now }?.let { m ->
                     KitLabel(
-                        "Пусто значит по расчёту: " + rubText(m.budget) + "\u00A0₽ на цели.",
+                        "Пусто значит по расчёту: " + rubText(m.budget) + "\u00A0₽ на цели. " +
+                            "Ноль значит на цели ничего.",
                         Modifier.testTag("strategy-spend-left"),
                     )
                 }
@@ -234,7 +241,11 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
                     problem = "День досрочки от 1 до 31."
                     return@KitButton
                 }
-                val budget = parseRubText(budgetText)?.takeIf { it.v > 0L }
+                val budget = when (field) {
+                    GoalBudgetField.Empty -> null
+                    is GoalBudgetField.Set -> field.amount
+                    GoalBudgetField.Bad -> null
+                }
                 state.edit { p ->
                     p.copy(
                         // Начало плана и «с начала плана» это один и тот же месяц: лишней записи нет.
@@ -249,6 +260,22 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
             }
         }
     }
+}
+
+/**
+ * Что человек ввёл в поле суммы на цели: пустое поле значит «по расчёту» ([Empty]),
+ * ноль это число «на цели ничего» ([Set]), неразобранный текст это [Bad].
+ */
+internal sealed interface GoalBudgetField {
+    data object Empty : GoalBudgetField
+    data class Set(val amount: Kop) : GoalBudgetField
+    data object Bad : GoalBudgetField
+}
+
+/** Разбор поля суммы на цели: «0» это ноль рублей, пустое поле это «по расчёту». */
+internal fun parseGoalBudgetField(text: String): GoalBudgetField = when {
+    text.isBlank() -> GoalBudgetField.Empty
+    else -> parseRubSumText(text)?.let { GoalBudgetField.Set(it) } ?: GoalBudgetField.Bad
 }
 
 /**

@@ -6,7 +6,6 @@ import com.wolfpaw.consigliere.core.engine.CashLine
 import com.wolfpaw.consigliere.core.engine.DayRow
 import com.wolfpaw.consigliere.core.engine.Flow
 import com.wolfpaw.consigliere.core.engine.MoneyView
-import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.engine.cashLines
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.rubEquivalent
@@ -52,18 +51,17 @@ sealed interface FeedLine {
  * Строки ленты месяца в том порядке, в котором их видит человек: свёрнутые прошедшие дни,
  * дальше каждый день месяца по возрастанию, внутри дня сначала план, потом записи.
  *
+ * Лента всегда идёт за весь месяц и не сужается выбранным периодом (слова владельца 16.12).
  * Список строится одним проходом по записям месяца: в месяце с тысячами записей дорога не сборка
  * строк, а их показ, и показ ограничен видимой частью экрана.
  */
-fun moneyFeed(now: MoneyView, sel: Int?, pastOpen: Boolean): List<FeedLine> {
-    // Выбранный период сужает ленту: человек смотрит часть месяца, а не всё сразу.
-    val part = sel?.let { now.parts.getOrNull(it) }
-    val from = part?.start ?: now.ym.first
-    val to = part?.end ?: now.ym.last
+fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
+    val from = now.ym.first
+    val to = now.ym.last
     // Месяц без записей и без плана говорит словами: заголовок сегодняшнего дня с чертой
     // и пустотой под ним ничего не объясняет (B-79).
     if (now.ops.none { it.date in from..to } && now.flows.none { it.date in from..to }) {
-        return listOf(FeedLine.Nothing(nothingWords(now, part)))
+        return listOf(FeedLine.Nothing(nothingWords(now)))
     }
     val days = (
         now.ops.filter { it.date in from..to }.map { it.date } +
@@ -104,17 +102,11 @@ fun moneyFeed(now: MoneyView, sel: Int?, pastOpen: Boolean): List<FeedLine> {
 }
 
 /**
- * Слова пустого месяца или периода: что именно пусто и за какой срок.
+ * Слова пустого месяца: что именно пусто и за какой срок.
  *
- * Месяц называется предложным падежом («в декабре»), период диапазоном дней: человек
- * только что выбрал его сам и помнит выбор.
+ * Месяц называется предложным падежом («в декабре»): лента всегда показывает месяц целиком.
  */
-internal fun nothingWords(now: MoneyView, part: MonthPart?): String =
-    if (part == null) {
-        "В " + monthIn(now.ym.m) + " записей пока нет"
-    } else {
-        "За " + dayRange(part.start, part.end) + " записей пока нет"
-    }
+internal fun nothingWords(now: MoneyView): String = "В " + monthIn(now.ym.m) + " записей пока нет"
 
 /** Строки одной записи: обычная запись одной строкой, снятие наличных - наличные и комиссия. */
 fun recordLines(op: Op): List<FeedLine> {

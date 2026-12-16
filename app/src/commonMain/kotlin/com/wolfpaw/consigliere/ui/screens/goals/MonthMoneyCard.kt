@@ -32,7 +32,6 @@ import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
-import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 
 /**
  * Какое из двух чисел свободных денег закреплено в карточке «Деньги месяца» (решение владельца
@@ -61,15 +60,35 @@ internal fun pinnedValueOf(
     monthLevel: Kop,
     planned: Kop?,
 ): Kop = when (side) {
-    // Своя сумма на цели одна на весь план; без неё показываем сумму на цели из досрочки.
+    // До месяца начала стратегии сумма на цели не действует: в этом месяце на цели 0.
+    // Без своей суммы показываем сумму на цели из досрочки.
     // Расчёт месяца остаётся последним: так поле не пишет нуль там, где человек задал досрочку.
-    PinnedSide.GOALS -> profile.goalsBudget
-        ?: profile.goalMonthly.takeIf { it.v > 0L }
-        ?: planned
-        ?: Kop(0)
+    PinnedSide.GOALS -> if (goalStartLater(profile, ym) != null) {
+        Kop(0)
+    } else {
+        profile.goalsBudget
+            ?: profile.goalMonthly.takeIf { it.v > 0L }
+            ?: planned
+            ?: Kop(0)
+    }
     // Свободные траты живут историей по датам: у месяца своя запись, без записи идёт расчёт.
     PinnedSide.SPEND -> profile.levelOn(ym) ?: monthLevel
 }
+
+/** Месяц начала суммы на цели, если он позже выбранного: тогда в выбранном месяце на цели ноль. */
+internal fun goalStartLater(profile: Profile, ym: YearMonth): YearMonth? =
+    profile.goalsFrom?.takeIf { it > ym }
+
+/**
+ * Слова после нажатия «Закрепить сумму»: снятая своя сумма говорит «по расчёту»,
+ * а не «закреплено», иначе пустое поле выглядит как новое закрепление другой суммы.
+ */
+internal fun pinnedSavedWords(side: PinnedSide, pinned: Kop, clearedGoals: Boolean): String =
+    if (side == PinnedSide.GOALS && clearedGoals) {
+        "Своя сумма снята: расчёт даёт " + rubText(pinned) + "\u00A0₽ на цели"
+    } else {
+        "Закреплено: " + side.title.lowercase() + " " + rubText(pinned) + "\u00A0₽"
+    }
 
 /** Что человек видит во втором поле: свободно минус закреплённое. Минус не прячется. */
 internal fun floatingLeft(free: Kop, pinned: Kop): Kop = Kop(free.v - pinned.v)
@@ -86,18 +105,21 @@ internal fun pinnedSideOf(profile: Profile): PinnedSide =
  */
 internal fun pinRefusal(amount: Kop, free: Kop): String? = when {
     amount.v < 0L -> "Сумма не может быть отрицательной."
-    amount.v > free.v -> "Больше свободных денег месяца нельзя: свободно " + rubText(free) + "\u00A0₽."
+    // Ноль значит «ничего не закрепляем»: он меньше любых свободных денег, даже отрицательных.
+    amount.v > 0L && amount.v > free.v ->
+        "Больше свободных денег месяца нельзя: свободно " + rubText(free) + "\u00A0₽."
     else -> null
 }
 
 /**
  * Профиль с закреплённой суммой. Пишутся ровно те поля, которые читает движок:
  * для целей это [Profile.goalsBudget], для свободных трат запись уровня с первого дня месяца.
+ * [amount] null значит «своей суммы нет»: пустое поле целей возвращает расчёт по свободным деньгам.
  *
  * [AllocSide] пишется следом за тем же решением: поле осталось в файле прошлых сборок, и держать
  * в нём противоположный ответ нельзя. Функция чистая, поэтому правило проверяется тестом без экрана.
  */
-internal fun pinnedProfile(profile: Profile, side: PinnedSide, ym: YearMonth, amount: Kop): Profile =
+internal fun pinnedProfile(profile: Profile, side: PinnedSide, ym: YearMonth, amount: Kop?): Profile =
     when (side) {
         PinnedSide.GOALS -> profile.copy(
             goalsBudget = amount,
@@ -105,10 +127,13 @@ internal fun pinnedProfile(profile: Profile, side: PinnedSide, ym: YearMonth, am
             allocSide = AllocSide.GOALS,
         )
 
-        PinnedSide.SPEND -> profile.withLevel(ym.first, amount).copy(
-            fixedSide = FixedSide.LIFE,
-            allocSide = AllocSide.LIFE,
-        )
+        PinnedSide.SPEND -> {
+            requireNotNull(amount) { "свободные траты без суммы не бывает" }
+            profile.withLevel(ym.first, amount).copy(
+                fixedSide = FixedSide.LIFE,
+                allocSide = AllocSide.LIFE,
+            )
+        }
     }
 
 /**
@@ -162,6 +187,8 @@ internal fun MonthMoneyCard(
     var side by remember(profile.fixedSideNow) { mutableStateOf(pinnedSideOf(profile)) }
     val planned = engine.goalRoad.month(month.ym)?.budget
     val pinned = pinnedValueOf(profile, side, month.ym, month.level, planned)
+    // Месяц раньше начала стратегии: сумма на цели ещё не действует, поле не показываем.
+    val startsLater = if (side == PinnedSide.GOALS) goalStartLater(profile, month.ym) else null
     var typed by remember(side, month.ym, pinned.v) { mutableStateOf(rubText(pinned)) }
     var problem by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
@@ -210,15 +237,27 @@ internal fun MonthMoneyCard(
                 ) { side = entry; problem = null; saved = false }
             }
         }
-        KitField(
-            "Закреплено: " + side.title.lowercase(),
-            typed,
-            { text -> typed = text; problem = null; saved = false },
-            unit = "₽",
-            numeric = true,
-            tag = "goals-pin-field",
-        )
-        KitLabel("Закреплённое число держится, пока вы его не измените. Остаток пересчитывается для каждого месяца.")
+        if (startsLater != null) {
+            KitLabel(
+                "Сумма на цели действует с " + monthFrom(startsLater) + ": в " + monthIn(month.ym) +
+                    " на цели 0\u00A0₽.",
+                Modifier.fillMaxWidth().testTag("goals-pin-later"),
+                color = Kit.Text,
+            )
+        } else {
+            KitField(
+                "Закреплено: " + side.title.lowercase(),
+                typed,
+                { text -> typed = text; problem = null; saved = false },
+                unit = "₽",
+                numeric = true,
+                tag = "goals-pin-field",
+            )
+            KitLabel(
+                "Закреплённое число держится, пока вы его не измените. Остаток пересчитывается для каждого месяца. " +
+                    "Пусто значит по расчёту, 0 значит на цели ничего не отдавать.",
+            )
+        }
         KitRow(
             leftRowTitle(side),
             Modifier.testTag("goals-month-left"),
@@ -231,24 +270,30 @@ internal fun MonthMoneyCard(
 
         problem?.let { KitLabel(it, Modifier.fillMaxWidth().testTag("goals-pin-problem"), color = Kit.Danger) }
         if (saved && problem == null) {
-            KitLabel("Закреплено: " + side.title.lowercase() + " " + rubText(pinned) + "\u00A0₽", color = Kit.Accent)
+            KitLabel(
+                pinnedSavedWords(side, pinned, clearedGoals = profile.goalsBudget == null),
+                color = Kit.Accent,
+            )
         }
-        KitButton(
+        if (startsLater == null) KitButton(
             "Закрепить сумму",
             Modifier.fillMaxWidth().testTag("goals-pin-save"),
             fullWidth = true,
         ) {
-            val amount = parseRubText(typed)
-            val refuse = if (amount == null) {
-                "Сумма не разобрана: пишите 30 000 или 30000,50."
-            } else {
-                pinRefusal(amount, month.free)
+            val field = parseGoalBudgetField(typed)
+            val refuse = when {
+                field is GoalBudgetField.Bad -> "Сумма не разобрана: пишите 30 000 или 30000,50."
+                field is GoalBudgetField.Empty && side != PinnedSide.GOALS ->
+                    "Сумма не разобрана: пишите 30 000 или 30000,50."
+                field is GoalBudgetField.Set -> pinRefusal(field.amount, month.free)
+                else -> null
             }
-            if (amount == null || refuse != null) {
+            if (refuse != null) {
                 problem = refuse
                 saved = false
                 return@KitButton
             }
+            val amount = (field as? GoalBudgetField.Set)?.amount
             state.edit { p -> pinnedProfile(p, side, month.ym, amount) }
             problem = null
             saved = true

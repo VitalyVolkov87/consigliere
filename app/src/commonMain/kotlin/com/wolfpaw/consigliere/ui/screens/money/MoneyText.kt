@@ -233,7 +233,15 @@ internal fun parseDateText(text: String): Date? {
  * Точка с одним или двумя знаками отделяет копейки: «1.25» это 1,25 ₽.
  * Пробелы, неразрывные пробелы и знак ₽ выбрасываются: они разделяют разряды, а не число (K12).
  */
-fun parseRubText(text: String): Kop? {
+fun parseRubText(text: String): Kop? = parseRubAmount(text, zeroIsSum = false)
+
+/**
+ * Сумма из поля, где ноль это число, а не «суммы нет»: сумма на цели в месяц и закреплено на цели.
+ * «0» и «0,00» дают ноль рублей, пустое поле и мусор по-прежнему null: пустое значит «по расчёту».
+ */
+fun parseRubSumText(text: String): Kop? = parseRubAmount(text, zeroIsSum = true)
+
+private fun parseRubAmount(text: String, zeroIsSum: Boolean): Kop? {
     // Минус сохраняется, а не выбрасывается: «-500» это минус 500, а не плюс 500.
     // Минус допустим только один и только в начале; «1-000» это ошибка ввода, а не число.
     val minus = text.filter { it == '-' || it == '−' }
@@ -250,7 +258,7 @@ fun parseRubText(text: String): Kop? {
     if (lastSeparator < 0) {
         // Разделителей нет: всё число это рубли.
         val rubles = cleaned.toLongOrNull() ?: return null
-        return kopecks(rubles, 0L, negative)
+        return kopecks(rubles, 0L, negative, zeroIsSum)
     }
 
     val separator = cleaned[lastSeparator]
@@ -260,12 +268,12 @@ fun parseRubText(text: String): Kop? {
 
     // Точка перед ровно тремя цифрами это разряды, а не копейки: 1.250 и 1 250 читаются одинаково.
     if (separator == '.' && tail.length == 3) {
-        return kopecks(cleaned.filter { it.isDigit() }.toLongOrNull() ?: return null, 0L, negative)
+        return kopecks(cleaned.filter { it.isDigit() }.toLongOrNull() ?: return null, 0L, negative, zeroIsSum)
     }
 
     // Копеек не больше двух: третий знак отбрасывается, один знак дополняется нулём.
     val kopeks = tail.take(2).padEnd(2, '0').toLongOrNull() ?: return null
-    return kopecks(rubles, kopeks, negative)
+    return kopecks(rubles, kopeks, negative, zeroIsSum)
 }
 
 /** Потолок ввода: сто миллиардов рублей. Дальше копейки человеку уже не нужны. */
@@ -288,11 +296,11 @@ fun parseMoneyText(text: String, currency: String): Long? {
     return parseRubText(text)?.v
 }
 
-/** Рубли и копейки в одну сумму. Ноль суммы нет: пустое поле и «0» значат одно и то же. */
-private fun kopecks(rubles: Long, kopeks: Long, negative: Boolean = false): Kop? {
+/** Рубли и копейки в одну сумму. Ноль суммы нет, если [zeroIsSum] не говорит обратного. */
+private fun kopecks(rubles: Long, kopeks: Long, negative: Boolean = false, zeroIsSum: Boolean = false): Kop? {
     if (rubles > MAX_RUBLES || kopeks > 99L) return null
     val value = rubles * 100 + kopeks
-    if (value == 0L) return null
+    if (value == 0L) return if (zeroIsSum) Kop(0) else null
     return Kop(if (negative) -value else value)
 }
 
