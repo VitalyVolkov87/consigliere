@@ -60,8 +60,12 @@ import com.wolfpaw.consigliere.core.rateFor
      * Сумма из плана в валюте счёта: платежи, взносы и разовые операции заданы в рублях, а долг карты
      * и остаток счёта живут в валюте счёта. Курс берётся на день платежа.
      */
-internal fun Engine.inAccount(account: Account, amount: Kop, on: Date): Kop =
-        rateFor(profile.rates, account.currency, on).minor(amount)
+internal fun Engine.inAccount(account: Account, amount: Kop, on: Date): Kop {
+        val fx = rateFor(profile.rates, account.currency, on)
+        // Курса нет вовсе: счёт не входит в суммы (FIN-RATE), и погашение в рублях не превращается
+        // в валюту счёта один к одному.
+        return if (fx.missing) Kop(0) else fx.minor(amount)
+    }
 
     /**
      * Последнее наблюдение долга карты позже точки отсчёта: с него долг берётся из сверки.

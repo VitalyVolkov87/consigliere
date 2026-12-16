@@ -789,8 +789,15 @@ class AppState(
     /** Все наблюдения сверки одним сохранением: одна сверка это одна запись, а не по строке на счёт. */
     fun applyObservations(list: List<Observation>) {
         if (list.isEmpty()) return
-        edit { p -> p.copy(observations = p.observations + list) }
+        // Новая запись задним числом это тоже правка прошлого: снимки закрытых частей, которые
+        // закончились не раньше самой ранней даты набора, убираются и создадутся заново.
+        val since = list.minOf { it.date }
+        edit { p -> p.copy(observations = p.observations + list).forgetSnapshotsSince(since) }
     }
+
+    /** Снимки закрытых частей, задетые правкой на дату [since]: конец не раньше неё. */
+    private fun Profile.forgetSnapshotsSince(since: Date): Profile =
+        if (closedParts.none { it.end >= since }) this else copy(closedParts = closedParts.filterNot { it.end >= since })
 
     /**
      * Одна сверка на дату: старый набор этой даты заменяется новым.
@@ -821,12 +828,16 @@ class AppState(
     fun replaceObservation(observation: Observation) {
         edit { p ->
             p.copy(observations = p.observations.map { if (it.id == observation.id) observation else it })
+                .forgetSnapshotsSince(observation.date)
         }
     }
 
     /** Удаление последнего ввода остатка (B-54): факт перестаёт действовать, деньги считаются по операциям. */
     fun removeObservation(id: ObservationId) {
-        edit { p -> p.copy(observations = p.observations.filterNot { it.id == id }) }
+        edit { p ->
+            val gone = p.observations.firstOrNull { it.id == id } ?: return@edit p
+            p.copy(observations = p.observations.filterNot { it.id == id }).forgetSnapshotsSince(gone.date)
+        }
     }
 
     /**

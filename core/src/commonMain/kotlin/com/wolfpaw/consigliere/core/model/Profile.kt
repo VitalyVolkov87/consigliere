@@ -919,6 +919,13 @@ data class Observation(
     init { require(debt.v >= 0L) { "долг не бывает отрицательным" } }
 }
 
+/**
+ * Порядок наблюдений: по дате, при равной дате по времени ввода, при равном времени по номеру.
+ * Одно правило на сверку, оценки счетов, свободные деньги и капитал: две сверки одного счёта
+ * в один день применяются по времени ввода, а порядок строк в файле ничего не решает.
+ */
+val observationOrder: Comparator<Observation> = compareBy({ it.date }, { it.recordedAt }, { it.id.v })
+
 
 /** Вид удержания из выплат. Пределы удержания по ст. 138 ТК зависят от вида. */
 @Serializable
@@ -1459,7 +1466,9 @@ val CASH_ACCOUNT_ID: AccountId = AccountId("acc-cash")
  * при первой правке профиля.
  */
 fun Profile.cashAccountId(): AccountId =
-    accounts.firstOrNull { it.kind == Account.Kind.CASH }?.id ?: CASH_ACCOUNT_ID
+    accounts.firstOrNull { it.kind == Account.Kind.CASH && it.id == CASH_ACCOUNT_ID }?.id
+        ?: accounts.filter { it.kind == Account.Kind.CASH }.minByOrNull { it.id.v }?.id
+        ?: CASH_ACCOUNT_ID
 
 /**
  * Профиль со счётом «Наличные». Слова владельца 04.12: «Без счёта» больше нет, вместо него
@@ -2176,7 +2185,7 @@ data class Profile(
         copy(levelTerms = (levelHistory.filterNot { it.from == from } + LevelTerm(from, desired)).sortedBy { it.from })
 
     /** Наблюдения счёта по возрастанию даты. */
-    fun observationsOf(a: AccountId): List<Observation> = observations.filter { it.account == a }.sortedBy { it.date }
+    fun observationsOf(a: AccountId): List<Observation> = observations.filter { it.account == a }.sortedWith(observationOrder)
 
     /** Ключевая ставка расчёта: своё число человека, а без него значение, зашитое в версию. */
     val keyRate: Bp get() = keyRateBp ?: KEY_RATE_BP

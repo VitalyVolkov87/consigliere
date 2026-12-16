@@ -660,8 +660,10 @@ class Engine(
         }
         plan.mapIndexed { i, m ->
             // Долг карты в чужой валюте переводится в рубли по курсу на конец месяца.
+            // Курса нет вовсе: карта не входит в капитал (FIN-RATE), долг не считается один к одному.
             val cardDebt = cards.sumOf {
-                rateFor(profile.rates, it.currency, m.ym.last).rub(cardDebtOn(it, m.ym.last).v).v
+                val fx = rateFor(profile.rates, it.currency, m.ym.last)
+                if (fx.missing) 0L else fx.rub(cardDebtOn(it, m.ym.last).v).v
             }
             CapitalMonth(
                 ym = m.ym,
@@ -968,9 +970,15 @@ class Engine(
     /** Долг карты на дату. Расчёт в EngineCards. */
     fun cardDebtOn(account: Account, d: Date): Kop = cardDebtOnCalc(account, d)
 
-    /** Сумма из валюты счёта в рубли по курсу на дату: так суммы разных валют входят в план. */
-    internal fun rubIn(account: Account, amount: Kop, on: Date): Kop =
-        rateFor(profile.rates, account.currency, on).rub(amount.v)
+    /**
+     * Сумма из валюты счёта в рубли по курсу на дату: так суммы разных валют входят в план.
+     * Курса нет вовсе: счёт не входит в суммы (FIN-RATE), поэтому и рублёвая сумма нулевая,
+     * а не один к одному.
+     */
+    internal fun rubIn(account: Account, amount: Kop, on: Date): Kop {
+        val fx = rateFor(profile.rates, account.currency, on)
+        return if (fx.missing) Kop(0) else fx.rub(amount.v)
+    }
     /**
      * Остаток кредита на дату [d]: тело долга, без начисленных процентов.
      *
@@ -1089,7 +1097,9 @@ internal fun Engine.baseStrategy(): StrategyPlan? {
     /** Деньги накопительных счетов на дату: в рублях по курсу этой даты. */
 internal fun Engine.savingsOn(date: Date): Kop = Kop(
         profile.accounts.filter { it.savings }.sumOf { a ->
-            rateFor(profile.rates, a.currency, date).rub(a.balance.v).v
+            val fx = rateFor(profile.rates, a.currency, date)
+            // Счёт в валюте без курса не входит в суммы (FIN-RATE).
+            if (fx.missing) 0L else fx.rub(a.balance.v).v
         },
     )
 
@@ -1648,13 +1658,19 @@ internal fun Engine.goalNowNeed(
             val capacity = cap?.life ?: Kop(0)
             val rawLife = levels.getOrNull(i) ?: capacity
             val shortMonth = (cap?.capacity ?: Kop(0)).v < 0L
-            val life = when {
+            val closed = closedInfo(ym)
+            val closedFloor = closed.sum
+            val baseLife = when {
                 // Нехватка: даже при нулевой жизни обязательства не покрываются. Жизнь обнуляется,
                 // уровень остаётся желаемым и показывается отдельно (FIN-SHORTAGE).
                 shortMonth -> Kop(0)
-                allPartsClosed(ym) -> frozenSum(ym)
+                closed.allClosed -> closedFloor
                 else -> prorateFirstMonth(ym, rawLife)
             }
+            // Закрытая часть это снимок прошлого: ни понижение уровня, ни нехватка её не отменяют.
+            // Поэтому жизнь месяца не ниже суммы закрытых частей, а сумма allotted равна жизни
+            // всегда (FIN-PARTS): открытые части получают только остаток.
+            val life = Kop(maxOf(baseLife.v, closedFloor.v).coerceAtLeast(0L))
             val planMonth = PlanMonth(
                 moneyStart = money,
                 remainder = remainder,
@@ -1686,14 +1702,32 @@ internal fun Engine.goalNowNeed(
         return Kop(divRound(life.v * left, daysInMonth.toLong()))
     }
 
-    private fun frozenSum(ym: YearMonth): Kop =
-        Kop(profile.closedParts.filter { it.start.ym == ym }.sumOf { it.allotted.v })
+    /**
+     * Снимки закрытых частей месяца по фактическим границам: граница выплаты, попавшая внутрь
+     * закрытой части, её не режет, поэтому часть остаётся той же, что в снимке. Сумма и признак
+     * «все части закрыты» считаются по этим же границам, иначе жизнь месяца и сумма частей
+     * расходятся, когда выплату передвинули задним числом.
+     */
+    private class ClosedInfo(val allClosed: Boolean, val sum: Kop)
 
-    private fun allPartsClosed(ym: YearMonth): Boolean {
-        val starts = partStarts(ym)
-        if (starts.isEmpty()) return false
-        val frozen = profile.closedParts.map { it.start }.toSet()
-        return starts.all { it in frozen }
+    private fun closedInfo(ym: YearMonth): ClosedInfo {
+        val from = if (ym == profile.startMonth) profile.startDate else ym.first
+        val closedHere = profile.closedParts.filter { it.start.ym == ym }
+        val raw = partStarts(ym)
+        val starts = (raw.filter { start ->
+            closedHere.none { c -> start > c.start && start <= c.end }
+        } + closedHere.map { it.start })
+            .filter { it >= from }
+            .distinct()
+            .sorted()
+        val frozen = profile.closedParts.associateBy { it.start }
+        var sum = 0L
+        var allClosed = starts.isNotEmpty()
+        for (s in starts) {
+            val c = frozen[s]
+            if (c == null) allClosed = false else sum += c.allotted.v
+        }
+        return ClosedInfo(allClosed, Kop(sum))
     }
 
     private fun partStarts(ym: YearMonth): List<Date> {
@@ -1814,7 +1848,7 @@ internal fun Engine.goalNowNeed(
      * один и тот же перерасход считался бы дважды.
      */
     fun freeMoneyOn(d: Date): Kop {
-        val last = profile.observations.filter { it.date <= d }.maxByOrNull { it.date }
+        val last = profile.observations.filter { it.date <= d }.maxWithOrNull(com.wolfpaw.consigliere.core.model.observationOrder)
         if (last != null) {
             // Факт на день последней сверки: остатки наблюдений и привязанные движения, без раздачи плана.
             val fact = accountEstimatesOn(last.date, allocateToPlan = false)

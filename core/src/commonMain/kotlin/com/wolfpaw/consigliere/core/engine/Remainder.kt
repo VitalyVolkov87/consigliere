@@ -75,7 +75,8 @@ fun savingsTarget(profile: Profile): Account? {
     // Явный выбор человека сильнее умолчания.
     profile.savingsAccount?.let { id -> profile.accounts.firstOrNull { it.id == id }?.takeIf(::usable) }
         ?.let { return it }
-    return profile.accounts.firstOrNull(::usable)
+    // Порядок списка счетов не решает: из нескольких накопительных берётся первый по номеру.
+    return profile.accounts.filter(::usable).minByOrNull { it.id.v }
 }
 
 /**
@@ -86,7 +87,7 @@ fun savingsTarget(profile: Profile): Account? {
  */
 internal fun savingsSource(accounts: List<Account>, except: AccountId? = null): Account? =
     accounts.filter { it.holdsFreeMoney && it.currency == "RUB" && it.id != except }
-        .maxByOrNull { it.balance.v }
+        .maxWithOrNull(compareBy<Account> { it.balance.v }.thenBy { it.id.v })
 
 /**
  * Переводы остатка в накопления по месяцам: последний день месяца, ровно остаток.

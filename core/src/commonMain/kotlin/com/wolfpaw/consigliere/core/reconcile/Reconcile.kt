@@ -116,7 +116,7 @@ fun reconcile(
     val seenOn = LinkedHashMap<AccountId, Date>()
 
     // Две сверки одного счёта в один день хранятся отдельно, поэтому порядок задаёт ещё и день ввода.
-    val ordered = profile.observations.sortedWith(compareBy({ it.date }, { it.recordedAt }, { it.id.v }))
+    val ordered = profile.observations.sortedWith(com.wolfpaw.consigliere.core.model.observationOrder)
     var next = 0
     while (next < ordered.size) {
         // Один день это один набор (`B-514`): все счета, названные в этот день, оцениваются от одних

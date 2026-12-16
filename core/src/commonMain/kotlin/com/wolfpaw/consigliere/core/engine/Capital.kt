@@ -70,7 +70,7 @@ internal fun balancesOnMonths(
     if (accounts.isEmpty()) return months.map { Kop(0) }
     val flows = moves.groupBy { it.account }
     val states = accounts.map { account ->
-        val own = observations.filter { it.account == account.id }.sortedBy { it.date }
+        val own = observations.filter { it.account == account.id }.sortedWith(com.wolfpaw.consigliere.core.model.observationOrder)
         val first = own.lastOrNull { it.date <= startDate }
         BalanceState(
             account = account,
