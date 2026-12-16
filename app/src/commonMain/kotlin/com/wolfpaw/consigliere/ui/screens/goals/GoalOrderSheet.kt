@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -52,6 +55,7 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.MoneyRow
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitlePrepositional
+import kotlin.math.roundToInt
 
 /**
  * Лист «Порядок целей» (дизайн v4, экран 3): ступени сверху вниз, свои цели и очереди
@@ -99,8 +103,8 @@ fun GoalOrderSheet(
     ExplainSheet("Порядок целей", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitLabel("Деньги идут по порядку сверху вниз. Первая незакрытая ступень берёт сумму на цели. Тяните за ≡ или откройте действия справа.")
-            order.forEachIndexed { index, key ->
-                OrderStepCard(state, key, index, order) { actions = it }
+            order.forEachIndexed { index, stepKey ->
+                key(stepKey) { OrderStepCard(state, stepKey, index, order) { actions = it } }
             }
 
             val unqueued = profile.loans.filter { loan -> profile.loanQueues.none { loan.id in it.loans } }
@@ -165,14 +169,22 @@ internal fun queueStrategyWords(key: String?): String = when (key) {
     else -> "порядок состава"
 }
 
+/** Ступень [index] на новом месте через [delta] шагов: за края списка не выходит. */
+internal fun reorderSteps(order: List<String>, index: Int, delta: Int): List<String> {
+    if (order.isEmpty()) return order
+    val from = index.coerceIn(0, order.lastIndex)
+    val to = (from + delta).coerceIn(0, order.lastIndex)
+    if (to == from) return order
+    val next = order.toMutableList()
+    val step = next.removeAt(from)
+    next.add(to, step)
+    return next
+}
+
 /** Поменять две соседние ступени местами. */
 internal fun move(state: AppState, order: List<String>, index: Int, delta: Int) {
-    if (order.isEmpty()) return
-    val to = (index + delta).coerceIn(0, order.lastIndex)
-    if (to == index) return
-    val next = order.toMutableList()
-    val step = next.removeAt(index)
-    next.add(to, step)
+    val next = reorderSteps(order, index, delta)
+    if (next == order) return
     state.edit { p -> p.copy(goalOrder = next) }
 }
 
@@ -235,9 +247,16 @@ internal fun OrderStepCard(
     onActions: (String) -> Unit,
 ) {
     val title = stepTitleOf(state, key)
-    KitCard(Modifier.fillMaxWidth().testTag("order-step-" + index)) {
+    val density = LocalDensity.current
+    var cardHeight by remember { mutableStateOf(0) }
+    val stepPx = if (cardHeight > 0) {
+        cardHeight + with(density) { Kit.BlockGap.toPx() }
+    } else {
+        with(density) { 96.dp.toPx() }
+    }
+    KitCard(Modifier.fillMaxWidth().onSizeChanged { cardHeight = it.height }.testTag("order-step-" + index)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            DragHandle(title, index) { delta -> move(state, order, index, delta) }
+            DragHandle(title, index, stepPx) { delta -> move(state, order, index, delta) }
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                 KitTitle(title)
                 KitLabel(orderStepWords(state.engine?.goalRoad, key))
@@ -458,14 +477,15 @@ internal fun loansOfQueue(loans: List<LoanId>, queue: LoanQueue): List<LoanId> =
 /**
  * Ручка перетаскивания ступени (`B-363`): ≡ слева от названия.
  *
- * Тянуть можно вверх или вниз на несколько ступеней: смещение делится на высоту шага,
- * и на отпускании ступень встаёт на новое место. Диктором те же два действия доступны
- * из меню действий: «Поднять выше» и «Опустить ниже».
+ * Тянуть можно вверх или вниз на несколько ступеней: смещение делится на шаг строки (высота
+ * карточки плюс промежуток), и на отпускании ступень встаёт на новое место. Последний обработчик
+ * берётся через [rememberUpdatedState]: после первой перестановки следующий жест двигает уже
+ * новую ступень, а не прежнюю.
  */
 @Composable
-internal fun DragHandle(title: String, index: Int, onMove: (Int) -> Unit) {
-    val density = LocalDensity.current
-    val stepPx = with(density) { 56.dp.toPx() }
+internal fun DragHandle(title: String, index: Int, stepPx: Float, onMove: (Int) -> Unit) {
+    val latestOnMove by rememberUpdatedState(onMove)
+    val latestStepPx by rememberUpdatedState(stepPx)
     var dragging by remember { mutableStateOf(false) }
     var offset by remember { mutableStateOf(0f) }
     Box(
@@ -489,8 +509,8 @@ internal fun DragHandle(title: String, index: Int, onMove: (Int) -> Unit) {
                     },
                     onDragEnd = {
                         dragging = false
-                        val steps = (offset / stepPx).toInt()
-                        if (steps != 0) onMove(steps)
+                        val steps = (offset / latestStepPx).roundToInt()
+                        if (steps != 0) latestOnMove(steps)
                         offset = 0f
                     },
                     onDragCancel = { dragging = false; offset = 0f },

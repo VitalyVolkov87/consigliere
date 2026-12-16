@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -196,8 +197,8 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
 
             // Порядок ступеней на том же листе: он и есть стратегия, а не отдельная настройка.
             KitTitle("Порядок целей")
-            order.forEachIndexed { index, key ->
-                OrderStepCard(state, key, index, order) { actions = it }
+            order.forEachIndexed { index, stepKey ->
+                key(stepKey) { OrderStepCard(state, stepKey, index, order) { actions = it } }
             }
             KitLabel("Тяните за ≡ или откройте действия справа. Первая ступень берёт сумму первой.")
 
