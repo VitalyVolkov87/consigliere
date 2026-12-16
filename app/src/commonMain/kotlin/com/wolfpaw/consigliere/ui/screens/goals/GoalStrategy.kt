@@ -2,7 +2,6 @@ package com.wolfpaw.consigliere.ui.screens.goals
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -10,12 +9,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.GoalGrowth
 import com.wolfpaw.consigliere.core.model.LoanQueue
@@ -27,60 +24,25 @@ import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitChip
 import com.wolfpaw.consigliere.ui.kit.KitChipFlow
 import com.wolfpaw.consigliere.ui.kit.KitField
-import com.wolfpaw.consigliere.ui.kit.KitIcon
-import com.wolfpaw.consigliere.core.engine.Engine
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.ui.kit.KitIconButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
-import com.wolfpaw.consigliere.ui.kit.KitRow
-import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitTitle
-import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
-import com.wolfpaw.consigliere.ui.screens.money.parseRubSumText
 
 /**
- * Лист «Стратегия» (дизайн v4, экран 2): с какого месяца, сумма на цели, прирост, порядок, досрочка.
+ * Лист «Стратегия»: прирост суммы на цели, порядок целей, день и вид досрочки.
  *
- * Месяц начала выбирается шагами: поле «03.2027» человек разбирал с ошибками (слова владельца
- * 09.12, `B-412`). «Что закрепить» с этого листа убрано: закрепление живёт в карточке
- * «Деньги месяца», и второго места у одного решения быть не должно.
+ * Месяц начала и сумма на цели живут в одном месте: в карточке «Деньги месяца» на экране «Цели»
+ * ([MonthMoneyCard]). Второго выбора месяца и суммы на этом листе нет: карточка уже знает месяц
+ * и число, и «Закрепить сумму» пишет `goalsFrom` и `goalsBudget` с выбранного месяца
+ * (слова владельца 16.12: «Почему внутри Выбрать стратегию еще один выбор месяца и суммы?»).
  *
- * Сумма на цели ограничена свободными деньгами месяца и показывает, что остаётся на свободные
- * траты. Считает по-прежнему движок: лист пишет профиль и показывает готовые числа плана.
+ * Числа считает движок: лист пишет профиль и показывает готовые подписи вариантов.
  */
-/**
- * Деньги месяца для листа «Стратегия» (`B-471`): месяц, выбранный полем «С какого месяца».
- *
- * Лист считал свободные деньги и потолок на сегодняшний месяц, а сумма на цели действует с выбранного.
- * В ноябре свободно было минус 4 926,59, а лист разрешал 30 000: потолок брался из другого месяца.
- * Месяца нет в плане - остаётся сегодняшний, иначе листу нечего показать.
- */
-internal fun strategyMonth(
-    engine: Engine,
-    from: com.wolfpaw.consigliere.core.YearMonth,
-    fallback: MonthBudget?,
-): MonthBudget? = engine.plan.firstOrNull { it.ym == from } ?: fallback
-
 @Composable
 fun StrategySheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val engine = state.engine ?: return
-    val road = engine.goalRoad
-    val now = state.asOf.ym
-    val planMonths = engine.plan.map { it.ym }
-    if (planMonths.isEmpty()) return
-
     val order = profile.goalOrderOn()
-    var from by remember { mutableStateOf(profile.goalsFrom ?: profile.startMonth) }
-    // Деньги и потолок считаются на выбранный месяц начала, а не на сегодняшний (`B-471`).
-    val month = strategyMonth(engine, from, state.currentMonth)
-    var budgetText by remember {
-        // Ноль показывается нулём: пустое поле значит «по расчёту», и спутать их нельзя.
-        val own = profile.goalsBudget ?: profile.prepay.takeIf { it.v > 0L }
-        mutableStateOf(own?.let { rubText(it) } ?: "")
-    }
     var dayText by remember { mutableStateOf(profile.prepayDay.toString()) }
     var growth by remember { mutableStateOf(profile.growth) }
     var effect by remember { mutableStateOf(profile.prepayEffect) }
@@ -109,78 +71,12 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
         return
     }
 
-    val incomes = month?.incomeSum ?: Kop(0)
-    val must = month?.mustPay ?: Kop(0)
-    val free = month?.free ?: Kop(0)
-    val spend = month?.level ?: Kop(0)
-    val field = parseGoalBudgetField(budgetText)
-    val refuse = when (field) {
-        GoalBudgetField.Empty -> null
-        GoalBudgetField.Bad -> "Сумма не разобрана: пишите 70 000 или 70000,50."
-        is GoalBudgetField.Set -> pinRefusal(field.amount, free)
-    }
-
     ExplainSheet("Стратегия", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            KitTitle("С какого месяца")
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                KitIconButton(
-                    KitIcon.LEFT,
-                    "Прошлый месяц",
-                    Modifier.testTag("strategy-from-prev"),
-                    enabled = from > profile.startMonth,
-                ) { from = stepStart(planMonths, from, profile.startMonth, -1) }
-                KitText(
-                    monthFrom(from),
-                    Modifier.weight(1f).testTag("strategy-from-month"),
-                    size = KitType.Title,
-                    align = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-                KitIconButton(
-                    KitIcon.RIGHT,
-                    "Следующий месяц",
-                    Modifier.testTag("strategy-from-next"),
-                    enabled = from < planMonths.last(),
-                ) { from = stepStart(planMonths, from, profile.startMonth, 1) }
-            }
-            KitLabel("С этого месяца сумма на цели действует. Раньше начала плана она быть не может.")
-            if (month != null) {
-                KitTitle("Деньги " + monthFrom(month.ym))
-                KitRow("Доходы", value = rubText(incomes) + "\u00A0₽")
-                KitRow("Обязательные", value = rubText(must) + "\u00A0₽")
-                KitRow("Свободно", value = rubText(free) + "\u00A0₽", valueColor = Kit.Text)
-                KitRow("Свободные траты", value = rubText(spend) + "\u00A0₽")
-                KitLabel("Обязательные считаются по платежам, которые вы ввели: кредиты, счета, карты, налоги.")
-            }
-
-            KitTitle("Сумма на цели в месяц")
-            KitField(
-                "Сумма",
-                budgetText,
-                { text -> budgetText = text; problem = null },
-                unit = "₽",
-                numeric = true,
-                placeholder = "сколько свободных денег отдать на цели",
-                tag = "strategy-budget",
+            KitLabel(
+                "Сумма на цели и месяц начала задаются в «Деньгах месяца» на экране «Цели».",
+                Modifier.fillMaxWidth().testTag("strategy-where"),
             )
-            when {
-                refuse != null -> KitLabel(refuse, Modifier.fillMaxWidth(), color = Kit.Danger)
-                field is GoalBudgetField.Set -> KitLabel(
-                    if (field.amount.v == 0L) {
-                        "На цели ничего: на свободные траты остаётся " + rubText(free) + "\u00A0₽."
-                    } else {
-                        "На свободные траты остаётся " + rubText(Kop(free.v - field.amount.v)) + "\u00A0₽."
-                    },
-                    Modifier.testTag("strategy-spend-left"),
-                )
-                else -> road.months.firstOrNull { it.ym == now }?.let { m ->
-                    KitLabel(
-                        "Пусто значит по расчёту: " + rubText(m.budget) + "\u00A0₽ на цели. " +
-                            "Ноль значит на цели ничего.",
-                        Modifier.testTag("strategy-spend-left"),
-                    )
-                }
-            }
 
             KitTitle("Прирост")
             KitChipFlow {
@@ -232,25 +128,13 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
             problem?.let { KitLabel(it, Modifier.fillMaxWidth().testTag("strategy-problem"), color = Kit.Danger) }
 
             KitButton("Сохранить", Modifier.fillMaxWidth().testTag("strategy-save"), fullWidth = true) {
-                if (refuse != null) {
-                    problem = refuse
-                    return@KitButton
-                }
                 val day = dayText.trim().toIntOrNull()
                 if (day == null || day !in 1..31) {
                     problem = "День досрочки от 1 до 31."
                     return@KitButton
                 }
-                val budget = when (field) {
-                    GoalBudgetField.Empty -> null
-                    is GoalBudgetField.Set -> field.amount
-                    GoalBudgetField.Bad -> null
-                }
                 state.edit { p ->
                     p.copy(
-                        // Начало плана и «с начала плана» это один и тот же месяц: лишней записи нет.
-                        goalsFrom = from.takeIf { it != p.startMonth },
-                        goalsBudget = budget,
                         growth = growth,
                         prepayDay = day,
                         prepayEffect = effect,
@@ -260,35 +144,6 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
             }
         }
     }
-}
-
-/**
- * Что человек ввёл в поле суммы на цели: пустое поле значит «по расчёту» ([Empty]),
- * ноль это число «на цели ничего» ([Set]), неразобранный текст это [Bad].
- */
-internal sealed interface GoalBudgetField {
-    data object Empty : GoalBudgetField
-    data class Set(val amount: Kop) : GoalBudgetField
-    data object Bad : GoalBudgetField
-}
-
-/** Разбор поля суммы на цели: «0» это ноль рублей, пустое поле это «по расчёту». */
-internal fun parseGoalBudgetField(text: String): GoalBudgetField = when {
-    text.isBlank() -> GoalBudgetField.Empty
-    else -> parseRubSumText(text)?.let { GoalBudgetField.Set(it) } ?: GoalBudgetField.Bad
-}
-
-/**
- * Шаг месяца начала внутри плана: не раньше начала плана и не позже конца горизонта.
- *
- * Шаг считается по месяцам плана, поэтому пропусков в подписи не бывает: соседний месяц всегда
- * существует, пока человек не дошёл до края.
- */
-internal fun stepStart(plan: List<YearMonth>, chosen: YearMonth, start: YearMonth, delta: Int): YearMonth {
-    if (plan.isEmpty()) return chosen
-    val from = plan.indexOfFirst { it >= start }.let { if (it < 0) plan.lastIndex else it }
-    val at = plan.indexOf(chosen).let { if (it < 0) from else it }
-    return plan[(at + delta).coerceIn(from, plan.lastIndex)]
 }
 
 /** Разбор месяца из поля: 03.2027, 3.2027, 03/2027. Нужен листу накоплений. */

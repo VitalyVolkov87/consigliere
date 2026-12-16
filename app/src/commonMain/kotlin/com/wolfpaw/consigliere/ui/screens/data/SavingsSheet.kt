@@ -197,7 +197,7 @@ private fun SavingsGoalBlock(state: AppState) {
                 placeholder = "500 000",
                 tag = "savings-target",
             )
-            KitLabel("Дату посчитаю по сумме на цели из стратегии.")
+            KitLabel("Дату посчитаю по сумме на цели с экрана «Цели».")
         } else {
             KitField(
                 "К какому месяцу",
@@ -206,7 +206,7 @@ private fun SavingsGoalBlock(state: AppState) {
                 placeholder = "01.2029",
                 tag = "savings-until",
             )
-            KitLabel("Сумму посчитаю к этому месяцу по сумме на цели из стратегии.")
+            KitLabel("Сумму посчитаю к этому месяцу по сумме на цели с экрана «Цели».")
         }
         problem?.let { KitLabel(it, Modifier.testTag("savings-goal-problem"), color = Kit.Danger) }
         KitButton("Сохранить", Modifier.fillMaxWidth().testTag("savings-goal-save"), fullWidth = true) {

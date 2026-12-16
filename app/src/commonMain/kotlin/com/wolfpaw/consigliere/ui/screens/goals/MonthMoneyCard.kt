@@ -32,6 +32,7 @@ import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
+import com.wolfpaw.consigliere.ui.screens.money.parseRubSumText
 
 /**
  * Какое из двух чисел свободных денег закреплено в карточке «Деньги месяца» (решение владельца
@@ -77,7 +78,7 @@ internal fun pinnedValueOf(
 
 /** Месяц начала суммы на цели, если он позже выбранного: тогда в выбранном месяце на цели ноль. */
 internal fun goalStartLater(profile: Profile, ym: YearMonth): YearMonth? =
-    profile.goalsFrom?.takeIf { it > ym }
+    profile.goalsFrom?.takeIf { it > ym && profile.goalsBudget?.v != 0L }
 
 /**
  * Слова после нажатия «Закрепить сумму»: снятая своя сумма говорит «по расчёту»,
@@ -112,8 +113,9 @@ internal fun pinRefusal(amount: Kop, free: Kop): String? = when {
 }
 
 /**
- * Профиль с закреплённой суммой. Пишутся ровно те поля, которые читает движок:
- * для целей это [Profile.goalsBudget], для свободных трат запись уровня с первого дня месяца.
+ * Профиль с закреплённой суммой с выбранного месяца [ym].
+ * Для целей это [Profile.goalsBudget] и месяц начала [Profile.goalsFrom]: число действует
+ * с выбранного месяца, до него на цели ноль. Для свободных трат запись уровня с первого дня месяца.
  * [amount] null значит «своей суммы нет»: пустое поле целей возвращает расчёт по свободным деньгам.
  *
  * [AllocSide] пишется следом за тем же решением: поле осталось в файле прошлых сборок, и держать
@@ -123,6 +125,8 @@ internal fun pinnedProfile(profile: Profile, side: PinnedSide, ym: YearMonth, am
     when (side) {
         PinnedSide.GOALS -> profile.copy(
             goalsBudget = amount,
+            // С месяца начала плана лишней записи нет: null и есть его начало.
+            goalsFrom = ym.takeIf { it != profile.startMonth },
             fixedSide = FixedSide.PREPAY,
             allocSide = AllocSide.GOALS,
         )
@@ -135,6 +139,22 @@ internal fun pinnedProfile(profile: Profile, side: PinnedSide, ym: YearMonth, am
             )
         }
     }
+
+/**
+ * Что человек ввёл в поле суммы на цели: пустое поле значит «по расчёту» ([Empty]),
+ * ноль это число «на цели ничего» ([Set]), неразобранный текст это [Bad].
+ */
+internal sealed interface GoalBudgetField {
+    data object Empty : GoalBudgetField
+    data class Set(val amount: Kop) : GoalBudgetField
+    data object Bad : GoalBudgetField
+}
+
+/** Разбор поля суммы на цели: «0» это ноль рублей, пустое поле это «по расчёту». */
+internal fun parseGoalBudgetField(text: String): GoalBudgetField = when {
+    text.isBlank() -> GoalBudgetField.Empty
+    else -> parseRubSumText(text)?.let { GoalBudgetField.Set(it) } ?: GoalBudgetField.Bad
+}
 
 /**
  * Шаг месяца внутри плана: назад не раньше текущего месяца, вперёд не позже конца плана.
@@ -187,11 +207,13 @@ internal fun MonthMoneyCard(
     var side by remember(profile.fixedSideNow) { mutableStateOf(pinnedSideOf(profile)) }
     val planned = engine.goalRoad.month(month.ym)?.budget
     val pinned = pinnedValueOf(profile, side, month.ym, month.level, planned)
-    // Месяц раньше начала стратегии: сумма на цели ещё не действует, поле не показываем.
+    // Месяц раньше начала стратегии: сумма на цели ещё не действует, показываем это словами.
     val startsLater = if (side == PinnedSide.GOALS) goalStartLater(profile, month.ym) else null
     var typed by remember(side, month.ym, pinned.v) { mutableStateOf(rubText(pinned)) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var saved by remember { mutableStateOf(false) }
+    // Подпись о закреплении и отказ живут до смены месяца или стороны: иначе после смены месяца
+    // висело бы «Закреплено: цели 0 ₽» с числом уже другого месяца.
+    var problem by remember(side, month.ym) { mutableStateOf<String?>(null) }
+    var saved by remember(side, month.ym) { mutableStateOf(false) }
     val left = floatingLeft(month.free, pinned)
     val words = monthWords(month.ym)
     val first = plan.first { it.ym >= nowYm }.ym
@@ -244,20 +266,19 @@ internal fun MonthMoneyCard(
                 Modifier.fillMaxWidth().testTag("goals-pin-later"),
                 color = Kit.Text,
             )
-        } else {
-            KitField(
-                "Закреплено: " + side.title.lowercase(),
-                typed,
-                { text -> typed = text; problem = null; saved = false },
-                unit = "₽",
-                numeric = true,
-                tag = "goals-pin-field",
-            )
-            KitLabel(
-                "Закреплённое число держится, пока вы его не измените. Остаток пересчитывается для каждого месяца. " +
-                    "Пусто значит по расчёту, 0 значит на цели ничего не отдавать.",
-            )
         }
+        KitField(
+            "Закреплено: " + side.title.lowercase(),
+            typed,
+            { text -> typed = text; problem = null; saved = false },
+            unit = "₽",
+            numeric = true,
+            tag = "goals-pin-field",
+        )
+        KitLabel(
+            "Число действует с выбранного месяца, пока вы его не измените. Остаток пересчитывается " +
+                "для каждого месяца. Пусто значит по расчёту, 0 значит на цели ничего не отдавать.",
+        )
         KitRow(
             leftRowTitle(side),
             Modifier.testTag("goals-month-left"),
@@ -275,7 +296,7 @@ internal fun MonthMoneyCard(
                 color = Kit.Accent,
             )
         }
-        if (startsLater == null) KitButton(
+        KitButton(
             "Закрепить сумму",
             Modifier.fillMaxWidth().testTag("goals-pin-save"),
             fullWidth = true,
