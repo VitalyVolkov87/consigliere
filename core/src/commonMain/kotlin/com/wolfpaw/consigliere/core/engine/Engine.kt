@@ -180,8 +180,9 @@ data class OwnGain(val date: Date, val amount: Kop)
  * Часть месяца между выплатами и её деньги на жизнь.
  *
  * [allotted] это свой лимит части: доля уровня или снимок закрытой части. Сумма [allotted] по частям
- * месяца равна уровню. [carryIn] это перенос экономии прошлых периодов этого месяца; он увеличивает
- * доступный лимит [limit], но не бюджет месяца, иначе экономия считалась бы дважды.
+ * месяца равна уровню всегда. [carryIn] это перенос экономии прошлых периодов этого месяца,
+ * [cut] это урезание перерасходом прошлых периодов; оба меняют только доступный лимит [limit],
+ * но не собственный лимит [allotted] и не бюджет месяца, иначе экономия или перерасход считались бы дважды.
  */
 data class MonthPart(
     val start: Date,
@@ -189,12 +190,13 @@ data class MonthPart(
     val allotted: Kop,
     val openedBy: PartOpener? = null,
     val carryIn: Kop = Kop(0),
+    val cut: Kop = Kop(0),
 ) {
     val days: Int get() = (end.epochDay - start.epochDay + 1).toInt()
     fun contains(d: Date): Boolean = d >= start && d <= end
 
-    /** Доступный лимит части: свой лимит плюс перенос экономии прошлых периодов. */
-    val limit: Kop get() = allotted + carryIn
+    /** Доступный лимит части: свой лимит плюс перенос экономии минус урезание перерасходом. */
+    val limit: Kop get() = Kop((allotted.v + carryIn.v - cut.v).coerceAtLeast(0L))
 }
 
 /**
@@ -1756,24 +1758,27 @@ internal fun Engine.goalNowNeed(
         val openers = paydayOpeners(ym)
         val result = bounds.mapIndexed { i, (s, e) ->
             MonthPart(s, e, frozen[s]?.allotted ?: openMoney[k++], openers[s])
-        }
+        }.toMutableList()
         if (!withCarry) return result
-        // Закрытая часть переносит фактическую разницу «выделено − потрачено»: экономию и перерасход.
-        // Открытая часть переносит только недостачу из сверки: её экономия ещё не закрыта.
-        val deltas = HashMap<Date, Kop>()
-        result.forEach { p ->
-            val delta = if (p.start in frozen) {
-                val spent = partSpentOn(
-                    p, p.allotted, profile.ops,
-                    corrections[p.start] ?: Kop(0), correctionThrough[p.start], asOf,
-                )
-                Kop(p.allotted.v - spent.v)
-            } else {
-                Kop(minOf(corrections[p.start]?.v ?: 0L, 0L))
-            }
-            if (delta.v != 0L) deltas[p.start] = delta
+        // Идём по частям слева направо: к началу части в ней уже учтены переносы и урезания
+        // всех прошлых частей. Закрытая часть (снимок в профиле) переносит разницу
+        // «доступный лимит − потрачено»: экономию с плюсом и перерасход с минусом.
+        // Открытая часть переносит только перерасход, видимый ей сейчас: его экономия ещё не закрыта.
+        // Разница берётся от доступного лимита [MonthPart.limit], а не от поправки сверки: поправка
+        // сверки сужается до размера нормы дня наблюдения, а переносится реальный перерасход периода,
+        // иначе следующие периоды урезались бы дважды (перерасход и в остатке, и в лимитах).
+        for (i in result.indices) {
+            val p = result[i]
+            val spent = partSpentOn(
+                p, p.limit, profile.ops,
+                corrections[p.start] ?: Kop(0), correctionThrough[p.start], asOf,
+            )
+            val closed = p.start in frozen
+            val delta = if (closed) Kop(p.limit.v - spent.v) else Kop(minOf(p.limit.v - spent.v, 0L))
+            if (delta.v == 0L) continue
+            applyCarry(result, i, delta, profile.overspendBp)
         }
-        return carryParts(result, deltas, profile.overspendBp, frozen.keys)
+        return result
     }
 
     /** Дни выплат месяца: аванс и зарплата каждой работы. По ним и режутся части. */
@@ -2008,8 +2013,18 @@ internal fun Engine.goalNowNeed(
      * сегодняшнюю нехватку не закрывает.
      */
     val fundedAccounts: Set<AccountId> by lazy {
-        val end = asOf.ym.next().next().last
-        incomeAccounts + transfers.filter { it.date <= end && it.credited.v > 0L }.map { it.to }
+        val endYm = asOf.ym.next().next()
+        val end = endYm.last
+        // Доход в окне проверки: доход через год сегодняшнюю нехватку не закрывает, как и перевод.
+        val incomeNow = plan
+            .filter { it.ym >= asOf.ym && it.ym <= endYm }
+            .flatMap { m -> m.income.mapNotNull { incomeAccount(it.ref) } }
+            .toSet()
+        // Перевод в окне и не в прошлом: один перевод полгода назад не делает счёт обеспеченным навсегда.
+        val transferNow = transfers
+            .filter { it.date >= asOf && it.date <= end && it.credited.v > 0L }
+            .map { it.to }
+        incomeNow + transferNow
     }
 
     /**

@@ -72,6 +72,7 @@ import com.wolfpaw.consigliere.core.transferBreakdown
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.engine.MonthPart
+import com.wolfpaw.consigliere.core.engine.PartSpend
 import com.wolfpaw.consigliere.core.engine.PeriodResult
 import com.wolfpaw.consigliere.core.engine.CASH_RECEIVER_HINT
 import com.wolfpaw.consigliere.core.debt.cardDebtInCurrency
@@ -195,7 +196,11 @@ private fun ScreenBody(
 fun PartExplain(state: AppState, now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     val part = now.parts[index]
     // Будущие записи в факт периода не входят: «записано трат» значит «уже потрачено».
-    val spend = partSpend(part, part.limit, state.profile?.ops.orEmpty().filter { it.date <= now.today })
+    val itemized = partSpend(part, part.limit, state.profile?.ops.orEmpty().filter { it.date <= now.today }).itemized
+    // Поправка сверки в движке хранится со знаком денег: минус - потрачено больше нормы.
+    // В объяснении знак обратный: плюс значит «израсходовано сверх нормы», как у partSpend.
+    val correctionExpense = Kop(-now.correction(index).v)
+    val spend = PartSpend(part.limit, correctionExpense, itemized)
     val left = now.left(index)
     MoneyRow("какие дни", partLabel(part), tag = "explain-part-date")
     MoneyRow("выделено на период", rubText(part.allotted) + "\u00A0₽", tag = "explain-part-allotted")
@@ -205,6 +210,14 @@ fun PartExplain(state: AppState, now: MoneyView, index: Int, onClose: () -> Unit
             rubText(part.carryIn) + "\u00A0₽",
             tag = "explain-part-carry",
             valueColor = Kit.Green,
+        )
+    }
+    if (part.cut.v > 0L) {
+        MoneyRow(
+            "урезано перерасходом",
+            "−" + rubText(part.cut) + "\u00A0₽",
+            tag = "explain-part-cut",
+            valueColor = Kit.Danger,
         )
     }
     MoneyRow("записано трат", rubText(spend.itemized) + "\u00A0₽", tag = "explain-part-itemized")

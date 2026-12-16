@@ -237,11 +237,17 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         // Отложенное месяца и платежи по счетам: числа для ленты предупреждений. Считает движок,
         // экран только показывает: второго расчёта нет.
         val setAsideForWarn = setAsideView(state.plan, now.ym)?.month?.setAside ?: Kop(0)
+        // Месячный платёж счёта берётся из месяца его нехватки: нехватка в следующем месяце
+        // не должна показывать ноль только потому, что в текущем месяце платежей нет.
         val payByAccount = remember(state.plan, now.ym) {
-            state.plan.firstOrNull { it.ym == now.ym }?.obligations.orEmpty()
-                .filter { it.account != null }
-                .groupBy { it.account!! }
-                .mapValues { (_, rows) -> Kop(rows.sumOf { it.amount.v }) }
+            val out = HashMap<com.wolfpaw.consigliere.core.model.AccountId, Kop>()
+            now.shorts.forEach { s ->
+                val m = state.plan.firstOrNull { it.ym == s.date.ym }
+                out[s.account] = Kop(
+                    m?.obligations.orEmpty().filter { it.account == s.account }.sumOf { it.amount.v },
+                )
+            }
+            out
         }
         // Слова владельца 09.12: «Категории трат» стоят прямо над лентой «Декабрь по дням».
         // Порядок блоков задаёт одна функция: экран его не переставляет (`B-505`).

@@ -704,6 +704,11 @@ internal class PartSums(
 internal fun partSums(month: MonthBudget): List<PartSums> {
     if (month.parts.isEmpty()) return emptyList()
     var balance = month.moneyStart.v
+    // Доход сверки сверх возврата недостач: он меняет деньги месяца, но не расход части.
+    // Стоит в последней части, как и в водопаде, иначе конец последней части не сойдётся с месяцем.
+    val correctionSum = month.correctionByPart.values.sumOf { it.v }
+    val surplus = month.moneyDelta.v - correctionSum
+    val lastStart = month.parts.last().start
     return month.parts.map { part ->
         val income = month.income.filter { part.contains(it.date) }.sumOf { it.amount.v }
         val obligations = month.obligations.filter { part.contains(it.date) }
@@ -717,7 +722,8 @@ internal fun partSums(month: MonthBudget): List<PartSums> {
         // Без них конец части не сходился с месяцем: 14 000 и 24 000 при месяце 15 000 (`B-499`).
         val transfers = month.transfers.filter { part.contains(it.date) }.sumOf { it.free.v }
         val own = month.ownGains.filter { part.contains(it.date) }.sumOf { it.amount.v }
-        val correction = month.correctionByPart[part.start]?.v ?: 0L
+        val correction = (month.correctionByPart[part.start]?.v ?: 0L) +
+            if (part.start == lastStart) surplus else 0L
         val delta = income - obligations.sumOf { it.amount.v } - life + transfers + own + correction
         balance += delta
         PartSums(income, loans, bills, prepay, goals, life, delta, balance)

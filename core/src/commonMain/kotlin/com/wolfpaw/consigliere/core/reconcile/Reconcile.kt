@@ -133,6 +133,11 @@ fun reconcile(
         // Что человек уже назвал этим днём по этому счёту: вторая запись того же дня правит
         // первое число, а не считается от сдвинутых денег.
         val statedToday = LinkedHashMap<AccountId, Long>()
+        // Разницы этого дня по частям месяца. Складываются они только после обхода всего набора:
+        // иначе порядок счетов решал бы, какая положительная разница успела погасить недостачу,
+        // а какая нет. Один день это один набор (`B-514`), и его итог не зависит от порядка счетов.
+        val dayPartDeltas = LinkedHashMap<Date, Long>()
+        val dayParts = LinkedHashSet<Date>()
         while (next < ordered.size && ordered[next].date == day) {
             val obs = ordered[next]
             next += 1
@@ -187,10 +192,9 @@ fun reconcile(
                     // Лишние деньги сначала возвращают недостачу этой же части, остаток идёт в доход месяца.
                     // В деньгах месяца разница целиком: после сверки они обязаны дойти до введённого остатка.
                     // Возврат в часть объясняет состав части и второй раз в деньги не попадает (FIN-UNKNOWN-SPEND).
-                    val shortage = -(byPart[choice.part.start] ?: 0L).coerceAtMost(0L)
-                    if (!card) {
-                        addByPart(byPart, choice.part.start, minOf(delta, shortage))
-                        byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
+                    if (!card && obs.account !in dayBase.noRate) {
+                        dayPartDeltas[choice.part.start] = (dayPartDeltas[choice.part.start] ?: 0L) + delta
+                        dayParts += choice.part.start
                     }
                     addByMonth(byMonth, choice.part.start.ym, delta)
                     ReconcileEntry.Kind.INCOME
@@ -200,9 +204,9 @@ fun reconcile(
                     // У карты так бывает только переплата: уменьшилась переплата, но это не расход
                     // на жизнь. В расход части карта не входит, иначе правка своих денег выглядела
                     // как трата (ошибка владельца 07.12).
-                    if (!card) {
-                        addByPart(byPart, choice.part.start, delta)
-                        byPartThrough[choice.part.start] = maxOf(byPartThrough[choice.part.start] ?: obs.date, obs.date)
+                    if (!card && obs.account !in dayBase.noRate) {
+                        dayPartDeltas[choice.part.start] = (dayPartDeltas[choice.part.start] ?: 0L) + delta
+                        dayParts += choice.part.start
                     }
                     addByMonth(byMonth, choice.part.start.ym, delta)
                     ReconcileEntry.Kind.SPEND
@@ -226,6 +230,19 @@ fun reconcile(
                 partStart = choice.part.start,
                 kind = kind,
             )
+        }
+        // Итог дня по каждой части: положительные разницы гасят недостачи того же дня и той же
+        // части независимо от того, какой счёт обработан первым. Поправка части остаётся тратой
+        // «Без категории» только в минусе: лишние деньги сверх недостачи становятся доходом месяца.
+        for (partStart in dayParts) {
+            val nextCorrection = minOf(0L, (byPart[partStart] ?: 0L) + (dayPartDeltas[partStart] ?: 0L))
+            if (nextCorrection == 0L) {
+                byPart.remove(partStart)
+                byPartThrough.remove(partStart)
+            } else {
+                byPart[partStart] = nextCorrection
+                byPartThrough[partStart] = day
+            }
         }
     }
 
@@ -281,7 +298,3 @@ private fun addByMonth(map: MutableMap<YearMonth, Long>, key: YearMonth, delta: 
     map[key] = (map[key] ?: 0L) + delta
 }
 
-private fun addByPart(map: MutableMap<Date, Long>, key: Date, delta: Long) {
-    if (delta == 0L) return
-    map[key] = (map[key] ?: 0L) + delta
-}
