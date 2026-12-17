@@ -37,8 +37,8 @@ fun freeMoneyOf(
     on: Date = NO_RATE_DATE,
 ): Kop = Kop(
     accounts.sumOf { account ->
-        val fx = rateFor(rates, account.currency, on)
-        if (account.savings || fx.missing) 0L else fx.rub(account.balance.v).v
+        val fx = rateFor(rates, account.currencyOn(on), on)
+        if (account.savingsOn(on) || fx.missing) 0L else fx.rub(account.balance.v).v
     },
 )
 
@@ -122,7 +122,7 @@ fun accountEstimates(
     on: Date = NO_RATE_DATE,
 ): List<AccountEstimate> {
     if (accounts.isEmpty()) return emptyList()
-    val fx = accounts.associate { it.id to rateFor(rates, it.currency, on) }
+    val fx = accounts.associate { it.id to rateFor(rates, it.currencyOn(on), on) }
     // Счёт без курса не входит ни в какую сумму: рублёвого эквивалента у него нет, а один к одному
     // это выдуманное число. Свой остаток он сохраняет: его видно в валюте счёта (FIN-RATE).
     val noRate = accounts.indices.map { fx.getValue(accounts[it].id).missing }
@@ -166,7 +166,7 @@ fun accountEstimates(
         // Без курса сумма остаётся в валюте счёта: в рубли её не перевести, а ноль вместо неё не подставляется.
         val own = if (noRate[i]) known[a.id] ?: a.balance else rate.minor(rub)
         val debt = if (a.kind == Account.Kind.CREDIT_CARD) a.debt else Kop(0)
-        val limit = if (a.kind == Account.Kind.CREDIT_CARD) a.limit else Kop(0)
+        val limit = if (a.kind == Account.Kind.CREDIT_CARD) a.limitOn(on) else Kop(0)
         AccountEstimate(
             account = a.id,
             name = a.name,

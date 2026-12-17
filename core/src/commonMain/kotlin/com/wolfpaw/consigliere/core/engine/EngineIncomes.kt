@@ -132,8 +132,8 @@ internal fun Engine.computeIncomes(ym: YearMonth): List<Income> {
      * 8 000 - 15 000 со средней дают 11 500. Прошлое не пересчитывается.
      */
 internal fun Engine.sourceIncomes(ym: YearMonth): List<Income> = profile.incomes
-        .filter { it.active(ym) && it.planned().v > 0L }
-        .map { Income(ym.day(it.day), it.name.ifBlank { it.kind.label }, it.planned(), "income:${it.id.v}") }
+        .filter { it.active(ym) && it.plannedOn(ym).v > 0L }
+        .map { Income(ym.day(it.dayOn(ym)), it.name.ifBlank { it.kind.label }, it.plannedOn(ym), "income:${it.id.v}") }
 
     /**
      * Пенсии месяца (4.16): каждая приходит в свой день, сумма растёт индексациями с их дат.
@@ -152,7 +152,7 @@ internal fun Engine.pensionIncomes(ym: YearMonth): List<Income> = profile.pensio
      * (`B-115`, `B-103`). Доход без привязки падает на «Наличные» (`B-314`): в общую сумму он больше
      * не уходит, иначе в сверке один и тот же доход был бы и нигде, и везде.
      */
-internal fun Engine.incomeAccount(ref: String): AccountId? = when {
+internal fun Engine.incomeAccount(ref: String, on: Date? = null): AccountId? = when {
         // Проценты на остаток приходят на свой счёт: оценка остатка его видит (`B-35`).
         ref.startsWith(Engine.INTEREST_REF) ->
             AccountId(ref.removePrefix(Engine.INTEREST_REF).substringBeforeLast(':'))
@@ -166,7 +166,9 @@ internal fun Engine.incomeAccount(ref: String): AccountId? = when {
 
         // Зарплата, аванс, премия, отпускные и больничный приходят на счёт работы (`B-115`).
         else -> jobAccountOf(ref)
-            ?: profile.incomes.firstOrNull { "income:${it.id.v}" == ref }?.account
+            ?: profile.incomes.firstOrNull { "income:${it.id.v}" == ref }?.let { s ->
+                if (on != null) s.accountOn(on.ym) else s.account
+            }
             ?: profile.pensions.firstOrNull { "pension:${it.id.v}" == ref }?.account
             ?: cashAccount
     }
@@ -188,9 +190,9 @@ internal fun Engine.jobAccountOf(ref: String): AccountId? {
 internal fun Engine.sourceTaxes(ym: YearMonth): List<Obligation> {
         val previous = ym.prev()
         return profile.incomes
-            .filter { it.active(previous) && it.planned().v > 0L && it.taxBp.v > 0 }
+            .filter { it.active(previous) && it.plannedOn(previous).v > 0L && it.taxOn(previous).v > 0 }
             .map { s ->
-                val tax = Kop(s.planned().v - s.net().v)
+                val tax = Kop(s.plannedOn(previous).v - s.netOn(previous).v)
                 Obligation(ym.day(28), "Налог: ${s.name.ifBlank { "доход" }}", tax, "tax:${s.id.v}:$previous")
             }
             .filter { it.amount.v > 0L }
@@ -245,10 +247,13 @@ internal fun Engine.interestIncomes(ym: YearMonth): List<Income> = interestLines
      * кэшбэк вернулся бы в капитал дважды: деньгами месяца и уменьшением долга.
      */
 internal fun Engine.cashbackIncomes(ym: YearMonth): List<Income> = cashbackLines.getOrPut(ym) {
-        if (profile.accounts.none { it.cashback?.on == true }) return@getOrPut emptyList()
+        if (profile.accounts.none { it.cashback?.on == true || it.changes.any { ch -> ch.cashback?.on == true } }) {
+            return@getOrPut emptyList()
+        }
         val bought = ym.prev()
         profile.accounts.mapNotNull { a ->
-            val cb = a.cashback ?: return@mapNotNull null
+            val cb = a.cashbackOn(bought.last) ?: return@mapNotNull null
+            if (!cb.on) return@mapNotNull null
             // У кредитной карты с графиком кэшбэк сначала гасит долг (`B-108`), поэтому доходом
             // месяца он не становится: в капитал он возвращается уменьшением долга, а не деньгами.
             if (a.kind == Account.Kind.CREDIT_CARD && a.card != null) return@mapNotNull null
@@ -268,13 +273,14 @@ internal fun Engine.cashbackIncomes(ym: YearMonth): List<Income> = cashbackLines
      * потому что план ведётся в рублях. Курса нет: пересчёт один к одному, как у остальных сумм.
      */
 internal fun Engine.interestOf(account: Account, ym: YearMonth): Kop {
-        if (account.rateBp.v <= 0 || ym < profile.startMonth) return Kop(0)
+        val rate = account.rateOn(ym.first)
+        if (rate.v <= 0 || ym < profile.startMonth) return Kop(0)
         val from = maxOf(ym.first, profile.startDate)
         val days = ym.last.d - from.d + 1
         if (days <= 0) return Kop(0)
         val base = interestBase(account, ym)
         if (base.v <= 0L) return Kop(0)
-        return rubIn(account, interestFor(base, account.rateBp, days, ym.y), ym.last)
+        return rubIn(account, interestFor(base, rate, days, ym.y), ym.last)
     }
 
     /** Остаток, на который начисляются проценты: по записям, а не по прогнозу. */

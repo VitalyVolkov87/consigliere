@@ -344,7 +344,8 @@ private fun ResultStep(draft: WizardDraft, asOf: Date, onDone: (Profile) -> Stri
 private fun MoneyStep(draft: WizardDraft, asOf: Date) {
     val month = draft.startOn(asOf).ym
     WizardNote(
-        "Сколько у вас сейчас на картах, в кошельке и на вкладах. Кредитки и кредиты уже добавлены на прошлом шаге.",
+        "Сколько у вас на картах, в кошельке и на вкладах на дату начала расчёта. " +
+            "Кредитки и кредиты уже добавлены на прошлом шаге. Пустое поле значит нулевой остаток.",
     )
     // Слова владельца 12.12: точка отсчёта только месяцем, план начинается с 1 числа.
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -354,7 +355,7 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
             Modifier.testTag("wizard-month-prev"),
         ) { WizardDraftStore.change { it.copy(startDate = dateText(month.prev().first)) } }
         Column(Modifier.weight(1f)) {
-            KitLabel("Точка отсчёта")
+            KitLabel("Начало расчёта")
             KitTitle(monthTitle(month.m) + " " + month.y, Modifier.testTag("wizard-month"))
         }
         if (month < asOf.ym) {
@@ -368,7 +369,11 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
     WizardLink("Текущий месяц", "wizard-month-today") {
         WizardDraftStore.change { it.copy(startDate = dateText(asOf.ym.first)) }
     }
-    WizardNote("План начнётся с 1 числа выбранного месяца. Месяц может быть в прошлом: тогда приложение предложит заполнить остатки за прошедшие месяцы.")
+    WizardNote(
+        "Если даты оставлены пустыми, расчёт начнётся с самой ранней даты: приёма на работу, " +
+            "выдачи кредита, начала оклада. Месяц можно сдвинуть стрелками: тогда это дата начала расчёта. " +
+            "Месяц может быть в прошлом: тогда приложение предложит заполнить остатки за прошедшие месяцы.",
+    )
     WizardNote(
         "Напишите остаток на каждом счёте: деньги на начало это их сумма. Можно пропустить: " +
             "тогда деньги на начало будут нулевыми, а план посчитается по расходам.",

@@ -71,7 +71,7 @@ internal fun Engine.goalObligations(ym: YearMonth, sched: List<LoanMonth> = sche
         val from = profile.goalsFrom ?: asOf.ym
         if (ym < from) return goalObligationsOld(ym)
         val order = profile.goalOrderOn()
-        val ordered = order.mapNotNull { key -> profile.goals.firstOrNull { "goal:" + it.id.v == key } }
+        val ordered = order.mapNotNull { key -> profile.goals.firstOrNull { "goal:" + it.id.v == key && (it.from == null || ym >= it.from.ym) } }
         var left = grownBudget(ym, sched).v
         return buildList {
             ordered.forEach { g ->
@@ -115,7 +115,7 @@ internal fun Engine.freedAndClosed(ym: YearMonth, sched: List<LoanMonth>): Pair<
 internal fun Engine.goalObligationsOld(ym: YearMonth): List<Obligation> {
         val active = profile.goalOrderOn().toSet()
         return profile.goals
-            .filter { "goal:" + it.id.v in active && it.monthly.v > 0L && ym >= profile.startMonth && ym <= it.until }
+            .filter { "goal:" + it.id.v in active && it.monthly.v > 0L && ym >= profile.startMonth && ym <= it.until && (it.from == null || ym >= it.from.ym) }
             .mapNotNull { g ->
                 val amount = if (g.target.v <= 0L) g.monthly else Kop(minOf(g.monthly.v, goalLeft(g, ym)))
                 if (amount.v <= 0L) {
@@ -136,7 +136,7 @@ internal fun Engine.goalObligationsOld(ym: YearMonth): List<Obligation> {
      */
 internal fun Engine.goalLeft(g: Goal, ym: YearMonth): Long {
         var left = (g.target.v - g.savedTotal().v).coerceAtLeast(0L)
-        var m = profile.startMonth
+        var m = if (g.from != null && g.from.ym > profile.startMonth) g.from.ym else profile.startMonth
         while (m < ym && left > 0L) {
             if (m <= g.until) left = (left - g.monthly.v).coerceAtLeast(0L)
             m = m.next()

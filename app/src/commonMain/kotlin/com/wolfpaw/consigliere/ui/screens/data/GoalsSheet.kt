@@ -65,6 +65,8 @@ import com.wolfpaw.consigliere.ui.screens.money.EditNote
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.MoneyRow
 import com.wolfpaw.consigliere.ui.screens.money.dateLabel
+import com.wolfpaw.consigliere.ui.screens.money.dateText
+import com.wolfpaw.consigliere.ui.screens.money.parseDateText
 import com.wolfpaw.consigliere.ui.screens.money.monthName
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
@@ -280,6 +282,7 @@ private fun GoalForm(
     var needText by remember(key) { mutableStateOf(goal?.target?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "") }
     var savedText by remember(key) { mutableStateOf(goal?.let { goalAlreadyText(it, now) } ?: "") }
     var untilText by remember(key) { mutableStateOf(goal?.let { monthText(it.until) } ?: "") }
+    var fromText by remember(key) { mutableStateOf(goal?.from?.let { dateText(it) }.orEmpty()) }
     var dayText by remember(key) { mutableStateOf((goal?.day ?: DEFAULT_DAY).toString()) }
     var accountId by remember(key) { mutableStateOf(goal?.account) }
     var error by remember(key) { mutableStateOf<String?>(null) }
@@ -297,6 +300,11 @@ private fun GoalForm(
         val alreadyHave = parseRubText(savedText) ?: Kop(0)
         val month = parseMonthText(untilText)
         val day = dayText.trim().toIntOrNull()
+        val fromDate = if (fromText.isBlank()) null else parseDateText(fromText)
+        if (fromText.isNotBlank() && fromDate == null) {
+            error = "Дата начала не распознана. Пишите так: 01.06.2027."
+            return null
+        }
 
         // Счёт обязателен (решение владельца 30.11, `B-156`): старая цель просит счёт при первой правке.
         accountMissing(hasAccounts = profile.accounts.isNotEmpty(), picked = accountId != null)?.let {
@@ -365,6 +373,7 @@ private fun GoalForm(
             pricesOn = if (goal == null || target != goal.target) now else goal.pricesOn,
             // Журнал взносов не теряется при правке остальных полей цели.
             ops = goal?.ops ?: emptyList(),
+            from = fromDate,
         )
     }
 
@@ -402,6 +411,14 @@ private fun GoalForm(
                 )
             }
             EditNote("Взнос идёт из суммы на цели по порядку ленты: отдельного взноса у цели нет.")
+
+            Field(
+                "Дата начала, можно пусто",
+                fromText,
+                "goal-from",
+                "Дата начала цели, например 01.06.2027",
+            ) { fromText = it }
+            EditNote("Пусто значит цель действует с начала плана. С даты начала цель получает взносы и стоит на дороге.")
 
             Field(
                 "Месяц окончания",

@@ -319,7 +319,7 @@ fun loanSchedule(
         // Месяц, в котором долг закрыт досрочкой: проценты уже посчитаны по день закрытия (`B-449`).
         val closedHere = BooleanArray(loans.size)
         loans.forEachIndexed { i, l ->
-            val payDate = ym.day(l.day)
+            val payDate = ym.day(l.dayOn(ym.first))
             val opens = l.startsOn?.ym
             if (opens != null) {
                 if (ym < opens) return@forEachIndexed
@@ -337,7 +337,7 @@ fun loanSchedule(
                 val waiting = onceCarry[l.id] ?: 0L
                 if (waiting > 0L && bal[i] > 0L) {
                     val x = minOf(waiting, bal[i])
-                    if (x >= l.prepayMinimum.v || x >= bal[i]) {
+                    if (x >= l.prepayMinimumOn(ym.first).v || x >= bal[i]) {
                         bal[i] -= x
                         eachPre[i] += x
                         oncePaid[i] += OncePayment(prepay.dayIn(l, ym), Kop(x))
@@ -373,7 +373,7 @@ fun loanSchedule(
                     // Меньше минимума банк частичную досрочку не принимает: сумма ждёт следующего
                     // месяца и вносится вместе с ним. Остаток долга меньше минимума проходит
                     // всегда: это полное закрытие.
-                    if (x > 0L && x < l.prepayMinimum.v && x < bal[i]) {
+                    if (x > 0L && x < l.prepayMinimumOn(ym.first).v && x < bal[i]) {
                         onceCarry[l.id] = x
                         return@forEach
                     }
@@ -409,7 +409,7 @@ fun loanSchedule(
                 // долга не было никогда, не освобождает ничего: платёж по нему не платился.
                 // У аннуитета это платёж по договору, у дифференцированного последний уплаченный.
                 if (closed == null && hadDebt[i]) {
-                    freed += if (l.kind == PaymentKind.DIFFERENTIATED) lastPay[i] else l.paymentAt(payDate).v
+                    freed += if (l.kindOn(ym.first) == PaymentKind.DIFFERENTIATED) lastPay[i] else l.paymentAt(payDate).v
                 }
                 return@forEachIndexed
             }
@@ -466,7 +466,7 @@ fun loanSchedule(
                 val payNow = when {
                     // Дифференцированный: тело равными долями и проценты на остаток. Досрочка «уменьшать
                     // платёж» пересчитывает тело так, чтобы кредит закрылся в прежний месяц, и срок остаётся.
-                    l.kind == PaymentKind.DIFFERENTIATED -> {
+                    l.kindOn(ym.first) == PaymentKind.DIFFERENTIATED -> {
                         if (recalc) {
                             val afterPrepay = maxOf(0L, bal[i] - early.sumOf { minOf(want(it, bal[i]), bal[i]) })
                             val by = naturalEndOf(i)
@@ -554,7 +554,7 @@ fun loanSchedule(
                         if (loans[i].firstPayMonth()?.let { ym < it } == true) continue
                         val x = minOf(left, bal[i])
                         if (x <= 0L) continue
-                        val minimum = loans[i].prepayMinimum
+                        val minimum = loans[i].prepayMinimumOn(ym.first)
                         if (x < minimum.v && x < bal[i]) continue
                         bal[i] -= x
                         left -= x
@@ -582,7 +582,7 @@ fun loanSchedule(
             val queued = amount.v + (queueCarry[id] ?: 0L)
             if (queued <= 0L) return@forEach
             val x = minOf(queued, bal[i])
-            val minimum = loans[i].prepayMinimum.v
+            val minimum = loans[i].prepayMinimumOn(ym.first).v
             if (x <= 0L || (x < minimum && x < bal[i])) {
                 queueCarry[id] = queued
                 return@forEach
@@ -616,7 +616,7 @@ fun loanSchedule(
                 if (regularPaid[i] <= 0L || bal[i] <= 0L) return@forEach
                 val by = naturalEndOf(i)
                 if (by == null || by <= ym) return@forEach
-                when (loans[i].kind) {
+                when (loans[i].kindOn(ym.first)) {
                     PaymentKind.DIFFERENTIATED -> body[i] = bodyToCloseBy(Kop(bal[i]), ym.next(), by).v
                     PaymentKind.ANNUITY -> {
                         payOverride[i] = paymentToCloseBy(loans[i], Kop(bal[i]), ym.next(), by).v
@@ -633,7 +633,7 @@ fun loanSchedule(
         // В месяце закрытия долга поправки нет: проценты закрытия уже посчитаны по день закрытия (`B-449`).
         loans.indices.forEach { i ->
             if (closedHere[i]) return@forEach
-            val payDate = ym.day(loans[i].day)
+            val payDate = ym.day(loans[i].dayOn(ym.first))
             var corr = interestCorrection(loans[i], payDate, prepaidHere[i], prepay.dayIn(loans[i], ym))
             oncePaid[i].forEach { corr += interestCorrection(loans[i], payDate, it.amount.v, it.date) }
             if (corr != 0L) {
@@ -688,8 +688,8 @@ private fun daysInterest(l: Loan, bal: Long, from: Date, to: Date): Long {
  * не участвуют: полное погашение считается по фактическим дням (`B-449`).
  */
 private fun closingInterest(l: Loan, ym: YearMonth, bal: Long, day: Date): Long {
-    val payDay = ym.day(l.day)
-    val prev = if (day > payDay) payDay else ym.prev().day(l.day)
+    val payDay = ym.day(l.dayOn(day))
+    val prev = if (day > payDay) payDay else ym.prev().day(l.dayOn(day))
     val open = l.startsOn
     val from = if (open != null && open > prev) open else prev
     return daysInterest(l, bal, from, day)
@@ -735,8 +735,8 @@ fun loanMonthInterest(loan: Loan, balance: Kop, ym: YearMonth): Kop =
     if (balance.v <= 0L) Kop(0) else periodInterest(loan.copy(balance = balance), ym, balance)
 
 private fun periodInterest(l: Loan, ym: YearMonth, bal: Kop): Kop {
-    val prev = ym.prev().day(l.day)
-    val pay = ym.day(l.day)
+    val prev = ym.prev().day(l.dayOn(ym.first))
+    val pay = ym.day(l.dayOn(ym.first))
     val open = l.startsOn
     if (open != null && open > prev && ym == l.firstPayMonth()) {
         return Kop(daysInterest(l, bal.v, open, pay))
@@ -796,10 +796,10 @@ data class LoanDebt(val principal: Kop, val accrued: Kop, val days: Int, val sin
  * (её день из настроек, доля - из графика за вычетом разовых этого месяца).
  */
 fun loanDebtAt(loan: Loan, months: List<LoanMonth>, d: Date, prepay: PrepayPlan = PrepayPlan()): LoanDebt {
-    val last = months.lastOrNull { it.ym.day(loan.day) <= d && (loan.startsOn?.let { s -> it.ym.day(loan.day) >= s } ?: true) }
+    val last = months.lastOrNull { it.ym.day(loan.dayOn(d)) <= d && (loan.startsOn?.let { s -> it.ym.day(loan.dayOn(d)) >= s } ?: true) }
     val start = last?.balanceOf(loan.id) ?: loan.balance
     // Кредит, открытый рефинансированием, начисляет проценты со дня открытия, а не с воображаемого платежа до него.
-    val since = (last?.ym?.day(loan.day) ?: d.ym.prev().day(loan.day)).let { s0 ->
+    val since = (last?.ym?.day(loan.dayOn(d)) ?: d.ym.prev().day(loan.dayOn(d))).let { s0 ->
         loan.startsOn?.let { maxOf(s0, it) } ?: s0
     }
     val days = maxOf(0, (d.epochDay - since.epochDay).toInt())

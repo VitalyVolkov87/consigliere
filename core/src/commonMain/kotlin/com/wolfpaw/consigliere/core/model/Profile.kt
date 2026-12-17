@@ -61,6 +61,20 @@ data class Account(
 
     /** Номер цвета метки из палитры 8; 0 значит без метки (`B-333`). */
     val colorIndex: Int = 0,
+
+    /**
+     * Дата открытия счёта (ответ владельца 17.12, `B-578` пункт 3, `B-579`). С неё у счёта
+     * начинается история и она же входит в самую раннюю дату расчёта. null у файлов схемы 59
+     * и старше: при чтении подставляется прежняя точка отсчёта.
+     */
+    val openedOn: Date? = null,
+
+    /**
+     * История изменений параметров счёта с даты (волна 329, `B-581`): ставка, лимит, накопления,
+     * валюта, кэшбэк. Новое значение действует с даты до конца расчёта или до следующей записи.
+     * Имя, банк и цвет истории не имеют: они только подписывают счёт.
+     */
+    val changes: List<AccountChange> = emptyList(),
 ) {
     /**
      * Вид счёта. Наличные, расчётный счёт, вклад, дебетовая карта, кредитная карта, кошелёк, брокерский счёт.
@@ -113,7 +127,43 @@ data class Account(
 
     /** Чистые деньги счёта: свои минус долг. */
     val net: Kop get() = balance - debt
+
+    /** История по возрастанию даты. */
+    private val accountHistory: List<AccountChange> get() = changes.sortedBy { it.from }
+
+    /** Ставка на остаток, действующая в день [d]. */
+    fun rateOn(d: Date): Bp = accountHistory.lastOrNull { it.from <= d }?.rateBp ?: rateBp
+
+    /** Лимит карты, действующий в день [d]. */
+    fun limitOn(d: Date): Kop = accountHistory.lastOrNull { it.from <= d }?.limit ?: limit
+
+    /** Галочка накоплений, действующая в день [d]. */
+    fun savingsOn(d: Date): Boolean = accountHistory.lastOrNull { it.from <= d }?.savings ?: savings
+
+    /** Валюта счёта, действующая в день [d]. */
+    fun currencyOn(d: Date): String = accountHistory.lastOrNull { it.from <= d }?.currency ?: currency
+
+    /** Кэшбэк карты, действующий в день [d]: история счёта, история условий карты или основной. */
+    fun cashbackOn(d: Date): Cashback? =
+        accountHistory.lastOrNull { it.from <= d && it.cashback != null }?.cashback
+            ?: card?.changes?.lastOrNull { it.from <= d && it.cashback != null }?.cashback
+            ?: cashback
 }
+
+/**
+ * Изменение параметров счёта с даты. null значит «этот параметр не менялся» и остаётся прежним.
+ * Повтор на ту же дату заменяет запись, а не плодит вторую.
+ */
+@Serializable
+data class AccountChange(
+    val from: Date,
+    val rateBp: Bp? = null,
+    val limit: Kop? = null,
+    val savings: Boolean? = null,
+    val currency: String? = null,
+    val cashback: Cashback? = null,
+)
+
 
 /**
  * Категория с повышенным процентом кэшбэка: «Продукты» пять процентов при базовом одном.
@@ -197,6 +247,14 @@ data class CardChange(
     val minPctBp: Bp? = null,
     val minFixed: Kop? = null,
     val cashRateBp: Bp? = null,
+    /** Волна 329 (`B-581`): история льготы, дней, комиссий и кэшбэка с даты. */
+    val grace: Int? = null,
+    val mode: GraceMode? = null,
+    val statementDay: Int? = null,
+    val minDay: Int? = null,
+    val cashCommissionBp: Bp? = null,
+    val cashCommissionMin: Kop? = null,
+    val cashback: Cashback? = null,
 )
 
 /** Условия кредитки. */
@@ -238,6 +296,15 @@ data class CardTerms(
     fun minPctOn(d: Date): Bp = changes.lastOrNull { it.from <= d }?.minPctBp ?: minPctBp
     fun minFixedOn(d: Date): Kop = changes.lastOrNull { it.from <= d }?.minFixed ?: minFixed
     fun cashRateOn(d: Date): Bp = changes.lastOrNull { it.from <= d }?.cashRateBp ?: cashRateBp
+    fun graceOn(d: Date): Int = changes.lastOrNull { it.from <= d && it.grace != null }?.grace ?: grace
+    fun modeOn(d: Date): GraceMode = changes.lastOrNull { it.from <= d && it.mode != null }?.mode ?: mode
+    fun statementDayOn(d: Date): Int = changes.lastOrNull { it.from <= d && it.statementDay != null }?.statementDay ?: statementDay
+    fun minDayOn(d: Date): Int = changes.lastOrNull { it.from <= d && it.minDay != null }?.minDay ?: minDay
+    fun cashCommissionBpOn(d: Date): Bp =
+        changes.lastOrNull { it.from <= d && it.cashCommissionBp != null }?.cashCommissionBp ?: cashCommissionBp
+    fun cashCommissionMinOn(d: Date): Kop =
+        changes.lastOrNull { it.from <= d && it.cashCommissionMin != null }?.cashCommissionMin ?: cashCommissionMin
+    fun cashbackOn(d: Date): Cashback? = changes.lastOrNull { it.from <= d && it.cashback != null }?.cashback
 
     /** Комиссия за снятие [amount]: доля суммы, но не меньше минимума (FIN-CARD-CASH). */
     fun cashFee(amount: Kop): Kop = cashCommission(amount, cashCommissionBp, cashCommissionMin)
@@ -422,6 +489,20 @@ data class Job(
     fun termsAt(d: Date): JobTerms = terms.last { it.from <= d }
 }
 
+/**
+ * Оклад с первого дня приёма (ответ владельца 17.12, `B-578` пункт 1, `B-579`).
+ *
+ * Если первое условие записано позже начала работы, первая запись повторяется с даты приёма:
+ * до неё действует тот же оклад и те же надбавки, поэтому прошлые месяцы считаются по условиям,
+ * а не нулём. Уже существующие записи не переписываются.
+ */
+fun Job.salaryFromHire(): Job {
+    val start = startedAt ?: return this
+    val first = terms.firstOrNull() ?: return this
+    if (first.from <= start) return this
+    return copy(terms = listOf(first.copy(from = start)) + terms)
+}
+
 /** Сумма платежа с даты: коммуналка 9 000 до апреля, 10 000 с апреля. История только дописывается. */
 @Serializable
 data class BillTerms(val from: Date, val amount: Kop)
@@ -600,7 +681,24 @@ data class Loan(
 
     /** Вид кредита для списка и отчёта (`B-334`). На расчёт не влияет. */
     val view: LoanView = LoanView.CONSUMER,
+
+    /**
+     * История прочих параметров кредита с даты (волна 329, `B-581`): день платежа, вид платежа, срок,
+     * льгота, отсрочки, досрочка. Ставка и платёж живут в [LoanTerms]. Новое значение действует с даты
+     * до конца расчёта или до следующей записи.
+     */
+    val changes: List<LoanChange> = emptyList(),
 ) {
+    private val loanHistory: List<LoanChange> get() = changes.sortedBy { it.from }
+
+    fun dayOn(d: Date): Int = loanHistory.lastOrNull { it.from <= d && it.day != null }?.day ?: day
+    fun kindOn(d: Date): PaymentKind = loanHistory.lastOrNull { it.from <= d && it.kind != null }?.kind ?: kind
+    fun termMonthsOn(d: Date): Int = loanHistory.lastOrNull { it.from <= d && it.termMonths != null }?.termMonths ?: termMonths
+    fun graceFromOn(d: Date): YearMonth? = loanHistory.lastOrNull { it.from <= d && it.graceFrom != null }?.graceFrom ?: graceFrom
+    fun graceMonthsOn(d: Date): Int = loanHistory.lastOrNull { it.from <= d && it.graceMonths != null }?.graceMonths ?: graceMonths
+    fun prepayDayOn(d: Date): Int = loanHistory.lastOrNull { it.from <= d && it.prepayDay != null }?.prepayDay ?: prepayDay
+    fun prepayMinimumOn(d: Date): Kop = loanHistory.lastOrNull { it.from <= d && it.prepayMinimum != null }?.prepayMinimum ?: prepayMinimum
+    fun mortgageOn(d: Date): Boolean = loanHistory.lastOrNull { it.from <= d && it.mortgage != null }?.mortgage ?: mortgage
     init {
         require(day in 1..31) { "день платежа - от 1 до 31" }
         require(prepayDay in 0..31) { "день досрочки - 0 или от 1 до 31" }
@@ -614,19 +712,45 @@ data class Loan(
         }
     }
 
-    /** Месяц отсрочки: платёж этого месяца не платится. */
-    fun skips(ym: YearMonth): Boolean = ym in skipMonths
+    /** Месяц отсрочки: платёж этого месяца не платится. История с даты сильнее основной записи. */
+    fun skips(ym: YearMonth): Boolean {
+        val over = loanHistory.lastOrNull { it.from.ym <= ym && it.skipMonths != null }?.skipMonths
+        return ym in (over ?: skipMonths)
+    }
 
     /** Месяц внутри льготного периода: платежа нет, проценты уходят в долг. */
     fun inGrace(ym: YearMonth): Boolean {
-        val from = graceFrom ?: return false
-        if (graceMonths < 1) return false
+        val from = graceFromOn(ym.last) ?: return false
+        val months = graceMonthsOn(ym.last)
+        if (months < 1) return false
         val offset = (ym.y - from.y) * 12 + (ym.m - from.m)
         return offset in 0 until graceMonths
     }
 
     fun rateOn(d: Date): Bp = terms.lastOrNull { it.from <= d }?.rateBp ?: rateBp
     fun paymentOn(d: Date): Kop = terms.lastOrNull { it.from <= d }?.payment ?: payment
+}
+
+/** Изменение прочих параметров кредита с даты: null значит «параметр не менялся». */
+@Serializable
+data class LoanChange(
+    val from: Date,
+    val day: Int? = null,
+    val kind: PaymentKind? = null,
+    val termMonths: Int? = null,
+    val graceFrom: YearMonth? = null,
+    val graceMonths: Int? = null,
+    val prepayDay: Int? = null,
+    val prepayMinimum: Kop? = null,
+    val prepayEffect: PrepayEffect? = null,
+    val mortgage: Boolean? = null,
+    val view: LoanView? = null,
+    /** Новый список месяцев отсрочки с этой даты; null значит не менялся. */
+    val skipMonths: List<YearMonth>? = null,
+) {
+    init {
+        require(day == null || day in 1..31) { "день платежа - от 1 до 31" }
+    }
 }
 
 /** Цель: сумма, срок и день взноса. Поле `monthly` осталось от старых файлов до схемы 59. */
@@ -651,6 +775,8 @@ data class Goal(
     val pricesOn: YearMonth? = null,
     /** Журнал взносов: пополнения и взятия после заведения цели. */
     val ops: List<GoalOp> = emptyList(),
+    /** Дата начала цели (волна 329, `B-581`): раньше неё цель в ленте не начинается. null - с начала плана. */
+    val from: Date? = null,
 ) {
     /**
      * Сколько уже отложено: сумма на день заведения плюс всё, что записано в журнале.
@@ -1068,7 +1194,28 @@ data class IncomeSource(
     /** Ставка налога: 400 = 4 процента (НПД), 1300 = НДФЛ 13 процентов. */
     val taxBp: Bp = Bp(0),
     val account: AccountId? = null,
+    /**
+     * История изменений дохода с даты (волна 329, `B-581`): сумма, верхняя граница, налог, день, счёт.
+     * Новое значение действует с даты до следующей записи; прошлые месяцы не пересчитываются.
+     */
+    val changes: List<IncomeChange> = emptyList(),
 ) {
+    /** История по возрастанию даты. */
+    private val incomeHistory: List<IncomeChange> get() = changes.sortedBy { it.from }
+
+    fun amountOn(ym: YearMonth): Kop = incomeHistory.lastOrNull { it.from.ym <= ym }?.amount ?: amount
+    fun amountToOn(ym: YearMonth): Kop? = incomeHistory.lastOrNull { it.from.ym <= ym && it.amountTo != null }?.amountTo ?: amountTo
+    fun taxOn(ym: YearMonth): Bp = incomeHistory.lastOrNull { it.from.ym <= ym }?.taxBp ?: taxBp
+    fun dayOn(ym: YearMonth): Int = incomeHistory.lastOrNull { it.from.ym <= ym }?.day ?: day
+    fun accountOn(ym: YearMonth): AccountId? = incomeHistory.lastOrNull { it.from.ym <= ym && it.account != null }?.account ?: account
+
+    /** Сумма, которая идёт в план месяца [ym]: с учётом истории сумм. */
+    fun plannedOn(ym: YearMonth): Kop =
+        plannedIncome(amountOn(ym), amountToOn(ym), estimate, ownAmount)
+
+    /** Сколько приходит на руки в месяце [ym]: оценка минус налог этого месяца. */
+    fun netOn(ym: YearMonth): Kop = netAfterTax(plannedOn(ym), taxOn(ym))
+
     init {
         require(day in 1..31) { "день дохода - от 1 до 31" }
         require(amount.v >= 0L) { "доход не бывает отрицательным" }
@@ -1089,6 +1236,21 @@ data class IncomeSource(
      * дают налог 1 042 и на руки 25 000.
      */
     fun net(): Kop = netAfterTax(planned(), taxBp)
+}
+
+/** Изменение параметров дохода с даты: null значит «параметр не менялся». */
+@Serializable
+data class IncomeChange(
+    val from: Date,
+    val amount: Kop? = null,
+    val amountTo: Kop? = null,
+    val taxBp: Bp? = null,
+    val day: Int? = null,
+    val account: AccountId? = null,
+) {
+    init {
+        require(day == null || day in 1..31) { "день дохода - от 1 до 31" }
+    }
 }
 
 /**
@@ -1477,6 +1639,77 @@ fun Profile.cashAccountId(): AccountId =
  * Нулевой остаток денег не меняет, прошлое не пересчитывается. Старый файл без такого счёта
  * получает его в памяти, а на диск он попадёт при первой же правке профиля.
  */
+/**
+ * Самая ранняя дата среди сущностей профиля (ответ владельца 17.12, `B-577`): дата начала расчёта
+ * не задаётся вручную, система строит расчёт с самой ранней даты работы, счёта, кредита, дохода,
+ * сверки, записи или закрытой части.
+ */
+fun Profile.earliestDate(): Date? {
+    val dates = ArrayList<Date>()
+    accounts.forEach { a -> a.openedOn?.let { dates.add(it) } }
+    jobs.forEach { j ->
+        j.startedAt?.let { dates.add(it) }
+        j.terms.firstOrNull()?.let { dates.add(it.from) }
+    }
+    loans.forEach { l -> (l.issuedOn ?: l.startsOn)?.let { dates.add(it) } }
+    incomes.forEach { dates.add(it.from) }
+    pensions.forEach { dates.add(it.from) }
+    observations.forEach { dates.add(it.date) }
+    ops.forEach { dates.add(it.date) }
+    oneOffs.forEach { dates.add(it.date) }
+    closedParts.forEach { dates.add(it.start) }
+    levelTerms.forEach { dates.add(it.from) }
+    bills.forEach { b -> b.from?.let { dates.add(it.first) } }
+    return dates.minOrNull()
+}
+
+/** Точка отсчёта расчёта: явная настройка [Profile.calcFrom], иначе самая ранняя дата сущностей. */
+fun Profile.computedStart(): Date = calcFrom ?: earliestDate() ?: startDate
+
+/**
+ * Приводит точку начала к новому правилу (схема 60, волна 327): у старых счетов появляется дата открытия
+ * (прежняя точка отсчёта), оклад работы начинается с даты приёма, а самая ранняя дата сущностей
+ * становится точкой начала расчёта. Если расчёт двинулся раньше прежней точки, деньги на новую дату
+ * неизвестны и по слову владельца равны нулю: первый остаток даст сверка.
+ */
+fun Profile.withStartPoint(): Profile {
+    val fixedJobs = jobs.map { it.salaryFromHire() }
+    val opened = accounts.map { if (it.openedOn == null) it.copy(openedOn = startDate) else it }
+    val withFixed = copy(jobs = fixedJobs, accounts = opened)
+    val newStart = withFixed.computedStart()
+    if (newStart <= startDate) {
+        if (newStart == startDate) return withFixed
+        return withFixed.copy(
+            startDate = newStart,
+            startMoney = Kop(0),
+            accounts = withFixed.accounts.map { it.copy(balance = Kop(0), debt = Kop(0)) },
+        )
+    }
+    return withFixed.copy(startDate = newStart)
+}
+
+/** Включает или выключает настройку «Дата начала расчёта». Снятая галочка возвращает самую раннюю дату. */
+fun Profile.withCalcFrom(from: Date?): Profile {
+    val base = copy(calcFrom = from)
+    return base.withStartPoint()
+}
+
+/** Дописать изменение параметров счёта с даты: повтор на ту же дату заменяет запись. */
+fun Account.withAccountChange(change: AccountChange): Account =
+    copy(changes = (changes.filterNot { it.from == change.from } + change).sortedBy { it.from })
+
+/** Дописать изменение параметров дохода с даты: повтор на ту же дату заменяет запись. */
+fun IncomeSource.withIncomeChange(change: IncomeChange): IncomeSource =
+    copy(changes = (changes.filterNot { it.from == change.from } + change).sortedBy { it.from })
+
+/** Дописать изменение прочих параметров кредита с даты: повтор на ту же дату заменяет запись. */
+fun Loan.withLoanChange(change: LoanChange): Loan =
+    copy(changes = (changes.filterNot { it.from == change.from } + change).sortedBy { it.from })
+
+/** Дописать изменение условий карты с даты: повтор на ту же дату заменяет запись. */
+fun CardTerms.withCardChange(change: CardChange): CardTerms =
+    copy(changes = (changes.filterNot { it.from == change.from } + change).sortedBy { it.from })
+
 fun Profile.withCashAccount(): Profile {
     if (accounts.any { it.kind == Account.Kind.CASH }) return this
     return copy(
@@ -2132,6 +2365,12 @@ data class Profile(
      * Решение владельца 28.11, `B-41`, схема файла 25. По умолчанию не считается.
      */
     val deduction: MortgageDeduction = MortgageDeduction(),
+    /**
+     * Необязательная настройка «Дата начала расчёта» (ответ владельца 17.12, пункт 1):
+     * если задана, план и «Деньги» начинаются с неё и не листают прошлые годы. null значит
+     * «с самой ранней даты сущностей» (`earliestDate`). Схема файла 60.
+     */
+    val calcFrom: Date? = null,
 ) {
     /** Месяц точки отсчёта: план строится помесячно, а точка - с точностью до дня. */
     val startMonth: YearMonth get() = startDate.ym

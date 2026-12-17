@@ -9,6 +9,8 @@ import com.wolfpaw.consigliere.core.fmtRub
 import com.wolfpaw.consigliere.core.rateFor
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.Op
+import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
 
 /** Что человек сообщил сверкой: остаток счёта на дату. */
@@ -127,24 +129,14 @@ fun reconcile(
     var next = 0
     while (next < ordered.size) {
         // Один день это один набор (`B-514`): все счета, названные в этот день, оцениваются от одних
-        // и тех же денег и одних и тех же остатков. По очереди разница второго счёта считалась
-        // от уже сдвинутых денег: сверка 60 000 и 90 000 при плане 137 500 давала 132 500 вместо 135 000,
-        // то есть введённые остатки кончались на 2 500 ₽ меньше, чем есть на самом деле.
+        // и тех же денег и одних и тех же остатков. Сначала считаются все разницы дня, потом они
+        // применяются одним итогом, поэтому порядок счетов ничего не решает.
         val day = ordered[next].date
-        // Чистая оценка каждого счёта в рублях: последний известный остаток по курсу на дату сверки
-        // плюс привязанные движения. Валюта счёта и деньги плана встречаются только здесь.
         val dayBase = baseOn(profile, accounts, known, seenOn, day, moves)
-        // Деньги плана на день наблюдения уже с поправками, записанными этим вызовом выше.
         val dayMoney = planMoneyOn(months, day, byMonth, pending)
         val dayEstimates = estimatesOn(accounts, dayMoney, dayBase.rub, dayBase.noRate)
-        // Что человек уже назвал этим днём по этому счёту: вторая запись того же дня правит
-        // первое число, а не считается от сдвинутых денег.
         val statedToday = LinkedHashMap<AccountId, Long>()
-        // Разницы этого дня по частям месяца. Складываются они только после обхода всего набора:
-        // иначе порядок счетов решал бы, какая положительная разница успела погасить недостачу,
-        // а какая нет. Один день это один набор (`B-514`), и его итог не зависит от порядка счетов.
-        val dayPartDeltas = LinkedHashMap<Date, Long>()
-        val dayParts = LinkedHashSet<Date>()
+        val items = ArrayList<DayItem>()
         while (next < ordered.size && ordered[next].date == day) {
             val obs = ordered[next]
             next += 1
@@ -161,24 +153,19 @@ fun reconcile(
                 errors += "Остаток от ${obs.date} не учтён: он позже последнего дня плана $horizon."
                 continue
             }
-
             // Ожидание берётся из оценок начала дня: соседний счёт этого дня его уже не сдвинул.
             val expected = statedToday[obs.account] ?: dayEstimates[obs.account] ?: 0L
-            // Свои деньги карты это переплата, долг живёт отдельно. Сверка долга не двигает кэш:
-            // деньги на карте не появились и не исчезли от того, что человек назвал долг заново.
             val observedOwn = obs.balance.v
             // Курса на дату нет вовсе: рублёвого эквивалента у остатка нет, и разницы тоже. Один к одному
-            // не считается (`FIN-RATE`): иначе сверка валютного счёта рождала бы деньги из воздуха
-            // (находка P1-3 ревью 12.12, `B-463`). Остаток всё равно запоминается: он живёт в валюте счёта
-            // и станет деньгами, когда появится курс.
+            // не считается (`FIN-RATE`): иначе сверка валютного счёта рождала бы деньги из воздуха.
             val observed = if (obs.account in dayBase.noRate) 0L else rateFor(profile.rates, acc.currency, obs.date).rub(observedOwn).v
             val delta = observed - expected
             // Без прошлой сверки отсчёт начинается с самого дня наблюдения: иначе первая сверка через
             // полгода получала «где прошло больше дней» и уезжала в январь, а деньги месяца оставались.
+            val first = seenOn[obs.account] == null
             val since = seenOn[obs.account] ?: obs.date
             val choice = partFor(months, since, obs.date)
             val card = acc.kind == Account.Kind.CREDIT_CARD
-
             if (!card && delta != 0L && choice.covered > 1) {
                 questions += ReconcileQuestion(
                     date = obs.date,
@@ -188,55 +175,73 @@ fun reconcile(
                         "отвечать не нужно, сохранение не блокируется",
                 )
             }
-
+            val isSavings = acc.savingsOn(obs.date)
             val kind = when {
-                acc.savings -> {
-                    // Накопления живут отдельным котлом: ни жизнь, ни деньги месяца их не касаются.
-                    savingsDelta += delta
-                    ReconcileEntry.Kind.SAVINGS
-                }
-                delta > 0L -> {
-                    // Лишние деньги сначала возвращают недостачу этой же части, остаток идёт в доход месяца.
-                    // В деньгах месяца разница целиком: после сверки они обязаны дойти до введённого остатка.
-                    // Возврат в часть объясняет состав части и второй раз в деньги не попадает (FIN-UNKNOWN-SPEND).
-                    if (!card && obs.account !in dayBase.noRate) {
-                        dayPartDeltas[choice.part.start] = (dayPartDeltas[choice.part.start] ?: 0L) + delta
-                        dayParts += choice.part.start
-                    }
-                    addByMonth(byMonth, choice.part.start.ym, delta)
-                    ReconcileEntry.Kind.INCOME
-                }
-                else -> {
-                    // Недостача это трата «Без категории» этой части и минус в деньгах её месяца.
-                    // У карты так бывает только переплата: уменьшилась переплата, но это не расход
-                    // на жизнь. В расход части карта не входит, иначе правка своих денег выглядела
-                    // как трата (ошибка владельца 07.12).
-                    if (!card && obs.account !in dayBase.noRate) {
-                        dayPartDeltas[choice.part.start] = (dayPartDeltas[choice.part.start] ?: 0L) + delta
-                        dayParts += choice.part.start
-                    }
-                    addByMonth(byMonth, choice.part.start.ym, delta)
-                    ReconcileEntry.Kind.SPEND
-                }
+                isSavings -> ReconcileEntry.Kind.SAVINGS
+                delta > 0L -> ReconcileEntry.Kind.INCOME
+                else -> ReconcileEntry.Kind.SPEND
             }
-
+            items += DayItem(
+                account = obs.account,
+                date = obs.date,
+                expected = expected,
+                observed = observed,
+                delta = delta,
+                part = choice.part,
+                kind = kind,
+                card = card,
+                first = first,
+                savings = isSavings,
+                noRate = obs.account in dayBase.noRate,
+            )
+            if (isSavings) savingsDelta += delta
             // В known остаток живёт в валюте счёта: следующий расчёт пересчитает его по своему курсу.
             known[obs.account] = observedOwn
             seenOn[obs.account] = obs.date
             // Остаток, уже названный этим днём: повторная запись того же дня считается от него, а не от
             // сдвинутых одним набором денег. Сумма разниц дня та же, что и у одной записи на счёт.
             statedToday[obs.account] = observed
-            // Счёт без курса в итог не входит: рублёвой разницы у него нет, а нулевая строка врёт о сверке.
-            if (obs.account in dayBase.noRate) continue
-            entries += ReconcileEntry(
-                account = obs.account,
-                date = obs.date,
-                expected = Kop(expected),
-                observed = Kop(observed),
-                delta = Kop(delta),
-                partStart = choice.part.start,
-                kind = kind,
+        }
+        items.forEach { item ->
+            if (!item.noRate) {
+                entries += ReconcileEntry(
+                    account = item.account,
+                    date = item.date,
+                    expected = Kop(item.expected),
+                    observed = Kop(item.observed),
+                    delta = Kop(item.delta),
+                    partStart = item.part.start,
+                    kind = item.kind,
+                )
+            }
+        }
+        // Свободные счета дня. Недостача первой сверки на позднюю дату закрывает прошлые месяцы
+        // тратами «Без категории» (волна 328, `B-580`, слова владельца 17.12): общий итог дня
+        // раскладывается по месяцам от точки начала до дня сверки пропорционально дням, чтобы прогноз
+        // дошёл до введённого остатка. Записи человека в закрытом месяце уменьшают «Без категории»
+        // этого месяца, поэтому реальные траты уточняются сами.
+        val free = items.filter { !it.savings && !it.noRate && !it.card }
+        val freeSum = free.sumOf { it.delta }
+        val firstLate = free.isNotEmpty() && free.all { it.first } && months.any { it.ym < day.ym }
+        val dayPartDeltas = LinkedHashMap<Date, Long>()
+        val dayParts = LinkedHashSet<Date>()
+        if (firstLate && freeSum < 0L) {
+            val currentPart = free.firstOrNull { it.delta <= 0L }?.part ?: free.first().part
+            spreadPastShortfall(
+                profile, months, currentPart, day, -freeSum,
+                byMonth, byPart, byPartThrough, spendByDay,
             )
+            // Свои деньги карты меняют деньги месяца как раньше: это переплата, а не трата на жизнь.
+            items.filter { it.card && !it.noRate }.forEach { addByMonth(byMonth, it.part.start.ym, it.delta) }
+        } else {
+            items.forEach { item ->
+                if (item.noRate || item.savings) return@forEach
+                if (!item.card) {
+                    dayPartDeltas[item.part.start] = (dayPartDeltas[item.part.start] ?: 0L) + item.delta
+                    dayParts += item.part.start
+                }
+                addByMonth(byMonth, item.part.start.ym, item.delta)
+            }
         }
         // Итог дня по каждой части: положительные разницы гасят недостачи того же дня и той же
         // части независимо от того, какой счёт обработан первым. Поправка части остаётся тратой
@@ -269,6 +274,97 @@ fun reconcile(
         spendByDay = spendByDay.filterValues { it > 0L }.mapValues { Kop(it.value) },
     )
 }
+
+/**
+ * Недостача первой сверки на позднюю дату раскладывается по прошлым месяцам (волна 328, `B-580`).
+ *
+ * Сумма [shortfall] делится по дням от точки начала расчёта до дня наблюдения включительно. Доля месяца
+ * уменьшает деньги этого месяца и становится поправкой его последней части (у текущего месяца, частью
+ * наблюдения). Реальные траты человека в месяце уже объясняют часть недостачи, поэтому «Без категории»
+ * этого месяца равно доле минус записанные траты и пересчитывается само при их уточнении.
+ */
+private fun spreadPastShortfall(
+    profile: Profile,
+    months: List<MonthBudget>,
+    currentPart: MonthPart,
+    on: Date,
+    shortfall: Long,
+    byMonth: MutableMap<YearMonth, Long>,
+    byPart: MutableMap<Date, Long>,
+    byPartThrough: MutableMap<Date, Date>,
+    spendByDay: MutableMap<Date, Long>,
+) {
+    val from = profile.startDate
+    val span = months.filter { it.ym >= from.ym && it.ym <= on.ym }
+    if (span.isEmpty()) return
+    val weights = span.map { m ->
+        val low = if (m.ym == from.ym) from else m.ym.first
+        val high = if (m.ym == on.ym) on else m.ym.last
+        if (high < low) 0 else (high.epochDay - low.epochDay + 1).toInt()
+    }
+    val sumW = weights.sum()
+    if (sumW <= 0) return
+    val shares = splitShortfall(shortfall, weights)
+    span.forEachIndexed { i, m ->
+        val share = shares[i]
+        if (share <= 0L) return@forEachIndexed
+        addByMonth(byMonth, m.ym, -share)
+        val cutoff = if (m.ym == on.ym) on else m.ym.last
+        val real = spendInMonth(profile.ops, m.ym, cutoff)
+        val unknown = (share - real).coerceAtLeast(0L)
+        if (unknown <= 0L) return@forEachIndexed
+        val part = if (m.ym == on.ym) currentPart else m.parts.lastOrNull() ?: currentPart
+        val prev = byPart[part.start] ?: 0L
+        byPart[part.start] = prev - unknown
+        byPartThrough[part.start] = minOf(part.end, cutoff)
+        val day = if (m.ym == on.ym) on else m.ym.last
+        spendByDay[day] = (spendByDay[day] ?: 0L) + unknown
+    }
+}
+
+/** Записанные траты человека в месяце [ym] по день [cutoff] включительно: положительная сумма. */
+private fun spendInMonth(ops: List<Op>, ym: YearMonth, cutoff: Date): Long {
+    var sum = 0L
+    ops.forEach { op ->
+        if (op.date.ym != ym || op.date > cutoff) return@forEach
+        when (op.kind) {
+            OpKind.SPEND, OpKind.CARD_CASH, OpKind.FEE -> if (op.amount.v < 0L) sum += -op.amount.v
+            else -> Unit
+        }
+    }
+    return sum
+}
+
+/** Делит сумму по весам: остаток достаётся первым, сумма долей равна исходной. */
+private fun splitShortfall(total: Long, weights: List<Int>): List<Long> {
+    val sum = weights.sum().toLong()
+    if (sum == 0L) return weights.map { 0L }
+    val base = weights.map { total * it / sum }
+    var rest = total - base.sumOf { it }
+    val out = base.toMutableList()
+    var i = 0
+    while (rest > 0L && out.isNotEmpty()) {
+        out[i % out.size] += 1L
+        rest -= 1L
+        i++
+    }
+    return out
+}
+
+/** Разница одного счёта за день сверки: считается до применения итога дня. */
+private class DayItem(
+    val account: AccountId,
+    val date: Date,
+    val expected: Long,
+    val observed: Long,
+    val delta: Long,
+    val part: MonthPart,
+    val kind: ReconcileEntry.Kind,
+    val card: Boolean,
+    val first: Boolean,
+    val savings: Boolean,
+    val noRate: Boolean,
+)
 
 /** Часть, в которую попадает разница, и сколько частей она задевает: больше одной значит выбор неочевиден. */
 private class PartChoice(val part: MonthPart, val covered: Int)

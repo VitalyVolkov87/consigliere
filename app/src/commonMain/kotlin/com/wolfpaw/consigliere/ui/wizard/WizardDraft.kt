@@ -555,8 +555,24 @@ fun DraftWithholding.warning(): String? =
 // Из черновика в профиль
 // ---------------------------------------------------------------------------------------------
 
-/** Точка отсчёта: пустое поле значит сегодня, и это не ошибка. */
-fun WizardDraft.startOn(today: Date): Date = parseDate(startDate, today)
+/**
+ * Самая ранняя дата сущностей черновика (волна 327, `B-579`): начало оклада или приёма, дата выдачи
+ * кредита, начало удержания. Пусто значит «дат ещё нет».
+ */
+fun WizardDraft.earliestDraftDate(): Date? {
+    val dates = ArrayList<Date>()
+    jobs.forEach { j -> parseDateOrNull(j.startFrom)?.let { dates.add(it) } }
+    loans.forEach { l -> parseDateOrNull(l.issuedOn)?.let { dates.add(it) } }
+    withholdings.forEach { w -> parseDateOrNull(w.from)?.let { dates.add(it) } }
+    return dates.minOrNull()
+}
+
+/**
+ * Точка отсчёта мастера. Если человек не задал месяц руками, расчёт начинается с самой ранней
+ * даты сущностей (ответ владельца 17.12, `B-578`), а без дат с сегодняшнего дня.
+ */
+fun WizardDraft.startOn(today: Date): Date =
+    if (startDate.isNotBlank()) parseDate(startDate, today) else earliestDraftDate() ?: today
 
 /**
  * Итог черновика. Профиль создаётся целиком, но применяется только по «Открыть»: до этого он существует
@@ -564,7 +580,7 @@ fun WizardDraft.startOn(today: Date): Date = parseDate(startDate, today)
  */
 fun WizardDraft.summary(today: Date): WizardSummary {
     val start = startOn(today)
-    val entered = accounts.mapIndexedNotNull { i, a -> a.toAccount(i) }
+    val entered = accounts.mapIndexedNotNull { i, a -> a.toAccount(i, start) }
     // Слова владельца 04.12: «Без счёта» больше нет, вместо него счёт «Наличные»; он создаётся
     // автоматически и не удаляется. Нулевой остаток денег не меняет.
     val accs = if (entered.any { it.kind == Account.Kind.CASH }) {
@@ -589,7 +605,7 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         accounts = accs,
         // Остатки на 1-е число месяцев после точки отсчёта: слова владельца 12.12.
         // Пустое поле значит «не знаю» и наблюдения не даёт.
-        observations = accounts.mapIndexedNotNull { i, d -> d.toAccount(i)?.let { acc -> i to acc } }
+        observations = accounts.mapIndexedNotNull { i, d -> d.toAccount(i, start)?.let { acc -> i to acc } }
             .flatMap { (i, acc) -> accounts[i].historyObservations(i, acc) },
         // Слова владельца 04.12: у дохода и кредита есть счёт. Если человек его не выбрал,
         // это «Наличные», а не пустая ссылка.
@@ -607,7 +623,7 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         bills = bills.mapIndexedNotNull { i, b -> b.toBill(i) },
         // Правки производственного календаря: праздник региона или перенос действует на все работы.
         calendarEdits = calendarEdits.mapNotNull { it.toEdit() },
-        loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i, start)?.let { if (it.account == null) it.copy(account = cashId) else it } },
+        loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i, start, today)?.let { if (it.account == null) it.copy(account = cashId) else it } },
         // Тема из вопроса на итоге (`B-142`): до ответа на итоге человек видел тему по умолчанию.
         theme = theme,
         // Новый профиль начинает с пустых блоков «Целей» (слова владельца 02.12, `B-261`):
@@ -694,7 +710,7 @@ private fun DraftAccount.historyObservations(index: Int, acc: Account): List<Obs
         }
     }
 
-private fun DraftAccount.toAccount(index: Int): Account? {
+private fun DraftAccount.toAccount(index: Int, openedOn: Date? = null): Account? {
     val card = kind == Account.Kind.CREDIT_CARD
     val bal = parseKop(balance)
     val lim = if (card) parseKop(limit) else Kop(0)
@@ -712,6 +728,7 @@ private fun DraftAccount.toAccount(index: Int): Account? {
         // Проценты на остаток: то, что человек ввёл в мастере (решение владельца 01.12, `B-92`).
         rateBp = parseBp(interest),
         card = if (card) cardTerms() else null,
+        openedOn = openedOn,
     )
 }
 
@@ -998,7 +1015,7 @@ internal fun DraftLoan.diffPayments(planStart: YearMonth): Pair<Kop, Kop>? {
     return run.first to run.last
 }
 
-private fun DraftLoan.toLoan(index: Int, start: Date): Loan? {
+private fun DraftLoan.toLoan(index: Int, start: Date, today: Date = start): Loan? {
     val id = LoanId("loan-${index + 1}")
     val title = name.trim().ifBlank { "Кредит ${index + 1}" }
     val dayOfMonth = parseDay(day, 25)
@@ -1027,14 +1044,14 @@ private fun DraftLoan.toLoan(index: Int, start: Date): Loan? {
                 kind = kind,
                 termMonths = term,
                 amount = parseKop(amount).takeIf { it.v > 0L } ?: Kop(0),
-                issuedOn = parseDateOrNull(issuedOn),
+                issuedOn = parseDate(issuedOn, today),
             )
         }
         DraftLoanMode.TERM -> {
             val amountKop = parseKop(amount)
             val term = termMonths.trim().toIntOrNull()?.coerceIn(1, 600) ?: 0
             if (amountKop.v <= 0L || term < 1) return null
-            val issued = parseDate(issuedOn, start)
+            val issued = parseDate(issuedOn, today)
             // У аннуитета платёж один и выводится из суммы, ставки и срока. У дифференцированного
             // одной суммы нет: тело и проценты считает график по остатку, поэтому платёж ноль.
             val paymentKop = if (kind == PaymentKind.ANNUITY) {

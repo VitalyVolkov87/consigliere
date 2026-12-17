@@ -584,7 +584,7 @@ class Engine(
             cashCredits(profile).forEach { c -> add(AccountMove(c.account, c.date, c.amount)) }
             plan.forEach { m ->
                 m.income.forEach { inc ->
-                    val account = incomeAccount(inc.ref)
+                    val account = incomeAccount(inc.ref, inc.date)
                     if (account != null) add(AccountMove(account, inc.date, inc.amount))
                 }
             }
@@ -662,7 +662,7 @@ class Engine(
             plan.forEach { m ->
                 if (m.ym <= ym) {
                     m.income.forEach { inc ->
-                        if (incomeAccount(inc.ref) in savingsIds) sum += inc.amount.v
+                        if (incomeAccount(inc.ref, inc.date) in savingsIds) sum += inc.amount.v
                     }
                 }
             }
@@ -672,7 +672,7 @@ class Engine(
             // Долг карты в чужой валюте переводится в рубли по курсу на конец месяца.
             // Курса нет вовсе: карта не входит в капитал (FIN-RATE), долг не считается один к одному.
             val cardDebt = cards.sumOf {
-                val fx = rateFor(profile.rates, it.currency, m.ym.last)
+                val fx = rateFor(profile.rates, it.currencyOn(m.ym.last), m.ym.last)
                 if (fx.missing) 0L else fx.rub(cardDebtOn(it, m.ym.last).v).v
             }
             CapitalMonth(
@@ -797,7 +797,7 @@ class Engine(
             }
             sched.firstOrNull { it.ym == ym }?.rows?.forEach { row ->
                 val loan = profile.loans.first { it.id == row.loan }
-                if (row.pay.v > 0L) add(Obligation(ym.day(loan.day), "Платёж: ${loan.name}", row.pay, "loan:${loan.id}", loan.account))
+                if (row.pay.v > 0L) add(Obligation(ym.day(loan.dayOn(ym.first)), "Платёж: ${loan.name}", row.pay, "loan:${loan.id}", loan.account))
                 // Досрочка встаёт в свою дату: у разовой она из записи, у регулярной из настроек.
                 // Одна дата даёт одну строку, чтобы две досрочки в один день не задвоили ссылку.
                 val byDate = LinkedHashMap<Date, Long>()
@@ -918,12 +918,16 @@ class Engine(
             .map { it.date.ym }
             .toSortedSet()
         profile.accounts
-            .filter { it.kind == Account.Kind.CREDIT_CARD && it.card != null && it.cashback?.on == true }
+            .filter {
+                it.kind == Account.Kind.CREDIT_CARD && it.card != null &&
+                    (it.cashback?.on == true || it.changes.any { ch -> ch.cashback?.on == true })
+            }
             .associate { acc ->
-                val cb = acc.cashback ?: return@associate acc.id to emptyList<Pair<Date, Kop>>()
                 val list = boughtMonths.mapNotNull { bought ->
                     val ym = bought.next()
                     if (ym > last) return@mapNotNull null
+                    val cb = acc.cashbackOn(bought.last) ?: return@mapNotNull null
+                    if (!cb.on) return@mapNotNull null
                     val total = com.wolfpaw.consigliere.core.cashback.cashbackMonth(profile, acc, bought).total
                     if (total.v <= 0L) return@mapNotNull null
                     val date = ym.day(cb.day)
@@ -986,7 +990,7 @@ class Engine(
      * а не один к одному.
      */
     internal fun rubIn(account: Account, amount: Kop, on: Date): Kop {
-        val fx = rateFor(profile.rates, account.currency, on)
+        val fx = rateFor(profile.rates, account.currencyOn(on), on)
         return if (fx.missing) Kop(0) else fx.rub(amount.v)
     }
     /**
@@ -1106,8 +1110,8 @@ internal fun Engine.baseStrategy(): StrategyPlan? {
 
     /** Деньги накопительных счетов на дату: в рублях по курсу этой даты. */
 internal fun Engine.savingsOn(date: Date): Kop = Kop(
-        profile.accounts.filter { it.savings }.sumOf { a ->
-            val fx = rateFor(profile.rates, a.currency, date)
+        profile.accounts.filter { it.savingsOn(date) }.sumOf { a ->
+            val fx = rateFor(profile.rates, a.currencyOn(date), date)
             // Счёт в валюте без курса не входит в суммы (FIN-RATE).
             if (fx.missing) 0L else fx.rub(a.balance.v).v
         },
@@ -1297,13 +1301,17 @@ internal fun Engine.goalStepNeedAt(
         }
 
         key.startsWith("goal:") -> {
-            val goal = profile.goals.firstOrNull { "goal:" + it.id.v == key } ?: return null
-            GoalStepNeed(
-                key = key,
-                kind = GoalStepKind.GOAL,
-                title = goal.name,
-                parts = listOf(GoalPartNeed(key, goal.name, profile.goalNeed(goal), goal.savedTotal())),
-            )
+            val goal = profile.goals.firstOrNull { "goal:" + it.id.v == key }
+            if (goal == null || (goal.from != null && ym < goal.from.ym)) {
+                null
+            } else {
+                GoalStepNeed(
+                    key = key,
+                    kind = GoalStepKind.GOAL,
+                    title = goal.name,
+                    parts = listOf(GoalPartNeed(key, goal.name, profile.goalNeed(goal), goal.savedTotal())),
+                )
+            }
         }
 
         else -> null
@@ -1954,7 +1962,7 @@ internal fun Engine.goalNowNeed(
                     // остаётся общей суммой: приложение не знает, на какую карту её перевели.
                     plan.forEach { m ->
                         m.income.forEach { inc ->
-                            if (incomeAccount(inc.ref) == a.id && (inc.ref to inc.date) !in pendingKeys &&
+                            if (incomeAccount(inc.ref, inc.date) == a.id && (inc.ref to inc.date) !in pendingKeys &&
                                 inc.date > since && inc.date <= d
                             ) {
                                 sum += inc.amount.v
@@ -2015,7 +2023,7 @@ internal fun Engine.goalNowNeed(
                     if (account != null) add(ShortMove(account, o.date, o.title, Kop(-o.amount.v)))
                 }
                 m.income.forEach { inc ->
-                    val account = incomeAccount(inc.ref)
+                    val account = incomeAccount(inc.ref, inc.date)
                     if (account != null) add(ShortMove(account, inc.date, inc.title, inc.amount))
                 }
             }
@@ -2039,7 +2047,7 @@ internal fun Engine.goalNowNeed(
      * а просит привязать доход: дело это закрывается одним действием.
      */
     val incomeAccounts: Set<AccountId> by lazy {
-        plan.flatMap { m -> m.income.mapNotNull { incomeAccount(it.ref) } }.toSet()
+        plan.flatMap { m -> m.income.mapNotNull { incomeAccount(it.ref, it.date) } }.toSet()
     }
 
     /**
@@ -2059,7 +2067,7 @@ internal fun Engine.goalNowNeed(
         // Доход в окне проверки: доход через год сегодняшнюю нехватку не закрывает, как и перевод.
         val incomeNow = plan
             .filter { it.ym >= asOf.ym && it.ym <= endYm }
-            .flatMap { m -> m.income.mapNotNull { incomeAccount(it.ref) } }
+            .flatMap { m -> m.income.mapNotNull { incomeAccount(it.ref, it.date) } }
             .toSet()
         // Перевод в окне и не в прошлом: один перевод полгода назад не делает счёт обеспеченным навсегда.
         val transferNow = transfers
@@ -2170,7 +2178,7 @@ internal fun Engine.goalNowNeed(
         val flows = (
             incomes(mb.ym).map {
                 // Счёт дохода виден в ленте (`B-115`): пусто значит «счёт не указан», а не «Карта».
-                Flow(it.date, FlowKind.INCOME, it.title, it.amount, it.ref, incomeAccount(it.ref)?.v)
+                Flow(it.date, FlowKind.INCOME, it.title, it.amount, it.ref, incomeAccount(it.ref, it.date)?.v)
             } +
                 monthObligations.map { obligationFlow(it) } +
                 // Вхождения трат и переводов это дневник: они видны в ленте, но денег не двигают.
@@ -2218,7 +2226,7 @@ internal fun Engine.goalNowNeed(
     fun pendingOn(d: Date): List<Flow> = pendingByDate.getOrPut(d) {
         val income = computeIncomes(d.ym)
             .filter { it.date == d && !facts.containsKey(it.ref to it.date) }
-            .map { Flow(it.date, FlowKind.INCOME, it.title, it.amount, it.ref, incomeAccount(it.ref)?.v) }
+            .map { Flow(it.date, FlowKind.INCOME, it.title, it.amount, it.ref, incomeAccount(it.ref, it.date)?.v) }
         val obligations = computeObligations(
             d.ym, schedule, remainderPass.strategy?.goalsByMonth,
         )

@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.data
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.legacyActiveGoalOrder
+import com.wolfpaw.consigliere.core.model.withStartPoint
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -253,11 +254,16 @@ object ProfileCodec {
      * Файлы схем 51-58 читаются: при чтении в `goalOrder` остаются только настроенные цели
      * (решение владельца 16.12, ответы 1А и 2А). Номер поднят, потому что старый APK прочитал бы
      * новый файл по-старому и показал бы в ленте цели, которых там нет.
+     * Схема 60 добавила дату открытия счёта (`Account.openedOn`), необязательную настройку
+     * «Дата начала расчёта» (`Profile.calcFrom`) и вычисляемую точку начала расчёта (волна 327,
+     * `B-579`). Файлы схем 51-59 читаются: дата открытия старых счетов, прежняя точка отсчёта,
+     * оклад работы начинается с даты приёма, точка начала, самая ранняя дата сущностей; если она
+     * раньше прежней, деньги на новую дату равны нулю (ответ владельца 17.12, `B-578`).
      */
-    const val SCHEMA = 59
+    const val SCHEMA = 60
 
     /** Прошлая схема читается без потерь: новые поля имеют значения по умолчанию. */
-    const val SCHEMA_BEFORE = 58
+    const val SCHEMA_BEFORE = 59
 
     /**
      * Самая старая схема, которую эта версия читает. Схемы 51-58 отличаются от текущей только
@@ -291,13 +297,15 @@ object ProfileCodec {
             throw SchemaMismatchException(version, SCHEMA)
         }
         val file = json.decodeFromString(ProfileFile.serializer(), text)
+        if (version == null) return file
+        var profile = file.profile
         // Схема 59: в goalOrder остаются только активные (настроенные) цели, прежний порядок
         // фильтруется по правилу миграции из модели профиля.
-        return if (version != null && version < 59) {
-            file.copy(profile = file.profile.copy(goalOrder = file.profile.legacyActiveGoalOrder()))
-        } else {
-            file
-        }
+        if (version < 59) profile = profile.copy(goalOrder = profile.legacyActiveGoalOrder())
+        // Схема 60: точка начала считается с самой ранней даты сущностей, у старых счетов
+        // дата открытия, прежняя точка отсчёта, оклад работы, с даты приёма.
+        if (version < 60) profile = profile.withStartPoint()
+        return if (profile === file.profile) file else file.copy(profile = profile)
     }
 }
 

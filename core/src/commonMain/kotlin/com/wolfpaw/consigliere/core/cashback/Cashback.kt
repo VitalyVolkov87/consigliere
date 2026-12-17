@@ -54,7 +54,7 @@ data class CashbackMonth(
  * долгом. Траты до точки отсчёта профиля не считаются: их в модели нет.
  */
 fun cashbackMonth(profile: Profile, card: Account, ym: YearMonth): CashbackMonth {
-    val cb = card.cashback
+    val cb = card.cashbackOn(ym.last)
     if (cb == null || !cb.on) return CashbackMonth(ym, emptyList(), Kop(0), Kop(0))
     val byId = profile.ops.associateBy { it.id }
     val spent = LinkedHashMap<String, Long>()

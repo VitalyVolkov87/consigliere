@@ -61,7 +61,7 @@ import com.wolfpaw.consigliere.core.rateFor
      * и остаток счёта живут в валюте счёта. Курс берётся на день платежа.
      */
 internal fun Engine.inAccount(account: Account, amount: Kop, on: Date): Kop {
-        val fx = rateFor(profile.rates, account.currency, on)
+        val fx = rateFor(profile.rates, account.currencyOn(on), on)
         // Курса нет вовсе: счёт не входит в суммы (FIN-RATE), и погашение в рублях не превращается
         // в валюту счёта один к одному.
         return if (fx.missing) Kop(0) else fx.minor(amount)

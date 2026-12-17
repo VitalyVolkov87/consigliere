@@ -25,6 +25,11 @@ import com.wolfpaw.consigliere.core.engine.DeductionRule
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.MortgageDeduction
 import com.wolfpaw.consigliere.core.model.cashAccountId
+import com.wolfpaw.consigliere.core.model.computedStart
+import com.wolfpaw.consigliere.core.model.withCalcFrom
+import com.wolfpaw.consigliere.core.model.withStartPoint
+import com.wolfpaw.consigliere.ui.screens.money.dateText
+import com.wolfpaw.consigliere.ui.screens.money.parseDateText
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.data.remainderHint
 import com.wolfpaw.consigliere.ui.screens.data.remainderPolicyLabel
@@ -106,6 +111,7 @@ fun SettingsSheet(
             // у одного числа заводить нельзя (слова владельца 09.12, `B-415`). Закрепление решает
             // карточка «Деньги месяца» на «Целях».
             LevelCard(state, onLevel, onRemainder)
+            StartDateCard(state)
             KitCard {
                 KitTitle("Тема")
                 val theme = state.profile?.theme ?: ThemeKind.SYSTEM
@@ -563,6 +569,53 @@ private fun count(n: Int, one: String, few: String, many: String): String {
  * а сумма свободных трат это настройка денег. Закрепление живёт в карточке «Деньги месяца» на «Целях»,
  * потому что там же видно, сколько свободно в месяце.
  */
+/**
+ * Настройка «Дата начала расчёта» с чек-боксом (ответ владельца 17.12, `B-578` пункт 1, `B-579`).
+ * Без галочки расчёт идёт с самой ранней даты сущностей и не спрашивает дату вручную.
+ */
+@Composable
+private fun StartDateCard(state: AppState) {
+    val p = state.profile ?: return
+    val on = p.calcFrom != null
+    var typed by remember(p.calcFrom) { mutableStateOf(dateText(p.calcFrom ?: p.computedStart())) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    KitCard {
+        KitTitle("Дата начала расчёта")
+        KitLabel(
+            "Обычно не задаётся: расчёт идёт с самой ранней даты, приёма на работу, открытия счёта, " +
+                "кредита, первой сверки. Сейчас начало: " + dateText(p.computedStart()) + ".",
+        )
+        KitSwitchRow(
+            "Считать с выбранной даты",
+            on,
+            Modifier.testTag("settings-calc-from"),
+        ) { checked ->
+            if (checked) {
+                val d = parseDateText(typed) ?: p.computedStart()
+                problem = null
+                state.edit { prof -> prof.copy(calcFrom = d).withStartPoint() }
+            } else {
+                problem = null
+                state.edit { prof -> prof.withCalcFrom(null) }
+            }
+        }
+        if (on) {
+            KitField("Дата начала", typed, { typed = it }, tag = "settings-calc-from-date")
+            KitButton("Сохранить дату", Modifier.testTag("settings-calc-from-save")) {
+                val d = parseDateText(typed)
+                if (d == null) {
+                    problem = "Дата не распознана. Пишите так: 21.11.2026."
+                } else {
+                    problem = null
+                    state.edit { prof -> prof.withCalcFrom(d) }
+                }
+            }
+            problem?.let { KitLabel(it) }
+            KitLabel("Показ и расчёт начинаются с этой даты: прошлые годы не листаются.")
+        }
+    }
+}
+
 @Composable
 private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> Unit) {
     val p = state.profile ?: return

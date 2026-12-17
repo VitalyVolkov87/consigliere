@@ -50,7 +50,9 @@ import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Loan
+import com.wolfpaw.consigliere.core.model.LoanChange
 import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.withLoanChange
 import com.wolfpaw.consigliere.core.model.LoanTerms
 import com.wolfpaw.consigliere.core.model.OneOffKind
 import com.wolfpaw.consigliere.core.model.LoanView
@@ -260,7 +262,7 @@ private fun LoanForm(
         mutableStateOf(loan?.prepayMinimum?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
     }
     var accountId by remember(key) { mutableStateOf<AccountId?>(loan?.account) }
-    var issuedText by remember(key) { mutableStateOf(loan?.issuedOn?.let { dateText(it) } ?: "") }
+    var issuedText by remember(key) { mutableStateOf(loan?.issuedOn?.let { dateText(it) } ?: dateText(state.asOf)) }
     var amountText by remember(key) { mutableStateOf(loan?.amount?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var closedText by remember(key) { mutableStateOf(loan?.closedOn?.let { dateText(it) } ?: "") }
     var accountProblem by remember(key) { mutableStateOf<String?>(null) }
@@ -271,6 +273,15 @@ private fun LoanForm(
     var termsPayment by remember(key) { mutableStateOf("") }
     var termsMessage by remember(key) { mutableStateOf<String?>(null) }
     var termsOk by remember(key) { mutableStateOf(false) }
+    var loanHistDate by remember(key) { mutableStateOf("") }
+    var loanHistDay by remember(key) { mutableStateOf("") }
+    var loanHistKind by remember(key) { mutableStateOf<PaymentKind?>(null) }
+    var loanHistTerm by remember(key) { mutableStateOf("") }
+    var loanHistPrepayDay by remember(key) { mutableStateOf("") }
+    var loanHistPrepayMin by remember(key) { mutableStateOf("") }
+    var loanHistMortgage by remember(key) { mutableStateOf<Boolean?>(null) }
+    var loanHistMsg by remember(key) { mutableStateOf<String?>(null) }
+    var loanHistOk by remember(key) { mutableStateOf(false) }
     var skipText by remember(key) { mutableStateOf("") }
     var skipMessage by remember(key) { mutableStateOf<String?>(null) }
     var skipOk by remember(key) { mutableStateOf(false) }
@@ -371,9 +382,13 @@ private fun LoanForm(
             error = "Минимальная досрочка не читается."
             return
         }
-        val issued = if (issuedText.isBlank()) null else parseDateText(issuedText)
-        if (issuedText.isNotBlank() && issued == null) {
-            error = "Дата выдачи не распознана. Пишите так: 21.11.2026."
+        if (issuedText.isBlank()) {
+            error = "Введите дату начала кредита: с неё считается график."
+            return
+        }
+        val issued = parseDateText(issuedText)
+        if (issued == null) {
+            error = "Дата начала кредита не распознана. Пишите так: 21.11.2026."
             return
         }
         val closed = if (closedText.isBlank()) null else parseDateText(closedText)
@@ -411,6 +426,7 @@ private fun LoanForm(
             prepayDay = prepayDay,
             prepayMinimum = prepayMin,
             terms = old?.terms.orEmpty(),
+            changes = old?.changes.orEmpty(),
             account = chosen,
             issuedOn = issued,
             amount = amount,
@@ -755,7 +771,7 @@ private fun LoanForm(
                 }
 
                 KitTitle("Даты и сверка")
-                LoanField("Дата выдачи, можно пусто", issuedText, "loan-issued") { issuedText = it }
+                LoanField("Дата начала кредита", issuedText, "loan-issued") { issuedText = it }
                 LoanField("Исходная сумма кредита, можно пусто", amountText, "loan-amount") { amountText = it }
                 LoanField("Дата окончания, можно пусто", closedText, "loan-closed") { closedText = it }
                 KitLabel("Дата окончания значит, что с этого дня платежей по кредиту нет.")
@@ -832,6 +848,106 @@ private fun LoanForm(
                         )
                     }
                     KitQuietButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add")) { addTerms() }
+
+                    KitTitle("История прочих условий с даты")
+                    KitLabel(
+                        "День платежа, вид платежа, срок, день и минимум досрочки, ипотека. " +
+                            "Ставка и платёж меняются записью выше. Пустое поле значит «не менять».",
+                    )
+                    old.changes.sortedBy { it.from }.forEach { ch ->
+                        val parts = ArrayList<String>()
+                        ch.day?.let { parts += "день платежа " + it }
+                        ch.kind?.let { parts += paymentKindLabel(it) }
+                        ch.termMonths?.let { parts += "срок " + it + " мес" }
+                        ch.prepayDay?.let { parts += "день досрочки " + it }
+                        ch.prepayMinimum?.let { parts += "минимум досрочки " + rubText(it) + " ₽" }
+                        ch.mortgage?.let { parts += if (it) "ипотека" else "не ипотека" }
+                        KitRow("с " + dateText(ch.from), value = parts.joinToString(", "))
+                    }
+                    LoanField("С какой даты", loanHistDate, "loan-hist-date") { loanHistDate = it }
+                    LoanField("Новый день платежа, можно пусто", loanHistDay, "loan-hist-day") { loanHistDay = it }
+                    ChoiceChips(
+                        options = listOf<PaymentKind?>(null, PaymentKind.ANNUITY, PaymentKind.DIFFERENTIATED),
+                        selected = loanHistKind,
+                        label = { it?.let { k -> paymentKindLabel(k) } ?: "Вид не менять" },
+                        tag = { "loan-hist-kind-" + (it?.name?.lowercase() ?: "keep") },
+                        onPick = { loanHistKind = it },
+                    )
+                    LoanField("Новый срок в месяцах, можно пусто", loanHistTerm, "loan-hist-term") { loanHistTerm = it }
+                    LoanField("Новый день досрочки, можно пусто", loanHistPrepayDay, "loan-hist-prepay-day") { loanHistPrepayDay = it }
+                    LoanField("Новый минимум досрочки, ₽, можно пусто", loanHistPrepayMin, "loan-hist-prepay-min") { loanHistPrepayMin = it }
+                    ChoiceChips(
+                        options = listOf<Boolean?>(null, true, false),
+                        selected = loanHistMortgage,
+                        label = { when (it) { null -> "Ипотека не менять"; true -> "Ипотека"; false -> "Не ипотека" } },
+                        tag = { "loan-hist-mortgage-" + (it?.toString() ?: "keep") },
+                        onPick = { loanHistMortgage = it },
+                    )
+                    loanHistMsg?.let {
+                        Text(
+                            it,
+                            Modifier.fillMaxWidth().testTag("loan-hist-msg"),
+                            color = if (loanHistOk) Kit.Green else Kit.Warn,
+                            fontSize = KitType.Label.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                    KitQuietButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-hist-save")) {
+                        val from = parseDateText(loanHistDate)
+                        val last = old.changes.maxOfOrNull { it.from } ?: old.issuedOn
+                        val any = loanHistDay.isNotBlank() || loanHistKind != null || loanHistTerm.isNotBlank() ||
+                            loanHistPrepayDay.isNotBlank() || loanHistPrepayMin.isNotBlank() || loanHistMortgage != null
+                        when {
+                            from == null -> {
+                                loanHistOk = false
+                                loanHistMsg = "Дата не распознана. Пишите так: 25.01.2027."
+                            }
+                            last != null && from <= last -> {
+                                loanHistOk = false
+                                loanHistMsg = "История только дописывается: дата должна быть позже " + dateText(last) + "."
+                            }
+                            !any -> {
+                                loanHistOk = false
+                                loanHistMsg = "Заполните хотя бы одно новое значение."
+                            }
+                            else -> {
+                                var problem: String? = null
+                                val dayV = if (loanHistDay.isBlank()) null else loanHistDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
+                                    if (it == null) problem = "День платежа от 1 до 31."
+                                }
+                                val termV = if (loanHistTerm.isBlank()) null else loanHistTerm.trim().toIntOrNull()?.takeIf { it in 1..600 }.also {
+                                    if (it == null) problem = "Срок от 1 до 600 месяцев."
+                                }
+                                val prepayDayV = if (loanHistPrepayDay.isBlank()) null else loanHistPrepayDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
+                                    if (it == null) problem = "День досрочки от 1 до 31."
+                                }
+                                val prepayMinV = if (loanHistPrepayMin.isBlank()) null else parseRubText(loanHistPrepayMin).also {
+                                    if (it == null) problem = "Минимальная досрочка не разобрана."
+                                }
+                                if (problem != null) {
+                                    loanHistOk = false
+                                    loanHistMsg = problem
+                                } else {
+                                    val change = LoanChange(
+                                        from = from, day = dayV, kind = loanHistKind, termMonths = termV,
+                                        prepayDay = prepayDayV, prepayMinimum = prepayMinV, mortgage = loanHistMortgage,
+                                    )
+                                    state.edit { p ->
+                                        p.copy(loans = p.loans.map { l -> if (l.id == old.id) l.withLoanChange(change) else l })
+                                    }
+                                    loanHistDate = ""
+                                    loanHistDay = ""
+                                    loanHistKind = null
+                                    loanHistTerm = ""
+                                    loanHistPrepayDay = ""
+                                    loanHistPrepayMin = ""
+                                    loanHistMortgage = null
+                                    loanHistOk = true
+                                    loanHistMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                }
+                            }
+                        }
+                    }
 
                     KitTitle("Отсрочка платежа")
                     KitLabel(skipMonthRule(old.monthlyPaymentAt(state.asOf)))

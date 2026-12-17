@@ -17,10 +17,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bp
+import com.wolfpaw.consigliere.core.model.IncomeChange
 import com.wolfpaw.consigliere.core.model.IncomeId
 import com.wolfpaw.consigliere.core.model.IncomeKind
 import com.wolfpaw.consigliere.core.model.IncomeSource
 import com.wolfpaw.consigliere.core.model.NewIds
+import com.wolfpaw.consigliere.core.model.withIncomeChange
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -102,6 +104,13 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
     var account by remember { mutableStateOf(existing?.account) }
     var error by remember { mutableStateOf<String?>(null) }
     var askDelete by remember { mutableStateOf(false) }
+    var histDate by remember { mutableStateOf("") }
+    var histAmount by remember { mutableStateOf("") }
+    var histDay by remember { mutableStateOf("") }
+    var histTax by remember { mutableStateOf("") }
+    var histAccount by remember { mutableStateOf<AccountId?>(null) }
+    var histMsg by remember { mutableStateOf<String?>(null) }
+    var histOk by remember { mutableStateOf(false) }
 
     ExplainSheet(if (existing == null) "Новый доход" else "Доход", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
@@ -189,6 +198,111 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                 hint = "Пусто значит бессрочно. Месяц этой даты ещё считается.",
             )
 
+            if (existing != null) {
+                KitCard(Modifier.fillMaxWidth().testTag("income-history")) {
+                    KitTitle("История дохода с даты")
+                    KitLabel(
+                        "Новое значение действует с указанной даты до следующей записи. Пустое поле значит «не менять». " +
+                            "Прошлые месяцы не пересчитываются.",
+                    )
+                    existing.changes.sortedBy { it.from }.forEach { ch ->
+                        val parts = ArrayList<String>()
+                        ch.amount?.let { parts += "сумма " + rubText(it) + " ₽" }
+                        ch.taxBp?.let { parts += "налог " + bpText(it) + "%" }
+                        ch.day?.let { parts += "день " + it }
+                        ch.account?.let { parts += "счёт " + accountName(profile.accounts, it) }
+                        KitLabel(dateText(ch.from) + ": " + parts.joinToString(", "))
+                    }
+                    MoneyField(
+                        value = histDate,
+                        onValueChange = { histDate = it },
+                        label = "С какой даты",
+                        tag = "income-hist-date",
+                    )
+                    MoneyField(
+                        value = histAmount,
+                        onValueChange = { histAmount = it },
+                        label = "Новая сумма в месяц, можно пусто",
+                        tag = "income-hist-amount",
+                    )
+                    MoneyField(
+                        value = histDay,
+                        onValueChange = { histDay = it },
+                        label = "Новый день прихода, можно пусто",
+                        tag = "income-hist-day",
+                    )
+                    MoneyField(
+                        value = histTax,
+                        onValueChange = { histTax = it },
+                        label = "Новая ставка налога, %, можно пусто",
+                        tag = "income-hist-tax",
+                    )
+                    if (profile.accounts.isNotEmpty()) {
+                        Text("Новый счёт, можно не менять", color = Kit.Muted, fontSize = KitType.Label.sp)
+                        val choices: List<AccountId?> = ArrayList<AccountId?>().apply { add(null); addAll(accountIdsOf(profile.accounts)) }
+                        ChoiceChips(
+                            options = choices,
+                            selected = histAccount,
+                            label = { id -> id?.let { accountName(profile.accounts, it) } ?: "Не менять" },
+                            tag = { id -> "income-hist-account-" + (id?.v ?: "keep") },
+                            onPick = { histAccount = it },
+                        )
+                    }
+                    histMsg?.let { EditNote(it) }
+                    EditButton("Добавить запись", "income-hist-save", Modifier.fillMaxWidth(), plain = true) {
+                        val from = parseDateText(histDate)
+                        val last = existing.changes.maxOfOrNull { it.from } ?: existing.from
+                        val any = histAmount.isNotBlank() || histDay.isNotBlank() || histTax.isNotBlank() || histAccount != null
+                        when {
+                            from == null -> {
+                                histOk = false
+                                histMsg = "Дата не распознана: нужно 01.03.2027."
+                            }
+                            from <= last -> {
+                                histOk = false
+                                histMsg = "История только дописывается: дата должна быть позже " + dateText(last) + "."
+                            }
+                            !any -> {
+                                histOk = false
+                                histMsg = "Заполните хотя бы одно новое значение."
+                            }
+                            else -> {
+                                var problem: String? = null
+                                val sum = if (histAmount.isBlank()) null else parseRubText(histAmount).also {
+                                    if (it == null) problem = "Сумма не разобрана: пишите 50 000."
+                                }
+                                val dayV = if (histDay.isBlank()) null else histDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
+                                    if (it == null) problem = "День прихода от 1 до 31."
+                                }
+                                val taxV = if (histTax.isBlank()) null else parseBpText(histTax).also {
+                                    if (it == null) problem = "Ставка налога не распознана."
+                                }
+                                if (taxV != null && taxV.v > 10_000) problem = "Ставка налога больше 100 процентов."
+                                if (problem != null) {
+                                    histOk = false
+                                    histMsg = problem
+                                } else {
+                                    val change = IncomeChange(
+                                        from = from, amount = sum, day = dayV, taxBp = taxV,
+                                        account = histAccount?.takeIf { it != existing.account },
+                                    )
+                                    state.edit { p ->
+                                        p.copy(incomes = p.incomes.map { if (it.id == existing.id) it.withIncomeChange(change) else it })
+                                    }
+                                    histDate = ""
+                                    histAmount = ""
+                                    histDay = ""
+                                    histTax = ""
+                                    histAccount = null
+                                    histOk = true
+                                    histMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             error?.let { EditHint(it) }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -274,6 +388,7 @@ private fun saveIncome(
         day = dayValue,
         taxBp = bp,
         account = account,
+        changes = existing?.changes.orEmpty(),
     )
     state.edit { p ->
         p.copy(

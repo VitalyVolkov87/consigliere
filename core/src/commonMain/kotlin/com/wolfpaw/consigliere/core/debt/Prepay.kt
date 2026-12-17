@@ -142,7 +142,10 @@ data class PrepayPlan(
     }
 
     /** День регулярной досрочки в месяце [ym] у кредита: свой день сильнее общего. */
-    fun dayIn(loan: Loan, ym: YearMonth): Date = ym.day(if (loan.prepayDay in 1..31) loan.prepayDay else day)
+    fun dayIn(loan: Loan, ym: YearMonth): Date {
+        val own = loan.prepayDayOn(ym.first)
+        return ym.day(if (own in 1..31) own else day)
+    }
 
     /** Общий день досрочки месяца: по нему идут месяцы без своего дня и проверка прошлого. */
     fun commonDayIn(ym: YearMonth): Date = ym.day(day)
