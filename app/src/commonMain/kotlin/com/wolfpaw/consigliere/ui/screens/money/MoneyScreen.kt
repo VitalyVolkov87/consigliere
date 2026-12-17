@@ -6,6 +6,7 @@ import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -197,10 +198,41 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val focus = LocalFocusManager.current
     LaunchedEffect(sheetOpen) { if (sheetOpen) focus.clearFocus(force = true) }
 
+    // Свайп по странице листает месяцы: влево следующий, вправо прошлый. Горизонтальный жест
+    // ловится только после порога, поэтому нажатия на строки, кнопки и карточку не страдают,
+    // а вертикальная прокрутка ленты остаётся за списком. Открытый лист свайп отключает.
+    val monthSwipe = if (sheetOpen) Modifier else Modifier.pointerInput(now.ym) {
+        val threshold = 64.dp.toPx()
+        var dragX = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { dragX = 0f },
+            onHorizontalDrag = { change, amount ->
+                dragX += amount
+                change.consume()
+            },
+            onDragEnd = {
+                when (monthSwipeShift(dragX, threshold)) {
+                    1 -> if (state.canNextMonth) {
+                        state.monthShift += 1
+                        pickPart(null)
+                        state.moneyPastOpen = false
+                    }
+                    -1 -> if (state.canPrevMonth) {
+                        state.monthShift -= 1
+                        pickPart(null)
+                        state.moneyPastOpen = false
+                    }
+                }
+                dragX = 0f
+            },
+            onDragCancel = { dragX = 0f },
+        )
+    }
     Column(
         Modifier
             .fillMaxSize()
-            .behindSheet(sheetOpen),
+            .behindSheet(sheetOpen)
+            .then(monthSwipe),
     ) {
         KitStrip(Modifier.testTag("money-header").tourTarget("money-header")) {
             MoneyHeader(
@@ -583,6 +615,16 @@ internal fun moneyHeaderSlots(): List<MoneyHeaderSlot> =
  * На текущем месяце возвращаться некуда, поэтому двойное касание тоже молчит.
  */
 internal fun monthTapAction(shifted: Boolean, double: Boolean): Boolean = shifted && double
+
+/**
+ * Сдвиг месяца от горизонтального свайпа: влево (dragX отрицательный) следующий месяц,
+ * вправо прошлый. Меньше порога [threshold] не свайп, а случайное дрожание пальца.
+ */
+internal fun monthSwipeShift(dragX: Float, threshold: Float): Int = when {
+    dragX <= -threshold -> 1
+    dragX >= threshold -> -1
+    else -> 0
+}
 
 /**
  * Шапка: две стрелки и название месяца. Настроек здесь нет: они в «Данных».
@@ -1480,15 +1522,18 @@ private fun FeedLineView(
 }
 
 /**
- * Строка траты, найденной сверкой: «Без категории» на дне сверки, сумма как расход.
+ * Строка «Без категории» сверки на дне сверки: расход или доход по знаку разницы.
  *
- * Слова владельца 17.12: трата, найденная при сверке, должна стоять в ленте «Декабрь по дням»
- * на своём дне. Сумма уже входит в расход части через поправку сверки, строка только показывает её.
+ * Слова владельца 17.12: разница сверки пишется на дату сверки, как автоматические доходы
+ * и платежи; денег стало больше - доход, стало меньше - расход. Сумма уже входит в расход
+ * части через поправку сверки, строка только показывает её.
  */
 @Composable
 private fun ReconciledLine(date: Date, amount: Kop) {
+    val income = amount.v > 0L
+    val sign = if (income) "+" else "−"
     val money = moneyText(kotlin.math.abs(amount.v), com.wolfpaw.consigliere.core.Currencies.rub.code)
-    val talk = "Без категории, сверка, −" + money
+    val talk = "Без категории, сверка, " + sign + money
     Row(
         Modifier
             .fillMaxWidth()
@@ -1500,18 +1545,22 @@ private fun ReconciledLine(date: Date, amount: Kop) {
     ) {
         Box(
             Modifier.size(32.dp)
-                .background(Kit.Warn.copy(alpha = 0.14f), RoundedCornerShape(Kit.Radius)),
+                .background(if (income) Kit.Green.copy(alpha = 0.14f) else Kit.Warn.copy(alpha = 0.14f), RoundedCornerShape(Kit.Radius)),
             contentAlignment = Alignment.Center,
         ) {
-            CategoryIcon(categoryGlyph(""), categoryColor(""), 18.dp, label = "Без категории")
+            if (income) {
+                KitIconView(KitIcon.PLUS, Kit.Green, 16.dp)
+            } else {
+                CategoryIcon(categoryGlyph(""), categoryColor(""), 18.dp, label = "Без категории")
+            }
         }
         Column(Modifier.weight(1f)) {
             Text("Без категории", color = Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("сверка · " + dateLabel(date), color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
-            "−" + money,
-            color = Kit.Danger,
+            sign + money,
+            color = if (income) Kit.Green else Kit.Danger,
             fontSize = KitType.Emphasis.sp,
             fontWeight = FontWeight.SemiBold,
         )

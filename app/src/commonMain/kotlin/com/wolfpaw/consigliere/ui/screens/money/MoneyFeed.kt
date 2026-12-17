@@ -64,14 +64,14 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
     // Месяц без записей и без плана говорит словами: заголовок сегодняшнего дня с чертой
     // и пустотой под ним ничего не объясняет (B-79).
     if (now.ops.none { it.date in from..to } && now.flows.none { it.date in from..to } &&
-        now.reconcileSpends.none { it.date in from..to }
+        now.reconcileMoves.none { it.date in from..to }
     ) {
         return listOf(FeedLine.Nothing(nothingWords(now)))
     }
     val days = (
         now.ops.filter { it.date in from..to }.map { it.date } +
             now.flows.filter { it.date in from..to }.map { it.date } +
-            now.reconcileSpends.filter { it.date in from..to }.map { it.date } +
+            now.reconcileMoves.filter { it.date in from..to }.map { it.date } +
             listOfNotNull(now.today.takeIf { it in from..to })
         ).distinct().sorted()
     // В прошедшем месяце сворачивать нечего: там вся история. В текущем сворачиваем до тех пор,
@@ -84,14 +84,15 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
     val past = if (collapsed) days.filter { it < now.today && it in opDays } else emptyList()
     val pastDays = past.toSet()
     // Свёрнутая строка прошедших дней считает и ростки сверки: недостача это тоже трата дня.
-    val pastReconciled = now.reconcileSpends.filter { it.date in pastDays }
+    val pastReconciled = now.reconcileMoves.filter { it.date in pastDays }
     val pastOps = now.ops.count { it.date in pastDays } + pastReconciled.size
     val lines = ArrayList<FeedLine>(days.size + now.ops.size)
     if (past.isNotEmpty() && pastOps > 0) {
         // Свёрнутая строка прошедших дней складывает рубли, а не суммы разных валют.
         val spent = now.ops
             .filter { it.date in pastDays && it.amount.v < 0L }
-            .sumOf { -it.rubEquivalent(now.ownAccounts).v } + pastReconciled.sumOf { it.amount.v }
+            .sumOf { -it.rubEquivalent(now.ownAccounts).v } +
+            pastReconciled.filter { it.amount.v < 0L }.sumOf { -it.amount.v }
         lines += FeedLine.PastCollapsed(past.first(), past.last(), pastOps, Kop(spent))
     }
     // Раскрытые прошедшие дни получают свою строку «свернуть»: вернуть свёрнутый вид можно без прокрутки вверх.

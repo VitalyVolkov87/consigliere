@@ -45,8 +45,9 @@ data class ReconcileQuestion(
  * [moneyDeltaByMonth]: насколько реальные деньги отличаются от прогноза, минус уменьшает деньги месяца,
  * плюс увеличивает. Из этого пересчитывается ёмкость следующих месяцев.
  *
- * [correctionByPart]: поправка к расходу части (ключ, первый день части), из неё видно, сколько
- * в части реально израсходовано и сколько осталось «Без категории» (FIN-UNKNOWN-SPEND).
+ * [correctionByPart]: полная поправка к расходу части (ключ, первый день части): сколько
+ * в части реально израсходовано сверх нормы или недобрано (FIN-UNKNOWN-SPEND). Записи человека
+ * её не меняют, они уменьшают «Без категории» ([reconcileByDay]) и «не разложено по категориям».
  * Одна и та же разница не должна попадать и в деньги, и в расход дважды: [moneyDeltaByMonth] меняет план,
  * [correctionByPart] только объясняет состав уже случившегося.
  *
@@ -62,11 +63,11 @@ data class ReconcileResult(
     val questions: List<ReconcileQuestion> = emptyList(),
     val errors: List<String> = emptyList(),
     /**
-     * Недостачи, обнаруженные сверкой, по дням: дата наблюдения и положительная сумма траты
-     * «Без категории», которая добавилась к поправке части именно в этот день. Из этого лента
-     * «Декабрь по дням» показывает трату на дне сверки, а не только в объяснении части.
+     * Строки «Без категории» сверки по дням, со знаком денег: минус это расход на дне наблюдения,
+     * плюс это доход. Из них лента «Декабрь по дням» показывает строку на дне сверки, а не только
+     * в объяснении части.
      */
-    val spendByDay: Map<Date, Kop> = emptyMap(),
+    val reconcileByDay: Map<Date, Kop> = emptyMap(),
 ) {
     /** Разница по месяцу с учётом всех наблюдений. */
     fun moneyDelta(ym: YearMonth): Kop = moneyDeltaByMonth[ym] ?: Kop(0)
@@ -87,7 +88,10 @@ data class ReconcileResult(
  *    а нераспределённый остаток разносится по свободным счетам пропорционально положительным оценкам.
  *    Поэтому доход и норма жизни входят в оценку ровно один раз.
  * 3. Разница по свободному счёту это недостача «Без категории» (минус) или возврат и доход (плюс);
- *    она же меняет деньги месяца. Разница по накопительному счёту меняет только накопления.
+ *    она же меняет деньги месяца. На каждый день набора в ленте пишется своя строка «Без категории»
+ *    на дату сверки: расход минусом или доход плюсом. Записи человека, внесённые на даты между
+ *    сверками, вычитаются из этой строки (трата из расхода, доход из дохода) и куча тает,
+ *    а деньги месяца и поправка части от записей не меняются.
  * 4. Положительная разница сначала гасит недостачу этой части, накопленную в этом же вызове,
  *    остаток становится дополнительным доходом месяца.
  * 5. Наблюдение на будущую дату, раньше точки отсчёта или по счёту, которого нет, это ошибка ввода,
@@ -110,6 +114,8 @@ fun reconcile(
     val accounts = profile.accounts
     val byId = accounts.associateBy { it.id }
     val moves = accountMoves(profile, months, pending)
+    // Записи человека по счетам: из них видно, сколько «Без категории» он уже разобрал.
+    val opsByAccount = if (profile.ops.isEmpty()) emptyMap() else profile.ops.groupBy { it.account }
 
     val entries = ArrayList<ReconcileEntry>()
     val errors = ArrayList<String>()
@@ -117,7 +123,7 @@ fun reconcile(
     val byMonth = LinkedHashMap<YearMonth, Long>()
     val byPart = LinkedHashMap<Date, Long>()
     val byPartThrough = LinkedHashMap<Date, Date>()
-    val spendByDay = LinkedHashMap<Date, Long>()
+    val reconcileByDay = LinkedHashMap<Date, Long>()
     var savingsDelta = 0L
 
     // Последняя сверка по счёту: чистый остаток и день, на конец которого он известен.
@@ -163,6 +169,9 @@ fun reconcile(
             // Без прошлой сверки отсчёт начинается с самого дня наблюдения: иначе первая сверка через
             // полгода получала «где прошло больше дней» и уезжала в январь, а деньги месяца оставались.
             val first = seenOn[obs.account] == null
+            // Записи этого счёта объясняют разницу с дня прошлой сверки (включительно) по день
+            // перед этой: запись в день сверки идёт после сверки и уменьшает уже следующую.
+            val sinceMove = seenOn[obs.account] ?: profile.startDate
             val since = seenOn[obs.account] ?: obs.date
             val choice = partFor(months, since, obs.date)
             val card = acc.kind == Account.Kind.CREDIT_CARD
@@ -193,6 +202,7 @@ fun reconcile(
                 first = first,
                 savings = isSavings,
                 noRate = obs.account in dayBase.noRate,
+                sinceMove = sinceMove,
             )
             if (isSavings) savingsDelta += delta
             // В known остаток живёт в валюте счёта: следующий расчёт пересчитает его по своему курсу.
@@ -219,7 +229,8 @@ fun reconcile(
         // тратами «Без категории» (волна 328, `B-580`, слова владельца 17.12): общий итог дня
         // раскладывается по месяцам от точки начала до дня сверки пропорционально дням, чтобы прогноз
         // дошёл до введённого остатка. Записи человека в закрытом месяце уменьшают «Без категории»
-        // этого месяца, поэтому реальные траты уточняются сами.
+        // этого месяца, а поправка части остаётся полной долей: расход периода от записи не меняется
+        // (FIN-UNKNOWN-SPEND).
         val free = items.filter { !it.savings && !it.noRate && !it.card }
         val freeSum = free.sumOf { it.delta }
         val firstLate = free.isNotEmpty() && free.all { it.first } && months.any { it.ym < day.ym }
@@ -229,7 +240,7 @@ fun reconcile(
             val currentPart = free.firstOrNull { it.delta <= 0L }?.part ?: free.first().part
             spreadPastShortfall(
                 profile, months, currentPart, day, -freeSum,
-                byMonth, byPart, byPartThrough, spendByDay,
+                byMonth, byPart, byPartThrough, reconcileByDay,
             )
             // Свои деньги карты меняют деньги месяца как раньше: это переплата, а не трата на жизнь.
             items.filter { it.card && !it.noRate }.forEach { addByMonth(byMonth, it.part.start.ym, it.delta) }
@@ -242,6 +253,22 @@ fun reconcile(
                 }
                 addByMonth(byMonth, item.part.start.ym, item.delta)
             }
+            // Строка «Без категории» на день сверки: разница дня минус записи человека в промежутках
+            // между сверками. Трата уменьшает расход «Без категории» до нуля, доход уменьшает доход
+            // «Без категории» до нуля; перерасход записей кучей не становится (FIN-UNKNOWN-SPEND).
+            // Деньги месяца и поправка части от записей не меняются: запись уточняет состав.
+            val spentInDay = free.sumOf { item ->
+                opsSpendBetween(opsByAccount[item.account].orEmpty(), item.sinceMove, day)
+            }
+            val incomeInDay = free.sumOf { item ->
+                opsIncomeBetween(opsByAccount[item.account].orEmpty(), item.sinceMove, day)
+            }
+            val open = when {
+                freeSum < 0L -> minOf(0L, freeSum + spentInDay)
+                freeSum > 0L -> maxOf(0L, freeSum - incomeInDay)
+                else -> 0L
+            }
+            if (open != 0L) reconcileByDay[day] = (reconcileByDay[day] ?: 0L) + open
         }
         // Итог дня по каждой части: положительные разницы гасят недостачи того же дня и той же
         // части независимо от того, какой счёт обработан первым. Поправка части остаётся тратой
@@ -249,10 +276,6 @@ fun reconcile(
         for (partStart in dayParts) {
             val prev = byPart[partStart] ?: 0L
             val nextCorrection = minOf(0L, prev + (dayPartDeltas[partStart] ?: 0L))
-            // Насколько недостача части выросла именно этим днём: положительные разницы того же дня
-            // её уже погасили, а погашение прошлой недостачи тратой дня не считается.
-            val added = maxOf(0L, -nextCorrection) - maxOf(0L, -prev)
-            if (added > 0L) spendByDay[day] = (spendByDay[day] ?: 0L) + added
             if (nextCorrection == 0L) {
                 byPart.remove(partStart)
                 byPartThrough.remove(partStart)
@@ -271,7 +294,7 @@ fun reconcile(
         savingsDelta = Kop(savingsDelta),
         questions = questions,
         errors = errors,
-        spendByDay = spendByDay.filterValues { it > 0L }.mapValues { Kop(it.value) },
+        reconcileByDay = reconcileByDay.filterValues { it != 0L }.mapValues { Kop(it.value) },
     )
 }
 
@@ -279,9 +302,10 @@ fun reconcile(
  * Недостача первой сверки на позднюю дату раскладывается по прошлым месяцам (волна 328, `B-580`).
  *
  * Сумма [shortfall] делится по дням от точки начала расчёта до дня наблюдения включительно. Доля месяца
- * уменьшает деньги этого месяца и становится поправкой его последней части (у текущего месяца, частью
- * наблюдения). Реальные траты человека в месяце уже объясняют часть недостачи, поэтому «Без категории»
- * этого месяца равно доле минус записанные траты и пересчитывается само при их уточнении.
+ * уменьшает деньги этого месяца и становится полной поправкой его последней части (у текущего месяца,
+ * частью наблюдения). Реальные траты человека в месяце уже объясняют часть недостачи, поэтому строка
+ * «Без категории» этого месяца равна доле минус записанные траты и пересчитывается сама при их
+ * уточнении; поправка части от записей не меняется (FIN-UNKNOWN-SPEND).
  */
 private fun spreadPastShortfall(
     profile: Profile,
@@ -292,7 +316,7 @@ private fun spreadPastShortfall(
     byMonth: MutableMap<YearMonth, Long>,
     byPart: MutableMap<Date, Long>,
     byPartThrough: MutableMap<Date, Date>,
-    spendByDay: MutableMap<Date, Long>,
+    reconcileByDay: MutableMap<Date, Long>,
 ) {
     val from = profile.startDate
     val span = months.filter { it.ym >= from.ym && it.ym <= on.ym }
@@ -310,27 +334,52 @@ private fun spreadPastShortfall(
         if (share <= 0L) return@forEachIndexed
         addByMonth(byMonth, m.ym, -share)
         val cutoff = if (m.ym == on.ym) on else m.ym.last
-        val real = spendInMonth(profile.ops, m.ym, cutoff)
-        val unknown = (share - real).coerceAtLeast(0L)
-        if (unknown <= 0L) return@forEachIndexed
+        // Записи месяца до дня сверки (сам день сверки идёт после сверки): траты объясняют часть
+        // недостачи, «Без категории» становится меньше, но не отрицательным.
+        val monthFrom = if (m.ym == from.ym) from else m.ym.first
+        val monthTo = if (m.ym == on.ym) on else m.ym.last.plusDays(1)
+        val real = opsSpendInMonth(profile.ops, m.ym, monthFrom, monthTo)
         val part = if (m.ym == on.ym) currentPart else m.parts.lastOrNull() ?: currentPart
-        val prev = byPart[part.start] ?: 0L
-        byPart[part.start] = prev - unknown
+        // Поправка части это полная доля недостачи: расход периода от записей не меняется
+        // (FIN-UNKNOWN-SPEND), запись только объясняет его состав.
+        byPart[part.start] = (byPart[part.start] ?: 0L) - share
         byPartThrough[part.start] = minOf(part.end, cutoff)
-        val day = if (m.ym == on.ym) on else m.ym.last
-        spendByDay[day] = (spendByDay[day] ?: 0L) + unknown
+        val unknown = (share - real).coerceAtLeast(0L)
+        if (unknown > 0L) {
+            val day = if (m.ym == on.ym) on else m.ym.last
+            reconcileByDay[day] = (reconcileByDay[day] ?: 0L) - unknown
+        }
     }
 }
 
-/** Записанные траты человека в месяце [ym] по день [cutoff] включительно: положительная сумма. */
-private fun spendInMonth(ops: List<Op>, ym: YearMonth, cutoff: Date): Long {
+/** Записанная трата в копейках положительной суммой: трата, комиссия, снятие с минусом. */
+private fun opSpend(op: Op): Long = when (op.kind) {
+    OpKind.SPEND, OpKind.FEE, OpKind.CARD_CASH -> if (op.amount.v < 0L) -op.amount.v else 0L
+    else -> 0L
+}
+
+/** Записанный доход в копейках положительной суммой. Возврат и переводы доходом не считаются. */
+private fun opIncome(op: Op): Long = if (op.kind == OpKind.INCOME && op.amount.v > 0L) op.amount.v else 0L
+
+/** Записанные траты по счёту за дни с [from] включительно по [to] не включая. */
+private fun opsSpendBetween(ops: List<Op>, from: Date, to: Date): Long {
+    var sum = 0L
+    ops.forEach { op -> if (op.date >= from && op.date < to) sum += opSpend(op) }
+    return sum
+}
+
+/** Записанные доходы по счёту за дни с [from] включительно по [to] не включая. */
+private fun opsIncomeBetween(ops: List<Op>, from: Date, to: Date): Long {
+    var sum = 0L
+    ops.forEach { op -> if (op.date >= from && op.date < to) sum += opIncome(op) }
+    return sum
+}
+
+/** Записанные траты в месяце [ym] с [from] по [to] не включая. */
+private fun opsSpendInMonth(ops: List<Op>, ym: YearMonth, from: Date, to: Date): Long {
     var sum = 0L
     ops.forEach { op ->
-        if (op.date.ym != ym || op.date > cutoff) return@forEach
-        when (op.kind) {
-            OpKind.SPEND, OpKind.CARD_CASH, OpKind.FEE -> if (op.amount.v < 0L) sum += -op.amount.v
-            else -> Unit
-        }
+        if (op.date.ym == ym && op.date >= from && op.date < to) sum += opSpend(op)
     }
     return sum
 }
@@ -364,6 +413,8 @@ private class DayItem(
     val first: Boolean,
     val savings: Boolean,
     val noRate: Boolean,
+    /** С какого дня записи этого счёта объясняют разницу: прошлая сверка или начало расчёта. */
+    val sinceMove: Date,
 )
 
 /** Часть, в которую попадает разница, и сколько частей она задевает: больше одной значит выбор неочевиден. */

@@ -18,12 +18,12 @@ enum class PeriodResult { LEFT, ECONOMY, OVERSHED }
 sealed interface DayRow {
     data class Planned(val flow: Flow) : DayRow
     data class Recorded(val op: Op) : DayRow
-    /** Недостача, обнаруженная сверкой в этот день: трата «Без категории» положительной суммой. */
+    /** Строка «Без категории» сверки в этот день: минус это расход, плюс это доход. */
     data class Reconciled(val date: Date, val amount: Kop) : DayRow
 }
 
-/** Трата «Без категории», найденная сверкой: день наблюдения и положительная сумма недостачи. */
-data class ReconcileSpend(val date: Date, val amount: Kop)
+/** Строка «Без категории» сверки: день наблюдения и сумма со знаком денег (минус расход, плюс доход). */
+data class ReconcileMove(val date: Date, val amount: Kop)
 
 /**
  * Плановая строка месяца: доход или обязательство. [planned] - исполняется по плану без участия человека
@@ -79,8 +79,8 @@ class MoneyView(
      * Экран показывает те, что попадают в его месяц и часть: остальные ждут своего месяца.
      */
     val shorts: List<AccountShort> = emptyList(),
-    /** Недостачи сверки этого месяца по дням: из них в ленте дня появляется трата «Без категории». */
-    val reconcileSpends: List<ReconcileSpend> = emptyList(),
+    /** Строки «Без категории» сверки этого месяца по дням: из них в ленте дня появляется строка сверки. */
+    val reconcileMoves: List<ReconcileMove> = emptyList(),
 ) {
     val parts: List<MonthPart> get() = month.parts
     val isPast: Boolean get() = ym < today.ym
@@ -228,12 +228,12 @@ class MoneyView(
         flows.filter { it.date == d && it.kind == FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
         flows.filter { it.date == d && it.kind != FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
         opsOn(d).forEach { add(DayRow.Recorded(it)) }
-        reconcileSpends.filter { it.date == d }.forEach { add(DayRow.Reconciled(it.date, it.amount)) }
+        reconcileMoves.filter { it.date == d }.forEach { add(DayRow.Reconciled(it.date, it.amount)) }
     }
 
     /** Дни месяца, о которых есть что показать: записи, план, сверка, сегодня. */
     val days: List<Date>
-        get() = (flows.map { it.date } + ops.map { it.date } + reconcileSpends.map { it.date } +
+        get() = (flows.map { it.date } + ops.map { it.date } + reconcileMoves.map { it.date } +
             listOfNotNull(today.takeIf { it.ym == ym }))
             .distinct()
             .sorted()

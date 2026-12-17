@@ -2209,9 +2209,9 @@ internal fun Engine.goalNowNeed(
             observations = profile.observations,
             transfers = transfers.filter { it.date.ym == mb.ym },
             shorts = accountShorts,
-            reconcileSpends = reconciliation.spendByDay
+            reconcileMoves = reconciliation.reconcileByDay
                 .filterKeys { it.ym == mb.ym }
-                .map { ReconcileSpend(it.key, it.value) }
+                .map { ReconcileMove(it.key, it.value) }
                 .sortedBy { it.date },
         )
     }
