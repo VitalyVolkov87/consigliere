@@ -36,6 +36,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.WithholdId
 import com.wolfpaw.consigliere.core.model.WithholdKind
 import com.wolfpaw.consigliere.core.model.Withholding
+import com.wolfpaw.consigliere.core.model.withholdingsInDisplayOrder
 import com.wolfpaw.consigliere.core.rub
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -85,7 +86,7 @@ fun WithholdingsSheet(state: AppState, onClose: () -> Unit) {
                     KitTitle("Из заработка и пенсии")
                     // База удержания определена владельцем 14.12 (`B-538`): заработок и пенсия.
                     KitLabel("Считается с аванса, зарплаты, премий, больничных, отпускных и пенсии. Аренда, кэшбэк и проценты по вкладу в базу не входят.")
-                    profile.withholdings.forEach { w ->
+                    profile.withholdingsInDisplayOrder().forEach { w ->
                         val how = when {
                             w.shareBp.v > 0 && w.amount.v > 0 -> com.wolfpaw.consigliere.ui.screens.money.bpText(w.shareBp) + " % и " + rubText(w.amount) + "\u00A0₽"
                             w.shareBp.v > 0 -> com.wolfpaw.consigliere.ui.screens.money.bpText(w.shareBp) + " %"

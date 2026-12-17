@@ -32,6 +32,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.CalendarEdit
 import com.wolfpaw.consigliere.core.model.JobId
+import com.wolfpaw.consigliere.core.model.jobsInDisplayOrder
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -59,7 +60,7 @@ fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (profile.jobs.size > 1) {
                 com.wolfpaw.consigliere.ui.kit.KitChipFlow(Modifier.testTag("calendar-job-pick")) {
-                    profile.jobs.forEach { j ->
+                    profile.jobsInDisplayOrder().forEach { j ->
                         com.wolfpaw.consigliere.ui.kit.KitChip(
                             j.name,
                             selected = j.id == job?.id,

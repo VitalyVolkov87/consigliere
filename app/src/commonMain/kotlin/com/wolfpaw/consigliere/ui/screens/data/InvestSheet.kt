@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.core.model.portfoliosInDisplayOrder
+import com.wolfpaw.consigliere.core.model.toolsInDisplayOrder
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitEmpty
@@ -68,7 +70,7 @@ private fun ToolsContent(state: AppState, onTool: (String) -> Unit, title: Boole
     if (profile.tools.isEmpty()) {
         KitEmpty("Пока пусто. Акции, биткоин, вклад или валюта: добавьте и задайте свою доходность.")
     } else {
-        profile.tools.forEach { tool ->
+        profile.toolsInDisplayOrder().forEach { tool ->
             KitRow(tool.name, value = toolRowText(tool, profile.accounts), wide = true, onClick = { onTool(tool.id.v) })
         }
     }
@@ -96,7 +98,7 @@ private fun PortfoliosContent(
     if (profile.portfolios.isEmpty()) {
         KitEmpty("Пока пусто. Портфель это несколько вложений с долями: из них видно пессимистичный, базовый и оптимистичный год.")
     } else {
-        profile.portfolios.forEach { portfolio ->
+        profile.portfoliosInDisplayOrder().forEach { portfolio ->
             KitRow(
                 portfolio.name,
                 value = portfolioRowText(portfolio, profile.tools),

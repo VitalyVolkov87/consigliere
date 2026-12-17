@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.JobId
+import com.wolfpaw.consigliere.core.model.jobsInDisplayOrder
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -92,7 +93,7 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
             }
         }
 
-        profile.jobs.forEach { job ->
+        profile.jobsInDisplayOrder().forEach { job ->
             val pays = engine.vacationPays(job.id)
             if (pays.isEmpty()) return@forEach
             KitCard {

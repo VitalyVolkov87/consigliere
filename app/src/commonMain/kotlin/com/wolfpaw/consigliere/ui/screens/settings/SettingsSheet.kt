@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.engine.DeductionRule
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.MortgageDeduction
 import com.wolfpaw.consigliere.core.model.cashAccountId
 import com.wolfpaw.consigliere.core.model.computedStart
@@ -327,7 +328,7 @@ fun SettingsSheet(
                     // Варианта «Без счёта» больше нет (решение 05.12, `B-314`): доход без привязки
                     // падает на «Наличные», и выбор показывает этот счёт сразу.
                     KitLabel("Счёт, на который приходит возврат")
-                    val accounts = state.profile?.accounts.orEmpty()
+                    val accounts = state.profile?.accountsInDisplayOrder().orEmpty()
                     val cashId = state.profile?.cashAccountId()
                     ChoiceChips<AccountId?>(
                         options = accounts.map { it.id },

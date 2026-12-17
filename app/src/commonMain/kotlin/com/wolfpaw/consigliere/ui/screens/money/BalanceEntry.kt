@@ -49,6 +49,7 @@ import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.fmtPpm
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Observation
 import com.wolfpaw.consigliere.core.model.ObservationId
@@ -126,7 +127,7 @@ internal fun balanceRows(
     profile: Profile,
     on: Date,
     estimates: Map<AccountId, com.wolfpaw.consigliere.core.engine.AccountEstimate>,
-): List<BalanceRow> = profile.accounts.map { acc ->
+): List<BalanceRow> = profile.accountsInDisplayOrder().map { acc ->
     val seen = lastObservation(profile, acc.id, on)
     val card = acc.kind == Account.Kind.CREDIT_CARD
     val est = estimates[acc.id]
@@ -922,7 +923,7 @@ private fun ErrorLine(message: String) {
 /** Счета, которые ни разу не сверяли (2.24): по ним числа остаются прогнозом. */
 @Composable
 private fun UncheckedCard(profile: Profile, on: Date) {
-    val rest = profile.accounts.filter { lastObservation(profile, it.id, on) == null }
+    val rest = profile.accountsInDisplayOrder().filter { lastObservation(profile, it.id, on) == null }
     if (rest.isEmpty()) return
     Column(
         Modifier

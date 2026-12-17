@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.SavingsMode
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.goalOrderOn
 import com.wolfpaw.consigliere.core.model.withGoalInFeed
 import com.wolfpaw.consigliere.ui.AppState
@@ -87,7 +88,7 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
         return
     }
 
-    val savingsAccounts = profile.accounts.filter { it.savings }
+    val savingsAccounts = profile.accountsInDisplayOrder().filter { it.savings }
     val accountsSummary = if (savingsAccounts.isEmpty()) {
         "пока не отмечены"
     } else {
@@ -126,7 +127,7 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
             open = accountsOpen,
             onToggle = { accountsOpen = !accountsOpen },
         ) {
-            profile.accounts.forEach { account -> SavingsAccountRow(state, account) }
+            profile.accountsInDisplayOrder().forEach { account -> SavingsAccountRow(state, account) }
             KitButton(
                 "Завести счёт",
                 Modifier.fillMaxWidth().testTag("savings-account-add"),

@@ -82,6 +82,7 @@ import com.wolfpaw.consigliere.core.engine.levelChange
 import com.wolfpaw.consigliere.core.engine.partSpend
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.categoryIdFor
@@ -333,7 +334,7 @@ fun OpSheet(
     onClose: () -> Unit,
 ) {
     val profile = state.profile ?: return
-    val accounts = profile.accounts.filter { !it.savings }
+    val accounts = profile.accountsInDisplayOrder().filter { !it.savings }
     var type by remember { mutableStateOf(startType) }
     var amountText by remember { mutableStateOf(startAmount?.let { rubText(it) } ?: "") }
     // Погасить карту целиком: сумма не задаётся, её посчитает день платежа (`B-260`).
@@ -813,12 +814,12 @@ fun OpSheet(
                 }
                 OpType.TRANSFER -> {
                     OpLabel("Откуда")
-                    OpAccountChips(profile.accounts, account) { picked ->
+                    OpAccountChips(profile.accountsInDisplayOrder(), account) { picked ->
                         account = picked
                         hint = null
                     }
                     OpLabel("Куда")
-                    OpAccountChips(profile.accounts.filter { it.id != account }, toAccount) { picked ->
+                    OpAccountChips(profile.accountsInDisplayOrder().filter { it.id != account }, toAccount) { picked ->
                         toAccount = picked
                         hint = null
                     }
@@ -923,7 +924,7 @@ fun OpSheet(
                     }
                     // Наличные приходят на свой счёт: без него они бы на счёт не попали.
                     OpLabel(CASH_RECEIVER_HINT)
-                    val receivers = profile.accounts.filter { it.kind != Account.Kind.CREDIT_CARD }
+                    val receivers = profile.accountsInDisplayOrder().filter { it.kind != Account.Kind.CREDIT_CARD }
                     if (receivers.isEmpty()) {
                         OpNote("Заведите счёт, куда зачислять наличные.")
                     } else {

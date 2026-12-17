@@ -44,10 +44,12 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Bonus
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Cycle
 import com.wolfpaw.consigliere.core.model.Job
+import com.wolfpaw.consigliere.core.model.jobsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.JobTerms
 import com.wolfpaw.consigliere.core.model.Profile
@@ -124,7 +126,7 @@ fun JobsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
             if (profile.jobs.isEmpty()) {
                 KitLabel("Работ пока нет: план считается без дохода, а работа добавится позже.")
             }
-            profile.jobs.forEach { job -> JobCard(job, profile.accounts) { editing = job } }
+            profile.jobsInDisplayOrder().forEach { job -> JobCard(job, profile.accounts) { editing = job } }
 
             message?.let { text ->
                 Text(
@@ -568,7 +570,7 @@ private fun JobForm(
                 if (profile.accounts.isEmpty()) {
                     EditNote(noAccountsHint())
                 } else {
-                    val accountChoices: List<AccountId?> = accountIdsOf(profile.accounts)
+                    val accountChoices: List<AccountId?> = accountIdsOf(profile.accountsInDisplayOrder())
                     ChoiceChips(
                         options = accountChoices,
                         selected = account,

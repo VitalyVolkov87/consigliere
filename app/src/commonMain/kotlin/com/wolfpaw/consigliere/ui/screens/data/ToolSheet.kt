@@ -41,6 +41,7 @@ import com.wolfpaw.consigliere.core.model.InvestmentKind
 import com.wolfpaw.consigliere.core.model.InvestmentTool
 import com.wolfpaw.consigliere.core.model.NewIds
 import com.wolfpaw.consigliere.core.model.ToolId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.YieldBp
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -198,7 +199,7 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
             KitLabel("Счёт, где лежат деньги")
             KitChipFlow(Modifier.testTag("tool-account")) {
                 KitChip("Без счёта", account == null, tag = "tool-account-none") { account = null; error = null }
-                profile.accounts
+                profile.accountsInDisplayOrder()
                     .filter { it.kind != com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD }
                     .forEach { a ->
                         KitChip(a.name, account == a.id, tag = "tool-account-" + a.id.v) {

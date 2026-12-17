@@ -1,7 +1,5 @@
 package com.wolfpaw.consigliere.ui.screens.goals
 
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,19 +12,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
@@ -36,10 +28,12 @@ import com.wolfpaw.consigliere.core.goal.monthsWord
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.LoanQueue
+import com.wolfpaw.consigliere.core.model.loansInDisplayOrder
 import com.wolfpaw.consigliere.core.model.goalKeyExists
 import com.wolfpaw.consigliere.core.model.goalOrderOn
 import com.wolfpaw.consigliere.core.model.withGoalInFeed
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.kit.DragHandle
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -57,7 +51,6 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.MoneyRow
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitlePrepositional
-import kotlin.math.roundToInt
 
 /**
  * Лист «Порядок целей»: активные ступени сверху вниз в порядке денег. Убрать ступень из ленты
@@ -341,7 +334,7 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
             if (profile.loans.isEmpty()) {
                 KitLabel("Кредитов пока нет: они заводятся в «Данных».")
             }
-            profile.loans.forEach { loan ->
+            profile.loansInDisplayOrder().forEach { loan ->
                 val other = profile.loanQueues.firstOrNull { q ->
                     q.id != queue?.id && loan.id in q.loans
                 }
@@ -444,51 +437,3 @@ internal fun nextQueueId(queues: List<LoanQueue>): String {
 /** Кредит по ключу очереди: нужен экрану, чтобы показать состав ступени. */
 internal fun loansOfQueue(loans: List<LoanId>, queue: LoanQueue): List<LoanId> =
     queue.loans.filter { it in loans }
-
-/**
- * Ручка перетаскивания ступени (`B-363`): ≡ слева от названия.
- *
- * Тянуть можно вверх или вниз на несколько ступеней: смещение делится на шаг строки (высота
- * карточки плюс промежуток), и на отпускании ступень встаёт на новое место. Последний обработчик
- * берётся через [rememberUpdatedState]: после первой перестановки следующий жест двигает уже
- * новую ступень, а не прежнюю.
- */
-@Composable
-internal fun DragHandle(title: String, index: Int, stepPx: Float, onMove: (Int) -> Unit) {
-    val latestOnMove by rememberUpdatedState(onMove)
-    val latestStepPx by rememberUpdatedState(stepPx)
-    var dragging by remember { mutableStateOf(false) }
-    var offset by remember { mutableStateOf(0f) }
-    Box(
-        Modifier
-            .size(Kit.Touch)
-            .background(if (dragging) Kit.Selected else Kit.Surface)
-            .testTag("order-handle-" + index)
-            .semantics {
-                contentDescription = "Перетащить «" + title + "»: выше или ниже"
-                customActions = listOf(
-                    CustomAccessibilityAction("Поднять выше") { onMove(-1); true },
-                    CustomAccessibilityAction("Опустить ниже") { onMove(1); true },
-                )
-            }
-            .pointerInput(index) {
-                detectDragGestures(
-                    onDragStart = { dragging = true; offset = 0f },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        offset += amount.y
-                    },
-                    onDragEnd = {
-                        dragging = false
-                        val steps = (offset / latestStepPx).roundToInt()
-                        if (steps != 0) latestOnMove(steps)
-                        offset = 0f
-                    },
-                    onDragCancel = { dragging = false; offset = 0f },
-                )
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        KitTitle("≡", Modifier.clearAndSetSemantics { })
-    }
-}

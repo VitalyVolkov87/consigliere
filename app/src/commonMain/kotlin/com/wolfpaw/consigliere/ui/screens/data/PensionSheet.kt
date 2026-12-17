@@ -17,9 +17,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.NewIds
 import com.wolfpaw.consigliere.core.model.Pension
+import com.wolfpaw.consigliere.core.model.pensionsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.PensionId
 import com.wolfpaw.consigliere.core.model.PensionIndexation
 import com.wolfpaw.consigliere.core.model.PensionKind
@@ -71,7 +73,7 @@ fun PensionsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) 
             } else {
                 KitCard {
                     KitTitle("Из выписки СФР")
-                    profile.pensions.forEach { p ->
+                    profile.pensionsInDisplayOrder().forEach { p ->
                         KitRow(pensionTitle(p), value = pensionRowText(p, state.asOf), onClick = { editing = p.id.v })
                         if (p.indexations.isNotEmpty()) {
                             KitLabel(indexationsText(p.indexations))
@@ -148,7 +150,7 @@ private fun PensionForm(state: AppState, existing: Pension?, onClose: () -> Unit
                 EditNote(noAccountsHint())
             } else {
                 // Счёт у пенсии обязателен (решение владельца 29.11, `B-136`): пустого варианта нет.
-                val accountChoices: List<AccountId?> = accountIdsOf(profile.accounts)
+                val accountChoices: List<AccountId?> = accountIdsOf(profile.accountsInDisplayOrder())
                 ChoiceChips(
                     options = accountChoices,
                     selected = account,

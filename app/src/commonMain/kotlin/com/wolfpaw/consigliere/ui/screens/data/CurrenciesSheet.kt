@@ -26,6 +26,7 @@ import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.fmtPpm
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.Rate
 import com.wolfpaw.consigliere.core.parsePpm
@@ -92,7 +93,7 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
                     color = if (rate.missing) Kit.Warn else Kit.Muted,
                 )
                 // Связанные счета: видно, какие суммы зависят от этого курса.
-                val used = profile.accounts.filter { Currencies.code(it.currency) == code }
+                val used = profile.accountsInDisplayOrder().filter { Currencies.code(it.currency) == code }
                 if (used.isNotEmpty()) {
                     KitLabel("Счета в этой валюте: " + used.joinToString(", ") { it.name })
                     used.forEach { a ->
@@ -111,7 +112,7 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
                             .heightIn(min = com.wolfpaw.consigliere.ui.kit.Kit.Touch)
                             .accessibleClick(
                                 onClick = {
-                                    val used = profile.accounts.filter { Currencies.code(it.currency) == code }
+                                    val used = profile.accountsInDisplayOrder().filter { Currencies.code(it.currency) == code }
                                     val last = history(profile.rates, code).size == 1
                                     if (last && used.isNotEmpty()) {
                                         removing = code to r
@@ -174,7 +175,7 @@ fun CurrenciesSheet(state: AppState, onClose: () -> Unit) {
     }
 
     removing?.let { (code, rate) ->
-        val used = profile.accounts.filter { Currencies.code(it.currency) == code }
+        val used = profile.accountsInDisplayOrder().filter { Currencies.code(it.currency) == code }
         KitConfirm(
             tag = "rate-remove-dialog",
             title = "Убрать последний курс " + code + "?",
@@ -201,14 +202,14 @@ internal fun history(rates: List<Rate>, currency: String): List<Rate> =
  * Порядок справочника, а неслучайный: так список не прыгает при каждой правке.
  */
 internal fun rateCurrencies(profile: Profile): List<String> {
-    val used = profile.accounts.map { Currencies.code(it.currency) } + profile.rates.map { Currencies.code(it.currency) }
+    val used = profile.accountsInDisplayOrder().map { Currencies.code(it.currency) } + profile.rates.map { Currencies.code(it.currency) }
     val wanted = used.filter { it != Currencies.rub.code }.toSet()
     return Currencies.all.map { it.code }.filter { it in wanted } + wanted.filter { !Currencies.known(it) }.sorted()
 }
 
 /** Счета в чужой валюте, у которых курса нет вовсе: для подсказки в «Данных» и на главном. */
 internal fun accountsWithoutRate(profile: Profile, on: Date): List<Account> =
-    profile.accounts.filter { account ->
+    profile.accountsInDisplayOrder().filter { account ->
         Currencies.code(account.currency) != Currencies.rub.code && rateFor(profile.rates, account.currency, on).missing
     }
 

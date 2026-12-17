@@ -41,6 +41,7 @@ import com.wolfpaw.consigliere.core.engine.unboundOf
 import com.wolfpaw.consigliere.core.fmtMoney
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.AccountChange
 import com.wolfpaw.consigliere.core.model.CardChange
@@ -90,7 +91,13 @@ import com.wolfpaw.consigliere.ui.screens.money.parseDateText
  * с него можно только перевести деньги. Поэтому удаление счёта с привязками запрещено и объяснено словами.
  */
 @Composable
-fun AccountsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
+fun AccountsSheet(
+    state: AppState,
+    onClose: () -> Unit,
+    openId: String? = null,
+    /** Открыть только один вид счетов: так карточка «Кредитные карты» ведёт в свой список. */
+    onlyKind: Account.Kind? = null,
+) {
     // Открытие с выбранного счёта: строка списка и карточка карты ведут в ту же форму.
     var editing by remember { mutableStateOf<String?>(openId) }
     var adding by remember { mutableStateOf(false) }
@@ -105,6 +112,7 @@ fun AccountsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) 
             state = state,
             account = current,
             initialError = if (adding) reuseProblem else null,
+            initialKind = onlyKind ?: Account.Kind.ACCOUNT,
             onClose = { editing = null; adding = false; reuseProblem = null },
             onDelete = { acc ->
                 val problem = usageOf(profile, acc.id)
@@ -122,33 +130,44 @@ fun AccountsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) 
         return
     }
 
-    ExplainSheet("Счета", onClose) {
+    ExplainSheet(onlyKind?.title ?: "Счета", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            if (profile.accounts.isEmpty()) {
+            val accounts = profile.accountsInDisplayOrder()
+            if (onlyKind == null && accounts.isEmpty()) {
                 KitLabel("Ни одного счёта: деньги считаются общей суммой, заводить счёт необязательно.")
             }
-            accountKinds.forEach { kind ->
-                group(state, kind, profile.accounts.filter { it.kind == kind }) { editing = it }
+            if (onlyKind != null && accounts.none { it.kind == onlyKind }) {
+                KitLabel("нет")
+            }
+            val kinds = if (onlyKind != null) listOf(onlyKind) else accountKinds
+            kinds.forEach { kind ->
+                group(state, kind, accounts.filter { it.kind == kind }) { editing = it }
             }
 
             message?.let {
                 Text(it, Modifier.fillMaxWidth().testTag("accounts-message"), color = Kit.Danger, fontSize = KitType.Label.sp, lineHeight = 18.sp)
             }
-            KitButton("Добавить счёт", Modifier.fillMaxWidth().testTag("accounts-add"), fullWidth = true) { adding = true }
-            // Сводка «Без счёта» (решение владельца 29.11, `B-115`): что ещё не привязано и что с этим делать.
-            val unbound = unboundOf(profile)
-            if (!unbound.empty) {
-                KitCard {
-                    KitTitle(UNBOUND_TITLE)
-                    KitLabel(unboundCountLine(unbound.count), Modifier.testTag("accounts-unbound"))
-                    KitLabel(unboundKindsLine(unbound.parts))
-                    KitLabel(unboundHint())
+            KitButton(
+                if (onlyKind == null) "Добавить счёт" else "Добавить карту",
+                Modifier.fillMaxWidth().testTag("accounts-add"),
+                fullWidth = true,
+            ) { adding = true }
+            if (onlyKind == null) {
+                // Сводка «Без счёта» (решение владельца 29.11, `B-115`): что ещё не привязано и что с этим делать.
+                val unbound = unboundOf(profile)
+                if (!unbound.empty) {
+                    KitCard {
+                        KitTitle(UNBOUND_TITLE)
+                        KitLabel(unboundCountLine(unbound.count), Modifier.testTag("accounts-unbound"))
+                        KitLabel(unboundKindsLine(unbound.parts))
+                        KitLabel(unboundHint())
+                    }
                 }
+                KitLabel(
+                    "Накопления это галочка счёта, а не вид. Счёт с галочкой не входит в сумму на жизнь: " +
+                        "платить с него нельзя, можно только перевести деньги на другой счёт.",
+                )
             }
-            KitLabel(
-                "Накопления это галочка счёта, а не вид. Счёт с галочкой не входит в сумму на жизнь: " +
-                    "платить с него нельзя, можно только перевести деньги на другой счёт.",
-            )
         }
     }
 }
@@ -256,12 +275,14 @@ internal fun AccountForm(
     initialError: String? = null,
     /** Новый счёт сразу с галочкой «Накопления»: так его заводит лист «Накопления». */
     initialSavings: Boolean = false,
+    /** Вид нового счёта: лист «Кредитные карты» заводит сразу карту. */
+    initialKind: Account.Kind = Account.Kind.ACCOUNT,
     onClose: () -> Unit,
     onDelete: (Account) -> Unit,
 ) {
     val isNew = account == null
     val profile = state.profile ?: return
-    val startKind = account?.kind ?: Account.Kind.ACCOUNT
+    val startKind = account?.kind ?: initialKind
     var name by remember { mutableStateOf(account?.name ?: "") }
     var bank by remember { mutableStateOf(account?.bank ?: "") }
     var colorIndex by remember { mutableStateOf(account?.colorIndex ?: 0) }

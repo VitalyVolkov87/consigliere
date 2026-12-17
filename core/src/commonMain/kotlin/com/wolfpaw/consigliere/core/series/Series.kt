@@ -4,12 +4,14 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.DisplayList
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.SeriesAction
 import com.wolfpaw.consigliere.core.model.SeriesException
 import com.wolfpaw.consigliere.core.model.SeriesId
 import com.wolfpaw.consigliere.core.model.SeriesVersion
+import com.wolfpaw.consigliere.core.model.orderedForDisplay
 
 /**
  * Одно вхождение серии: что и когда случится по правилам версий и исключений.
@@ -194,6 +196,10 @@ fun Profile.seriesEntries(from: Date, until: Date): List<SeriesEntry> =
 
 /** Серии профиля по порядку первого появления: подпись и порядок строк на экране. */
 fun Profile.seriesIds(): List<SeriesId> = seriesVersions.map { it.seriesId }.distinct()
+
+/** Серии в порядке отображения, который человек задал в «Данных» (`B-585`). Расчёт порядок не меняет. */
+fun Profile.seriesIdsInDisplayOrder(): List<SeriesId> =
+    orderedForDisplay(seriesIds(), displayOrder[DisplayList.SERIES]) { it.v }
 
 /** Версия серии с самым первым началом: по ней берутся подпись и вид для списка. */
 fun Profile.seriesFirstVersion(seriesId: SeriesId): SeriesVersion? =

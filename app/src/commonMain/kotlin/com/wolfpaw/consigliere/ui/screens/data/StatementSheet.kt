@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.imports.ImportLine
 import com.wolfpaw.consigliere.core.imports.ImportStatus
@@ -59,8 +60,8 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 @Composable
 fun StatementSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val accounts = remember(profile.accounts) {
-        profile.accounts.filter { !it.savings && it.currency == "RUB" }
+    val accounts = remember(profile.accounts, profile.displayOrder) {
+        profile.accountsInDisplayOrder().filter { !it.savings && it.currency == "RUB" }
     }
     var text by remember { mutableStateOf("") }
     var fileName by remember { mutableStateOf("") }

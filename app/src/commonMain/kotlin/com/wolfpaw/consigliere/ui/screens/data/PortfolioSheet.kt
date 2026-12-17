@@ -34,6 +34,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.InvestmentTool
 import com.wolfpaw.consigliere.core.model.NewIds
 import com.wolfpaw.consigliere.core.model.Op
@@ -100,9 +101,9 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
     var transferAmount by remember { mutableStateOf("") }
     var transferHint by remember { mutableStateOf<String?>(null) }
     val sumBp = tools.sumOf { tool -> parseShareBp(shares[tool.id.v].orEmpty())?.v ?: 0 }
-    val brokers = profile.accounts.filter { it.kind == Account.Kind.BROKER }
+    val brokers = profile.accountsInDisplayOrder().filter { it.kind == Account.Kind.BROKER }
     // Источник перевода это любой свой счёт, кроме карты и самого брокерского счёта: переводить самому себе нечего.
-    val sources = profile.accounts.filter { it.kind != Account.Kind.CREDIT_CARD && it.id !in picked }
+    val sources = profile.accountsInDisplayOrder().filter { it.kind != Account.Kind.CREDIT_CARD && it.id !in picked }
     val sourceId = transferFrom?.takeIf { chosen -> sources.any { it.id == chosen } } ?: sources.firstOrNull()?.id
 
     ExplainSheet(if (existing == null) "Новый портфель" else existing.name, onClose) {
@@ -145,7 +146,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
                     KitLabel("Счетов нет. Заведите их в «Данных», раздел «Счета»: без счёта портфель останется расчётом без денег.")
                 } else {
                     KitChipFlow {
-                        (profile.accounts.filter { it.savings } + brokers).distinctBy { it.id }.forEach { acc ->
+                        (profile.accountsInDisplayOrder().filter { it.savings } + brokers).distinctBy { it.id }.forEach { acc ->
                             EditChip(
                                 acc.name,
                                 acc.id in picked,

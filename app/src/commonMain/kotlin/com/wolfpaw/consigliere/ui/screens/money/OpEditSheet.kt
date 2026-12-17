@@ -47,6 +47,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.CASH_RECEIVER_HINT
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
@@ -172,7 +173,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
             // Снятие: куда пришли наличные. «Без счёта» больше нет, по умолчанию «Наличные».
             if (op.kind == OpKind.CARD_CASH) {
                 EditLabel(CASH_RECEIVER_HINT)
-                val receivers = profile.accounts.filter { it.kind != Account.Kind.CREDIT_CARD }
+                val receivers = profile.accountsInDisplayOrder().filter { it.kind != Account.Kind.CREDIT_CARD }
                 if (receivers.isEmpty()) {
                     EditNote("Заведите счёт, куда зачислять наличные")
                 } else {
@@ -280,7 +281,7 @@ private fun transferFee(source: Account?, sum: Kop): Kop {
  * Так запись со счёта, которого нет в списке, не переедет на другой счёт молча.
  */
 private fun accountsFor(profile: Profile, current: AccountId): List<Account> =
-    (profile.accounts.filter { !it.savings } + profile.accounts.filter { it.id == current })
+    (profile.accountsInDisplayOrder().filter { !it.savings } + profile.accountsInDisplayOrder().filter { it.id == current })
         .distinctBy { it.id }
 
 /**

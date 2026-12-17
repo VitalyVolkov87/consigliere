@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.model.RemainderPolicy
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -52,7 +53,7 @@ fun RemainderSheet(state: AppState, onClose: () -> Unit) {
             if (choice == RemainderPolicy.SAVINGS) {
                 KitCard {
                     KitTitle("Куда копить")
-                    val open = profile.accounts.filter {
+                    val open = profile.accountsInDisplayOrder().filter {
                         it.kind != com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD && it.currency == "RUB"
                     }
                     if (open.isEmpty()) {

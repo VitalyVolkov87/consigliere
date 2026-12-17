@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,10 +27,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.debt.monthlyPaymentAt
+import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.DisplayList
+import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
+import com.wolfpaw.consigliere.core.model.incomesInDisplayOrder
+import com.wolfpaw.consigliere.core.model.jobsInDisplayOrder
+import com.wolfpaw.consigliere.core.model.loansInDisplayOrder
+import com.wolfpaw.consigliere.core.model.pensionsInDisplayOrder
+import com.wolfpaw.consigliere.core.model.portfoliosInDisplayOrder
+import com.wolfpaw.consigliere.core.model.toolsInDisplayOrder
+import com.wolfpaw.consigliere.core.model.withholdingsInDisplayOrder
 import com.wolfpaw.consigliere.core.series.activeVersion
 import com.wolfpaw.consigliere.core.series.seriesEntries
 import com.wolfpaw.consigliere.core.series.seriesFirstVersion
-import com.wolfpaw.consigliere.core.series.seriesIds
+import com.wolfpaw.consigliere.core.series.seriesIdsInDisplayOrder
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Tab
 import com.wolfpaw.consigliere.ui.BackLevel
@@ -149,6 +161,7 @@ private fun SectionView(
         is Section.Pension -> PensionsSheet(state, close, openId = opened.id)
         is Section.Loan -> LoansSheet(state, close, openId = opened.id)
         is Section.Account -> AccountsSheet(state, close, openId = opened.id)
+        Section.CARDS -> AccountsSheet(state, close, onlyKind = Account.Kind.CREDIT_CARD)
         is Section.Card -> CardSheet(state, opened.id, close)
         is Section.Series -> com.wolfpaw.consigliere.ui.screens.money.SeriesSheet(
             state,
@@ -206,10 +219,11 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
                     SeriesCard(state, p) { open(it) }
                     WithholdsCard(state, p) { open(it) }
                     LoansCard(state, p) { open(it) }
+                    CardsCard(state, p) { open(it) }
                 }
                 DataJump.ACCOUNTS -> {
                     AccountsCard(state, p) { open(it) }
-                    InvestCard(p) { open(it) }
+                    InvestCard(state, p) { open(it) }
                 }
                 DataJump.CURRENCIES -> CurrenciesCard(state, p) { open(it) }
                 DataJump.REPORTS -> {
@@ -226,50 +240,76 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
 
 /** Доходы: работа, подработка, пенсия и всё, что вокруг выплат. */
 @Composable
-private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun IncomeCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
         CardHead("Доходы") { open(Section.JOBS) }
         if (p.jobs.isEmpty() && p.incomes.isEmpty() && p.pensions.isEmpty()) {
             KitLabel("нет · работа, подработка, пенсия")
         }
-        p.jobs.forEach { j ->
-            // Условия на сегодня, а не последняя редакция: будущая индексация не должна
-            // показывать зарплату, которой ещё нет.
-            val terms = j.termsAt(state.asOf)
-            // Почасовая работа называет ставку в час: ноль рублей оклада ничего не говорит человеку.
-            val paid = if (j.hourly && terms.hourlyRate.v > 0L) {
-                rubText(terms.hourlyRate) + "\u00A0₽ в час · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
-            } else {
-                rubText(terms.salary) + "\u00A0₽ · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
+        val jobs = p.jobsInDisplayOrder()
+        val jobIds = jobs.map { it.id.v }
+        jobs.forEachIndexed { index, j ->
+            key(j.id.v) {
+                DragRow(j.name, index, "display-handle-jobs-" + index, onMove = { delta ->
+                    reorderDisplayList(state, DisplayList.JOBS, jobIds, index, delta)
+                }) {
+                    // Условия на сегодня, а не последняя редакция: будущая индексация не должна
+                    // показывать зарплату, которой ещё нет.
+                    val terms = j.termsAt(state.asOf)
+                    // Почасовая работа называет ставку в час: ноль рублей оклада ничего не говорит человеку.
+                    val paid = if (j.hourly && terms.hourlyRate.v > 0L) {
+                        rubText(terms.hourlyRate) + "\u00A0₽ в час · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
+                    } else {
+                        rubText(terms.salary) + "\u00A0₽ · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
+                    }
+                    KitRow(
+                        j.name,
+                        value = paid,
+                        onClick = { open(Section.Job(j.id.v)) },
+                        wide = true,
+                    )
+                }
             }
-            KitRow(
-                j.name,
-                value = paid,
-                onClick = { open(Section.Job(j.id.v)) },
-                wide = true,
-            )
         }
         // Аренда и подработка живут здесь: это доходы в свой день, без табеля и отпускных.
-        p.incomes.forEach { s ->
-            KitRow(
-                s.name.ifBlank { s.kind.label },
-                value = incomeRowText(s),
-                onClick = { open(Section.Income(s.id.v)) },
-                wide = true,
-            )
+        val incomes = p.incomesInDisplayOrder()
+        val incomeIds = incomes.map { it.id.v }
+        incomes.forEachIndexed { index, s ->
+            key(s.id.v) {
+                DragRow(s.name.ifBlank { s.kind.label }, index, "display-handle-incomes-" + index, onMove = { delta ->
+                    reorderDisplayList(state, DisplayList.INCOMES, incomeIds, index, delta)
+                }) {
+                    KitRow(
+                        s.name.ifBlank { s.kind.label },
+                        value = incomeRowText(s),
+                        onClick = { open(Section.Income(s.id.v)) },
+                        wide = true,
+                    )
+                }
+            }
         }
         // Пенсия это такой же доход в свой день, поэтому она живёт в этой же карточке: решение
         // владельца 29.11 (`B-116`), одна карточка вместо двух. Свои условия пенсии открывают лист.
         if (p.pensions.isEmpty()) {
             KitRow("Пенсия", value = "нет", onClick = { open(Section.PENSIONS) })
         } else {
-            p.pensions.forEach { pension ->
-                KitRow(
-                    pensionTitle(pension),
-                    value = pensionRowText(pension, state.asOf),
-                    onClick = { open(Section.Pension(pension.id.v)) },
-                )
-                if (pension.indexations.isNotEmpty()) KitLabel(indexationsText(pension.indexations))
+            val pensions = p.pensionsInDisplayOrder()
+            val pensionIds = pensions.map { it.id.v }
+            pensions.forEachIndexed { index, pension ->
+                key(pension.id.v) {
+                    DragRow(pensionTitle(pension), index, "display-handle-pensions-" + index, onMove = { delta ->
+                        reorderDisplayList(state, DisplayList.PENSIONS, pensionIds, index, delta)
+                    }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KitRow(
+                                pensionTitle(pension),
+                                value = pensionRowText(pension, state.asOf),
+                                onClick = { open(Section.Pension(pension.id.v)) },
+                            )
+                            if (pension.indexations.isNotEmpty()) KitLabel(indexationsText(pension.indexations))
+                        }
+                    }
+                }
             }
             KitLabel("Сумма берётся из выписки СФР, индексация это прогноз.")
         }
@@ -286,7 +326,7 @@ private fun IncomeCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
 }
 
 @Composable
-private fun WithholdsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun WithholdsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
         CardHead("Удержания") { open(Section.WITHHOLDS) }
         if (p.withholdings.isEmpty()) {
@@ -294,11 +334,22 @@ private fun WithholdsCard(state: AppState, p: com.wolfpaw.consigliere.core.model
         } else {
             // Строки месяца считаются движком один раз: из них видно, что удержали и что не влезло в предел.
             val lines = state.engine?.withholdingLines(state.asOf.ym).orEmpty()
-            p.withholdings.forEach { w ->
-                val how = if (w.shareBp.v > 0) com.wolfpaw.consigliere.ui.screens.money.bpText(w.shareBp) + " %" else "${rubText(w.amount)}\u00A0₽"
-                KitRow(w.name.ifBlank { "Удержание" }, value = how + " с " + w.from.d + "." + w.from.m)
-                withholdMonthLine(w.id, lines, state.asOf.ym)?.let { month ->
-                    KitLabel(month, Modifier.testTag("withhold-month-" + w.id.v))
+            val withholdings = p.withholdingsInDisplayOrder()
+            val withholdingIds = withholdings.map { it.id.v }
+            withholdings.forEachIndexed { index, w ->
+                val title = w.name.ifBlank { "Удержание" }
+                key(w.id.v) {
+                    DragRow(title, index, "display-handle-withholdings-" + index, onMove = { delta ->
+                        reorderDisplayList(state, DisplayList.WITHHOLDINGS, withholdingIds, index, delta)
+                    }) {
+                        val how = if (w.shareBp.v > 0) com.wolfpaw.consigliere.ui.screens.money.bpText(w.shareBp) + " %" else "${rubText(w.amount)}\u00A0₽"
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KitRow(title, value = how + " с " + w.from.d + "." + w.from.m)
+                            withholdMonthLine(w.id, lines, state.asOf.ym)?.let { month ->
+                                KitLabel(month, Modifier.testTag("withhold-month-" + w.id.v))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -306,65 +357,98 @@ private fun WithholdsCard(state: AppState, p: com.wolfpaw.consigliere.core.model
 }
 
 @Composable
-private fun LoansCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun LoansCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
-        CardHead("Кредиты и карты") { open(Section.LOANS) }
-        if (p.loans.isEmpty() && p.accounts.none { it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD }) {
-            KitLabel("нет")
-        }
-        p.loans.forEach { l ->
-            val left = state.engine?.loanBalanceOn(l.id, state.asOf) ?: l.balance
-            KitRow(
-                l.name,
-                value = "${rubText(l.monthlyPaymentAt(state.asOf))} ₽ в месяц · остаток ${rubText(left)} ₽",
-                onClick = { open(Section.Loan(l.id.v)) },
-                wide = true,
-            )
-        }
-        p.accounts.filter { it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD }.forEach { c ->
-            val money = state.engine?.cardMoneyOn(c, state.asOf)
-            KitRow(
-                c.name,
-                // То же число, что в карточке карты и на главном, названное коротко тем же словом.
-                value = "долг " + rubText(money?.debt ?: c.debt) + " ₽, доступно " +
-                    rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + " ₽",
-                onClick = { open(Section.Card(c.id.v)) },
-                wide = true,
-            )
+        CardHead("Кредиты") { open(Section.LOANS) }
+        val loans = p.loansInDisplayOrder()
+        if (loans.isEmpty()) KitLabel("нет")
+        val loanIds = loans.map { it.id.v }
+        loans.forEachIndexed { index, l ->
+            key(l.id.v) {
+                DragRow(l.name, index, "display-handle-loans-" + index, onMove = { delta ->
+                    reorderDisplayList(state, DisplayList.LOANS, loanIds, index, delta)
+                }) {
+                    val left = state.engine?.loanBalanceOn(l.id, state.asOf) ?: l.balance
+                    KitRow(
+                        l.name,
+                        value = "${rubText(l.monthlyPaymentAt(state.asOf))}\u00A0₽ в месяц · остаток ${rubText(left)}\u00A0₽",
+                        onClick = { open(Section.Loan(l.id.v)) },
+                        wide = true,
+                    )
+                }
+            }
         }
         KitRow("Рефинансировать кредит", onClick = { open(Section.REFINANCE) })
     }
 }
 
+/** Кредитные карты отдельной карточкой: счета этого вида тянутся тем же порядком счетов. */
 @Composable
-private fun AccountsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun CardsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
+    KitCard {
+        CardHead("Кредитные карты") { open(Section.CARDS) }
+        val all = p.accountsInDisplayOrder()
+        val allIds = all.map { it.id.v }
+        val cards = all.filter { it.kind == Account.Kind.CREDIT_CARD }
+        if (cards.isEmpty()) KitLabel("нет")
+        val cardIds = cards.map { it.id.v }
+        cards.forEachIndexed { index, c ->
+            key(c.id.v) {
+                DragRow(c.name, index, "display-handle-cards-" + index, onMove = { delta ->
+                    reorderDisplayList(state, DisplayList.ACCOUNTS, allIds, index, delta, subsetIds = cardIds)
+                }) {
+                    val money = state.engine?.cardMoneyOn(c, state.asOf)
+                    KitRow(
+                        c.name,
+                        // То же число, что в карточке карты и на главном, названное коротко тем же словом.
+                        value = "долг " + rubText(money?.debt ?: c.debt) + " ₽, доступно " +
+                            rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + " ₽",
+                        onClick = { open(Section.Card(c.id.v)) },
+                        wide = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
         CardHead("Счета") { open(Section.ACCOUNTS) }
-        if (p.accounts.isEmpty()) {
+        val accounts = p.accountsInDisplayOrder()
+        if (accounts.isEmpty()) {
             KitLabel("нет")
         } else {
-            p.accounts.forEach { a ->
-                val card = a.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD
-                val money = if (card) state.engine?.cardMoneyOn(a, state.asOf) else null
-                // Дата сверки у каждого счёта своя: по ней видно, какому остатку верить.
-                val seen = p.observationsOf(a.id).lastOrNull()?.date
-                // Валюта на экране знаком, а не кодом (`B-528`): «100 000 ₽», как в листе счетов.
-                val sign = com.wolfpaw.consigliere.core.signOf(a.currency)
-                val amount = when {
-                    money != null -> "долг " + rubText(money.debt) + " " + sign
-                    else -> rubText(a.balance) + " " + sign
+            val accountIds = accounts.map { it.id.v }
+            accounts.forEachIndexed { index, a ->
+                val card = a.kind == Account.Kind.CREDIT_CARD
+                key(a.id.v) {
+                    DragRow(a.name, index, "display-handle-accounts-" + index, onMove = { delta ->
+                        reorderDisplayList(state, DisplayList.ACCOUNTS, accountIds, index, delta)
+                    }) {
+                        val money = if (card) state.engine?.cardMoneyOn(a, state.asOf) else null
+                        // Дата сверки у каждого счёта своя: по ней видно, какому остатку верить.
+                        val seen = p.observationsOf(a.id).lastOrNull()?.date
+                        // Валюта на экране знаком, а не кодом (`B-528`): «100 000 ₽», как в листе счетов.
+                        val sign = com.wolfpaw.consigliere.core.signOf(a.currency)
+                        val amount = when {
+                            money != null -> "долг " + rubText(money.debt) + "\u00A0" + sign
+                            else -> rubText(a.balance) + "\u00A0" + sign
+                        }
+                        // Сколько из денег счёта вложено: вложение это часть остатка (B-406).
+                        val invested = state.engine?.investedOn(a.id)?.invested ?: com.wolfpaw.consigliere.core.Kop(0)
+                        val investedWords = if (invested.v > 0L) " · из них вложено " + rubText(invested) else ""
+                        KitRow(
+                            a.name,
+                            value = amount + investedWords + " · " +
+                                (seen?.let { "сверен " + com.wolfpaw.consigliere.ui.screens.money.dateText(it) }
+                                    ?: "не сверялся"),
+                            onClick = { open(if (card) Section.Card(a.id.v) else Section.Account(a.id.v)) },
+                            wide = true,
+                        )
+                    }
                 }
-                // Сколько из денег счёта вложено: вложение это часть остатка (B-406).
-                val invested = state.engine?.investedOn(a.id)?.invested ?: com.wolfpaw.consigliere.core.Kop(0)
-                val investedWords = if (invested.v > 0L) " · из них вложено " + rubText(invested) else ""
-                KitRow(
-                    a.name,
-                    value = amount + investedWords + " · " +
-                        (seen?.let { "сверен " + com.wolfpaw.consigliere.ui.screens.money.dateText(it) }
-                            ?: "не сверялся"),
-                    onClick = { open(if (card) Section.Card(a.id.v) else Section.Account(a.id.v)) },
-                    wide = true,
-                )
             }
         }
         // Счёт в чужой валюте без курса: рубли по нему не считаются, и человек должен это видеть здесь.
@@ -380,7 +464,7 @@ private fun AccountsCard(state: AppState, p: com.wolfpaw.consigliere.core.model.
 }
 
 @Composable
-private fun CurrenciesCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun CurrenciesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
         CardHead("Валюты и курсы") { open(Section.CURRENCIES) }
         val needed = rateCurrencies(p)
@@ -391,10 +475,10 @@ private fun CurrenciesCard(state: AppState, p: com.wolfpaw.consigliere.core.mode
                 val currency = com.wolfpaw.consigliere.core.Currencies.of(code)
                 KitRow(currency.code + " · " + currency.name, value = rateLine(p, code, state.asOf))
                 // Связанные счета: человек видит, какие суммы зависят от этого курса, и открывает счёт.
-                p.accounts.filter { it.currency == code }.forEach { a ->
+                p.accountsInDisplayOrder().filter { it.currency == code }.forEach { a ->
                     KitRow(
                         "  " + a.name,
-                        value = rubText(a.balance) + " " + code,
+                        value = rubText(a.balance) + "\u00A0" + code,
                         onClick = { open(Section.Account(a.id.v)) },
                     )
                 }
@@ -404,30 +488,39 @@ private fun CurrenciesCard(state: AppState, p: com.wolfpaw.consigliere.core.mode
 }
 
 @Composable
-private fun SeriesCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
         KitTitle("Постоянные расходы")
-        val ids = p.seriesIds()
+        val ids = p.seriesIdsInDisplayOrder()
         if (ids.isEmpty()) {
             KitLabel("нет · траты и доходы по расписанию")
         } else {
             val horizon = state.engine?.months?.last()?.last ?: state.asOf
-            ids.forEach { id ->
-                val version = activeVersion(p.seriesVersions, id, state.asOf) ?: p.seriesFirstVersion(id)
-                if (version != null) {
-                    val next = seriesEntries(p.seriesVersions, p.seriesExceptions, id, state.asOf, horizon)
-                        .firstOrNull()?.date
-                    val sign = if (version.kind == com.wolfpaw.consigliere.core.model.OpKind.INCOME) "+" else ""
-                    KitRow(
-                        version.note.ifBlank { "Повтор" },
-                        value = sign + com.wolfpaw.consigliere.ui.screens.money.seriesDirection(
-                            version,
-                            p.accounts.associate { it.id.v to it.name },
-                        )?.plus(" · ") .orEmpty() +
-                            com.wolfpaw.consigliere.ui.screens.money.seriesRowText(version) +
-                            (next?.let { " · ближайшее " + it.d + "." + it.m + "." + it.y } ?: " · дат нет"),
-                        onClick = { open(Section.Series(id.v)) },
-                    )
+            val shown = ids.mapNotNull { id ->
+                (activeVersion(p.seriesVersions, id, state.asOf) ?: p.seriesFirstVersion(id))?.let { id to it }
+            }
+            val idStrings = shown.map { it.first.v }
+            shown.forEachIndexed { index, pair ->
+                val (id, version) = pair
+                val title = version.note.ifBlank { "Повтор" }
+                key(id.v) {
+                    DragRow(title, index, "display-handle-series-" + index, onMove = { delta ->
+                        reorderDisplayList(state, DisplayList.SERIES, idStrings, index, delta)
+                    }) {
+                        val next = seriesEntries(p.seriesVersions, p.seriesExceptions, id, state.asOf, horizon)
+                            .firstOrNull()?.date
+                        val sign = if (version.kind == com.wolfpaw.consigliere.core.model.OpKind.INCOME) "+" else ""
+                        KitRow(
+                            title,
+                            value = sign + com.wolfpaw.consigliere.ui.screens.money.seriesDirection(
+                                version,
+                                p.accounts.associate { it.id.v to it.name },
+                            )?.plus(" · ") .orEmpty() +
+                                com.wolfpaw.consigliere.ui.screens.money.seriesRowText(version) +
+                                (next?.let { " · ближайшее " + it.d + "." + it.m + "." + it.y } ?: " · дат нет"),
+                            onClick = { open(Section.Series(id.v)) },
+                        )
+                    }
                 }
             }
         }
@@ -436,19 +529,37 @@ private fun SeriesCard(state: AppState, p: com.wolfpaw.consigliere.core.model.Pr
 }
 
 @Composable
-private fun InvestCard(p: com.wolfpaw.consigliere.core.model.Profile, open: (Section) -> Unit) {
+private fun InvestCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
         CardHead("Вложения") { open(Section.INVEST) }
-        if (p.tools.isEmpty() && p.portfolios.isEmpty()) {
+        val tools = p.toolsInDisplayOrder()
+        val portfolios = p.portfoliosInDisplayOrder()
+        if (tools.isEmpty() && portfolios.isEmpty()) {
             KitLabel("нет · инструменты и портфели: банк, рынок, крипта, опцион")
         } else {
-            p.tools.forEach { tool -> KitRow(tool.name, value = toolRowText(tool, p.accounts), wide = true) }
-            p.portfolios.forEach { portfolio ->
-                KitRow(
-                    portfolio.name,
-                    value = portfolioRowText(portfolio, p.tools),
-                    onClick = { open(Section.Portfolio(portfolio.id.v)) },
-                )
+            val toolIds = tools.map { it.id.v }
+            tools.forEachIndexed { index, tool ->
+                key(tool.id.v) {
+                    DragRow(tool.name, index, "display-handle-tools-" + index, onMove = { delta ->
+                        reorderDisplayList(state, DisplayList.TOOLS, toolIds, index, delta)
+                    }) {
+                        KitRow(tool.name, value = toolRowText(tool, p.accounts), wide = true)
+                    }
+                }
+            }
+            val portfolioIds = portfolios.map { it.id.v }
+            portfolios.forEachIndexed { index, portfolio ->
+                key(portfolio.id.v) {
+                    DragRow(portfolio.name, index, "display-handle-portfolios-" + index, onMove = { delta ->
+                        reorderDisplayList(state, DisplayList.PORTFOLIOS, portfolioIds, index, delta)
+                    }) {
+                        KitRow(
+                            portfolio.name,
+                            value = portfolioRowText(portfolio, p.tools),
+                            onClick = { open(Section.Portfolio(portfolio.id.v)) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -595,6 +706,7 @@ private fun DataJumpTab(
 /** Раздел «Данных», открытый вместо списка разделов. */
 internal sealed interface Section {
     data object ACCOUNTS : Section
+    data object CARDS : Section
     data object SETTINGS : Section
     data object LOANS : Section
     data object JOBS : Section

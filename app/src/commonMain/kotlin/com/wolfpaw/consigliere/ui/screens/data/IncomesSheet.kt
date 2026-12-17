@@ -16,11 +16,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.IncomeChange
 import com.wolfpaw.consigliere.core.model.IncomeId
 import com.wolfpaw.consigliere.core.model.IncomeKind
 import com.wolfpaw.consigliere.core.model.IncomeSource
+import com.wolfpaw.consigliere.core.model.incomesInDisplayOrder
 import com.wolfpaw.consigliere.core.model.NewIds
 import com.wolfpaw.consigliere.core.model.withIncomeChange
 import com.wolfpaw.consigliere.ui.AppState
@@ -74,7 +76,7 @@ fun IncomesSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
             } else {
                 KitCard {
                     KitTitle("Приходит каждый месяц")
-                    profile.incomes.forEach { s ->
+                    profile.incomesInDisplayOrder().forEach { s ->
                         KitRow(
                             s.name.ifBlank { s.kind.label },
                             value = incomeRowText(s),
@@ -169,7 +171,7 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                 EditNote(noAccountsHint())
             } else {
                 // Счёт у дохода обязателен (решение владельца 29.11, `B-136`): пустого варианта нет.
-                val accountChoices: List<AccountId?> = accountIdsOf(profile.accounts)
+                val accountChoices: List<AccountId?> = accountIdsOf(profile.accountsInDisplayOrder())
                 ChoiceChips(
                     options = accountChoices,
                     selected = account,
@@ -239,7 +241,7 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                     )
                     if (profile.accounts.isNotEmpty()) {
                         Text("Новый счёт, можно не менять", color = Kit.Muted, fontSize = KitType.Label.sp)
-                        val choices: List<AccountId?> = ArrayList<AccountId?>().apply { add(null); addAll(accountIdsOf(profile.accounts)) }
+                        val choices: List<AccountId?> = ArrayList<AccountId?>().apply { add(null); addAll(accountIdsOf(profile.accountsInDisplayOrder())) }
                         ChoiceChips(
                             options = choices,
                             selected = histAccount,

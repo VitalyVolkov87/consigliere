@@ -48,10 +48,12 @@ import com.wolfpaw.consigliere.core.debt.withGrace
 import com.wolfpaw.consigliere.core.debt.withoutGrace
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanChange
 import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.loansInDisplayOrder
 import com.wolfpaw.consigliere.core.model.withLoanChange
 import com.wolfpaw.consigliere.core.model.LoanTerms
 import com.wolfpaw.consigliere.core.model.OneOffKind
@@ -133,7 +135,7 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
                     )
                 }
                 KitButton("Добавить кредит", Modifier.fillMaxWidth().testTag("loans-add"), fullWidth = true) { adding = true }
-                profile.loans.forEach { loan ->
+                profile.loansInDisplayOrder().forEach { loan ->
                     // Остаток на сегодня, а не сумма из профиля: тот же расчёт, что в «Обязательствах»
                     // и в карточке кредита, иначе два экрана называют разные числа про один долг.
                     val left = state.engine?.loanBalanceOn(loan.id, state.asOf) ?: loan.balance
@@ -396,7 +398,7 @@ private fun LoanForm(
             error = "Дата окончания не распознана. Пишите так: 21.11.2026."
             return
         }
-        if (issued != null && closed != null && closed <= issued) {
+        if (closed != null && closed <= issued) {
             error = "Дата окончания раньше даты выдачи. Проверьте даты."
             return
         }
@@ -739,7 +741,7 @@ private fun LoanForm(
                 Text("Счёт списания", color = Kit.Muted, fontSize = KitType.Label.sp)
                 if (profile.accounts.isEmpty()) KitLabel(ACCOUNT_FIRST)
                 KitChipFlow {
-                    profile.accounts.forEach { acc ->
+                    profile.accountsInDisplayOrder().forEach { acc ->
                         val savings = acc.savings
                         LoanChip(
                             text = if (savings) acc.name + " (накопления)" else acc.name,

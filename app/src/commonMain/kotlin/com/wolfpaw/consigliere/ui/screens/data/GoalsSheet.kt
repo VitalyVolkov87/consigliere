@@ -36,6 +36,7 @@ import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.engine.goalEndForecast
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Goal
 import com.wolfpaw.consigliere.core.model.GoalId
 import com.wolfpaw.consigliere.core.model.GoalOp
@@ -291,7 +292,7 @@ private fun GoalForm(
     val need = parseRubText(needText) ?: Kop(0)
     val saved = parseRubText(savedText) ?: Kop(0)
     val until = parseMonthText(untilText)
-    val free = profile.accounts.filter { !it.savings }
+    val free = profile.accountsInDisplayOrder().filter { !it.savings }
     val savingsTied = accountId?.let { id -> profile.accounts.firstOrNull { it.id == id }?.savings } == true
 
     fun build(): Goal? {

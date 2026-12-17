@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -152,7 +153,7 @@ internal fun unboundItems(profile: Profile): List<UnboundItem> = buildList {
 internal fun UnboundAttachSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
     val items = unboundItems(profile)
-    val accounts = profile.accounts
+    val accounts = profile.accountsInDisplayOrder()
     ExplainSheet("Привязать к счёту", onClose) {
         if (items.isEmpty()) {
             KitLabel("Всё привязано: у каждой записи есть свой счёт.")
