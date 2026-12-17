@@ -15,6 +15,11 @@ data class PlanMonth(
     val capacity: Kop = life,
     /** Обязательства не покрываются даже при нулевой жизни. */
     val short: Boolean = capacity.v < 0L,
+    /**
+     * Длина окна, на котором [lifeAt] достиг минимум: конец окна и есть узкий месяц (FIN-OVERSPEND).
+     * Перенос экономии и перерасхода идёт по дням до конца этого месяца включительно.
+     */
+    val narrowMonths: Int = 1,
 ) {
     /** Деньги на конец месяца: станут началом следующего. */
     val moneyEnd: Kop get() = moneyStart + remainder - life
@@ -33,15 +38,25 @@ data class PlanMonth(
  *
  * Проверено на 40 месяцах книги владельца с точностью до копейки.
  */
-fun lifeAt(remainders: List<Kop>, from: Int, money: Kop): Kop {
+fun lifeAt(remainders: List<Kop>, from: Int, money: Kop): Kop = lifeWindow(remainders, from, money).first
+
+/**
+ * Ёмкость и длина окна, на котором она достигнута: пара «сумма на жизнь, число месяцев».
+ * Окно нужно переносу перерасхода: отклонение размазывается до конца этого окна, узкого месяца.
+ */
+internal fun lifeWindow(remainders: List<Kop>, from: Int, money: Kop): Pair<Kop, Int> {
     var sum = 0L
     var best = Long.MAX_VALUE
+    var bestW = 1
     for (w in 1..remainders.size - from) {
         sum += remainders[from + w - 1].v
         val avg = divRound(money.v + sum, w.toLong())
-        if (avg < best) best = avg
+        if (avg < best) {
+            best = avg
+            bestW = w
+        }
     }
-    return Kop(if (best == Long.MAX_VALUE) 0L else best)
+    return Kop(if (best == Long.MAX_VALUE) 0L else best) to bestW
 }
 
 /**
@@ -54,9 +69,12 @@ fun planMonths(remainders: List<Kop>, startMoney: Kop): List<PlanMonth> {
     val out = ArrayList<PlanMonth>(remainders.size)
     var money = startMoney
     for (m in remainders.indices) {
-        val capacity = lifeAt(remainders, m, money)
+        val (capacity, narrow) = lifeWindow(remainders, m, money)
         val life = if (capacity.v < 0L) Kop(0) else capacity
-        out += PlanMonth(money, remainders[m], life, capacity = capacity, short = capacity.v < 0L)
+        out += PlanMonth(
+            money, remainders[m], life,
+            capacity = capacity, short = capacity.v < 0L, narrowMonths = narrow,
+        )
         money = money + remainders[m] - life
     }
     return out

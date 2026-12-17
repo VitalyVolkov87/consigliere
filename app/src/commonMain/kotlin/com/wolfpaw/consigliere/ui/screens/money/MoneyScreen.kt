@@ -1308,7 +1308,7 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
  */
 internal fun tipTexts(over: Kop, errors: List<String>, short: Boolean, levelAbove: Boolean, levelGap: Kop): List<String> =
     buildList {
-        if (over.v > 0L) add("В этом периоде перерасход " + rubAmount(over) + ". Он урежет следующие периоды месяца.")
+        if (over.v > 0L) add("В этом периоде перерасход " + rubAmount(over) + ". Он урежет следующие периоды и месяцы.")
         errors.forEach { err -> add(err) }
         if (short) add("Обязательства больше доходов: даже при нулевой жизни платежи не покрываются.")
         if (levelAbove) {

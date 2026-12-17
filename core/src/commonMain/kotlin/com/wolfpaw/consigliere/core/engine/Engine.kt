@@ -1687,8 +1687,9 @@ internal fun Engine.goalNowNeed(
                 life = Kop(life.v.coerceAtLeast(0)),
                 capacity = cap?.capacity ?: Kop(0),
                 short = (cap?.capacity ?: Kop(0)).v < 0L,
+                narrowMonths = cap?.narrowMonths ?: 1,
             )
-            val monthParts = partsInternal(ym, planMonth.life, withCarry, corrections, correctionThrough)
+            val monthParts = partsInternal(ym, planMonth.life, corrections, correctionThrough)
             out += MonthBudget(
                 ym, incomes(ym), flow.obligations, planMonth, monthParts,
                 capacityKop = cap?.capacity ?: capacity,
@@ -1699,7 +1700,26 @@ internal fun Engine.goalNowNeed(
             )
             money = planMonth.moneyEnd
         }
-        return out
+        if (!withCarry) return out
+        // Перенос идёт по всем частям плана слева направо и до конца узкого месяца: закрытый месяц
+        // с остатком или перерасходом размазывает разницу по следующим месяцам (FIN-OVERSPEND).
+        val narrowEnds = months.indices.map { i -> narrowEndIndex(i, capacities) }
+        val frozen = profile.closedParts.mapTo(HashSet()) { it.start }
+        return applyCarryAcross(out, narrowEnds, profile.ops, corrections, correctionThrough, frozen, asOf, profile.overspendBp)
+    }
+
+    /**
+     * Месяц, до конца которого размазывается разница месяца [i]: конец окна сглаживания (узкий месяц).
+     * Если сам месяц узкий (окно в один месяц), берётся конец следующего окна: иначе остаток или перерасход
+     * узкого месяца пропал бы на границе, а слова владельца 17.12 требуют размазать его по следующим месяцам.
+     * За горизонтом нормы окна нет: перенос остаётся внутри месяца.
+     */
+    private fun narrowEndIndex(i: Int, capacities: List<PlanMonth>): Int {
+        val cap = capacities.getOrNull(i) ?: return i
+        val end = i + cap.narrowMonths - 1
+        if (end > i) return end.coerceAtMost(capacities.lastIndex)
+        val next = capacities.getOrNull(i + 1) ?: return i
+        return (i + next.narrowMonths).coerceAtMost(capacities.lastIndex)
     }
 
     /** Первый месяц начинается с точки отсчёта: норма делится на остаток дней, а не на весь месяц. */
@@ -1760,17 +1780,13 @@ internal fun Engine.goalNowNeed(
     /**
      * Части месяца: границы это дни выплат или заданные человеком дни периодов. Деньги делятся по числу дней
      * в копейках, сумма частей равна норме точно (FIN-PARTS). В первый месяц начало это точка отсчёта,
-     * а не 1-е число.
-     *
-     * Закрытая часть берёт лимит из снимка и не пересчитывается. Открытые части делят остаток нормы.
-     * Перенос экономии и перерасхода прошлых частей (FIN-OVERSPEND) применяется, когда [withCarry].
+     * а не 1-е число. Без переноса: перенос экономии и перерасхода делает [applyCarryAcross] по всему плану.
      */
-    fun parts(ym: YearMonth, life: Kop): List<MonthPart> = partsInternal(ym, life, withCarry = false)
+    fun parts(ym: YearMonth, life: Kop): List<MonthPart> = partsInternal(ym, life)
 
     private fun partsInternal(
         ym: YearMonth,
         life: Kop,
-        withCarry: Boolean,
         corrections: Map<Date, Kop> = emptyMap(),
         correctionThrough: Map<Date, Date> = emptyMap(),
     ): List<MonthPart> {
@@ -1802,25 +1818,6 @@ internal fun Engine.goalNowNeed(
         val openers = paydayOpeners(ym)
         val result = bounds.mapIndexed { i, (s, e) ->
             MonthPart(s, e, frozen[s]?.allotted ?: openMoney[k++], openers[s])
-        }.toMutableList()
-        if (!withCarry) return result
-        // Идём по частям слева направо: к началу части в ней уже учтены переносы и урезания
-        // всех прошлых частей. Закрытая часть (снимок в профиле) переносит разницу
-        // «доступный лимит − потрачено»: экономию с плюсом и перерасход с минусом.
-        // Открытая часть переносит только перерасход, видимый ей сейчас: его экономия ещё не закрыта.
-        // Разница берётся от доступного лимита [MonthPart.limit], а не от поправки сверки: поправка
-        // сверки сужается до размера нормы дня наблюдения, а переносится реальный перерасход периода,
-        // иначе следующие периоды урезались бы дважды (перерасход и в остатке, и в лимитах).
-        for (i in result.indices) {
-            val p = result[i]
-            val spent = partSpentOn(
-                p, p.limit, profile.ops,
-                corrections[p.start] ?: Kop(0), correctionThrough[p.start], asOf,
-            )
-            val closed = p.start in frozen
-            val delta = if (closed) Kop(p.limit.v - spent.v) else Kop(minOf(p.limit.v - spent.v, 0L))
-            if (delta.v == 0L) continue
-            applyCarry(result, i, delta, profile.overspendBp)
         }
         return result
     }
