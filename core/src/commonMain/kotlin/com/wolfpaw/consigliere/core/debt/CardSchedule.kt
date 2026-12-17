@@ -206,7 +206,7 @@ fun cardSchedule(
     var closeIdx = 0
     // Тело, закрытое полным погашением: оно входит в платёж строки, но не в проценты.
     var closedBody = 0L
-    var next = paymentDay(card.minDay, after = accrual)
+    var next = nextPayDay(card, after = accrual)
 
     /**
      * Погасить [x] основного долга: сначала долг из выписки, потом записанные покупки, потом тело снятия,
@@ -474,12 +474,12 @@ fun cardSchedule(
         cashUnpaid += cashPart
         // Долга пока нет: платить нечего, строку не пишем, ждём снятия или платежа.
         if (owed == 0L) {
-            next = paymentDay(card.minDay, after = next)
+            next = nextPayDay(card, after = next)
             continue
         }
 
         payRow(next, dueBought(next))
-        next = paymentDay(card.minDay, after = next)
+        next = nextPayDay(card, after = next)
     }
     // Долг закрыт, а погашения после этого дня ещё есть: они тоже становятся своими деньгами на карте.
     if (owed == 0L) rows += leftovers()
@@ -493,19 +493,24 @@ fun cardSchedule(
  * закрывается 28 февраля. От выписки: ближайшая выписка плюс дни. От покупки: дата покупки плюс дни.
  * Одна функция на график карты и на симулятор: второго правила срока быть не должно.
  */
-fun purchaseDeadline(card: CardTerms, purchase: Date): Date? = when {
-    card.grace <= 0 -> null
-    card.mode == GraceMode.MONTHS || card.mode == GraceMode.MONTH_FIRST -> {
-        var ym = purchase.ym
-        repeat(card.grace - 1) { ym = ym.next() }
-        ym.last
+fun purchaseDeadline(card: CardTerms, purchase: Date): Date? {
+    val grace = card.graceOn(purchase)
+    val mode = card.modeOn(purchase)
+    return when {
+        grace <= 0 -> null
+        mode == GraceMode.MONTHS || mode == GraceMode.MONTH_FIRST -> {
+            var ym = purchase.ym
+            repeat(grace - 1) { ym = ym.next() }
+            ym.last
+        }
+        mode == GraceMode.STATEMENT -> {
+            val stmtDay = card.statementDayOn(purchase)
+            val onStatement = purchase.ym.day(stmtDay)
+            val statement = if (onStatement >= purchase) onStatement else purchase.ym.next().day(stmtDay)
+            statement.plusDays(grace.toLong())
+        }
+        else -> purchase.plusDays(grace.toLong())
     }
-    card.mode == GraceMode.STATEMENT -> {
-        val onStatement = purchase.ym.day(card.statementDay)
-        val statement = if (onStatement >= purchase) onStatement else purchase.ym.next().day(card.statementDay)
-        statement.plusDays(card.grace.toLong())
-    }
-    else -> purchase.plusDays(card.grace.toLong())
 }
 
 /** Группа покупок с одним сроком льготы: сколько тела осталось погасить к этому сроку. */
@@ -543,20 +548,22 @@ private inline fun byYearLength(from: Date, to: Date, block: (length: Int, days:
  * Режимы: месяцы от [from]; от дня выписки первого месяца плюс дни; от [from] плюс дни.
  */
 private fun graceCut(card: CardTerms, from: Date): Date? {
-    if (card.grace <= 0) return null
-    return when (card.mode) {
-        GraceMode.MONTHS -> from.plusMonths(card.grace)
+    val grace = card.graceOn(from)
+    if (grace <= 0) return null
+    return when (card.modeOn(from)) {
+        GraceMode.MONTHS -> from.plusMonths(grace)
         // Месяц покупки первый: льгота кончается последним днём N-го месяца (`B-495`).
         GraceMode.MONTH_FIRST -> {
             var ym = from.ym
-            repeat(card.grace - 1) { ym = ym.next() }
+            repeat(grace - 1) { ym = ym.next() }
             ym.last
         }
         GraceMode.STATEMENT -> {
-            val statement = if (card.statementDay >= from.d) from.ym.day(card.statementDay) else from.ym.next().day(card.statementDay)
-            statement.plusDays(card.grace.toLong())
+            val stmtDay = card.statementDayOn(from)
+            val statement = if (stmtDay >= from.d) from.ym.day(stmtDay) else from.ym.next().day(stmtDay)
+            statement.plusDays(grace.toLong())
         }
-        GraceMode.PURCHASE -> from.plusDays(card.grace.toLong())
+        GraceMode.PURCHASE -> from.plusDays(grace.toLong())
     }
 }
 
@@ -577,6 +584,22 @@ internal fun cashAccrualFrom(card: CardTerms, graceFrom: Date, date: Date): Date
 private fun paymentDay(minDay: Int, after: Date): Date {
     val same = after.ym.day(minDay)
     return if (same > after) same else after.ym.next().day(minDay)
+}
+
+/**
+ * Следующий день платежа с учётом истории дня платежа (волна 329): если с какой-то даты день
+ * меняется, платёж этого месяца встаёт на новый день. Двадцать пятое при смене на двадцатое
+ * с 01.02 даёт 25.12, 25.01 и 20.02.
+ */
+private fun nextPayDay(card: CardTerms, after: Date): Date {
+    var candidate = paymentDay(card.minDayOn(after), after)
+    var guard = 0
+    while (guard++ < 6) {
+        val revised = paymentDay(card.minDayOn(candidate), after)
+        if (revised == candidate) break
+        candidate = revised
+    }
+    return candidate
 }
 
 /** Дни между датами; отрицательных не бывает: разовое погашение раньше начала начисления считается на начале. */
@@ -603,7 +626,7 @@ internal fun cashInterestOf(parts: Map<Int, Long>): Kop =
  */
 private fun minLines(card: CardTerms): Map<Date, Long> = card.lines
     .filter { it.min && it.amount.v > 0L }
-    .groupBy { onOrBefore(it.until, card.minDay) }
+    .groupBy { onOrBefore(it.until, card.minDayOn(it.until)) }
     .mapValues { (_, ls) -> ls.sumOf { it.amount.v } }
 
 /** Последний день [minDay] не позже [d]: тот платёж, которым закрывается срок строки банка. */

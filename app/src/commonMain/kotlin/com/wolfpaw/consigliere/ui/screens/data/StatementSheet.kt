@@ -31,11 +31,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.imports.ImportLine
 import com.wolfpaw.consigliere.core.imports.ImportStatus
 import com.wolfpaw.consigliere.core.imports.StatementOptions
 import com.wolfpaw.consigliere.core.imports.importPreview
+import com.wolfpaw.consigliere.core.imports.rowIsOwnTransfer
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -66,6 +68,8 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
     var separator by remember { mutableStateOf<Char?>(null) }
     var shortYear by remember { mutableStateOf(false) }
     var keep by remember { mutableStateOf(emptySet<Int>()) }
+    var transferAsIncome by remember { mutableStateOf(emptySet<Int>()) }
+    var transferSources by remember { mutableStateOf(emptyMap<Int, AccountId>()) }
     var allErrors by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var fileError by remember { mutableStateOf<String?>(null) }
@@ -79,6 +83,8 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
             text = picked.text
             fileName = picked.name
             keep = emptySet()
+            transferAsIncome = emptySet()
+            transferSources = emptyMap()
             message = null
             fileError = null
         }
@@ -94,12 +100,26 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
         source = account?.v ?: "выписка",
         batch = if (fileName.isBlank()) "" else "файл " + fileName,
     )
-    val preview = remember(text, profile, account, separator, shortYear, fileName, keep) {
+    val basePreview = remember(text, profile, account, separator, shortYear, fileName, keep) {
         importPreview(text, profile, options, keep)
     }
+    val otherAccounts = accounts.filter { it.id != account }
+    val validLines = basePreview.lines.filter { it.row != null }
+    // Положительные строки, которые будут записаны: их можно провести переводом между своими счетами.
+    val writablePositive = validLines.filter { line ->
+        val row = line.row!!
+        row.amount.v > 0L && (line.status == ImportStatus.NEW || (line.status == ImportStatus.DISPUTED && line.kept))
+    }
+    fun chosenSource(line: Int): AccountId = transferSources[line]?.takeIf { id -> otherAccounts.any { it.id == id } }
+        ?: otherAccounts.first().id
+    fun isTransferLine(line: Int, row: com.wolfpaw.consigliere.core.imports.StatementRow): Boolean =
+        otherAccounts.isNotEmpty() && line !in transferAsIncome && rowIsOwnTransfer(row)
+    val transfers: Map<Int, AccountId> = writablePositive
+        .filter { isTransferLine(it.line, it.row!!) }
+        .associate { it.line to chosenSource(it.line) }
+    val preview = if (transfers.isEmpty()) basePreview else basePreview.copy(transfers = transfers.keys)
     val chosenAccount = account?.let { id -> accounts.firstOrNull { it.id == id } }
     val sourceName = profile.accounts.firstOrNull { it.id.v == preview.source }?.name ?: preview.source
-    val validLines = preview.lines.filter { it.row != null }
     val errors = preview.lines.filter { it.status == ImportStatus.ERROR }
     val disputed = preview.lines.filter { it.status == ImportStatus.DISPUTED }
 
@@ -113,6 +133,8 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                     onValueChange = {
                         text = it
                         keep = emptySet()
+                        transferAsIncome = emptySet()
+                        transferSources = emptyMap()
                         message = null
                         fileError = null
                     },
@@ -151,7 +173,7 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                         selected = chosenAccount ?: accounts.first(),
                         label = { it.name },
                         tag = { "statement-account-" + it.id.v },
-                        onPick = { account = it.id; keep = emptySet() },
+                        onPick = { account = it.id; keep = emptySet(); transferAsIncome = emptySet(); transferSources = emptyMap() },
                     )
                 }
                 KitLabel(
@@ -175,7 +197,7 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                                 else -> "comma"
                             }
                         },
-                        onPick = { separator = it; keep = emptySet() },
+                        onPick = { separator = it; keep = emptySet(); transferAsIncome = emptySet() },
                     )
                     if (preview.separatorAmbiguous) {
                         Text(
@@ -191,7 +213,7 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                         selected = shortYear,
                         label = { if (it) "две цифры (2000-2099)" else "полный год" },
                         tag = { if (it) "statement-short-year" else "statement-full-year" },
-                        onPick = { shortYear = it; keep = emptySet() },
+                        onPick = { shortYear = it; keep = emptySet(); transferAsIncome = emptySet() },
                     )
                 }
 
@@ -281,6 +303,55 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                         }
                     }
                 }
+                if (writablePositive.isNotEmpty() && otherAccounts.isNotEmpty()) {
+                    KitCard(Modifier.fillMaxWidth().testTag("statement-transfers")) {
+                        KitTitle("Переводы между своими счетами")
+                        KitLabel(
+                            "Перевод со своего счёта на свой счёт это перевод, а не доход: деньги переходят " +
+                                "с одного вашего счёта на другой. Похожие на перевод строки отмечены сами, " +
+                                "вид и счёт-источник можно поменять.",
+                        )
+                        writablePositive.forEach { line ->
+                            val row = line.row!!
+                            val transfer = isTransferLine(line.line, row)
+                            Text(
+                                "Строка " + line.line + ": " + dateText(row.date) + " · " +
+                                    row.note.ifBlank { "без описания" } + " · " + rubText(row.amount) + "\u00A0₽",
+                                Modifier.padding(top = 8.dp).testTag("statement-transfer-row-" + line.line),
+                                color = Kit.Text,
+                                fontSize = KitType.Label.sp,
+                            )
+                            ChoiceChips(
+                                options = listOf(true, false),
+                                selected = transfer,
+                                label = { if (it) "Перевод" else "Доход" },
+                                tag = { if (it) "statement-transfer-" + line.line else "statement-income-" + line.line },
+                                onPick = { asTransfer ->
+                                    if (asTransfer) {
+                                        transferAsIncome = transferAsIncome - line.line
+                                    } else {
+                                        transferAsIncome = transferAsIncome + line.line
+                                        transferSources = transferSources - line.line
+                                    }
+                                },
+                            )
+                            if (transfer) {
+                                if (otherAccounts.size > 1) {
+                                    KitLabel("Откуда перевод")
+                                    ChoiceChips(
+                                        options = otherAccounts,
+                                        selected = otherAccounts.first { it.id == chosenSource(line.line) },
+                                        label = { "с «" + it.name + "»" },
+                                        tag = { "statement-transfer-from-" + line.line + "-" + it.id.v },
+                                        onPick = { src -> transferSources = transferSources + (line.line to src.id) },
+                                    )
+                                } else {
+                                    KitLabel("Списание с «" + otherAccounts.first().name + "».")
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             message?.let { Text(it, Modifier.fillMaxWidth(), color = Kit.Muted, fontSize = KitType.Label.sp) }
@@ -295,13 +366,16 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                     preview.rejectedFileType != null -> message = preview.rejectedFileType
                     preview.writeCount == 0 -> message = "Новых строк нет"
                     else -> {
-                        val outcome = state.importStatement(text, options, chosen, keep)
+                        val outcome = state.importStatement(text, options, chosen, keep, transfers)
                         message = when {
                             outcome == null -> "Профиль не открыт"
                             outcome.written == 0 -> "Эти строки уже записаны"
+                            transfers.isNotEmpty() -> "Записано строк: " + outcome.written + ", из них переводов: " + transfers.size
                             else -> "Записано строк: " + outcome.written
                         }
                         keep = emptySet()
+                        transferAsIncome = emptySet()
+                        transferSources = emptyMap()
                         allErrors = false
                     }
                 }

@@ -466,6 +466,7 @@ class AppState(
         options: StatementOptions,
         account: AccountId,
         keepDisputed: Set<Int> = emptySet(),
+        transfers: Map<Int, AccountId> = emptyMap(),
     ): ImportOutcome? {
         val p = profile ?: return null
         val outcome = com.wolfpaw.consigliere.core.imports.importStatement(
@@ -475,6 +476,7 @@ class AppState(
             account = account,
             recordedAt = asOf,
             keepDisputed = keepDisputed,
+            transfers = transfers,
         )
         if (outcome.written > 0) update(outcome.profile)
         return outcome

@@ -308,6 +308,10 @@ data class CardTerms(
 
     /** Комиссия за снятие [amount]: доля суммы, но не меньше минимума (FIN-CARD-CASH). */
     fun cashFee(amount: Kop): Kop = cashCommission(amount, cashCommissionBp, cashCommissionMin)
+
+    /** Комиссия за снятие на дату [d] с учётом истории комиссий с даты. */
+    fun cashFeeOn(amount: Kop, d: Date): Kop =
+        cashCommission(amount, cashCommissionBpOn(d), cashCommissionMinOn(d))
 }
 
 /**
@@ -327,7 +331,8 @@ data class CashTake(val cash: Kop, val fee: Kop) {
 }
 
 /** Сколько даёт снятие [amount] по условиям карты [terms]. */
-fun cashWithdrawal(terms: CardTerms, amount: Kop): CashTake = CashTake(amount, terms.cashFee(amount))
+fun cashWithdrawal(terms: CardTerms, amount: Kop, on: Date? = null): CashTake =
+    CashTake(amount, if (on == null) terms.cashFee(amount) else terms.cashFeeOn(amount, on))
 
 /** Премия: доля от оклада или фиксированная сумма, гарантированная или нет. */
 @Serializable

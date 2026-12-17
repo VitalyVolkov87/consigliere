@@ -54,6 +54,8 @@ data class ImportPreview(
     val separatorAmbiguous: Boolean,
     val rejectedFileType: String?,
     val lines: List<ImportLine>,
+    /** Номера строк, которые записываются переводом между своими счетами (волна 331, `B-574`). */
+    val transfers: Set<Int> = emptySet(),
 ) {
     val rows: List<StatementRow> get() = lines.mapNotNull { it.row }
     val newCount: Int get() = lines.count { it.status == ImportStatus.NEW }
@@ -69,8 +71,8 @@ data class ImportPreview(
 
     val writeCount: Int get() = rowsToWrite.size
 
-    /** Доходы файла. */
-    val income: Kop get() = Kop(rows.sumOf { if (it.amount.v > 0) it.amount.v else 0L })
+    /** Доходы файла: переводы между своими счетами доходом не считаются. */
+    val income: Kop get() = Kop(rows.sumOf { if (it.amount.v > 0 && it.line !in transfers) it.amount.v else 0L })
 
     /** Расходы файла со знаком минус: ноль значит «расходов нет». */
     val spend: Kop get() = Kop(rows.sumOf { if (it.amount.v < 0) it.amount.v else 0L })
@@ -98,6 +100,7 @@ fun importPreview(
     profile: Profile,
     options: StatementOptions = StatementOptions(),
     keepDisputed: Set<Int> = emptySet(),
+    transfers: Set<Int> = emptySet(),
 ): ImportPreview {
     val parsed = parseStatement(text, options)
     if (parsed.rejectedFileType != null) {
@@ -133,8 +136,27 @@ fun importPreview(
         separatorAmbiguous = parsed.separatorAmbiguous,
         rejectedFileType = null,
         lines = lines.sortedBy { it.line },
+        transfers = transfers,
     )
 }
+
+/**
+ * Похожа ли положительная строка выписки на перевод между своими счетами (волна 331, `B-574`).
+ *
+ * Слова владельца 17.12: «Если перевод со своего счета на свой счет - это перевод, а не доход,
+ * очевидно же». Признак нужен только как подсказка в предпросмотре: человек видит строку «Перевод»
+ * и счёт-источник, а записывается перевод только если он подтверждён. Импорт без подтверждения
+ * по-прежнему пишет положительную строку доходом.
+ */
+fun rowIsOwnTransfer(row: StatementRow): Boolean {
+    if (row.amount.v <= 0L) return false
+    val text = row.note + " " + row.category
+    return TRANSFER_WORDS.any { text.contains(it, ignoreCase = true) }
+}
+
+private val TRANSFER_WORDS = listOf(
+    "перевод", "transfer", "сбп", "p2p", "между своими счетами", "между счетами", "внутрибанковский",
+)
 
 /**
  * Команда импорта: заново собирает предпросмотр на переданном профиле и только потом пишет.
@@ -148,6 +170,7 @@ fun importStatement(
     account: AccountId,
     recordedAt: Date,
     keepDisputed: Set<Int> = emptySet(),
+    transfers: Map<Int, AccountId> = emptyMap(),
 ): ImportOutcome {
     val preview = importPreview(text, profile, options, keepDisputed)
     val rows = preview.rowsToWrite
@@ -161,25 +184,53 @@ fun importStatement(
             id = "op-$counter"
         } while (id in used)
         used += id
-        Op(
-            id = OpId(id),
-            date = row.date,
-            amount = row.amount,
-            account = account,
-            kind = if (row.amount.v < 0) OpKind.SPEND else OpKind.INCOME,
-            recordedAt = recordedAt,
-            source = OpSource.IMPORT,
-            category = row.category,
-            categoryId = categoryIdFor(profile, row.category),
-            note = row.note,
-            origin = ImportOrigin(
-                source = options.source,
-                batch = preview.batch,
-                bankId = row.bankId,
-                key = row.key,
-                match = row.match,
-            ),
-        )
+        val from = if (row.amount.v > 0L) {
+            transfers[row.line]?.takeIf { it != account && profile.accounts.any { a -> a.id == it } }
+        } else {
+            null
+        }
+        if (from != null) {
+            // Перевод между своими счетами: деньги ушли с исходного счёта и пришли на этот.
+            // Доходом такая строка не становится, общая сумма денег не меняется (`B-574`).
+            Op(
+                id = OpId(id),
+                date = row.date,
+                amount = Kop(-row.amount.v),
+                account = from,
+                to = account,
+                kind = OpKind.TRANSFER,
+                recordedAt = recordedAt,
+                source = OpSource.IMPORT,
+                note = row.note,
+                origin = ImportOrigin(
+                    source = options.source,
+                    batch = preview.batch,
+                    bankId = row.bankId,
+                    key = row.key,
+                    match = row.match,
+                ),
+            )
+        } else {
+            Op(
+                id = OpId(id),
+                date = row.date,
+                amount = row.amount,
+                account = account,
+                kind = if (row.amount.v < 0) OpKind.SPEND else OpKind.INCOME,
+                recordedAt = recordedAt,
+                source = OpSource.IMPORT,
+                category = row.category,
+                categoryId = categoryIdFor(profile, row.category),
+                note = row.note,
+                origin = ImportOrigin(
+                    source = options.source,
+                    batch = preview.batch,
+                    bankId = row.bankId,
+                    key = row.key,
+                    match = row.match,
+                ),
+            )
+        }
     }
     return ImportOutcome(profile.copy(ops = profile.ops + added), added.size)
 }
