@@ -47,19 +47,10 @@ internal fun topMonthCategories(ops: List<Op>, ym: YearMonth, limit: Int = 3): L
         .map { MonthCategory(it.key, Kop(it.value)) }
 }
 
-internal fun monthSpentLine(now: MoneyView): String =
-    "Потрачено " + rubText(now.spentMonth) + " из " + rubText(now.monthLife) + "\u00A0₽"
-
-internal fun monthLeftLine(now: MoneyView): String =
-    if (now.monthLeft.v < 0L) {
-        "Перерасход " + rubText(Kop(-now.monthLeft.v)) + "\u00A0₽"
-    } else {
-        "Остаток " + rubText(now.monthLeft) + "\u00A0₽"
-    }
-
 /**
- * Правая карточка закрытого месяца вместо периода: итог «потрачено из», остаток или перерасход.
- * Нажатие разворачивает топ категорий и кнопку перевода остатка на цель или в подушку.
+ * Правая карточка закрытого месяца вместо периода: разворот итога (решение владельца 17.12, `B-608`).
+ * Владелец 19.12: числа итога уже стоят в левой колонке, поэтому справа их не повторяем: только
+ * «Подробнее» с топом категорий и кнопкой перевода остатка.
  */
 @Composable
 internal fun PastMonthSummary(
@@ -78,13 +69,6 @@ internal fun PastMonthSummary(
             .padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        KitText("Итог " + monthTitle(now.ym.m).lowercase(), color = Kit.Muted, size = KitType.Caption)
-        KitText(monthSpentLine(now), color = Kit.Text, size = KitType.Label)
-        KitText(
-            monthLeftLine(now),
-            color = if (now.monthLeft.v < 0L) Kit.Danger else Kit.Text,
-            size = KitType.Label,
-        )
         KitLabel(if (open) "Свернуть" else "Подробнее", Modifier.testTag("month-summary-toggle"))
         if (open) {
             cats.forEachIndexed { i, cat ->

@@ -66,6 +66,12 @@ data class ReconcileResult(
      * в объяснении части.
      */
     val reconcileByDay: Map<Date, Kop> = emptyMap(),
+    /**
+     * Поправка денег по дням наблюдений: сумма delta наблюдений дня (без накоплений), со знаком.
+     * По ней деньги дня после сверки уже знают факт: лимит периода не выше денег на его конец
+     * (`B-594`, волна 356).
+     */
+    val moneyDeltaByDay: Map<Date, Kop> = emptyMap(),
 ) {
     /** Разница по месяцу с учётом всех наблюдений. */
     fun moneyDelta(ym: YearMonth): Kop = moneyDeltaByMonth[ym] ?: Kop(0)
@@ -119,6 +125,7 @@ fun reconcile(
     val errors = ArrayList<String>()
     val questions = ArrayList<ReconcileQuestion>()
     val byMonth = LinkedHashMap<YearMonth, Long>()
+    val byDay = LinkedHashMap<Date, Long>()
     val byPart = LinkedHashMap<Date, Long>()
     // Сальдо разниц части со знаком: плюс (доход сверки) гасит минус (недостачу) того же периода.
     val partBalance = LinkedHashMap<Date, Long>()
@@ -234,6 +241,7 @@ fun reconcile(
                 dayParts += item.part.start
             }
             addByMonth(byMonth, item.part.start.ym, item.delta)
+            byDay[item.date] = (byDay[item.date] ?: 0L) + item.delta
         }
         // Строка «Без категории» на день сверки работает как формула в экселе: разница между двумя
         // соседними сверками (факт минус ожидание) плюс записанные траты минус записанные доходы
@@ -268,6 +276,7 @@ fun reconcile(
         questions = questions,
         errors = errors,
         reconcileByDay = reconcileByDay.filterValues { it != 0L }.mapValues { Kop(it.value) },
+        moneyDeltaByDay = byDay.filterValues { it != 0L }.mapValues { Kop(it.value) },
     )
 }
 

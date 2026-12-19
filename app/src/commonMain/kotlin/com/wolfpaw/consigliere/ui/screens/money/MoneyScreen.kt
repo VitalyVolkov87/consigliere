@@ -768,9 +768,12 @@ private fun LifeCard(
         LifeColumns(now, shownPart, showPart, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
         MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
         if (deferred.v > 0L) {
-            KitLabel(deferredLimitLine(now.monthLife), Modifier.testTag("now-deferred"))
+            KitLabel(deferredLimitLine(deferredLimit(now.monthLife, deferred)), Modifier.testTag("now-deferred"))
         }
-        KitLabel(salaryLeftLine(salaryLeft), Modifier.testTag("now-to-salary"))
+        // «Останется к зарплате» относится к текущему месяцу: в прошлом и будущем она бы врала датой.
+        if (now.today.ym == now.ym) {
+            KitLabel(salaryLeftLine(salaryLeft), Modifier.testTag("now-to-salary"))
+        }
         lastChange?.let { change ->
             KitLabel(mainChangeLine(change), Modifier.testTag("now-change"))
         }
@@ -1992,12 +1995,13 @@ internal fun partTitle(
     closed -> "Итог " + dayRange(part.start, part.end)
     // Слова владельца 09.12: дата периода стоит второй строкой, без скобок:
     // «До зарплаты» и под ним «с 1 по 9 декабря». Так заголовок читается в два приёма.
-    next == null -> "Можно потратить до конца месяца\n" + partRange(part)
+    // Владелец 19.12: длинные «Можно потратить до …» ломали высоту строк блоков.
+    next == null -> "До конца месяца\n" + partRange(part)
     next.openedBy == com.wolfpaw.consigliere.core.engine.PartOpener.SALARY ->
-        "Можно потратить до зарплаты\n" + partRange(part)
+        "До зарплаты\n" + partRange(part)
     next.openedBy == com.wolfpaw.consigliere.core.engine.PartOpener.ADVANCE ->
-        "Можно потратить до аванса\n" + partRange(part)
-    else -> "Можно потратить до " + dayMonth(part.end)
+        "До аванса\n" + partRange(part)
+    else -> "До " + dayMonth(part.end)
 }
 
 /** Дни периода словами для второй строки заголовка: «с 1 по 9 декабря». */

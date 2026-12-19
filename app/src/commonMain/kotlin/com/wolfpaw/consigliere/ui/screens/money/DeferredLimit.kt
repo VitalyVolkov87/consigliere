@@ -27,6 +27,10 @@ internal fun deferredOnMonth(month: MonthBudget, plan: List<MonthBudget>, ym: Ye
     return Kop(goals + toSavings + reserved)
 }
 
+/** Сколько можно потратить с учётом отложенного: лимит месяца минус отложенное, не ниже нуля. */
+internal fun deferredLimit(monthLife: Kop, deferred: Kop): Kop =
+    Kop((monthLife.v - deferred.v).coerceAtLeast(0L))
+
 /** Одна строка ограничения: сколько можно потратить с учётом отложенного. */
 internal fun deferredLimitLine(limit: Kop): String =
     "С учётом отложенного можно потратить " + rubText(limit) + "\u00A0₽"

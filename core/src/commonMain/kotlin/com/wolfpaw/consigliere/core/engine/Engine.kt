@@ -1613,9 +1613,17 @@ internal fun Engine.goalNowNeed(
         val rec = reconcile(profile, basePlan, pending)
         // Сверка не меняет норму месяца: она уменьшает остаток, а не доступные свободные деньги.
         // Ёмкость без поправок остаётся и в итоговом плане, поправка идёт только в деньги.
+        // Поправка сверки по дням месяца (волна 356, B-594): массив по дню месяца, чтобы цикл по дням
+        // в buildPlan не создавал даты и не читал карту на каждом месяце плана.
+        val deltaDays: Map<YearMonth, LongArray> = rec.moneyDeltaByDay.entries
+            .groupBy({ it.key.ym }, { it.key to it.value.v })
+            .mapValues { (ym, list) ->
+                LongArray(ym.last.d + 1).also { a -> list.forEach { (d, v) -> a[d.d] += v } }
+            }
         val finalPlan = buildPlan(
             levels, capacityBase, { ym -> rec.moneyDelta(ym) },
             monthFlows, rec.correctionByPart,
+            deltaDays = deltaDays,
         )
 
         val policy = profile.remainderPolicy
@@ -1692,6 +1700,7 @@ internal fun Engine.goalNowNeed(
         delta: (YearMonth) -> Kop,
         monthFlows: Map<YearMonth, MonthFlow>,
         corrections: Map<Date, Kop>,
+        deltaDays: Map<YearMonth, LongArray> = emptyMap(),
     ): List<MonthBudget> {
         val out = ArrayList<MonthBudget>(months.size)
         var money = profile.startMoney
@@ -1740,9 +1749,21 @@ internal fun Engine.goalNowNeed(
                 // их не вычитаем ещё раз: лимит части это и есть деньги на жизнь вместе с покупкой.
                 val cashObl = if (plannedSpend == 0L) flow.obligations else flow.obligations.filter { it.ref !in oneOffSpendRefs }
                 val arr = dailyCash(ym, money, monthIncomes, cashObl, flow.transfers, monthOwnGains)
-                // На конец месяца деньги знают поправку сверки: последний период видит фактический
-                // остаток месяца, поэтому сумма частей всегда доходит до жизни месяца.
-                arr[arr.lastIndex] += delta(ym).v
+                // Поправка сверки видна со дня наблюдения, а не только в последнем дне месяца
+                // (волна 356, B-594): иначе лимит периода 10-24 не видел сверки 17-го и показывал
+                // «можно потратить» больше, чем есть денег на конец периода.
+                val dd = deltaDays[ym]
+                if (dd == null) {
+                    arr[arr.lastIndex] += delta(ym).v
+                } else {
+                    var acc = 0L
+                    for (d in 1..ym.last.d) {
+                        acc += dd[d]
+                        arr[d] += acc
+                    }
+                    // На конец месяца деньги знают всю поправку месяца: сумма частей доходит до жизни.
+                    arr[arr.lastIndex] += delta(ym).v - acc
+                }
                 arr
             }
             val cashAt: ((Date) -> Long)? = cashDays?.let { arr -> { d: Date -> arr[d.d.coerceIn(0, arr.lastIndex)] } }
