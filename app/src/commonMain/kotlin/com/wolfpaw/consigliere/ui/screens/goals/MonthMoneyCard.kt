@@ -113,6 +113,16 @@ internal fun pinRefusal(amount: Kop, free: Kop): String? = when {
 }
 
 /**
+ * Автоподставленный ноль на целях нельзя закрепить не глядя: пока человек не изменил поле, нажатие
+ * объясняет, а не пишет `goalsBudget = 0` и не отменяет будущий план. Явный ввод 0 после правки допустим.
+ */
+internal fun autoZeroRefusal(startsLater: Boolean, edited: Boolean): String? =
+    if (startsLater && !edited) {
+        "Сумма на цели в этом месяце ещё не действует: поле показывает 0 по расчёту. " +
+            "Чтобы закрепить 0 и отменить будущий план, впишите 0 сами."
+    } else null
+
+/**
  * Профиль с закреплённой суммой с выбранного месяца [ym].
  * Для целей это [Profile.goalsBudget] и месяц начала [Profile.goalsFrom]: число действует
  * с выбранного месяца, до него на цели ноль. Для свободных трат запись уровня с первого дня месяца.
@@ -210,6 +220,8 @@ internal fun MonthMoneyCard(
     // Месяц раньше начала стратегии: сумма на цели ещё не действует, показываем это словами.
     val startsLater = if (side == PinnedSide.GOALS) goalStartLater(profile, month.ym) else null
     var typed by remember(side, month.ym, pinned.v) { mutableStateOf(rubText(pinned)) }
+    // Признак, что человек сам изменил поле: автоподставленный ноль нельзя закрепить не глядя.
+    var edited by remember(side, month.ym, pinned.v) { mutableStateOf(false) }
     // Подпись о закреплении и отказ живут до смены месяца или стороны: иначе после смены месяца
     // висело бы «Закреплено: цели 0 ₽» с числом уже другого месяца.
     var problem by remember(side, month.ym) { mutableStateOf<String?>(null) }
@@ -270,7 +282,7 @@ internal fun MonthMoneyCard(
         KitField(
             "Закреплено: " + side.title.lowercase(),
             typed,
-            { text -> typed = text; problem = null; saved = false },
+            { text -> typed = text; edited = true; problem = null; saved = false },
             unit = "₽",
             numeric = true,
             tag = "goals-pin-field",
@@ -306,7 +318,8 @@ internal fun MonthMoneyCard(
                 field is GoalBudgetField.Bad -> "Сумма не разобрана: пишите 30 000 или 30000,50."
                 field is GoalBudgetField.Empty && side != PinnedSide.GOALS ->
                     "Сумма не разобрана: пишите 30 000 или 30000,50."
-                field is GoalBudgetField.Set -> pinRefusal(field.amount, month.free)
+                field is GoalBudgetField.Set ->
+                    autoZeroRefusal(startsLater != null, edited) ?: pinRefusal(field.amount, month.free)
                 else -> null
             }
             if (refuse != null) {

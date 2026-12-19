@@ -29,7 +29,7 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 /** Закрытый месяц: итог, топ категорий и перевод остатка (решение владельца 17.12, `B-608`). */
 internal data class MonthCategory(val name: String, val amount: Kop)
 
-/** Что перевести на цель или в подушку: счёт-источник, счёт-получатель и сумма остатка. */
+/** Что перевести на накопления: счёт-источник, счёт-получатель и сумма остатка. */
 internal data class RestTransfer(val from: AccountId?, val to: AccountId, val amount: Kop)
 
 /** Топ категорий трат закрытого месяца: сумма трат по категории, по убыванию. */
@@ -80,9 +80,9 @@ internal fun PastMonthSummary(
             if (cats.isEmpty()) KitLabel("Трат с категориями нет.")
             if (canMoveRest && now.monthLeft.v > 0L) {
                 KitButton(
-                    "Перевести остаток",
+                    "На накопления",
                     Modifier.testTag("month-move-rest"),
-                    description = "Перевести остаток месяца на цель или в подушку",
+                    description = "Перевести остаток месяца на счёт накоплений",
                     secondary = true,
                     fullWidth = true,
                 ) { onMoveRest() }

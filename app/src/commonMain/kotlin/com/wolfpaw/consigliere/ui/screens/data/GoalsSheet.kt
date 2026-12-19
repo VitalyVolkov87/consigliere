@@ -264,6 +264,14 @@ fun CushionSheet(state: AppState, onClose: () -> Unit) {
 }
 
 /**
+ * Подтверждение удаления цели: честно, куда уходит сумма, а не про несуществующий месячный взнос.
+ * У цели нет отдельного взноса, деньги делятся общей суммой по ленте, поэтому после удаления сумма
+ * переходит следующей цели, а без неё остаётся в свободных деньгах.
+ */
+internal fun goalDeleteConfirmText(): String =
+    "Цель исчезнет из плана. Сумма перейдёт следующей цели по ленте, а если её нет, останется в свободных деньгах."
+
+/**
  * Форма цели: добавление и правка. Обязательных полей три: название, взнос и срок (срок считается
  * по взносу, если оставить поле пустым). Сумма цели может быть пустой: тогда цель это только взнос.
  */
@@ -434,7 +442,7 @@ private fun GoalForm(
                 QuickMonth("+12 месяцев", "goal-until-twelve", inYear) { untilText = monthText(inYear) }
                 QuickMonth("Очистить", "goal-until-clear", now) { untilText = "" }
             }
-            EditNote("Месяц и год, например 06.2027. Пусто: приложение посчитает срок по взносу.")
+            EditNote("Месяц и год, например 06.2027. Пусто: срок посчитается по общей сумме на цели и порядку ленты.")
 
             Field("День взноса", dayText, "goal-day", "День взноса, от 1 до 31") { text ->
                 dayText = text.filter { it.isDigit() }.take(2)
@@ -501,7 +509,7 @@ private fun GoalForm(
         KitConfirm(
             tag = "goal-delete-dialog",
             title = "Удалить «" + removing.name + "»?",
-            sub = "Взнос " + rubText(removing.monthly) + "\u00A0₽ в месяц уйдёт из плана, сумма на жизнь станет больше.",
+            sub = goalDeleteConfirmText(),
             confirmTag = "goal-delete-confirm",
             cancelTag = "goal-delete-cancel",
             onCancel = { askDelete = false },

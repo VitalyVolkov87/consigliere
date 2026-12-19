@@ -1,27 +1,84 @@
 package com.wolfpaw.consigliere.ui.kit
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.YearMonth
 
+/** Название месяца для выбора: с заглавной буквы, как заголовок. */
+private fun monthChoiceName(m: Int): String {
+    val name = Months.nominative(m)
+    return name.substring(0, 1).uppercase() + name.substring(1)
+}
+
+/** Подпись выбранной даты в строке выбора месяца и года. */
+internal fun monthYearText(ym: YearMonth): String = monthChoiceName(ym.m) + " " + ym.y
+
+/** Месяцы для выбора: все двенадцать, а не шаг по одному стрелками. */
+internal fun monthChoices(): List<Int> = (1..12).toList()
+
+/** Годы для выбора в пределах допустимого диапазона. */
+internal fun yearChoices(minYear: Int, maxYear: Int): List<Int> =
+    if (maxYear < minYear) emptyList() else (minYear..maxYear).toList()
+
 /**
- * Крутилки месяца и года для точки начала расчёта (решение владельца 17.12, `B-593`):
- * месяц вверх-вниз и год вверх-вниз, без текстового поля. Стрелка вверх значит раньше,
- * вниз позже. Значение месяца и года меняет вызывающий код: здесь только выбор.
+ * Сетка месяцев: три столбца на телефоне, четыре на широком экране и два при крупном шрифте.
+ * Общий [KitChipFlow] даёт на телефоне два столбца и растягивает выбор на шесть рядов; здесь
+ * названия месяцев короткие, поэтому их можно компактно собрать по три в ряд.
+ */
+@Composable
+private fun MonthGrid(ym: YearMonth, tag: String, months: List<Int>, onChange: (YearMonth) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("$tag-months")) {
+        val scale = LocalDensity.current.fontScale
+        val columns = when {
+            fontStepOf(scale).isBig -> 2
+            maxWidth >= 600.dp -> 4
+            else -> 3
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+            months.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                    row.forEach { m ->
+                        Box(Modifier.weight(1f)) {
+                            KitChip(
+                                monthChoiceName(m),
+                                selected = m == ym.m,
+                                modifier = Modifier.fillMaxWidth().height(Kit.Touch),
+                                tag = "$tag-month-$m",
+                                talk = "Месяц: " + monthChoiceName(m),
+                            ) { onChange(YearMonth(ym.y, m)) }
+                        }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Выбор месяца и года для точки начала расчёта (решение владельца 19.12).
+ *
+ * Вместо четырёх стрелок «раньше/позже» строка открывает сетку месяцев и список лет.
+ * Месяц выбирается одним касанием; годы листаются вбок, выбранный год подсвечен.
+ * Значение меняет только вызывающий код: до его команды профиль не пишется.
  */
 @Composable
 fun MonthYearStepper(
@@ -31,59 +88,40 @@ fun MonthYearStepper(
     maxYear: Int = 2100,
     onChange: (YearMonth) -> Unit,
 ) {
-    val canPrev = ym > YearMonth(minYear, 1)
-    val canNext = ym < YearMonth(maxYear, 12)
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    var open by remember { mutableStateOf(false) }
+    val months = remember { monthChoices() }
+    val years = remember(minYear, maxYear) { yearChoices(minYear, maxYear) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+        KitRow(
+            label = "Месяц и год",
+            modifier = Modifier.testTag("$tag-open"),
+            value = monthYearText(ym),
+            expanded = open,
+            onClick = { open = !open },
+        )
+        if (open) {
             KitLabel("Месяц")
-            KitIconButton(
-                KitIcon.UP,
-                "Месяц раньше",
-                Modifier.testTag("$tag-month-prev"),
-                enabled = canPrev,
-            ) { onChange(ym.prev()) }
-            Text(
-                Months.nominative(ym.m),
-                Modifier.widthIn(min = 112.dp).testTag("$tag-month"),
-                textAlign = TextAlign.Center,
-                color = Kit.Text,
-                fontSize = KitType.Emphasis.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            KitIconButton(
-                KitIcon.DOWN,
-                "Месяц позже",
-                Modifier.testTag("$tag-month-next"),
-                enabled = canNext,
-            ) { onChange(ym.next()) }
-        }
-        Spacer(Modifier.width(20.dp))
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            MonthGrid(ym, tag, months, onChange)
             KitLabel("Год")
-            KitIconButton(
-                KitIcon.UP,
-                "Год раньше",
-                Modifier.testTag("$tag-year-prev"),
-                enabled = ym.y > minYear,
-            ) { onChange(YearMonth(ym.y - 1, ym.m)) }
-            Text(
-                ym.y.toString(),
-                Modifier.widthIn(min = 64.dp).testTag("$tag-year"),
-                textAlign = TextAlign.Center,
-                color = Kit.Text,
-                fontSize = KitType.Emphasis.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            KitIconButton(
-                KitIcon.DOWN,
-                "Год позже",
-                Modifier.testTag("$tag-year-next"),
-                enabled = ym.y < maxYear,
-            ) { onChange(YearMonth(ym.y + 1, ym.m)) }
+            if (years.isNotEmpty()) {
+                val state = rememberLazyListState(
+                    initialFirstVisibleItemIndex = (ym.y - minYear).coerceIn(0, years.lastIndex),
+                )
+                LazyRow(
+                    Modifier.fillMaxWidth().testTag("$tag-years"),
+                    state = state,
+                    horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
+                ) {
+                    items(years, key = { it }) { year ->
+                        KitChip(
+                            year.toString(),
+                            selected = year == ym.y,
+                            tag = "$tag-year-$year",
+                            talk = "Год: $year",
+                        ) { onChange(YearMonth(year, ym.m)) }
+                    }
+                }
+            }
         }
     }
 }

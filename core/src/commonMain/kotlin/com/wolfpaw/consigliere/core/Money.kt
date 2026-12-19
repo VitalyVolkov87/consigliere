@@ -22,7 +22,33 @@ fun divRound(a: Long, b: Long): Long {
 }
 
 /** Доля в базисных пунктах (1% = 100 bp) с округлением до копейки. */
-fun pct(k: Kop, bp: Int): Kop = Kop(divRound(k.v * bp, 10_000))
+fun pct(k: Kop, bp: Int): Kop = Kop(roundMulDiv(k.v, bp.toLong(), 10_000L))
+
+/**
+ * [a] × [b] / [c] с округлением половины от нуля и без переполнения произведения.
+ *
+ * Деньги на проценты могут выйти за Long (10 трлн ₽ × 100 процентов), а сама доля в него помещается:
+ * целая часть и остаток считаются отдельно. Настоящее переполнение доли упирается в предел Long,
+ * как при пересчёте валюты, а не превращается в мусор.
+ */
+fun roundMulDiv(a: Long, b: Long, c: Long): Long {
+    require(c > 0) { "делитель должен быть положительным" }
+    if (a == 0L || b == 0L) return 0L
+    val negative = (a < 0L) != (b < 0L)
+    val ua = if (a >= 0L) a else -a
+    val ub = if (b >= 0L) b else -b
+    val q = ua / c
+    val r = ua % c
+    // r*ub не переполняется: r < c, а ub ограничен Int (проценты). q*ub может, и тогда доля за Long.
+    if (q > Long.MAX_VALUE / ub) return if (negative) Long.MIN_VALUE else Long.MAX_VALUE
+    val whole = q * ub
+    val frac = r * ub
+    val extra = frac / c
+    if (whole > Long.MAX_VALUE - extra) return if (negative) Long.MIN_VALUE else Long.MAX_VALUE
+    val result = whole + extra
+    val rounded = if ((frac % c) * 2L >= c && result < Long.MAX_VALUE) result + 1L else result
+    return if (negative) -rounded else rounded
+}
 
 /**
  * Сумма, выросшая на [bp] процентов в год за [months] месяцев: целые годы в степени,

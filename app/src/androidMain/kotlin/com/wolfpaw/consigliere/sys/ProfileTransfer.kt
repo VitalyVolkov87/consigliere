@@ -13,6 +13,7 @@ import com.wolfpaw.consigliere.data.FileProfileStore
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.data.SchemaMismatchException
 import com.wolfpaw.consigliere.data.ProfileCodec
+import com.wolfpaw.consigliere.data.decodeFileForTransfer
 import com.wolfpaw.consigliere.data.replaceProfileFromImport
 import com.wolfpaw.consigliere.data.ProfileFile
 import com.wolfpaw.consigliere.ui.FileTransfer
@@ -222,12 +223,18 @@ object ProfileTransfer {
 
     /** Записать профиль в выбранный файл. Возвращает текст для строки состояния. */
     fun writeTo(context: Context, uri: Uri): String {
-        val profile = when (val r = store(context).load()) {
-            is LoadResult.Ok -> r.profile
+        val loaded = when (val r = store(context).load()) {
+            is LoadResult.Ok -> r
             else -> return done("Профиля нет: экспортировать нечего")
         }
         val text = ProfileCodec.encode(
-            ProfileFile(profile = profile, appVersion = "export", savedAt = java.time.LocalDate.now().toString()),
+            ProfileFile(
+                profile = loaded.profile,
+                appVersion = "export",
+                savedAt = java.time.LocalDate.now().toString(),
+                profileId = loaded.profileId,
+                profileName = loaded.profileName,
+            ),
         )
         return try {
             context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
@@ -243,13 +250,14 @@ object ProfileTransfer {
     /** Прочитать выбранный файл и заменить профиль. Возвращает текст для строки состояния. */
     fun readFrom(context: Context, uri: Uri): String {
         return try {
-        val text = context.contentResolver.openInputStream(uri)?.use { input ->
-            input.readBytes().toString(Charsets.UTF_8)
-        } ?: return done("Не удалось прочитать файл")
-        val incoming = ProfileCodec.decode(text)
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input -> input.readBytes() }
+            ?: return done("Не удалось прочитать файл")
+        val incoming = decodeFileForTransfer(bytes)
         val s = store(context)
         // Копия текущего состояния и замена: пустой профиль после удаления приложения не мешает.
-        val problem = replaceProfileFromImport(s, incoming.profile)
+        val problem = replaceProfileFromImport(
+            s, incoming.profile, profileId = incoming.profileId, profileName = incoming.profileName,
+        )
         done(if (problem == null) "Профиль заменён из файла" else "Не получилось записать: $problem")
         } catch (e: SchemaMismatchException) {
             done("Файл другой схемы: ${e.message}")

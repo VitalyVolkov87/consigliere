@@ -48,6 +48,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.fmtPpm
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -1106,10 +1107,15 @@ internal fun HistoryBody(
                             if (fresh == null) {
                                 hint = "Сумма не разобрана: пишите 12 000 или 12000,50."
                             } else {
-                                state.replaceObservation(
+                                val outcome = state.replaceObservation(
                                     editedObservation(entry.observation, entry.isCard, fresh, entry.limit),
                                 )
-                                editing = null
+                                if (outcome is SaveOutcome.Failed) {
+                                    hint = outcome.message
+                                } else {
+                                    hint = null
+                                    editing = null
+                                }
                             }
                         },
                         onEditCancel = { editing = null },
@@ -1133,7 +1139,8 @@ internal fun HistoryBody(
             cancelTag = "reconcile-delete-cancel",
             onCancel = { removing = null },
             onConfirm = {
-                state.removeObservation(victim.id)
+                val outcome = state.removeObservation(victim.id)
+                if (outcome is SaveOutcome.Failed) hint = outcome.message
                 removing = null
             },
         )

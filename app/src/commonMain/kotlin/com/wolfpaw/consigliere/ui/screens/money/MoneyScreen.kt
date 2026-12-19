@@ -349,16 +349,16 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     salaryLeft = remember(state.plan, state.asOf, state.engine) {
                         salaryLeftNow(state.engine, state.plan, state.asOf)
                     },
-                    lastChange = state.profile?.mainChanges?.lastOrNull(),
+                    lastChange = lastMainChangeFor(state.profile, now.ym),
                     canMoveRest = now.isPast && now.monthLeft.v > 0L &&
-                        state.profile?.accounts?.any { it.savings } == true,
+                        state.profile?.accounts?.any { it.savings } == true &&
+                        state.profile?.accounts?.any { it.holdsFreeMoney } == true,
                     onMoveRest = {
                         val p = state.profile
                         val target = p?.accounts?.firstOrNull { it.savings }?.id
                         if (target != null && p != null) {
                             restMove = RestTransfer(
-                                from = p.accountsInDisplayOrder().firstOrNull { it.holdsFreeMoney }?.id
-                                    ?: p.accounts.firstOrNull { it.kind == Account.Kind.CREDIT_CARD }?.id,
+                                from = p.accountsInDisplayOrder().firstOrNull { it.holdsFreeMoney }?.id,
                                 to = target,
                                 amount = now.monthLeft,
                             )
@@ -404,7 +404,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                             payByAccount = payByAccount,
                             unbound = unbound,
                             belowMin = engine?.belowMinFree().orEmpty().filter { it.ym >= now.ym },
-                            grace = if (now.isPast) emptyList() else engine?.cardGraceDue().orEmpty(),
+                            grace = if (graceShownFor(now.ym, now.today.ym)) engine?.cardGraceDue().orEmpty() else emptyList(),
                         ),
                         plan = state.plan,
                         ym = now.ym,
@@ -768,9 +768,9 @@ private fun LifeCard(
         LifeColumns(now, shownPart, showPart, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
         MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
         if (deferred.v > 0L) {
-            KitLabel(deferredLimitLine(deferredLimit(now.monthLife, deferred)), Modifier.testTag("now-deferred"))
+            KitLabel(deferredLimitLine(deferred), Modifier.testTag("now-deferred"))
         }
-        // «Останется к зарплате» относится к текущему месяцу: в прошлом и будущем она бы врала датой.
+        // «Останется к следующему приходу» относится к текущему месяцу: в прошлом и будущем строка врала бы датой.
         if (now.today.ym == now.ym) {
             KitLabel(salaryLeftLine(salaryLeft), Modifier.testTag("now-to-salary"))
         }
@@ -801,7 +801,7 @@ private fun LifeColumns(
             modifier = m,
             // Название говорит назначение числа, а не месяц: «до конца месяца» это и есть лимит.
             title = if (now.isPast) {
-                "Итог " + titleCase(monthTitle(now.ym.m))
+                "Итог за " + monthTitle(now.ym.m)
             } else {
                 "Свободные траты на " + monthTitle(now.ym.m).lowercase()
             },
@@ -1939,7 +1939,7 @@ private fun FlowDetails(
             saved = true
         }
         if (existing != null) {
-            KitButton("Вернуть расчёт", Modifier.testTag("flow-fact-reset")) {
+            KitButton("Вернуть расчёт", Modifier.testTag("flow-fact-reset"), secondary = true) {
                 state.edit { p -> p.copy(facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date }) }
                 saved = true
             }

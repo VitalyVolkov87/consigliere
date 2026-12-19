@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.ui.screens.data
+package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.background
@@ -401,8 +401,8 @@ private fun CardsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                     KitRow(
                         c.name,
                         // То же число, что в карточке карты и на главном, названное коротко тем же словом.
-                        value = "долг " + rubText(money?.debt ?: c.debt) + " ₽, доступно " +
-                            rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + " ₽",
+                        value = "долг " + rubText(money?.debt ?: c.debt) + "\u00A0₽, доступно " +
+                            rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + "\u00A0₽",
                         onClick = { open(Section.Card(c.id.v)) },
                         wide = true,
                     )

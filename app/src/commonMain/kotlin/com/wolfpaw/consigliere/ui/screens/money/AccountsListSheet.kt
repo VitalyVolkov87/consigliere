@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.MoneyView
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -117,8 +118,14 @@ fun AccountsListSheet(
             if (fresh.isEmpty()) {
                 hint = NOTHING_TO_SAVE
             } else {
-                state.replaceObservations(day, fresh, changed)
-                saved = Reconciled(day, fresh.map { it.account })
+                // Отказ записи не объявляется сверкой: лист остаётся на вводе, причина видна
+                // в строке, введённые остатки не теряются (`B-637`).
+                val outcome = state.replaceObservations(day, fresh, changed)
+                if (outcome is SaveOutcome.Failed) {
+                    hint = outcome.message
+                } else {
+                    saved = Reconciled(day, fresh.map { it.account })
+                }
             }
         }
     }

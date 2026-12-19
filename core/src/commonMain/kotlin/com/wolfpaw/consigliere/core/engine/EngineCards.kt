@@ -26,6 +26,7 @@ import com.wolfpaw.consigliere.core.debt.cardSchedule
 import com.wolfpaw.consigliere.core.debt.cardGraceEnd
 import com.wolfpaw.consigliere.core.debt.cashAccrualFrom
 import com.wolfpaw.consigliere.core.debt.cashInterestOf
+import com.wolfpaw.consigliere.core.debt.purchaseDeadline
 import com.wolfpaw.consigliere.core.debt.firstPayMonth
 import com.wolfpaw.consigliere.core.debt.PrepayPlan
 import com.wolfpaw.consigliere.core.debt.PrepayStrategy
@@ -517,16 +518,32 @@ data class CardGraceDue(
 /**
  * Предупреждение о конце льготного периода кредитки (решение владельца 18.12, `B-610`):
  * за 14 дней до даты окончания льготы показывается, сколько внести, чтобы не начислили проценты.
- * Дата льготы берётся из условий карты и точки начала, сумма это долг карты на дату окончания.
+ *
+ * Срок считается от покупок, а не от начала расчёта: у каждой покупки свой срок льготы, и сумма
+ * к нему это тела покупок, чья льгота кончается в этот срок. Долг из выписки без записанных покупок
+ * держит льготу от начала расчёта, как раньше.
  */
 fun Engine.cardGraceDue(): List<CardGraceDue> =
     profile.accounts.mapNotNull { acc ->
         if (acc.kind != Account.Kind.CREDIT_CARD) return@mapNotNull null
         val card = acc.card ?: return@mapNotNull null
-        val end = cardGraceEnd(card, profile.startDate) ?: return@mapNotNull null
+        val buys = cardPurchases(acc)
+        val end: Date
+        val amount: Kop
+        if (buys.isNotEmpty()) {
+            // Ближайший срок льготы среди покупок; всё кончилось - предупреждать не о чем.
+            val deadline = buys.mapNotNull { purchaseDeadline(card, it.date) }
+                .filter { it >= asOf }
+                .minOrNull()
+                ?: return@mapNotNull null
+            end = deadline
+            amount = Kop(buys.filter { purchaseDeadline(card, it.date) == deadline }.sumOf { it.amount.v })
+        } else {
+            end = cardGraceEnd(card, profile.startDate) ?: return@mapNotNull null
+            amount = cardDebtOn(acc, end)
+        }
         val days = end.epochDay - asOf.epochDay
         if (days !in 0..14) return@mapNotNull null
-        val debt = cardDebtOn(acc, end)
-        if (debt.v <= 0L) return@mapNotNull null
-        CardGraceDue(acc.id, acc.name, end, debt, days)
+        if (amount.v <= 0L) return@mapNotNull null
+        CardGraceDue(acc.id, acc.name, end, amount, days)
     }.sortedBy { it.date }

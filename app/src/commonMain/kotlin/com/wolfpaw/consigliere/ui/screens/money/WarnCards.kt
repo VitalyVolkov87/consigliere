@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.AccountShort
 import com.wolfpaw.consigliere.core.engine.BelowMinFree
 import com.wolfpaw.consigliere.core.engine.CardGraceDue
@@ -114,7 +115,8 @@ internal fun warnCards(
         .sortedBy { it.date.y * 10000 + it.date.m * 100 + it.date.d }
         .forEach { add(WarnCard.Short(it)) }
     belowMin.firstOrNull()?.let { add(WarnCard.BelowMin(it)) }
-    grace.firstOrNull()?.let { add(WarnCard.Grace(it)) }
+    // Каждая кредитка с кончающейся льготой получает свою карточку, а не только первая (B-641).
+    grace.forEach { add(WarnCard.Grace(it)) }
     if (setAsideWarns(setAside, ownMoney)) add(WarnCard.SetAside(setAside))
     if (!unbound.empty) add(WarnCard.Unbound(unbound))
     // Ответ владельца 05.12, пункт 6В: платежи без прихода стоят в ленте предупреждений последними,
@@ -130,3 +132,6 @@ internal fun warnCards(
         )
     }
 }
+
+/** Предупреждение о льготе относится к сегодняшнему дню и показывается только в текущем месяце (B-646). */
+internal fun graceShownFor(viewYm: YearMonth, todayYm: YearMonth): Boolean = viewYm == todayYm

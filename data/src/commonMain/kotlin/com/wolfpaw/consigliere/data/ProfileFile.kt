@@ -211,6 +211,8 @@ data class ProfileEntry(
     val name: String,
     val savedAt: String,
     val fileName: String,
+    /** Почему файл профиля не читается; null значит профиль в порядке и его можно открыть. */
+    val problem: String? = null,
 )
 
 /**
@@ -296,12 +298,18 @@ object ProfileCodec {
         explicitNulls = false
         ignoreUnknownKeys = false
     }
-    fun encode(file: ProfileFile): String {
-        // При сохранении старые снимки частей прошлых месяцев не пишутся: в прошлом месяце периодов нет
-        // (решение владельца 17.12, `B-616`). Текущие и будущие снимки остаются как есть.
+    fun encode(file: ProfileFile): String =
+        json.encodeToString(ProfileFile.serializer(), cleanedForWrite(file))
+
+    /**
+     * Файл, приведённый к записи: старые снимки частей прошлых месяцев не пишутся, в прошлом месяце
+     * периодов нет (решение владельца 17.12, `B-616`). Текущие и будущие снимки остаются как есть.
+     * Отдельный шаг нужен читателю записи: сравнить прочитанное с тем, что реально записано,
+     * а не с неочищенным профилем (`D2`).
+     */
+    fun cleanedForWrite(file: ProfileFile): ProfileFile {
         val today = file.savedAt.take(10).let { runCatching { Date.parse(it) }.getOrNull() }
-        val clean = if (today == null) file else file.copy(profile = file.profile.cleanClosedParts(today))
-        return json.encodeToString(ProfileFile.serializer(), clean)
+        return if (today == null) file else file.copy(profile = file.profile.cleanClosedParts(today))
     }
 
     /**
@@ -331,6 +339,17 @@ object ProfileCodec {
         return if (profile === file.profile) file else file.copy(profile = profile)
     }
 
+    /**
+     * Разбор файла для переноса между устройствами. Выгрузка самодостаточна: записи лежат внутри
+     * профиля. Файл со ссылкой на внешний журнал это не выгрузка, а копия рабочего файла: читать
+     * его как выгрузку нельзя, иначе записи молча обнулятся (`D5`).
+     */
+    fun decodeForTransfer(text: String): Profile {
+        val file = decode(text)
+        if (file.opsJournal.isNotBlank()) throw JournalNotPortableException(file.opsJournal)
+        return file.profile
+    }
+
     /** Поле `calcFrom` старой схемы больше не живёт в модели: выкидываем его из текста до разбора. */
     private fun withoutCalcFrom(text: String): String {
         val root = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return text
@@ -353,6 +372,20 @@ class JournalMissingException(val name: String) : Exception("журнал зап
 /** Строка журнала не разбирается: номер строки называют и человеку, и разработчику. */
 class JournalLineException(val name: String, val line: Int) :
     Exception("журнал записей $name не читается: строка $line")
+
+/**
+ * Журнал записей принадлежит другому профилю: сбой между записью журнала и подменой основного
+ * файла оставил старый основной с чужими записями (`D4`). Читать такую смесь нельзя.
+ */
+class JournalOwnerException(val profileId: String, val ownerId: String) :
+    Exception("журнал записей принадлежит профилю «$ownerId», основной файл это профиль «$profileId»")
+
+/**
+ * Файл для переноса ссылается на внешний журнал, а не несёт записи внутри: это не выгрузка,
+ * а копия рабочего файла (`D5`).
+ */
+class JournalNotPortableException(val name: String) :
+    Exception("файл ссылается на журнал записей $name, а не содержит записи. Выгрузите профиль из приложения.")
 
 /**
  * Журнал записей: одна запись в строке, без отступов и переводов строк внутри.
@@ -444,4 +477,3 @@ fun schemaVersionOf(text: String): Int? = headSchemaVersion(text) ?: try {
 } catch (e: IllegalArgumentException) {
     null
 }
-

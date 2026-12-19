@@ -1745,8 +1745,14 @@ fun Profile.withCashAccount(): Profile {
  * задана с [Profile.prepayFrom]. Слова владельца 12.12: 30 000 начинают отдаваться в феврале 2027
  * и сначала кредитам. Если сумма равна досрочке и месяц её начала не задан, это след автоподстановки:
  * `goalsBudget` убирается, и деньги снова идут досрочкой. Всё остальное остаётся как есть.
+ *
+ * Осознанное закрепление не трогается: «Закрепить сумму» пишет [Profile.allocSide] = [AllocSide.GOALS].
+ * Старая автоподстановка такого признака не ставила, поэтому именно он отличает решение человека
+ * от следа прошлой сборки (`B-461`). Без него сумма на цели, совпавшая с досрочкой (или ноль при
+ * досрочке ноль), пропадала бы после каждой перезагрузки профиля.
  */
 fun Profile.prepayNotGoal(): Profile {
+    if (allocSide == AllocSide.GOALS) return this
     if (goalsFrom != null) return this
     if (goalsBudget == null || goalsBudget != prepay) return this
     return copy(goalsBudget = null)

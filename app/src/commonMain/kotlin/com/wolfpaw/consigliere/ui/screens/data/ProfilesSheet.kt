@@ -111,25 +111,33 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
 
                 others.forEach { entry ->
                     val nameOf = entry.name
+                    val problemOf = entry.problem
                     Row(
                         Modifier.fillMaxWidth().padding(top = 8.dp).testTag("profile-" + nameOf),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(Modifier.weight(1f)) {
                             KitLabel(nameOf)
-                            // Дата записи словами: по ней видно, какая база свежее.
-                            KitLabel("записан " + entry.savedAt.take(10), color = Kit.Muted)
+                            if (problemOf != null) {
+                                // Нечитаемый файл не прячем: человек видит причину и может удалить его.
+                                KitLabel(problemOf, Modifier.testTag("profile-problem-" + nameOf), color = Kit.Danger)
+                            } else {
+                                // Дата записи словами: по ней видно, какая база свежее.
+                                KitLabel("записан " + entry.savedAt.take(10), color = Kit.Muted)
+                            }
                         }
-                        KitButton(
-                            "Открыть",
-                            Modifier.testTag("profile-open-" + nameOf),
-                            secondary = true,
-                            small = true,
-                            description = "Открыть профиль " + nameOf,
-                        ) {
-                            when (val problem = state.openProfile(nameOf)) {
-                                null -> onClose()
-                                else -> hint = problem
+                        if (problemOf == null) {
+                            KitButton(
+                                "Открыть",
+                                Modifier.testTag("profile-open-" + nameOf),
+                                secondary = true,
+                                small = true,
+                                description = "Открыть профиль " + nameOf,
+                            ) {
+                                when (val problem = state.openProfile(nameOf)) {
+                                    null -> onClose()
+                                    else -> hint = problem
+                                }
                             }
                         }
                     }

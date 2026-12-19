@@ -227,7 +227,10 @@ private const val MAX_PPM_WHOLE = 1_000_000L
  * курс не различить. Пустой и кривой ввод дают null, а не случайное число.
  */
 fun parsePpm(text: String): Long? {
-    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }
+    val trimmed = text.trim()
+    // Минус у курса невозможен: отрицательный курс это ошибка ввода, а не тихое отбрасывание знака.
+    if ('-' in trimmed || '\u2212' in trimmed) return null
+    val cleaned = trimmed.filter { it.isDigit() || it == ',' || it == '.' }
     if (cleaned.none { it.isDigit() }) return null
     val dot = cleaned.indexOfLast { it == ',' || it == '.' }
     val whole = if (dot < 0) cleaned else cleaned.substring(0, dot)

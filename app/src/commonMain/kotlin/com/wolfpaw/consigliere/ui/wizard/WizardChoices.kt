@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.ui.wizard
+package com.wolfpaw.consigliere.ui.wizard
 
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.IncomeKind
@@ -89,11 +89,11 @@ internal fun kindIcon(kind: DraftJobKind): KitIcon = when (kind) {
 /**
  * Подпись типа: в каком виде он попадёт в профиль.
  *
- * У трудового договора и почасовой дальше идут шаги графика. У остальных одна сумма, свой день
- * и свой налог. Пенсия не облагается налогом и живёт отдельной сущностью.
+ * У трудового договора и почасовой дальше идут оклад или ставка в час и дни выплат. У остальных
+ * сумма с днём и свой налог. Пенсия не облагается налогом и живёт отдельной сущностью.
  */
 internal fun kindHint(kind: DraftJobKind): String = when (kind) {
-    DraftJobKind.EMPLOYMENT -> "оклад и табель"
+    DraftJobKind.EMPLOYMENT -> "оклад и дни выплат"
     DraftJobKind.HOURLY -> "ставка в час"
     DraftJobKind.PIECEWORK -> "за результат"
     DraftJobKind.CIVIL -> "оплата по актам"

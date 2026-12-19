@@ -66,6 +66,7 @@ import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.fmtPpm
+import com.wolfpaw.consigliere.core.rateFor
 import com.wolfpaw.consigliere.core.rateSnapshot
 import com.wolfpaw.consigliere.core.signOf
 import com.wolfpaw.consigliere.core.transferBreakdown
@@ -481,20 +482,23 @@ fun OpSheet(
                             KitText(amount, color = Kit.Muted, size = KitType.Label, lineHeight = KitType.NoteLine)
                         }
                     }
-                    // Проверка траты до сохранения: сколько останется к зарплате после этой суммы.
+                    // Проверка траты до сохранения: сколько останется к следующему приходу после суммы.
                     if (type == OpType.SPEND && parsed != null) {
                         val left = remember(state.plan, state.asOf, state.engine) {
                             salaryLeftNow(state.engine, state.plan, state.asOf)
                         }
-                        val rest = left.amount.v - parsed
+                        // Сумма в валюте счёта переводится в рубли по курсу на день записи, как сама
+                        // запись: доллар не вычитается из рублей один к одному (B-628).
+                        val spendRub = rateFor(profile.rates, currency, day).rub(parsed)
+                        val rest = left.amount.v - spendRub.v
                         KitText(
-                            spendAfterLine(left, Kop(parsed)),
+                            spendAfterLine(left, spendRub),
                             Modifier.testTag("op-save-left"),
                             color = if (rest < 0L) Kit.Warn else Kit.Muted,
                             size = KitType.Label,
                             lineHeight = KitType.NoteLine,
                         )
-                        spendFromDeferredWarning(profile, left, Kop(parsed))?.let { warning ->
+                        spendFromDeferredWarning(profile, left, spendRub)?.let { warning ->
                             KitText(
                                 warning,
                                 Modifier.testTag("op-save-warning"),

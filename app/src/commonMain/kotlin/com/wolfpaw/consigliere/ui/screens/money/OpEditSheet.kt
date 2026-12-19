@@ -51,6 +51,7 @@ import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.categories.ALL_CATEGORIES
 import com.wolfpaw.consigliere.ui.categories.categoryColor
@@ -124,7 +125,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
         }
         val day = parsedDate ?: op.date
         val amount = Kop(if (negative) -sum.v else sum.v)
-        state.edit { p ->
+        val outcome = state.edit { p ->
             p.copy(
                 ops = p.ops.map { current ->
                     if (current.id == op.id) {
@@ -148,7 +149,12 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                 },
             )
         }
-        onClose()
+        // Отказ записи оставляет лист открытым: введённое не теряется, причина видна в строке листа.
+        if (outcome is SaveOutcome.Failed) {
+            hint = outcome.message
+        } else {
+            onClose()
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -248,9 +254,13 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                 cancelTag = "op-edit-delete-cancel",
                 onCancel = { askDelete = false },
                 onConfirm = {
-                    state.edit { p -> p.copy(ops = p.ops.filterNot { it.id == op.id }) }
+                    val outcome = state.edit { p -> p.copy(ops = p.ops.filterNot { it.id == op.id }) }
                     askDelete = false
-                    onClose()
+                    if (outcome is SaveOutcome.Failed) {
+                        hint = outcome.message
+                    } else {
+                        onClose()
+                    }
                 },
             )
         }

@@ -69,7 +69,9 @@ data class ReconcileResult(
     /**
      * Поправка денег по дням наблюдений: сумма delta наблюдений дня (без накоплений), со знаком.
      * По ней деньги дня после сверки уже знают факт: лимит периода не выше денег на его конец
-     * (`B-594`, волна 356).
+     * (`B-594`, волна 356). День пишется только когда наблюдение в том же месяце, куда отнесена
+     * поправка: иначе сверка на 1-е после прошлой сверки добавляла текущему месяцу ложный плюс
+     * на 1-е и минус в конце (`B-653`).
      */
     val moneyDeltaByDay: Map<Date, Kop> = emptyMap(),
 ) {
@@ -241,7 +243,11 @@ fun reconcile(
                 dayParts += item.part.start
             }
             addByMonth(byMonth, item.part.start.ym, item.delta)
-            byDay[item.date] = (byDay[item.date] ?: 0L) + item.delta
+            // Деньги дня должны попадать в месяц поправки, а не в месяц наблюдения: поправка,
+            // отнесённая к прошлому месяцу, уже в его деньгах и через moneyEnd приходит дальше.
+            if (item.date.ym == item.part.start.ym) {
+                byDay[item.date] = (byDay[item.date] ?: 0L) + item.delta
+            }
         }
         // Строка «Без категории» на день сверки работает как формула в экселе: разница между двумя
         // соседними сверками (факт минус ожидание) плюс записанные траты минус записанные доходы
@@ -359,4 +365,3 @@ private fun addByMonth(map: MutableMap<YearMonth, Long>, key: YearMonth, delta: 
     if (delta == 0L) return
     map[key] = (map[key] ?: 0L) + delta
 }
-

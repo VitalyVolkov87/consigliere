@@ -524,6 +524,10 @@ class AppState(
         when (val r = store.load()) {
             is LoadResult.Ok -> {
                 val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
+                // Режим копии следует за тем, откуда прочитан профиль: основной файл даёт null,
+                // и после импорта, восстановления или открытия другого профиля записи снова идут
+                // в основной файл, а не в старую копию (`B-630`).
+                backupSource = r.backupName
                 // Счёт «Наличные» есть всегда (слова владельца 05.12, `B-314`). В памяти он появляется
                 // сразу, а на диск попадёт при первой правке: одно открытие файл не переписывает.
                 profile = migrated.withCashAccount()
@@ -678,6 +682,9 @@ class AppState(
         store.setAsideNewer()?.let { return it }
         return when (val r = store.restore(name)) {
             is LoadResult.Ok -> {
+                // Копия стала основным файлом: режим копии снимается сразу, иначе следующая правка
+                // ушла бы в старую копию и пропала бы после перезапуска (`B-630`).
+                backupSource = null
                 val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
                 profile = migrated.withCashAccount()
                 cached = null
@@ -808,15 +815,15 @@ class AppState(
     }
 
     /** Наблюдение остатка: единственное, что меняет факт денег (FIN-SELF-EXECUTING). */
-    fun addObservation(observation: Observation) = applyObservations(listOf(observation))
+    fun addObservation(observation: Observation): SaveOutcome = applyObservations(listOf(observation))
 
     /** Все наблюдения сверки одним сохранением: одна сверка это одна запись, а не по строке на счёт. */
-    fun applyObservations(list: List<Observation>) {
-        if (list.isEmpty()) return
+    fun applyObservations(list: List<Observation>): SaveOutcome {
+        if (list.isEmpty()) return SaveOutcome.Saved
         // Новая запись задним числом это тоже правка прошлого: снимки закрытых частей, которые
         // закончились не раньше самой ранней даты набора, убираются и создадутся заново.
         val since = list.minOf { it.date }
-        editAs("сверка") { p -> p.copy(observations = p.observations + list).forgetSnapshotsSince(since) }
+        return editAs("сверка") { p -> p.copy(observations = p.observations + list).forgetSnapshotsSince(since) }
     }
 
     /** Снимки закрытых частей, задетые правкой на дату [since]: конец не раньше неё. */
@@ -835,9 +842,9 @@ class AppState(
      * Они ложатся в историю тем же сохранением, что и остатки: либо записалось всё, либо ничего,
      * иначе сверка могла бы посчитать остаток по курсу, которого нет на диске.
      */
-    fun replaceObservations(date: Date, list: List<Observation>, rates: List<Rate> = emptyList()) {
-        if (list.isEmpty()) return
-        editAs("сверка") { p ->
+    fun replaceObservations(date: Date, list: List<Observation>, rates: List<Rate> = emptyList()): SaveOutcome {
+        if (list.isEmpty()) return SaveOutcome.Saved
+        return editAs("сверка") { p ->
             p.copy(
                 observations = p.observations.filterNot { it.date == date } + list,
                 closedParts = p.closedParts.filterNot { it.end >= date },
@@ -849,20 +856,18 @@ class AppState(
      * Правка последнего ввода остатка (B-54). Правит запись по номеру, а не добавляет новую:
      * иначе история остатков росла бы от каждой ошибки в цифре.
      */
-    fun replaceObservation(observation: Observation) {
+    fun replaceObservation(observation: Observation): SaveOutcome =
         editAs("сверка") { p ->
             p.copy(observations = p.observations.map { if (it.id == observation.id) observation else it })
                 .forgetSnapshotsSince(observation.date)
         }
-    }
 
     /** Удаление последнего ввода остатка (B-54): факт перестаёт действовать, деньги считаются по операциям. */
-    fun removeObservation(id: ObservationId) {
+    fun removeObservation(id: ObservationId): SaveOutcome =
         editAs("сверка") { p ->
             val gone = p.observations.firstOrNull { it.id == id } ?: return@editAs p
             p.copy(observations = p.observations.filterNot { it.id == id }).forgetSnapshotsSince(gone.date)
         }
-    }
 
     /**
      * Номер наблюдения. Растёт и внутри набора: сверка готовит все строки до записи,

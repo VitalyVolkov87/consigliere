@@ -1,7 +1,6 @@
 package com.wolfpaw.consigliere.core.model
 
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.pct
 
 import kotlinx.serialization.Serializable
@@ -28,5 +27,5 @@ fun Kop.of(bp: Bp): Kop = pct(this, bp.v)
     init { require(v >= -10_000) { "потерять больше ста процентов нельзя: $v" } }
 
     /** Сумма через год: 100 000 по −30 процентам дают 70 000, по 10 процентам 110 000. */
-    fun on(amount: Kop): Kop = amount + Kop(divRound(amount.v * v, 10_000))
+    fun on(amount: Kop): Kop = amount + pct(amount, v)
 }

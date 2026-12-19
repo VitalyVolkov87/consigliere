@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.DeductionRule
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
@@ -48,6 +49,7 @@ import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.KitField
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
@@ -93,6 +95,8 @@ fun SettingsSheet(
     var rateTyped by remember { mutableStateOf("") }
     var rateProblem by remember { mutableStateOf<String?>(null) }
     var rateCalendar by remember { mutableStateOf(false) }
+    // Подтверждение раннего «Начала расчёта» живёт на уровне листа: KitConfirm рисуется поверх содержимого.
+    var startAsk by remember { mutableStateOf<YearMonth?>(null) }
 
     ExplainSheet("Настройки", onClose, compact = !showHeader) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
@@ -110,7 +114,7 @@ fun SettingsSheet(
             // у одного числа заводить нельзя (слова владельца 09.12, `B-415`). Закрепление решает
             // карточка «Деньги месяца» на «Целях».
             LevelCard(state, onLevel, onRemainder)
-            StartDateCard(state)
+            StartDateCard(state, onConfirmEarlier = { startAsk = it })
             KitCard {
                 KitTitle("Тема")
                 val theme = state.profile?.theme ?: ThemeKind.SYSTEM
@@ -535,6 +539,22 @@ fun SettingsSheet(
         }
     }
 
+    startAsk?.let { ym ->
+        KitConfirm(
+            tag = "settings-start-confirm",
+            title = "Начать расчёт с " + dateText(ym.first) + "?",
+            sub = "Деньги на начало, остатки и долги всех счетов обнулятся. Выбором другого месяца это не вернуть: суммы придётся вписать заново.",
+            confirmTag = "settings-start-confirm-ok",
+            cancelTag = "settings-start-confirm-cancel",
+            confirmText = "Начать раньше",
+            onCancel = { startAsk = null },
+            onConfirm = {
+                state.edit { prof -> prof.withStartMonth(ym) }
+                startAsk = null
+            },
+        )
+    }
+
 }
 
 /**
@@ -569,21 +589,54 @@ private fun count(n: Int, one: String, few: String, many: String): String {
  * потому что там же видно, сколько свободно в месяце.
  */
 /**
- * Точка начала расчёта: месяц и год крутилками (решение владельца 17.12, `B-593`).
+ * Точка начала расчёта: месяц и год выбором из списка (решение владельца 19.12).
  * Авто-расчёта по самой ранней дате больше нет; старт всегда с 1 числа выбранного месяца,
  * а у существующего профиля прежняя дата остаётся, пока человек сам не выберет другой месяц.
+ *
+ * Выбор месяца держится локально до кнопки «Применить» и не пишет профиль сразу.
+ * Ранний месяц требует подтверждения, потому что обнуляет деньги на начало и остатки с долгами.
  */
 @Composable
-private fun StartDateCard(state: AppState) {
+private fun StartDateCard(state: AppState, onConfirmEarlier: (YearMonth) -> Unit) {
     val p = state.profile ?: return
+    var pending by remember(p.startDate.ym) { mutableStateOf(p.startDate.ym) }
     KitCard {
         KitTitle("Начало расчёта")
         KitLabel("Сейчас начало: " + dateText(p.startDate) + ".")
-        MonthYearStepper(p.startDate.ym, "settings-start") { ym ->
-            if (ym != p.startDate.ym) state.edit { prof -> prof.withStartMonth(ym) }
+        MonthYearStepper(pending, "settings-start") { ym -> pending = ym }
+        KitLabel(
+            "Выберите месяц и год: расчёт начнётся с 1 числа выбранного месяца. " +
+                "Изменение применится по кнопке «Применить», а не сразу.",
+        )
+        if (pending < p.startDate.ym) {
+            KitLabel(
+                "Месяц раньше текущего: деньги на начало и остатки и долги всех счетов обнулятся. Выбором другого месяца это не вернуть.",
+                color = Kit.Warn,
+            )
         }
-        KitLabel("Выберите месяц и год: расчёт начнётся с 1 числа выбранного месяца. Если месяц и год те же, дата не меняется.")
+        KitButton(
+            "Применить",
+            Modifier.fillMaxWidth().testTag("settings-start-apply"),
+            secondary = true,
+            fullWidth = true,
+        ) {
+            when (startMonthAction(p.startDate.ym, pending)) {
+                StartMonthAction.APPLY -> state.edit { prof -> prof.withStartMonth(pending) }
+                StartMonthAction.CONFIRM -> onConfirmEarlier(pending)
+                StartMonthAction.KEEP -> Unit
+            }
+        }
     }
+}
+
+/** Что делает «Применить» с выбранным месяцем начала расчёта. */
+internal enum class StartMonthAction { KEEP, APPLY, CONFIRM }
+
+/** Тот же месяц оставляет дату, ранний просит подтверждение, поздний применяется сразу. */
+internal fun startMonthAction(current: YearMonth, picked: YearMonth): StartMonthAction = when {
+    picked == current -> StartMonthAction.KEEP
+    picked < current -> StartMonthAction.CONFIRM
+    else -> StartMonthAction.APPLY
 }
 
 @Composable

@@ -55,6 +55,7 @@ class FileProfileStore(
     private val tmp: File get() = File(dir, TMP_NAME)
     private val bakTmp: File get() = File(dir, BAK_TMP_NAME)
     private val journal: File get() = File(dir, OPS_NAME)
+    private val ownerFile: File get() = File(dir, OPS_OWNER_NAME)
     private val backupsDir: File get() = File(dir, BACKUPS_DIR)
 
     /**
@@ -130,6 +131,7 @@ class FileProfileStore(
         }
         bakSelfContained = null
         bakNeedsRefresh = false
+        ownerFile.delete()
         identityId = ""
         identityName = MAIN_PROFILE
         pendingId = null
@@ -258,6 +260,14 @@ class FileProfileStore(
         pendingName = null
         newerVersionOnDisk()?.let { return SaveOutcome.Failed(it) }
         if (!dir.isDirectory && !dir.mkdirs()) return SaveOutcome.Failed("не удалось создать папку данных: ${dir.path}")
+
+        // Привязка журнала к профилю пишется до журнала: сбой после неё и до подмены основного
+        // оставляет заметное несовпадение, а не тихую смесь старого основного с чужим журналом (`D4`).
+        // На обычном сохранении номер тот же: не делаем лишний fsync крошечного файла на каждой
+        // трате. Пишем привязку только когда она новая или сменился профиль.
+        if (ownerOf(journal) != idForWrite) {
+            writeOwner(idForWrite)?.let { return SaveOutcome.Failed(it) }
+        }
 
         // Сначала журнал: запись это факт, который человек уже ввёл. Если профиль не запишется,
         // журнал вернётся к прежнему содержимому, и половинчатого сохранения не будет.
@@ -396,27 +406,46 @@ class FileProfileStore(
         val folder = profilesDir
         if (!folder.isDirectory) return emptyList()
         return folder.listFiles { f -> f.isFile && f.name.endsWith(".json") }
-            ?.mapNotNull { f ->
-                // Номер и подпись живут в файле: имя файла остаётся ключом папки, а не всей правдой о профиле.
-                val text = try {
-                    f.readText(StandardCharsets.UTF_8)
-                } catch (e: IOException) {
-                    return@mapNotNull null
-                }
-                val file = try {
-                    ProfileCodec.decode(text)
-                } catch (e: Exception) {
-                    return@mapNotNull null
-                }
-                ProfileEntry(
-                    id = file.profileId,
-                    name = file.profileName.ifBlank { f.nameWithoutExtension },
-                    savedAt = file.savedAt,
-                    fileName = f.nameWithoutExtension,
-                )
-            }
+            ?.map { f -> entryOf(f) }
             ?.sortedBy { it.name }
             ?: emptyList()
+    }
+
+    /**
+     * Строка профиля из файла папки. Номер и подпись живут в файле, имя файла остаётся ключом.
+     * Нечитаемый файл не исчезает из списка, а приходит строкой с причиной (`D9`): человек должен
+     * видеть проблему, а не «других профилей нет».
+     */
+    private fun entryOf(f: File): ProfileEntry {
+        val name = f.nameWithoutExtension
+        val text = try {
+            f.readText(StandardCharsets.UTF_8)
+        } catch (e: IOException) {
+            return ProfileEntry(
+                id = "",
+                name = name,
+                savedAt = "",
+                fileName = name,
+                problem = "не читается: ${e.message ?: "ошибка чтения"}",
+            )
+        }
+        return try {
+            val file = ProfileCodec.decode(text)
+            ProfileEntry(
+                id = file.profileId,
+                name = file.profileName.ifBlank { name },
+                savedAt = file.savedAt,
+                fileName = name,
+            )
+        } catch (e: Exception) {
+            ProfileEntry(
+                id = "",
+                name = name,
+                savedAt = "",
+                fileName = name,
+                problem = "не читается: ${e.message ?: "ошибка разбора"}",
+            )
+        }
     }
 
     override fun saveAs(name: String, profile: Profile, savedAt: String, replace: Boolean): String? {
@@ -460,6 +489,19 @@ class FileProfileStore(
         verification(landed)?.let {
             temp.delete()
             return "профиль $safe не читается после записи: $it"
+        }
+        // Замена подтверждена: прежний файл не уничтожается безвозвратно, а уходит в резервные
+        // копии под свободным именем (`D3`). Отказ копии останавливает замену: обещание диалога
+        // «старый файл останется в резервных копиях» иначе не выполнится.
+        if (file.exists()) {
+            if (!backupsDir.isDirectory && !backupsDir.mkdirs()) {
+                temp.delete()
+                return "профиль $safe не записан: нет папки $BACKUPS_DIR"
+            }
+            copyToBackup(file, File(backupsDir, freeReplacementCopyName(safe)))?.let {
+                temp.delete()
+                return "профиль $safe не записан: прежний файл не сохранён в копии: $it"
+            }
         }
         // Атомарная замена: до неё старый файл цел, после неё цел новый.
         moveAtomically(temp, file)?.let { return "профиль $safe не записан: $it" }
@@ -510,6 +552,27 @@ class FileProfileStore(
         val file = File(profilesDir, "$safe.json")
         if (!file.isFile) return "профиль $safe не найден"
         return if (file.delete()) null else "профиль $safe не удалён"
+    }
+
+    /** Свободное имя копии заменённого профиля: `replaced-<имя>.json`, дальше с номером. */
+    private fun freeReplacementCopyName(safe: String): String {
+        val base = "replaced-$safe"
+        var name = "$base.json"
+        var n = 2
+        while (File(backupsDir, name).exists()) {
+            name = "$base-$n.json"
+            n++
+        }
+        return name
+    }
+
+    /** Копирование прежнего файла профиля в резервную копию без изменения исходника (`D3`). */
+    private fun copyToBackup(source: File, target: File): String? = try {
+        Files.copy(source.toPath(), target.toPath())
+        null
+    } catch (e: IOException) {
+        target.delete()
+        "не удалось скопировать ${source.name}: ${e.message ?: "ошибка ввода вывода"}"
     }
 
     /** Имя профиля без пути: буквы, цифры, пробел, дефис и подчёркивание. */
@@ -592,6 +655,8 @@ class FileProfileStore(
             LoadResult.Failed(e.message ?: "журнал записей не найден")
         } catch (e: JournalLineException) {
             LoadResult.Failed(e.message ?: "журнал записей не читается")
+        } catch (e: JournalOwnerException) {
+            LoadResult.Failed(e.message ?: "журнал записей принадлежит другому профилю")
         } catch (e: Exception) {
             LoadResult.Failed("файл ${file.name} не разбирается: ${e.message ?: "ошибка разбора"}")
         }
@@ -623,6 +688,13 @@ class FileProfileStore(
         if (name.isBlank()) return JournalLoad(upgraded.profile)
         val journalFile = File(file.parentFile ?: dir, name)
         if (!journalFile.isFile) throw JournalMissingException(name)
+        // Привязка журнала к профилю (`D4`): основной файл знает свой номер, а журнал привязан
+        // к номеру профиля, под который записывался. Несовпадение значит сбой между записью журнала
+        // и подменой основного файла: старый основной с чужим журналом читать нельзя.
+        val boundTo = ownerOf(journalFile)
+        if (boundTo != null && upgraded.profileId.isNotBlank() && boundTo != upgraded.profileId) {
+            throw JournalOwnerException(upgraded.profileId, boundTo)
+        }
         val text = try {
             journalFile.readText(StandardCharsets.UTF_8)
         } catch (e: IOException) {
@@ -737,9 +809,27 @@ class FileProfileStore(
         if (before == null) {
             // Журнала до этой записи не было: оставлять его с одной записью нельзя, профиль её не знает.
             journal.delete()
+            ownerFile.delete()
             return
         }
         rewriteJournal(before)
+        // Привязка возвращается к основному файлу, который ещё не подменён (`D4`).
+        if (identityId.isBlank()) ownerFile.delete() else writeOwner(identityId)
+    }
+
+    /** Записать привязку журнала к номеру профиля. null значит записано. */
+    private fun writeOwner(id: String): String? =
+        writeSynced(ownerFile, id.toByteArray(StandardCharsets.UTF_8))
+
+    /** Номер профиля, которому журнал [journalFile] принадлежит; null значит привязки нет. */
+    private fun ownerOf(journalFile: File): String? {
+        val owner = File(journalFile.parentFile ?: dir, OPS_OWNER_NAME)
+        if (!owner.isFile) return null
+        return try {
+            owner.readText(StandardCharsets.UTF_8).trim().ifBlank { null }
+        } catch (e: IOException) {
+            null
+        }
     }
 
     /** Читается ли текст обратно. null означает, что всё в порядке. */
@@ -858,7 +948,9 @@ class FileProfileStore(
             bakTmp.delete()
             return "копия .bak не читается: ${e.message ?: "ошибка разбора"}"
         }
-        if (check.profile != selfContained.profile) {
+        // Кодек при записи чистит старые снимки частей (`B-616`), поэтому читается обратно уже
+        // очищенный профиль. Сравниваем с очищенной копией, а не с неочищенной (`D2`).
+        if (check.profile != ProfileCodec.cleanedForWrite(selfContained).profile) {
             bakTmp.delete()
             return "копия .bak не совпала с прежним профилем"
         }
@@ -1111,8 +1203,12 @@ class FileProfileStore(
 
     /** Имена копий: дневные и месячные. Чужие файлы в папке копий не наши и в список не попадают. */
     private fun backupNames(): List<String> = backupsDir.list()
-        ?.filter { BackupPolicy.isDaily(it) || BackupPolicy.isMonthly(it) }
+        ?.filter { BackupPolicy.isDaily(it) || BackupPolicy.isMonthly(it) || isReplacementCopy(it) }
         .orEmpty()
+
+    /** Копия заменённого профиля: `replaced-<имя>.json`. Чужие файлы папки копий не трогаем. */
+    private fun isReplacementCopy(name: String): Boolean =
+        name.startsWith("replaced-") && name.endsWith(".json")
 
     /** День сохранения из строки времени: «гггг-мм-ддTчч:мм:сс» или просто «гггг-мм-дд». */
     private fun dayOf(stamp: String): String? {
@@ -1145,6 +1241,10 @@ class FileProfileStore(
 
         /** Журнал записей: одна запись в строке. Имя входит в формат файла профиля. */
         const val OPS_NAME = "ops.jsonl"
+
+        /** Привязка журнала к профилю: номер профиля, которому журнал принадлежит (`D4`). */
+        const val OPS_OWNER_NAME = "ops.jsonl.owner"
+
         const val BACKUPS_DIR = "backups"
     }
 }

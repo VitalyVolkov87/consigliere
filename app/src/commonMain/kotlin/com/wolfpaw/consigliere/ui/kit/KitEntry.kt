@@ -70,7 +70,7 @@ fun KitCheck(on: Boolean, tag: String, talk: String, onCheck: () -> Unit) {
     Box(
         Modifier
             .size(Kit.Touch)
-            .accessibleClick(onCheck, talk)
+            .accessibleToggle(checked = on, description = talk, onToggle = onCheck)
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {
@@ -92,7 +92,17 @@ private fun KitCheckBox(on: Boolean, tag: String, onCheck: (() -> Unit)?) {
     Box(
         Modifier
             .size(Kit.Touch)
-            .then(if (onCheck != null) Modifier.accessibleClick(onCheck, if (on) "Выключить проверки" else "Включить проверки") else Modifier)
+            .then(
+                if (onCheck != null) {
+                    Modifier.accessibleToggle(
+                        checked = on,
+                        description = if (on) "Выключить проверки" else "Включить проверки",
+                        onToggle = onCheck,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .testTag(tag),
         contentAlignment = Alignment.Center,
     ) {

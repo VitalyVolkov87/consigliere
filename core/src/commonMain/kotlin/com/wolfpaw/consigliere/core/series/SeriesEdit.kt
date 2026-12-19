@@ -6,6 +6,7 @@ import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.SeriesAction
+import com.wolfpaw.consigliere.core.model.SeriesAmountMode
 import com.wolfpaw.consigliere.core.model.SeriesException
 import com.wolfpaw.consigliere.core.model.SeriesId
 import com.wolfpaw.consigliere.core.model.SeriesVersion
@@ -70,11 +71,15 @@ fun Profile.changeSeriesFrom(
     amount: Kop? = null,
     day: Int? = null,
     everyMonths: Int? = null,
+    everyDays: Int? = null,
     kind: OpKind? = null,
     categoryId: String? = null,
     categoryName: String? = null,
     note: String? = null,
     account: AccountId? = null,
+    to: AccountId? = null,
+    mode: SeriesAmountMode? = null,
+    payCard: Boolean? = null,
 ): Profile {
     val current = activeVersion(seriesVersions, seriesId, from) ?: return this
     val version = SeriesVersion(
@@ -83,12 +88,16 @@ fun Profile.changeSeriesFrom(
         anchorMonth = from.ym,
         day = day ?: current.day,
         everyMonths = everyMonths ?: current.everyMonths,
+        everyDays = everyDays ?: current.everyDays,
         kind = kind ?: current.kind,
         amount = amount ?: current.amount,
         categoryId = categoryId ?: current.categoryId,
         categoryName = categoryName ?: current.categoryName,
         note = note ?: current.note,
         accountId = account ?: current.accountId,
+        to = to ?: current.to,
+        mode = mode ?: current.mode,
+        payCard = payCard ?: current.payCard,
     )
     val kept = seriesVersions
         .filterNot { it.seriesId == seriesId && it.validFrom >= from }
