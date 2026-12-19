@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.Spendable
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitText
@@ -22,6 +23,20 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 internal fun SpendableExplain(s: Spendable) {
     val until = dayMonth(s.until)
     MoneyRow("свои деньги", rubText(s.own) + "\u00A0₽", tag = "explain-now-own")
+    if (s.reserved.v > 0L) {
+        MoneyRow(
+            "занято на счетах",
+            rubText(s.reserved) + "\u00A0₽",
+            tag = "explain-now-reserved",
+            caption = reservedCaption(s),
+            valueColor = Kit.Warn,
+        )
+        MoneyRow(
+            "свободно на счетах",
+            rubText(s.freeOwn) + "\u00A0₽",
+            tag = "explain-now-free-own",
+        )
+    }
     if (s.cards.v > 0L) {
         MoneyRow(
             "доступно по картам",
@@ -29,12 +44,6 @@ internal fun SpendableExplain(s: Spendable) {
             tag = "explain-now-cards",
             caption = "в свободные траты не входит, только для перехвата",
         )
-    }
-    if (s.incomesBefore.v > 0L) {
-        MoneyRow("придёт до $until", "+" + rubText(s.incomesBefore) + "\u00A0₽", tag = "explain-now-in", valueColor = Kit.Green)
-    }
-    if (s.payments.v > 0L) {
-        MoneyRow("платежи до $until", "−" + rubText(s.payments) + "\u00A0₽", tag = "explain-now-out", valueColor = Kit.Warn)
     }
     if (s.dayIncome.v > 0L) {
         MoneyRow(
@@ -88,13 +97,24 @@ internal fun SpendableExplain(s: Spendable) {
         tag = "explain-now-plan-left",
     )
     KitText(
-        "Платёж в день прихода покрывается приходом этого дня; если прихода меньше, разница уже " +
-            "в платежах до прихода. Кредитный лимит в свободные траты не входит. Перехват с карты " +
+        "Занято на счетах: деньги, которые нужны на платежи самого счёта впереди. Если счёту " +
+            "не хватает, его остаток свободным не считается. Платёж в день прихода покрывается " +
+            "приходом этого дня. Кредитный лимит в свободные траты не входит. Перехват с карты " +
             "разрешён только когда после обязательных платежей не осталось своих, с возвратом " +
             "в жирный период.",
         color = Kit.Muted,
         size = KitType.Small,
     )
+}
+
+/** «Сбер · копилка: 21 декабря 29 334 ₽, ...; не хватает 8 022,47 ₽ к 12 января». */
+private fun reservedCaption(s: Spendable): String {
+    val short = s.shortAccounts.firstOrNull() ?: return s.reservedNames.joinToString(", ")
+    val steps = short.steps
+        .filter { it.amount.v < 0L }
+        .joinToString(", ") { dayMonth(it.date) + " " + rubText(Kop(-it.amount.v)) + "\u00A0₽" }
+    return short.name + ": " + steps + "; не хватает " + rubText(short.missing) +
+        "\u00A0₽ к " + dayMonth(short.date)
 }
 
 /** Предупреждение о перехвате или нехватке: показывается только в исключительном случае. */

@@ -147,3 +147,35 @@ fun accountShortsOf(
         )
     }
 }
+
+/**
+ * Свободный остаток на каждом счёте после его собственных платежей и приходов до [until].
+ *
+ * Это тот же lowest, по которому [accountShortsOf] решает, хватает ли счёту: если впереди
+ * остаток падает ниже нуля, свободных денег на счёте нет. Счёт с запасом отдаёт в свободные
+ * траты только наименьший остаток за окно. Так деньги «Сбер · копилка», уже нужные на её
+ * платежи 26-го и 12-го, не попадают в «Можно потратить».
+ */
+fun accountSpareOf(
+    accounts: List<Account>,
+    balances: Map<AccountId, Kop>,
+    moves: List<ShortMove>,
+    today: Date,
+    until: Date,
+): Map<AccountId, Kop> {
+    val checked = checkedAccounts(accounts)
+    if (checked.isEmpty()) return emptyMap()
+    val start = checked.associate { it.id to (balances[it.id] ?: it.balance) }
+    val events = moves
+        .filter { it.date > today && it.date <= until && start.containsKey(it.account) }
+        .sortedWith(compareBy({ it.date }, { -it.amount.v }, { it.title }))
+    return checked.associate { account ->
+        var balance = start.getValue(account.id).v
+        var low = balance
+        events.filter { it.account == account.id }.forEach { move ->
+            balance += move.amount.v
+            if (balance < low) low = balance
+        }
+        account.id to Kop(low.coerceAtLeast(0L))
+    }
+}

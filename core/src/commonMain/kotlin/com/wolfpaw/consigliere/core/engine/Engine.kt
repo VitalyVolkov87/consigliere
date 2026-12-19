@@ -2350,6 +2350,24 @@ internal fun Engine.goalNowNeed(
     }
 
     /**
+     * Свободные деньги на счетах на дату [on]: только остаток, который остаётся на каждом счёте
+     * после его собственных платежей и приходов до того же окна, что у [accountShorts]. Счёт,
+     * которому впереди не хватает, свободных денег не даёт: его остаток уже занят его платежами.
+     */
+    fun accountSpareOn(on: Date = asOf): Map<AccountId, Kop> {
+        // Берём настоящие остатки счетов, а не перераспределённый план: иначе свободные деньги
+        // раскладываются по счетам и «Сбер · копилка» получает чужую долю.
+        val balances = accountEstimatesOn(on, allocateToPlan = false).associate { it.account to it.rub }
+        return accountSpareOf(profile.accounts, balances, shortMoves, on, on.ym.next().next().last)
+    }
+
+    /** Нехватки на счетах по настоящим остаткам счетов, без перераспределения плана. */
+    fun accountShortsFactOn(on: Date = asOf): List<AccountShort> {
+        val balances = accountEstimatesOn(on, allocateToPlan = false).associate { it.account to it.rub }
+        return accountShortsOf(profile.accounts, balances, shortMoves, on, on.ym.next().next().last)
+    }
+
+    /**
      * Деньги портфеля на его брокерском счёте; null значит, что счёт не выбран или его больше нет.
      *
      * Сумма берётся из того же расчёта, что и экран «На счетах» ([accountEstimatesOn]): иначе строка

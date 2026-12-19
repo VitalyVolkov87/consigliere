@@ -60,6 +60,14 @@ data class Spendable(
     val monthPlanLeft: Kop,
     /** Можно потратить до конца месяца: min(остаток плана, деньги месяца). */
     val monthSafe: Kop,
+    /** Свободно на счетах после их собственных будущих платежей и приходов. */
+    val freeOwn: Kop = Kop(0),
+    /** Сколько своих денег занято на счетах: остаток минус свободный остаток счёта. */
+    val reserved: Kop = Kop(0),
+    /** Счета, чьи деньги заняты: по ним видно, почему свободных меньше, чем своих. */
+    val reservedNames: List<String> = emptyList(),
+    /** Нехватки на счетах, из-за которых их остаток не свободен. */
+    val shortAccounts: List<AccountShort> = emptyList(),
 ) {
     val isShort: Boolean get() = shortfall.v > 0L
     val isBorrowing: Boolean get() = borrow.v > 0L
@@ -145,12 +153,17 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
     // новой сверки. Их вычитаем здесь. По кредитной карте покупка уже выросла в долгу и уменьшила
     // доступный лимит, второй раз её вычитать нельзя. Снятие наличных с карты тоже уже учтено.
     val lastObs = profile.observations.groupBy { it.account }.mapValues { (_, list) -> list.maxOf { it.date } }
+    val spare = accountSpareOn(today)
+    val freeOwn = Kop(spare.values.sumOf { it.v })
     var unseenSpends = 0L
     profile.ops.forEach { op ->
         if (op.amount.v >= 0L || op.date > today) return@forEach
         val acc = byId[op.account] ?: return@forEach
         if (acc.kind == Account.Kind.CREDIT_CARD || acc.savings) return@forEach
         if (op.kind != OpKind.SPEND && op.kind != OpKind.FEE) return@forEach
+        // Трата со счёта, у которого и так нет свободного остатка, не уменьшает свободные
+        // деньги других счетов: она только увеличивает его нехватку.
+        if ((spare[op.account]?.v ?: 0L) <= 0L) return@forEach
         val since = lastObs[op.account] ?: profile.startDate.plusDays(-1)
         // Трата в день последней сверки тоже может быть записана уже после неё: без времени
         // в записях считаем её новой и уменьшаем остаток. Лучше показать меньше, чем обещать лишнее.
@@ -159,15 +172,28 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
 
     val own = view.ownMoney
     val cards = view.freeCredit
-    // Кредитный лимит не входит в свободные траты: только свои деньги.
-    val available = Kop(own.v + incomes + moves + gains - payments - unseenSpends)
+    // Свободные деньги - только незанятый остаток счетов. Кредитный лимит сюда не входит.
+    // Счёт, которому впереди не хватает (например, «Сбер · копилка» с платежами 26-го и 12-го),
+    // свободных денег не даёт: его остаток уже нужен на его собственные платежи.
+    val reserved = Kop((own.v - freeOwn.v).coerceAtLeast(0L))
+    val reservedNames = view.estimates
+        .filter {
+            !it.protectedMoney && it.kind != Account.Kind.CREDIT_CARD &&
+                it.rub.v > (spare[it.account]?.v ?: 0L) && it.rub.v > 0L
+        }
+        .map { it.name }
+    val shortAccounts = accountShortsFactOn(today).filter { it.start.v > (spare[it.account]?.v ?: 0L) }
+    val available = Kop(freeOwn.v - unseenSpends - targetShort)
     val monthAvailable = Kop(own.v + monthIncomes + monthMoves + monthGains - monthObligations - unseenSpends)
     val monthPlanLeft = view.monthLeft
     val monthSafe = Kop(minOf(monthPlanLeft.v.coerceAtLeast(0L), monthAvailable.v.coerceAtLeast(0L)))
     val planLeft = Kop(view.left(view.partIndex).v.coerceAtLeast(0L))
     val budgetLeft = planLeft
     val amount = Kop(minOf(available.v.coerceAtLeast(0L), budgetLeft.v))
-    val shortfall = Kop((-available.v).coerceAtLeast(0L))
+    // Нехватка до прихода по всем своим деньгам: отдельный вопрос «хватит ли на обязательные
+    // платежи». Свободные траты при этом считаются только по незанятым остаткам счетов.
+    val beforeTarget = own.v + incomes + moves + gains - payments - unseenSpends
+    val shortfall = Kop((-beforeTarget).coerceAtLeast(0L))
     val month = view.month
     val periodLife = if (part != null) {
         divRound(month.level.v * part.days.toLong(), today.ym.last.d.toLong())
@@ -224,6 +250,10 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
         monthAvailable = monthAvailable,
         monthPlanLeft = monthPlanLeft,
         monthSafe = monthSafe,
+        freeOwn = freeOwn,
+        reserved = reserved,
+        reservedNames = reservedNames,
+        shortAccounts = shortAccounts,
     )
 }
 
