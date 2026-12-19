@@ -64,8 +64,10 @@ import com.wolfpaw.consigliere.core.engine.Flow
 import com.wolfpaw.consigliere.core.engine.FlowKind
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.engine.MoneyView
+import com.wolfpaw.consigliere.core.engine.Spendable
 import com.wolfpaw.consigliere.core.engine.TransferMove
 import com.wolfpaw.consigliere.core.engine.cardGraceDue
+import com.wolfpaw.consigliere.core.engine.spendableOn
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.engine.cashHint
 import com.wolfpaw.consigliere.core.engine.unboundOf
@@ -96,6 +98,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitStrip
+import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.countWord
 import com.wolfpaw.consigliere.ui.kit.periodSurface
@@ -128,6 +131,11 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     if (now == null) {
         EmptyMoney(state)
         return
+    }
+    // Главное число: сколько действительно можно потратить до ближайшего прихода.
+    // Считает движок; экран только печатает его и показывает состав.
+    val spendable = remember(state.plan, state.asOf, state.engine) {
+        state.engine?.spendableOn(state.asOf)
     }
     // Выбор периода, раскрытые дни, прокрутка и отмена живут в состоянии: правка профиля
     // пересчитывает план, экран на миг уходит с композиции, и место человека не должно теряться.
@@ -343,13 +351,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 LifeCard(
                     now = now,
                     sel = sel,
-                    deferred = remember(state.plan, now.ym, now.month) {
-                        deferredOnMonth(now.month, state.plan, now.ym)
-                    },
-                    salaryLeft = remember(state.plan, state.asOf, state.engine) {
-                        salaryLeftNow(state.engine, state.plan, state.asOf)
-                    },
-                    lastChange = lastMainChangeFor(state.profile, now.ym),
+                    spendable = spendable,
                     canMoveRest = now.isPast && now.monthLeft.v > 0L &&
                         state.profile?.accounts?.any { it.savings } == true &&
                         state.profile?.accounts?.any { it.holdsFreeMoney } == true,
@@ -582,6 +584,11 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     seriesEdit?.let { id -> SeriesSheet(state, id) { seriesEdit = null } }
     explain?.let { pressed ->
         ExplainSheet("Из чего состоит сумма", onClose = { explain = null }) {
+            if (now.ym == now.today.ym && spendable != null) {
+                ExplainSection("СКОЛЬКО МОЖНО ПОТРАТИТЬ", pressed == ExplainTarget.BOTH, "explain-section-now") {
+                    SpendableExplain(spendable)
+                }
+            }
             // Один лист на обе суммы: нажатый раздел подсвечен, соседний стоит рядом, и видно,
             // как сумма месяца складывается из частей. Двух листов больше нет.
             ExplainSection("МЕСЯЦ", pressed == ExplainTarget.MONTH, "explain-section-month") {
@@ -733,9 +740,7 @@ private fun MoneyHeader(
 private fun LifeCard(
     now: MoneyView,
     sel: Int?,
-    deferred: Kop,
-    salaryLeft: SalaryLeft,
-    lastChange: com.wolfpaw.consigliere.core.model.MainChange?,
+    spendable: Spendable?,
     canMoveRest: Boolean,
     onMoveRest: () -> Unit,
     onPickPeriod: (Int?) -> Unit,
@@ -765,18 +770,8 @@ private fun LifeCard(
             val infoTarget = Modifier.size(Kit.Touch).clickable { onExplain(ExplainTarget.BOTH) }.semantics { contentDescription = "Как посчитано" }
             Box(infoTarget, contentAlignment = Alignment.Center) { KitIconView(KitIcon.INFO, Kit.Accent, 18.dp) }
         }
-        LifeColumns(now, shownPart, showPart, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
+        LifeColumns(now, shownPart, showPart, spendable, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
         MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
-        if (deferred.v > 0L) {
-            KitLabel(deferredLimitLine(deferred), Modifier.testTag("now-deferred"))
-        }
-        // «Останется к следующему приходу» относится к текущему месяцу: в прошлом и будущем строка врала бы датой.
-        if (now.today.ym == now.ym) {
-            KitLabel(salaryLeftLine(salaryLeft), Modifier.testTag("now-to-salary"))
-        }
-        lastChange?.let { change ->
-            KitLabel(mainChangeLine(change), Modifier.testTag("now-change"))
-        }
     }
 }
 
@@ -789,6 +784,7 @@ private fun LifeColumns(
     now: MoneyView,
     shownPart: Int,
     showPart: Boolean,
+    spendable: Spendable?,
     canMoveRest: Boolean,
     onMoveRest: () -> Unit,
     onPickPeriod: (Int?) -> Unit,
@@ -796,6 +792,22 @@ private fun LifeColumns(
     onExplain: (ExplainTarget) -> Unit,
 ) {
     val part = now.parts[shownPart]
+    val current = now.ym == now.today.ym
+    val selectedToday = shownPart == now.partIndex
+    // В текущем месяце показываем не остаток бюджета сам по себе, а деньги, которые правда можно
+    // потратить: месяц ограничен деньгами до конца месяца, период - деньгами до прихода.
+    val monthSafe = if (current && spendable != null) spendable.monthSafe else now.monthLeft
+    val monthBudget = if (current && spendable != null && monthSafe.v < now.monthLeft.v) {
+        Kop(now.spentMonth.v + monthSafe.v)
+    } else {
+        now.monthLife
+    }
+    val partSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
+    val partBudget = if (current && selectedToday && spendable != null) {
+        Kop(now.spent(shownPart).v + spendable.amount.v)
+    } else {
+        part.limit
+    }
     val monthCell: @Composable (Modifier) -> Unit = { m ->
         MoneyColumn(
             modifier = m,
@@ -805,9 +817,10 @@ private fun LifeColumns(
             } else {
                 "Свободные траты на " + monthTitle(now.ym.m).lowercase()
             },
-            left = now.monthLeft,
+            left = monthSafe,
             spent = now.spentMonth,
-            budget = now.monthLife,
+            budget = monthBudget,
+            label = if (current && spendable != null) "Осталось на месяц" else null,
             selected = false,
             state = when {
                 now.isPast -> ColumnState.PAST
@@ -823,9 +836,10 @@ private fun LifeColumns(
         MoneyColumn(
             modifier = m,
             title = partTitle(part, now.parts.getOrNull(shownPart + 1), now.closed(shownPart)),
-            left = now.left(shownPart),
+            left = partSafe,
             spent = now.spent(shownPart),
-            budget = part.limit,
+            budget = partBudget,
+            label = if (current && selectedToday && spendable != null) "Можно потратить" else null,
             selected = true,
             current = now.containsToday(shownPart),
             state = when {
@@ -890,6 +904,7 @@ private fun MoneyColumn(
     left: Kop,
     spent: Kop,
     budget: Kop,
+    label: String? = null,
     selected: Boolean,
     state: ColumnState,
     onClick: () -> Unit,
@@ -917,7 +932,8 @@ private fun MoneyColumn(
         onPanel -> Kit.OnPeriodGood
         else -> Kit.Green
     }
-    val talk = title + ". " + leftLabel(left, state) + " " + rubAmountRound(left) + ". " + spentText(spent, budget)
+    val shownLabel = label ?: leftLabel(left, state)
+    val talk = title + ". " + shownLabel + " " + rubAmountRound(left) + ". " + spentText(spent, budget)
     Column(
         modifier
             .background(periodSurface(selected, current), shape)
@@ -936,7 +952,7 @@ private fun MoneyColumn(
             minLines = 2,
             maxLines = 3,
         )
-        Text(leftLabel(left, state), color = labelColor, fontSize = KitType.Caption.sp)
+        Text(shownLabel, color = labelColor, fontSize = KitType.Caption.sp)
         // Крупное число держим в физическом размере: при системном шрифте 2,0 оно иначе
         // не влезает в половину ширины и знак ₽ уезжает на вторую строку. Решение владельца 28.11:
         // сумма остаётся прежней, подписи растут. Правило и числа держит `MoneyAmountTest`.
@@ -1413,7 +1429,10 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
  */
 internal fun tipTexts(over: Kop, errors: List<String>, short: Boolean, levelAbove: Boolean, levelGap: Kop): List<String> =
     buildList {
-        if (over.v > 0L) add("В этом периоде перерасход " + rubAmount(over) + ". Он урежет следующие периоды и месяцы.")
+        if (over.v > 0L) add(
+            "В этом периоде перерасход " + rubAmount(over) +
+                ". Следующие периоды и месяцы он не меняет: у них свои лимиты.",
+        )
         errors.forEach { err -> add(err) }
         if (short) add("Обязательства больше доходов: даже при нулевой жизни платежи не покрываются.")
         if (levelAbove) {
@@ -1578,6 +1597,10 @@ private fun FeedLineView(
 
         // Недостача, найденная сверкой, это трата «Без категории» того дня (слова владельца 17.12).
         is FeedLine.Reconciled -> ReconciledLine(line.date, line.amount)
+
+        // Фактические строки выше этой черты, будущий план ниже. Она не привязана к заголовку
+        // сегодняшнего дня: иначе сегодняшняя трата оказывалась бы по другую сторону от факта.
+        is FeedLine.PlanBoundary -> PlanBoundaryLine()
 
         // Пустой месяц говорит словами: заголовок дня без записей ничего не объясняет (B-79).
         is FeedLine.Nothing -> KitEmpty(line.words, Modifier.testTag("money-feed-empty"))
@@ -1820,9 +1843,36 @@ private fun DayLabel(text: String) {
 
 @Composable
 private fun TodayLine(text: String) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text, color = Kit.Accent, fontSize = KitType.Small.sp, fontWeight = FontWeight.ExtraBold)
-        Box(Modifier.weight(1f).height(2.dp).background(Kit.Accent, RoundedCornerShape(1.dp)))
+    Text(
+        text,
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp).testTag("feed-today"),
+        color = Kit.Accent,
+        fontSize = KitType.Small.sp,
+        fontWeight = FontWeight.ExtraBold,
+    )
+}
+
+/** Тонкая черта «дальше план»: выше факт, ниже только будущие плановые строки. */
+@Composable
+private fun PlanBoundaryLine() {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 32.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Дальше плановые строки" }
+            .testTag("feed-plan-boundary"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.weight(1f).height(1.dp).background(Kit.Line))
+        Text(
+            "дальше план",
+            color = Kit.Muted,
+            fontSize = KitType.Caption.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(Modifier.weight(1f).height(1.dp).background(Kit.Line))
     }
 }
 
@@ -1857,11 +1907,16 @@ private fun FlowDetails(
         mutableStateOf(rubText(factAmount(f.kind, existing?.amount ?: f.amount)))
     }
     var saved by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     // День меняется здесь: это сдвигает только этот факт, следующее вхождение снова по условиям.
     // Если факт уже сдвинут, лист показывает его день, а не плановый: иначе человек не увидит,
     // куда он перенёс приход в прошлый раз.
     val actualDay = movedTo ?: existing?.movedTo
+    LaunchedEffect(amountText, actualDay) {
+        saved = false
+        error = null
+    }
     MoneyRow(
         "когда",
         value = dayMonth(actualDay ?: f.date),
@@ -1921,10 +1976,14 @@ private fun FlowDetails(
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KitButton(if (saved) "Сохранено" else "Сохранить сумму", Modifier.testTag("flow-fact-save")) {
-            val value = parseRubText(amountText) ?: return@KitButton
+            val value = parseRubText(amountText)
+            if (value == null) {
+                error = "Введите сумму: ноль или пустое поле не сохраняются"
+                return@KitButton
+            }
             // В профиль идёт величина без знака: движок сам знает, что платёж уменьшает деньги (K12).
             val stored = factAmount(f.kind, value)
-            state.edit { p ->
+            val outcome = state.edit { p ->
                 p.copy(
                     facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date } +
                         com.wolfpaw.consigliere.core.model.Fact(
@@ -1933,17 +1992,40 @@ private fun FlowDetails(
                             amount = stored,
                             recordedAt = today,
                             movedTo = (movedTo ?: existing?.movedTo)?.takeIf { it != f.date },
-                        ),
+                    ),
                 )
             }
-            saved = true
+            when (outcome) {
+                is com.wolfpaw.consigliere.data.SaveOutcome.Failed -> error = outcome.message
+                else -> {
+                    saved = true
+                    error = null
+                }
+            }
         }
         if (existing != null) {
             KitButton("Вернуть расчёт", Modifier.testTag("flow-fact-reset"), secondary = true) {
-                state.edit { p -> p.copy(facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date }) }
-                saved = true
+                val outcome = state.edit { p ->
+                    p.copy(facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date })
+                }
+                when (outcome) {
+                    is com.wolfpaw.consigliere.data.SaveOutcome.Failed -> error = outcome.message
+                    else -> {
+                        saved = false
+                        error = null
+                    }
+                }
             }
         }
+    }
+    error?.let { message ->
+        KitText(
+            message,
+            Modifier.testTag("flow-fact-error"),
+            color = Kit.Warn,
+            size = KitType.Label,
+            lineHeight = KitType.NoteLine,
+        )
     }
 }
 

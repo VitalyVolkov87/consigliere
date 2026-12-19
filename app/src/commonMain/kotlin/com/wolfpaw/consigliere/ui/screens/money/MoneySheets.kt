@@ -75,6 +75,7 @@ import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.engine.PeriodResult
 import com.wolfpaw.consigliere.core.engine.CASH_RECEIVER_HINT
+import com.wolfpaw.consigliere.core.engine.spendableOn
 import com.wolfpaw.consigliere.core.debt.cardDebtInCurrency
 import com.wolfpaw.consigliere.core.debt.cardPayLimit
 import com.wolfpaw.consigliere.core.model.cashWithdrawal
@@ -482,30 +483,32 @@ fun OpSheet(
                             KitText(amount, color = Kit.Muted, size = KitType.Label, lineHeight = KitType.NoteLine)
                         }
                     }
-                    // Проверка траты до сохранения: сколько останется к следующему приходу после суммы.
+                    // Проверка траты до сохранения: сколько можно потратить после этой суммы.
                     if (type == OpType.SPEND && parsed != null) {
-                        val left = remember(state.plan, state.asOf, state.engine) {
-                            salaryLeftNow(state.engine, state.plan, state.asOf)
+                        val safe = remember(state.plan, state.asOf, state.engine) {
+                            state.engine?.spendableOn(state.asOf)
                         }
                         // Сумма в валюте счёта переводится в рубли по курсу на день записи, как сама
                         // запись: доллар не вычитается из рублей один к одному (B-628).
                         val spendRub = rateFor(profile.rates, currency, day).rub(parsed)
-                        val rest = left.amount.v - spendRub.v
-                        KitText(
-                            spendAfterLine(left, spendRub),
-                            Modifier.testTag("op-save-left"),
-                            color = if (rest < 0L) Kit.Warn else Kit.Muted,
-                            size = KitType.Label,
-                            lineHeight = KitType.NoteLine,
-                        )
-                        spendFromDeferredWarning(profile, left, spendRub)?.let { warning ->
+                        if (safe != null) {
+                            val rest = safe.amount.v - spendRub.v
                             KitText(
-                                warning,
-                                Modifier.testTag("op-save-warning"),
-                                color = Kit.Warn,
+                                spendAfterLine(safe, spendRub),
+                                Modifier.testTag("op-save-left"),
+                                color = if (rest < 0L) Kit.Warn else Kit.Muted,
                                 size = KitType.Label,
                                 lineHeight = KitType.NoteLine,
                             )
+                            spendOverAvailableWarning(safe, spendRub)?.let { warning ->
+                                KitText(
+                                    warning,
+                                    Modifier.testTag("op-save-warning"),
+                                    color = Kit.Warn,
+                                    size = KitType.Label,
+                                    lineHeight = KitType.NoteLine,
+                                )
+                            }
                         }
                     }
                     // Причина отказа стоит рядом с кнопкой, а не в конце длинной формы: человек

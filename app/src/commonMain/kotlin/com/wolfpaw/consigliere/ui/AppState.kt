@@ -380,6 +380,14 @@ class AppState(
      */
     private var demoTipsSeen: Boolean = false
 
+    /** После смены профиля не тащим выбранный месяц, период и отмену чужой записи. */
+    private fun resetMoneyView() {
+        monthShift = 0
+        moneyPart = null
+        moneyPastOpen = false
+        moneyUndo = null
+    }
+
     /** Открыть учебный пример: выдуманные данные, настоящий профиль остаётся на диске. */
     fun openDemo() {
         if (!demoMode) beforeDemo = profile
@@ -399,9 +407,7 @@ class AppState(
         // главный экран, а не остаться в том разделе, откуда нажал. Иначе кажется, что кнопка
         // не работает: профиль уже подменён, а на экране прежние настройки.
         tab = Tab.MONEY
-        monthShift = 0
-        moneyPart = null
-        moneyPastOpen = false
+        resetMoneyView()
         // Учебный проход пишет свой черновик: свой ввод человека пример не подменяет.
         WizardDraftStore.bind(drafts, DraftSlot.DEMO, draftStamp)
     }
@@ -416,6 +422,7 @@ class AppState(
         beforeDemo = null
         // Возвращаемся к своему черновику, учебный остался в своём файле.
         WizardDraftStore.bind(drafts, DraftSlot.OWN, draftStamp)
+        resetMoneyView()
     }
 
     /**
@@ -538,6 +545,7 @@ class AppState(
                 loadNewerVersion = null
                 introOpen = false
                 wizardOpen = false
+                resetMoneyView()
                 // Старые обязательные платежи становились сериями один раз: файл переписывается,
                 // чтобы следующий запуск уже не нёс две сущности про одно и то же.
                 if (migrated != r.profile) update(migrated)
@@ -695,6 +703,7 @@ class AppState(
                 loadNewerVersion = null
                 wizardOpen = false
                 tab = Tab.MONEY
+                resetMoneyView()
                 // Миграция сама запишет профиль и обновит виджет; без неё файл уже заменён копией.
                 if (migrated != r.profile) update(migrated) else onSaved()
                 null
@@ -733,6 +742,7 @@ class AppState(
         // Профиль появился: знакомство больше не показывается, видны обычные вкладки.
         introOpen = false
         tab = Tab.MONEY
+        resetMoneyView()
         WizardDraftStore.reset()
         return null
     }

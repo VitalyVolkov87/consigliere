@@ -965,7 +965,7 @@ private fun TotalCard(now: com.wolfpaw.consigliere.core.engine.MoneyView?, ownMo
             )
         }
         Text(
-            "Разница уже в деньгах месяца, поэтому сумма на жизнь пересчитана.",
+            "Разница уже в деньгах месяца. Сумма на жизнь остаётся прежней: сверка меняет остаток, а не норму.",
             color = Kit.Muted,
             fontSize = KitType.Small.sp,
         )

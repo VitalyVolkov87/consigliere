@@ -28,7 +28,7 @@ sealed interface FeedLine {
     /** Строка «Свернуть прошедшие дни»: возвращает свёрнутый вид, не прокручивая ленту вверх. */
     data object PastExpanded : FeedLine
 
-    /** Название дня месяца. [today] отделяет сегодняшний день зелёной линией. */
+    /** Название дня месяца. [today] выделяет сегодняшний день цветом. */
     data class DayHead(val date: Date, val today: Boolean) : FeedLine
 
     /** Плановая строка дня: доход или обязательство. */
@@ -42,6 +42,12 @@ sealed interface FeedLine {
 
     /** Строка снятия наличных: полученные деньги и комиссия банка отдельными числами. */
     data class RecordedCash(val op: Op, val line: CashLine, val first: Boolean) : FeedLine
+
+    /**
+     * Граница между фактом и будущим планом. Стоит после всех строк по сегодняшний день
+     * и перед первым будущим днём: выше только то, что уже произошло, ниже только план.
+     */
+    data object PlanBoundary : FeedLine
 
     /**
      * Месяц или период без единой строки: словами, а не заголовком сегодняшнего дня с чертой.
@@ -68,11 +74,12 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
     ) {
         return listOf(FeedLine.Nothing(nothingWords(now)))
     }
+    // Сегодняшний заголовок без единой строки не выводим: пустой день только отвлекает.
+    // Цель линии факт/план знает [now.today], поэтому сам день в список не добавляется.
     val days = (
         now.ops.filter { it.date in from..to }.map { it.date } +
             now.flows.filter { it.date in from..to }.map { it.date } +
-            now.reconcileMoves.filter { it.date in from..to }.map { it.date } +
-            listOfNotNull(now.today.takeIf { it in from..to })
+            now.reconcileMoves.filter { it.date in from..to }.map { it.date }
         ).distinct().sorted()
     // В прошедшем месяце сворачивать нечего: там вся история. В текущем сворачиваем до тех пор,
     // пока человек сам не раскрыл прошедшие дни.
@@ -96,9 +103,16 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
         lines += FeedLine.PastCollapsed(past.first(), past.last(), pastOps, Kop(spent))
     }
     // Раскрытые прошедшие дни получают свою строку «свернуть»: вернуть свёрнутый вид можно без прокрутки вверх.
-    if (!now.isPast && pastOpen) lines += FeedLine.PastExpanded
+    if (!now.isPast && pastOpen && days.any { it < now.today }) lines += FeedLine.PastExpanded
     val shownDays = days.filter { it !in pastDays }
+    var boundary = false
     shownDays.forEach { d ->
+        // Черта ставится по дате, а не по виду строки: сегодняшняя сверка и сегодняшняя запись
+        // остаются в фактической части, а плановые строки следующих дней идут уже под чертой.
+        if (!boundary && d > now.today && lines.isNotEmpty()) {
+            lines += FeedLine.PlanBoundary
+            boundary = true
+        }
         lines += FeedLine.DayHead(d, d == now.today)
         now.dayRows(d).forEach { row ->
             when (row) {

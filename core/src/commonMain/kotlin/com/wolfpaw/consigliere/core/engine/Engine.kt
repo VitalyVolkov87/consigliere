@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.core.engine
+package com.wolfpaw.consigliere.core.engine
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
@@ -1620,10 +1620,24 @@ internal fun Engine.goalNowNeed(
             .mapValues { (ym, list) ->
                 LongArray(ym.last.d + 1).also { a -> list.forEach { (d, v) -> a[d.d] += v } }
             }
+        // Жизнь, которую базовый план уже «прожил» к каждому наблюдению этого месяца.
+        // Сверка считает разницу от денег плана после этой жизни, поэтому в деньгах итогового
+        // плана её нужно снять: иначе к факту остатка прибавлялась бы ещё раз прожитая по плану жизнь,
+        // и лимит периода получался выше реальных денег (B-594 и жалоба владельца 19.12).
+        val baseCurrent = basePlan.firstOrNull { it.ym == asOf.ym }
+        val lifeBeforeObs: Map<Date, Long> = if (baseCurrent == null) emptyMap() else {
+            val baseCash = baseCurrent.cashOnDays()
+            val baseAt: (Date) -> Long = { d -> baseCash[d.d.coerceIn(0, baseCash.lastIndex)] }
+            profile.observations.map { it.date }.filter { it.ym == asOf.ym }.distinct()
+                .associateWith { d -> plannedLifeSpentBy(baseCurrent, d, baseAt) }
+        }
         val finalPlan = buildPlan(
             levels, capacityBase, { ym -> rec.moneyDelta(ym) },
             monthFlows, rec.correctionByPart,
             deltaDays = deltaDays,
+            rework = true,
+            lifeBeforeObs = lifeBeforeObs,
+            reconcileByDay = rec.reconcileByDay,
         )
 
         val policy = profile.remainderPolicy
@@ -1701,6 +1715,12 @@ internal fun Engine.goalNowNeed(
         monthFlows: Map<YearMonth, MonthFlow>,
         corrections: Map<Date, Kop>,
         deltaDays: Map<YearMonth, LongArray> = emptyMap(),
+        /** Итоговый план после сверки: деньги считаются от факта, части ограничены остатком. */
+        rework: Boolean = false,
+        /** Сколько базовый план уже прожил к наблюдениям этого месяца. */
+        lifeBeforeObs: Map<Date, Long> = emptyMap(),
+        /** Отрицательные строки сверки по дням: они уже потрачены и входят в лимит части. */
+        reconcileByDay: Map<Date, Kop> = emptyMap(),
     ): List<MonthBudget> {
         val out = ArrayList<MonthBudget>(months.size)
         var money = profile.startMoney
@@ -1736,9 +1756,6 @@ internal fun Engine.goalNowNeed(
             // показывается как потрачено 10 из 100, а на жизнь остаётся 90.
             val plannedSpends = flow.obligations.filter { it.ref in oneOffSpendRefs }
             val plannedSpend = plannedSpends.sumOf { it.amount.v }
-            val available = Kop(money.v + remainder.v)
-            // Закрытая часть это снимок прошлого: она не ниже своего снимка, даже если денег в месяце нет.
-            val life = Kop(maxOf(closedFloor.v, minOf(baseLife.v, available.v + plannedSpend)).coerceAtLeast(0L))
             val monthIncomes = incomes(ym)
             val monthOwnGains = ownGains(ym)
             // B-594 (решение владельца 18.12): лимит периода не больше денег на счетах до следующего
@@ -1749,9 +1766,7 @@ internal fun Engine.goalNowNeed(
                 // их не вычитаем ещё раз: лимит части это и есть деньги на жизнь вместе с покупкой.
                 val cashObl = if (plannedSpend == 0L) flow.obligations else flow.obligations.filter { it.ref !in oneOffSpendRefs }
                 val arr = dailyCash(ym, money, monthIncomes, cashObl, flow.transfers, monthOwnGains)
-                // Поправка сверки видна со дня наблюдения, а не только в последнем дне месяца
-                // (волна 356, B-594): иначе лимит периода 10-24 не видел сверки 17-го и показывал
-                // «можно потратить» больше, чем есть денег на конец периода.
+                // Поправка сверки видна со дня наблюдения (волна 356, B-594).
                 val dd = deltaDays[ym]
                 if (dd == null) {
                     arr[arr.lastIndex] += delta(ym).v
@@ -1761,13 +1776,41 @@ internal fun Engine.goalNowNeed(
                         acc += dd[d]
                         arr[d] += acc
                     }
-                    // На конец месяца деньги знают всю поправку месяца: сумма частей доходит до жизни.
                     arr[arr.lastIndex] += delta(ym).v - acc
                 }
                 arr
             }
+            // Путь денег для ограничения частей: та же сумма, но без уже прожитой по плану жизни,
+            // которая сидит в разнице сверки. Нужен только расчёту лимита; деньги месяца и
+            // объяснение по-прежнему считаются от остатка и условий.
+            val capDays = if (cashDays == null || !rework) {
+                cashDays
+            } else {
+                val arr = cashDays.copyOf()
+                if (rework && ym == asOf.ym && lifeBeforeObs.isNotEmpty()) {
+                    val obs = lifeBeforeObs.keys.filter { it.ym == ym }.sorted()
+                    var j = 0
+                    var life = 0L
+                    for (d in 1..ym.last.d) {
+                        while (j < obs.size && obs[j].d <= d) {
+                            life = lifeBeforeObs.getValue(obs[j])
+                            j += 1
+                        }
+                        arr[d] -= life
+                    }
+                }
+                arr
+            }
+            val available = Kop(money.v + remainder.v)
+            // Закрытая часть это снимок прошлого: она не ниже своего снимка, даже если денег в месяце нет.
+            val life = Kop(maxOf(closedFloor.v, minOf(baseLife.v, available.v + plannedSpend)).coerceAtLeast(0L))
             val cashAt: ((Date) -> Long)? = cashDays?.let { arr -> { d: Date -> arr[d.d.coerceIn(0, arr.lastIndex)] } }
-            val monthParts = partsInternal(ym, life, cashAt)
+            val capAt: ((Date) -> Long)? = capDays?.let { arr -> { d: Date -> arr[d.d.coerceIn(0, arr.lastIndex)] } }
+            val monthParts = if (rework && capAt != null) {
+                partsCapped(ym, life, capAt, reconcileByDay, plannedSpends)
+            } else {
+                partsInternal(ym, life, cashAt)
+            }
             val planMonth = PlanMonth(
                 moneyStart = money,
                 remainder = remainder,
@@ -1863,6 +1906,84 @@ internal fun Engine.goalNowNeed(
      * а не 1-е число. Переноса экономии и перерасхода между частями нет (B-603).
      */
     fun parts(ym: YearMonth, life: Kop): List<MonthPart> = partsInternal(ym, life)
+
+    /**
+     * Итоговые части после сверки: лимит каждой открытой части не больше реальных денег
+     * на её конец плюс уже потраченное, что в этих деньгах сидит.
+     *
+     * Сверка уменьшает остаток счёта на сумму недостачи. Эта недостача уже стала тратой части
+     * («Без категории»), поэтому деньги на конец периода дают только остаток, а прежняя трата
+     * возвращается в общий лимит: иначе одна и та же недостача вычиталась бы дважды.
+     * Освободившаяся от раннего периода сумма уходит следующим открытым частям: месяц не теряет
+     * свой лимит, а до зарплаты видно ровно столько, сколько лежит на счетах после платежей.
+     */
+    private fun partsCapped(
+        ym: YearMonth,
+        life: Kop,
+        cashAt: (Date) -> Long,
+        reconcileByDay: Map<Date, Kop>,
+        plannedSpends: List<Obligation>,
+    ): List<MonthPart> {
+        val from = if (ym == profile.startMonth) profile.startDate else ym.first
+        val closedHere = profile.closedParts.filter { it.start.ym == ym }
+        val raw = partStarts(ym)
+        val starts = (raw.filter { start ->
+            closedHere.none { c -> start > c.start && start <= c.end }
+        } + closedHere.map { it.start })
+            .filter { it >= from }
+            .distinct()
+            .sorted()
+        val bounds = starts.mapIndexed { i, s -> s to (if (i + 1 < starts.size) starts[i + 1].plusDays(-1) else ym.last) }
+        val frozen = profile.closedParts.associateBy { it.start }
+        val openIdx = bounds.indices.filter { frozen[bounds[it].first] == null }
+        val frozenSum = bounds.indices.sumOf { frozen[bounds[it].first]?.allotted?.v ?: 0L }
+        val openMoney = (life.v - frozenSum).coerceAtLeast(0L)
+        val openWeights = openIdx.map { (bounds[it].second.epochDay - bounds[it].first.epochDay + 1).toInt() }
+
+        // Последнее наблюдение этого месяца: траты до него уже отражены в факте остатка.
+        // Траты после него в деньги ещё не попали и уменьшают остаток через «потрачено» части.
+        val anchor = profile.observations.filter { it.date <= asOf }
+            .maxWithOrNull(com.wolfpaw.consigliere.core.model.observationOrder)?.date
+            ?.takeIf { it.ym == ym }
+
+        fun partSpend(part: MonthPart): Long {
+            val before = if (anchor != null && anchor.ym == ym) {
+                partItemizedOn(part, profile.ops, anchor).v + partUnknownOn(part, reconcileByDay, anchor).v
+            } else {
+                0L
+            }
+            val planned = plannedSpends.filter { part.contains(it.date) }.sumOf { it.amount.v }
+            return before + planned
+        }
+
+        val out = LongArray(bounds.size)
+        bounds.forEachIndexed { i, (s, _) -> frozen[s]?.let { out[i] = it.allotted.v } }
+        var remaining = openMoney
+        var cumLimit = 0L
+        var cumSpent = 0L
+        for ((pos, idx) in openIdx.withIndex()) {
+            val end = bounds[idx].second
+            val want = if (pos == openIdx.lastIndex) {
+                remaining
+            } else {
+                splitKop(Kop(remaining), openWeights.subList(pos, openWeights.size))[0].v
+            }
+            cumSpent += partSpend(MonthPart(bounds[idx].first, end, Kop(0)))
+            val room = (cashAt(end) + cumSpent - cumLimit).coerceAtLeast(0L)
+            val give = minOf(want, room)
+            out[idx] = give
+            remaining -= give
+            cumLimit += give
+        }
+        // Сумма частей всегда равна жизни месяца (FIN-PARTS). Если деньги на конец месяца
+        // не покрыли остаток открытых частей, остаток получает последняя: иначе месяц потерял бы
+        // часть своего лимита, а не только отложил его на следующий период.
+        if (remaining > 0L && openIdx.isNotEmpty()) out[openIdx.last()] += remaining
+        val openers = paydayOpeners(ym)
+        return bounds.mapIndexed { i, (s, e) ->
+            MonthPart(s, e, Kop(out[i]), openers[s])
+        }
+    }
 
     /**
      * Наибольший лимит части: деньги на счетах до следующей зарплаты, то есть на конец последнего
