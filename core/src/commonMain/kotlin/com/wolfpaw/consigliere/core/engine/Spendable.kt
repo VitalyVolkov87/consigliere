@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.core.engine
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.rubEquivalent
@@ -12,11 +13,14 @@ enum class SpendableHorizon { PAYDAY, INCOME, PERIOD_END }
 /**
  * Сколько действительно можно потратить с сегодняшнего дня до ближайшего прихода.
  *
- * Это не остаток бюджета и не прогноз жизни. [available] это свои деньги и доступный лимит карт
- * плюс приходы до цели, минус обязательные платежи по день цели включительно. Платёж в день
- * зарплаты входит в расходы, а сама зарплата в этом дне ещё не считается: до неё деньги должны
- * покрывать и этот платёж. [amount] дополнительно ограничен остатком текущего периода по плану:
- * человек не может потратить больше, чем план разрешил на период.
+ * Кредитный лимит сюда не входит: чужие деньги не свободные траты. [available] это свои деньги
+ * плюс приходы до цели, минус обязательные платежи до дня цели. Платежи дня прихода покрываются
+ * приходом этого дня; если прихода не хватает, разница всё равно резервируется. [amount] ограничен
+ * остатком текущего периода по плану.
+ *
+ * Если после обязательных платежей на жизнь не остаётся, разрешён перехват с кредитки до зарплаты:
+ * [borrow], дата возврата [repayBy] ставится на ближайший жирный период, где план оставляет
+ * достаточно после платежей и жизни. Это долг, а не свободные деньги; экран обязан предупредить.
  */
 data class Spendable(
     val today: Date,
@@ -24,23 +28,33 @@ data class Spendable(
     val horizon: SpendableHorizon,
     /** Свои деньги на счетах и в наличных по последним остаткам. */
     val own: Kop,
-    /** Доступный лимит кредитных карт: лимит минус долг. */
+    /** Доступный лимит кредитных карт. В свободные траты не входит, только для перехвата. */
     val cards: Kop,
-    /** Приходи до цели, не считая сам приход в день цели. */
+    /** Приходы до цели, не считая приход в день цели. */
     val incomesBefore: Kop,
-    /** Обязательные платежи по день цели включительно. */
+    /** Обязательные платежи до цели; разница дня цели, не покрытая приходом, уже включена. */
     val payments: Kop,
-    /** Свои + карты + приходы − платежи; может быть отрицательной. */
+    /** Приход в день цели: им покрываются платежи этого дня, до прихода он не тратится. */
+    val dayIncome: Kop = Kop(0),
+    /** Обязательные платежи в день цели. */
+    val dayPayments: Kop = Kop(0),
+    /** Свои + приходы до цели − платежи; может быть отрицательной. */
     val available: Kop,
     /** Остаток текущего периода по плану, не меньше нуля. */
     val planLeft: Kop,
-    /** Остаток периода плюс доступный лимит карт: верхняя граница суммы. */
+    /** Верхняя граница своих трат: остаток периода по плану. */
     val budgetLeft: Kop,
-    /** Можно потратить: min(available, budgetLeft), не меньше нуля. */
+    /** Можно потратить своих: min(available, budgetLeft), не меньше нуля. */
     val amount: Kop,
-    /** Сколько не хватает до цели, если денег на платежи не хватает. */
+    /** Сколько не хватает на обязательные платежи, если своих денег не хватает. */
     val shortfall: Kop,
-    /** Деньги до конца текущего месяца: свои, карты, приходы месяца минус его платежи. */
+    /** Можно перехватить с кредитки, только когда после обязательных платежей не осталось своих. */
+    val borrow: Kop = Kop(0),
+    /** До какого дня вернуть перехват: конец первого жирного периода, где хватает остатка. */
+    val repayBy: Date? = null,
+    /** Сколько ещё нужно на жизнь до прихода по плановой доле периода, за вычетом потраченного. */
+    val lifeNeed: Kop = Kop(0),
+    /** Деньги до конца текущего месяца: свои, приходы месяца минус его платежи. */
     val monthAvailable: Kop,
     /** Остаток месяца по плану (до ограничения деньгами). */
     val monthPlanLeft: Kop,
@@ -48,6 +62,10 @@ data class Spendable(
     val monthSafe: Kop,
 ) {
     val isShort: Boolean get() = shortfall.v > 0L
+    val isBorrowing: Boolean get() = borrow.v > 0L
+
+    /** Главное число экрана: свои траты, а в исключении - перехват с кредитки. */
+    val headline: Kop get() = if (borrow.v > 0L) borrow else amount
 }
 
 /**
@@ -81,30 +99,45 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
     } else {
         plan.flatMap { it.obligations }.filter { it.date == today }.sumOf { it.amount.v }
     }
-    val payments = todayObligations + plan.flatMap { it.obligations }
-        .filter { it.date > today && it.date <= until }
-        .sumOf { it.amount.v }
-    val incomes = plan.flatMap { it.income }
-        .filter { it.date > today && it.date < until }
-        .sumOf { it.amount.v }
-    val moves = plan.filter { it.ym >= today.ym }.flatMap { it.transfers }
-        .filter { it.date > today && it.date <= until }
-        .sumOf { it.free.v }
-    val gains = plan.filter { it.ym >= today.ym }.flatMap { it.ownGains }
-        .filter { it.date > today && it.date <= until }
-        .sumOf { it.amount.v }
+    val allIncomes = plan.flatMap { it.income }
+    val allObligations = plan.flatMap { it.obligations }
+    val allTransfers = plan.filter { it.ym >= today.ym }.flatMap { it.transfers }
+    val allGains = plan.filter { it.ym >= today.ym }.flatMap { it.ownGains }
+
+    // До прихода считаем только то, что происходит строго до дня прихода. Платежи дня прихода
+    // покрываются приходом этого дня; если приход меньше платежей, разницу всё равно резервируем.
+    val strictlyBefore: (Date) -> Boolean = if (horizon == SpendableHorizon.PERIOD_END) {
+        { d -> d > today && d <= until }
+    } else {
+        { d -> d > today && d < until }
+    }
+    val dayIncome = if (horizon == SpendableHorizon.PERIOD_END) 0L else allIncomes
+        .filter { it.date == until }.sumOf { it.amount.v }
+    val dayPayments = if (horizon == SpendableHorizon.PERIOD_END) 0L else allObligations
+        .filter { it.date == until }.sumOf { it.amount.v }
+    val dayMoves = if (horizon == SpendableHorizon.PERIOD_END) 0L else allTransfers
+        .filter { it.date == until }.sumOf { it.free.v }
+    val dayGains = if (horizon == SpendableHorizon.PERIOD_END) 0L else allGains
+        .filter { it.date == until }.sumOf { it.amount.v }
+    val targetShort = (-(dayIncome + dayMoves + dayGains - dayPayments)).coerceAtLeast(0L)
+
+    val incomes = allIncomes.filter { strictlyBefore(it.date) }.sumOf { it.amount.v }
+    val moves = allTransfers.filter { strictlyBefore(it.date) }.sumOf { it.free.v }
+    val gains = allGains.filter { strictlyBefore(it.date) }.sumOf { it.amount.v }
+    val payments = todayObligations + allObligations
+        .filter { strictlyBefore(it.date) }.sumOf { it.amount.v } + targetShort
 
     val monthEnd = today.ym.last
-    val monthObligations = todayObligations + plan.flatMap { it.obligations }
+    val monthObligations = todayObligations + allObligations
         .filter { it.date > today && it.date <= monthEnd }
         .sumOf { it.amount.v }
-    val monthIncomes = plan.flatMap { it.income }
+    val monthIncomes = allIncomes
         .filter { it.date > today && it.date <= monthEnd }
         .sumOf { it.amount.v }
-    val monthMoves = plan.filter { it.ym == today.ym }.flatMap { it.transfers }
+    val monthMoves = allTransfers
         .filter { it.date > today && it.date <= monthEnd }
         .sumOf { it.free.v }
-    val monthGains = plan.filter { it.ym == today.ym }.flatMap { it.ownGains }
+    val monthGains = allGains
         .filter { it.date > today && it.date <= monthEnd }
         .sumOf { it.amount.v }
 
@@ -126,17 +159,50 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
 
     val own = view.ownMoney
     val cards = view.freeCredit
-    val available = Kop(own.v + cards.v + incomes + moves + gains - payments - unseenSpends)
-    val monthAvailable = Kop(own.v + cards.v + monthIncomes + monthMoves + monthGains - monthObligations - unseenSpends)
+    // Кредитный лимит не входит в свободные траты: только свои деньги.
+    val available = Kop(own.v + incomes + moves + gains - payments - unseenSpends)
+    val monthAvailable = Kop(own.v + monthIncomes + monthMoves + monthGains - monthObligations - unseenSpends)
     val monthPlanLeft = view.monthLeft
     val monthSafe = Kop(minOf(monthPlanLeft.v.coerceAtLeast(0L), monthAvailable.v.coerceAtLeast(0L)))
-    // Плановая жизнь не вычитается: именно её человек и решает, сколько потратить. Но лимит периода
-    // остаётся границей сверху, иначе «можно потратить» обещало бы больше, чем разрешил план.
-    // Доступный лимит карт тоже можно потратить: он входит в верхнюю границу рядом с остатком
-    // плана. Без карт это прежний остаток периода, с картой - он же плюс доступный лимит.
     val planLeft = Kop(view.left(view.partIndex).v.coerceAtLeast(0L))
-    val budgetLeft = Kop((planLeft.v + cards.v).coerceAtLeast(0L))
+    val budgetLeft = planLeft
     val amount = Kop(minOf(available.v.coerceAtLeast(0L), budgetLeft.v))
+    val shortfall = Kop((-available.v).coerceAtLeast(0L))
+    val month = view.month
+    val periodLife = if (part != null) {
+        divRound(month.level.v * part.days.toLong(), today.ym.last.d.toLong())
+    } else {
+        0L
+    }
+    val lifeNeed = Kop((periodLife - view.spent(view.partIndex).v).coerceAtLeast(0L))
+
+    // Исключение владельца 20.12: своих денег на жизнь после обязательных платежей не осталось.
+    // Перехватываем только столько, сколько нужно на обязательные платежи и остаток периода,
+    // не больше доступного лимита карт и не больше будущих жирных периодов, из которых вернём.
+    var borrow = 0L
+    var repayBy: Date? = null
+    if (available.v <= 0L && cards.v > 0L) {
+        // Перехватываем не только обязательные платежи, но и жизнь до прихода по плановой доле
+        // периода. Иначе при нуле своих перехват был бы нулевым и жить было бы не на что.
+        val wanted = (shortfall.v + lifeNeed.v).coerceAtLeast(0L)
+        if (wanted > 0L) {
+            val fats = fatPeriods(plan, until)
+            val capacity = fats.sumOf { it.second }
+            val take = minOf(cards.v, wanted, capacity)
+            if (take > 0L) {
+                var acc = 0L
+                for ((end, surplus) in fats) {
+                    acc += surplus
+                    if (acc >= take) {
+                        repayBy = end
+                        break
+                    }
+                }
+                if (repayBy != null) borrow = take
+            }
+        }
+    }
+
     return Spendable(
         today = today,
         until = until,
@@ -145,13 +211,39 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
         cards = cards,
         incomesBefore = Kop(incomes),
         payments = Kop(payments),
+        dayIncome = Kop(dayIncome),
+        dayPayments = Kop(dayPayments),
         available = available,
         planLeft = planLeft,
         budgetLeft = budgetLeft,
         amount = amount,
-        shortfall = Kop((-available.v).coerceAtLeast(0L)),
+        shortfall = shortfall,
+        borrow = Kop(borrow),
+        repayBy = repayBy,
+        lifeNeed = lifeNeed,
         monthAvailable = monthAvailable,
         monthPlanLeft = monthPlanLeft,
         monthSafe = monthSafe,
     )
+}
+
+/**
+ * Жирные периоды после [from]: в периоде приход больше обязательных платежей и его жизни.
+ * Возвращает конец периода и остаток, который можно отдать на возврат перехвата.
+ */
+private fun fatPeriods(plan: List<MonthBudget>, from: Date): List<Pair<Date, Long>> {
+    val out = ArrayList<Pair<Date, Long>>()
+    plan.forEach { month ->
+        if (month.ym < from.ym) return@forEach
+        month.parts.forEach { p ->
+            if (p.end < from) return@forEach
+            val income = month.income.filter { it.date in p.start..p.end }.sumOf { it.amount.v }
+            val obligations = month.obligations.filter { it.date in p.start..p.end }.sumOf { it.amount.v }
+            val moves = month.transfers.filter { it.date in p.start..p.end }.sumOf { it.free.v }
+            val gains = month.ownGains.filter { it.date in p.start..p.end }.sumOf { it.amount.v }
+            val surplus = income - obligations - p.allotted.v + moves + gains
+            if (surplus > 0L) out += p.end to surplus
+        }
+    }
+    return out
 }

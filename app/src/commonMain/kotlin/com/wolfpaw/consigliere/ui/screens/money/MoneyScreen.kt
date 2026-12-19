@@ -772,6 +772,9 @@ private fun LifeCard(
         }
         LifeColumns(now, shownPart, showPart, spendable, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
         MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
+        // Исключение владельца 20.12: кредитка не свободные траты. Предупреждаем только когда
+        // своих после обязательных платежей не осталось и приходится перехватить до зарплаты.
+        if (currentMonth && spendable != null) SpendableWarning(spendable)
     }
 }
 
@@ -803,8 +806,9 @@ private fun LifeColumns(
         now.monthLife
     }
     val partSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
+    val shownPartSafe = if (current && selectedToday && spendable != null) spendable.headline else partSafe
     val partBudget = if (current && selectedToday && spendable != null) {
-        Kop(now.spent(shownPart).v + spendable.amount.v)
+        Kop(now.spent(shownPart).v + spendable.headline.v)
     } else {
         part.limit
     }
@@ -836,10 +840,14 @@ private fun LifeColumns(
         MoneyColumn(
             modifier = m,
             title = partTitle(part, now.parts.getOrNull(shownPart + 1), now.closed(shownPart)),
-            left = partSafe,
+            left = shownPartSafe,
             spent = now.spent(shownPart),
             budget = partBudget,
-            label = if (current && selectedToday && spendable != null) "Можно потратить" else null,
+            label = if (current && selectedToday && spendable != null) {
+                if (spendable.isBorrowing) "Можно перехватить" else "Можно потратить"
+            } else {
+                null
+            },
             selected = true,
             current = now.containsToday(shownPart),
             state = when {
