@@ -247,6 +247,17 @@ internal fun WarnPage(
                 fullWidth = true,
             ) { onSetAside() }
         }
+        is WarnCard.BelowMin -> ExplainSheet(card.title, onClose) {
+            KitLabel(
+                monthTitle(card.item.ym.m) + ": свободные траты " + rubText(card.item.life) + " ₽, это ниже " +
+                    "минимального остатка на жизнь " + rubText(card.item.min) + " ₽. Не хватает " +
+                    rubText(Kop(card.item.min.v - card.item.life.v)) + " ₽. План не перекраивается: " +
+                    "уменьшите траты этого месяца, оформите покупку целью или перенесите её.",
+            )
+        }
+        is WarnCard.Grace -> ExplainSheet(card.title, onClose) {
+            KitLabel(card.value + ". После этой даты на долг начнут начисляться проценты по ставке карты.")
+        }
         is WarnCard.Unbound -> ExplainSheet(UNBOUND_TITLE, onClose) {
             KitLabel(unboundHint())
             KitLabel(unboundKindsLine(card.info.parts))

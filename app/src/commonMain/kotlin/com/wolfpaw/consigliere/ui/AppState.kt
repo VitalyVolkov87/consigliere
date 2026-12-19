@@ -451,9 +451,26 @@ class AppState(
      * Любая правка профиля через одно место: экраны не правят файл сами и не создают свои копии профиля.
      * Если профиля ещё нет, правка ничего не делает: сначала мастер.
      */
-    fun edit(block: (Profile) -> Profile): SaveOutcome {
+    fun edit(block: (Profile) -> Profile): SaveOutcome = editAs("правка", block)
+
+    /** Правка с причиной для журнала главного числа (B-609): было, стало и почему. */
+    private fun editAs(reason: String, block: (Profile) -> Profile): SaveOutcome {
         val p = profile ?: return SaveOutcome.Failed("профиля нет")
-        return update(block(p))
+        val next = block(p)
+        return update(recordMainChange(p, next, reason))
+    }
+
+    /** Главное число месяца: свободные траты за месяц (жизнь минус потраченное). */
+    private fun mainNumber(p: Profile): com.wolfpaw.consigliere.core.Kop =
+        Engine(p, asOf = asOf).money(asOf.ym, asOf)?.monthLeft ?: com.wolfpaw.consigliere.core.Kop(0)
+
+    private fun recordMainChange(old: Profile, next: Profile, reason: String): Profile {
+        if (old == next) return next
+        val was = mainNumber(old)
+        val became = mainNumber(next)
+        if (was == became) return next
+        val change = com.wolfpaw.consigliere.core.model.MainChange(asOf, was, became, reason)
+        return next.copy(mainChanges = (next.mainChanges + change).takeLast(20))
     }
 
     /**
@@ -493,8 +510,8 @@ class AppState(
     }
 
     /**
-     * Записывает снимки закрытых частей. Снимок меняет план: закрытая часть переносит экономию
-     * или перерасход в следующие периоды (`B-543`), поэтому движок пересчитывается.
+     * Записывает снимки закрытых частей. Снимок держит лимит закрытой части; переноса экономии
+     * и перерасхода между частями нет (B-603), но план пересчитывается, чтобы снимок увидели экраны.
      */
     fun applyClosedParts(parts: List<com.wolfpaw.consigliere.core.model.ClosedPart>) {
         if (parts.isEmpty()) return
@@ -782,7 +799,12 @@ class AppState(
      */
     fun applyOps(list: List<Op>): SaveOutcome {
         if (list.isEmpty()) return SaveOutcome.Saved
-        return edit { p -> p.copy(ops = p.ops + list) }
+        val reason = when {
+            list.all { it.kind == com.wolfpaw.consigliere.core.model.OpKind.SPEND } -> "трата"
+            list.all { it.kind == com.wolfpaw.consigliere.core.model.OpKind.INCOME } -> "доход"
+            else -> "запись"
+        }
+        return editAs(reason) { p -> p.copy(ops = p.ops + list) }
     }
 
     /** Наблюдение остатка: единственное, что меняет факт денег (FIN-SELF-EXECUTING). */
@@ -794,7 +816,7 @@ class AppState(
         // Новая запись задним числом это тоже правка прошлого: снимки закрытых частей, которые
         // закончились не раньше самой ранней даты набора, убираются и создадутся заново.
         val since = list.minOf { it.date }
-        edit { p -> p.copy(observations = p.observations + list).forgetSnapshotsSince(since) }
+        editAs("сверка") { p -> p.copy(observations = p.observations + list).forgetSnapshotsSince(since) }
     }
 
     /** Снимки закрытых частей, задетые правкой на дату [since]: конец не раньше неё. */
@@ -815,7 +837,7 @@ class AppState(
      */
     fun replaceObservations(date: Date, list: List<Observation>, rates: List<Rate> = emptyList()) {
         if (list.isEmpty()) return
-        edit { p ->
+        editAs("сверка") { p ->
             p.copy(
                 observations = p.observations.filterNot { it.date == date } + list,
                 closedParts = p.closedParts.filterNot { it.end >= date },
@@ -828,7 +850,7 @@ class AppState(
      * иначе история остатков росла бы от каждой ошибки в цифре.
      */
     fun replaceObservation(observation: Observation) {
-        edit { p ->
+        editAs("сверка") { p ->
             p.copy(observations = p.observations.map { if (it.id == observation.id) observation else it })
                 .forgetSnapshotsSince(observation.date)
         }
@@ -836,8 +858,8 @@ class AppState(
 
     /** Удаление последнего ввода остатка (B-54): факт перестаёт действовать, деньги считаются по операциям. */
     fun removeObservation(id: ObservationId) {
-        edit { p ->
-            val gone = p.observations.firstOrNull { it.id == id } ?: return@edit p
+        editAs("сверка") { p ->
+            val gone = p.observations.firstOrNull { it.id == id } ?: return@editAs p
             p.copy(observations = p.observations.filterNot { it.id == id }).forgetSnapshotsSince(gone.date)
         }
     }

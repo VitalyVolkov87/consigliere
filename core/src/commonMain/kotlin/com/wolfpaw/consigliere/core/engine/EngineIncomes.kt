@@ -275,7 +275,10 @@ internal fun Engine.cashbackIncomes(ym: YearMonth): List<Income> = cashbackLines
 internal fun Engine.interestOf(account: Account, ym: YearMonth): Kop {
         val rate = account.rateOn(ym.first)
         if (rate.v <= 0 || ym < profile.startMonth) return Kop(0)
-        val from = maxOf(ym.first, profile.startDate)
+        // Точка начала счёта (B-577): до даты открытия процентов нет, как и счёта.
+        val from = maxOf(ym.first, profile.startDate, account.openedOn ?: profile.startDate)
+        // Счёт открыт позже этого месяца: процентов за месяц нет.
+        if (from.ym != ym) return Kop(0)
         val days = ym.last.d - from.d + 1
         if (days <= 0) return Kop(0)
         val base = interestBase(account, ym)

@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.settings
 
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
+import com.wolfpaw.consigliere.ui.kit.MonthYearStepper
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.clickable
@@ -26,11 +27,8 @@ import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.MortgageDeduction
 import com.wolfpaw.consigliere.core.model.cashAccountId
-import com.wolfpaw.consigliere.core.model.computedStart
-import com.wolfpaw.consigliere.core.model.withCalcFrom
-import com.wolfpaw.consigliere.core.model.withStartPoint
+import com.wolfpaw.consigliere.core.model.withStartMonth
 import com.wolfpaw.consigliere.ui.screens.money.dateText
-import com.wolfpaw.consigliere.ui.screens.money.parseDateText
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.data.remainderHint
 import com.wolfpaw.consigliere.ui.screens.data.remainderPolicyLabel
@@ -571,49 +569,20 @@ private fun count(n: Int, one: String, few: String, many: String): String {
  * потому что там же видно, сколько свободно в месяце.
  */
 /**
- * Настройка «Дата начала расчёта» с чек-боксом (ответ владельца 17.12, `B-578` пункт 1, `B-579`).
- * Без галочки расчёт идёт с самой ранней даты сущностей и не спрашивает дату вручную.
+ * Точка начала расчёта: месяц и год крутилками (решение владельца 17.12, `B-593`).
+ * Авто-расчёта по самой ранней дате больше нет; старт всегда с 1 числа выбранного месяца,
+ * а у существующего профиля прежняя дата остаётся, пока человек сам не выберет другой месяц.
  */
 @Composable
 private fun StartDateCard(state: AppState) {
     val p = state.profile ?: return
-    val on = p.calcFrom != null
-    var typed by remember(p.calcFrom) { mutableStateOf(dateText(p.calcFrom ?: p.computedStart())) }
-    var problem by remember { mutableStateOf<String?>(null) }
     KitCard {
-        KitTitle("Дата начала расчёта")
-        KitLabel(
-            "Обычно не задаётся: расчёт идёт с самой ранней даты, приёма на работу, открытия счёта, " +
-                "кредита, первой сверки. Сейчас начало: " + dateText(p.computedStart()) + ".",
-        )
-        KitSwitchRow(
-            "Считать с выбранной даты",
-            on,
-            Modifier.testTag("settings-calc-from"),
-        ) { checked ->
-            if (checked) {
-                val d = parseDateText(typed) ?: p.computedStart()
-                problem = null
-                state.edit { prof -> prof.copy(calcFrom = d).withStartPoint() }
-            } else {
-                problem = null
-                state.edit { prof -> prof.withCalcFrom(null) }
-            }
+        KitTitle("Начало расчёта")
+        KitLabel("Сейчас начало: " + dateText(p.startDate) + ".")
+        MonthYearStepper(p.startDate.ym, "settings-start") { ym ->
+            if (ym != p.startDate.ym) state.edit { prof -> prof.withStartMonth(ym) }
         }
-        if (on) {
-            KitField("Дата начала", typed, { typed = it }, tag = "settings-calc-from-date")
-            KitButton("Сохранить дату", Modifier.testTag("settings-calc-from-save")) {
-                val d = parseDateText(typed)
-                if (d == null) {
-                    problem = "Дата не распознана. Пишите так: 21.11.2026."
-                } else {
-                    problem = null
-                    state.edit { prof -> prof.withCalcFrom(d) }
-                }
-            }
-            problem?.let { KitLabel(it) }
-            KitLabel("Показ и расчёт начинаются с этой даты: прошлые годы не листаются.")
-        }
+        KitLabel("Выберите месяц и год: расчёт начнётся с 1 числа выбранного месяца. Если месяц и год те же, дата не меняется.")
     }
 }
 
@@ -621,27 +590,16 @@ private fun StartDateCard(state: AppState) {
 private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> Unit) {
     val p = state.profile ?: return
     KitCard {
-        KitTitle("Свободные траты")
+        // Ручной уровень жизни убран (B-615): ровная жизнь считается по ёмкости. Здесь остались
+        // минимальный остаток на жизнь и судьба остатка месяца.
         val month = state.engine?.plan?.firstOrNull { it.ym == state.asOf.ym }
         if (month != null) {
             KitRow(
-                "Свободные траты в этом месяце",
-                Modifier.testTag("settings-level-now"),
-                value = rubText(month.level) + " ₽",
+                "Минимальный остаток на жизнь",
+                Modifier.testTag("settings-minfree"),
+                value = p.minFreeOn(state.asOf.ym)?.let { rubText(it) + " ₽" } ?: "пока нет",
                 onClick = onLevel,
             )
-            KitRow("По расчёту выходит", value = rubText(month.capacity) + " ₽")
-        }
-        if (p.levelTerms.isEmpty()) {
-            KitLabel("Пока считаем по расчёту. Впишите сумму, и она будет держаться.")
-        } else {
-            p.levelHistory.reversed().forEach { term ->
-                KitRow(
-                    "с " + term.from.d.toString().padStart(2, '0') + "." +
-                        term.from.m.toString().padStart(2, '0') + "." + term.from.y,
-                    value = rubText(term.desired) + " ₽",
-                )
-            }
         }
         KitRow(
             "Остаток месяца",

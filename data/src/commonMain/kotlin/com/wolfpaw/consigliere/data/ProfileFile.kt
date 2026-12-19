@@ -1,12 +1,15 @@
 package com.wolfpaw.consigliere.data
 
+import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.cleanClosedParts
 import com.wolfpaw.consigliere.core.model.legacyActiveGoalOrder
-import com.wolfpaw.consigliere.core.model.withStartPoint
+import com.wolfpaw.consigliere.core.model.salaryFromHire
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -260,13 +263,20 @@ object ProfileCodec {
      * оклад работы начинается с даты приёма, точка начала, самая ранняя дата сущностей; если она
      * раньше прежней, деньги на новую дату равны нулю (ответ владельца 17.12, `B-578`).
      * Схема 61 добавила порядок отображения списков в «Данных» (`Profile.displayOrder`, `B-585`).
-     * Файлы схем 51-60 читаются без миграции: пустой порядок значит прежний порядок профиля,
+     * Схема 62 добавила историю минимального остатка на жизнь (`Profile.minFreeTerms`, `B-614`).
+     * Файлы схем 51-61 читаются без миграции: пустой порядок и пустая история значат «не задано»,
      * и числа не меняются.
+     * Схема 63 убрала авто-точку начала (`Profile.calcFrom`): точка начала одна (`Profile.startDate`),
+     * у существующих профилей она остаётся прежней (решение владельца 17.12, `B-593`). Файлы схем
+     * 51-62 читаются: поле `calcFrom` отбрасывается, дата начала и деньги не меняются; у файлов
+     * схем до 60 без даты открытия старый счёт получает её, а оклад работы с даты приёма остаётся.
+     * Схема 64 добавила журнал изменений главного числа (`Profile.mainChanges`, `B-609`).
+     * Файлы схем 51-63 читаются без миграции: пустой журнал значит «записей ещё нет».
      */
-    const val SCHEMA = 61
+    const val SCHEMA = 64
 
     /** Прошлая схема читается без потерь: новые поля имеют значения по умолчанию. */
-    const val SCHEMA_BEFORE = 60
+    const val SCHEMA_BEFORE = 63
 
     /**
      * Самая старая схема, которую эта версия читает. Схемы 51-58 отличаются от текущей только
@@ -286,7 +296,13 @@ object ProfileCodec {
         explicitNulls = false
         ignoreUnknownKeys = false
     }
-    fun encode(file: ProfileFile): String = json.encodeToString(ProfileFile.serializer(), file)
+    fun encode(file: ProfileFile): String {
+        // При сохранении старые снимки частей прошлых месяцев не пишутся: в прошлом месяце периодов нет
+        // (решение владельца 17.12, `B-616`). Текущие и будущие снимки остаются как есть.
+        val today = file.savedAt.take(10).let { runCatching { Date.parse(it) }.getOrNull() }
+        val clean = if (today == null) file else file.copy(profile = file.profile.cleanClosedParts(today))
+        return json.encodeToString(ProfileFile.serializer(), clean)
+    }
 
     /**
      * Разбор текста. Сначала чинится разметка старых файлов: до шестой схемы старые значения вида счёта
@@ -299,16 +315,29 @@ object ProfileCodec {
         if (version != null && version !in SCHEMA_MIN..SCHEMA) {
             throw SchemaMismatchException(version, SCHEMA)
         }
-        val file = json.decodeFromString(ProfileFile.serializer(), text)
+        val clean = withoutCalcFrom(text)
+        val file = json.decodeFromString(ProfileFile.serializer(), clean)
         if (version == null) return file
         var profile = file.profile
         // Схема 59: в goalOrder остаются только активные (настроенные) цели, прежний порядок
         // фильтруется по правилу миграции из модели профиля.
         if (version < 59) profile = profile.copy(goalOrder = profile.legacyActiveGoalOrder())
-        // Схема 60: точка начала считается с самой ранней даты сущностей, у старых счетов
-        // дата открытия, прежняя точка отсчёта, оклад работы, с даты приёма.
-        if (version < 60) profile = profile.withStartPoint()
+        // Схема 60: у старых счетов дата открытия, а оклад работы действует с даты приёма.
+        // Точка начала не пересчитывается: решение владельца 17.12 (`B-593`) оставило её как в файле.
+        if (version < 60) {
+            val accounts = profile.accounts.map { if (it.openedOn == null) it.copy(openedOn = profile.startDate) else it }
+            profile = profile.copy(jobs = profile.jobs.map { it.salaryFromHire() }, accounts = accounts)
+        }
         return if (profile === file.profile) file else file.copy(profile = profile)
+    }
+
+    /** Поле `calcFrom` старой схемы больше не живёт в модели: выкидываем его из текста до разбора. */
+    private fun withoutCalcFrom(text: String): String {
+        val root = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return text
+        val profile = root["profile"]?.jsonObject ?: return text
+        if ("calcFrom" !in profile) return text
+        val cleaned = JsonObject(root.toMutableMap().apply { put("profile", JsonObject(profile - "calcFrom")) })
+        return cleaned.toString()
     }
 }
 

@@ -2,6 +2,8 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.AccountShort
+import com.wolfpaw.consigliere.core.engine.BelowMinFree
+import com.wolfpaw.consigliere.core.engine.CardGraceDue
 import com.wolfpaw.consigliere.core.engine.Unbound as EngineUnbound
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.ui.kit.rubText
@@ -62,6 +64,24 @@ internal sealed interface WarnCard {
         override val talk: String get() = "Отложенное в минусе. Показать расчёт"
     }
 
+    /** Свободные траты месяца ниже минимального остатка на жизнь (решение владельца 18.12, B-614). */
+    data class BelowMin(val item: BelowMinFree) : WarnCard {
+        override val title: String get() = "Ниже минимума на жизнь"
+        override val value: String
+            get() = monthTitle(item.ym.m).lowercase() + ": " + rubText(item.life) + " ₽ при минимуме " +
+                rubText(item.min) + " ₽"
+        override val talk: String get() = title + ". " + value + ". Открыть"
+    }
+
+    /** Кредитка: льготный период кончается, нужно внести долг к дате (B-610). */
+    data class Grace(val due: CardGraceDue) : WarnCard {
+        override val title: String get() = "Льготный период «" + due.name + "» кончается"
+        override val value: String
+            get() = "внести " + rubText(due.amount) + " ₽ к " + dayMonth(due.date) +
+                ", чтобы не начислили проценты"
+        override val talk: String get() = title + ". " + value
+    }
+
     /** Записи без счёта: они не входят в остатки счетов. */
     data class Unbound(val info: EngineUnbound) : WarnCard {
         override val title: String get() = UNBOUND_TITLE
@@ -87,10 +107,14 @@ internal fun warnCards(
     fundedAccounts: Set<AccountId>,
     payByAccount: Map<AccountId, Kop>,
     unbound: EngineUnbound,
+    belowMin: List<BelowMinFree> = emptyList(),
+    grace: List<CardGraceDue> = emptyList(),
 ): List<WarnCard> = buildList {
     shorts.filter { it.account in fundedAccounts }
         .sortedBy { it.date.y * 10000 + it.date.m * 100 + it.date.d }
         .forEach { add(WarnCard.Short(it)) }
+    belowMin.firstOrNull()?.let { add(WarnCard.BelowMin(it)) }
+    grace.firstOrNull()?.let { add(WarnCard.Grace(it)) }
     if (setAsideWarns(setAside, ownMoney)) add(WarnCard.SetAside(setAside))
     if (!unbound.empty) add(WarnCard.Unbound(unbound))
     // Ответ владельца 05.12, пункт 6В: платежи без прихода стоят в ленте предупреждений последними,

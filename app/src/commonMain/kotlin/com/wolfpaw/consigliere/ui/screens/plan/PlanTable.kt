@@ -725,7 +725,16 @@ internal fun partSums(month: MonthBudget): List<PartSums> {
         val own = month.ownGains.filter { part.contains(it.date) }.sumOf { it.amount.v }
         val correction = (month.correctionByPart[part.start]?.v ?: 0L) +
             if (part.start == lastStart) surplus else 0L
-        val delta = income - obligations.sumOf { it.amount.v } - life + transfers + own + correction
+        // Покупка лежит в обязательствах своей части, но тратит общий лимит месяца (B-613):
+        // в части, где она есть, возвращаем в лимит её долю, иначе конец части не сойдётся с месяцем.
+        val plannedCovered = if (month.plannedSpendSum.v <= month.lifeLimit.v) {
+            month.plannedSpendIn(part).v
+        } else if (month.plannedSpends.firstOrNull()?.let { part.contains(it.date) } == true) {
+            month.lifeLimit.v
+        } else {
+            0L
+        }
+        val delta = income - obligations.sumOf { it.amount.v } - life + transfers + own + correction + plannedCovered
         balance += delta
         PartSums(income, loans, bills, prepay, goals, life, delta, balance)
     }
@@ -1072,8 +1081,8 @@ internal fun talkTitle(ym: YearMonth, isYear: Boolean): String =
  */
 internal fun talkTail(isYear: Boolean, expanded: Boolean): String = when {
     isYear -> "Год: суммы месяцев и остатки на конец года."
-    expanded -> "Нажмите, чтобы свернуть части месяца."
-    else -> "Нажмите, чтобы раскрыть части месяца."
+    expanded -> "Нажмите, чтобы свернуть периоды месяца."
+    else -> "Нажмите, чтобы раскрыть периоды месяца."
 }
 
 /** Что прочитает человек и озвучка: вся строка таблицы словами выбранного набора. */

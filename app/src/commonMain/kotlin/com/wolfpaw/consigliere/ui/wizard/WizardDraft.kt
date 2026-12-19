@@ -158,6 +158,7 @@ object WizardDraftStore {
                 draft = WizardDraft()
                 branchAt = null
                 step = 0
+                ensureStartAccount()
                 restored = false
                 problem = null
             }
@@ -166,6 +167,7 @@ object WizardDraftStore {
                 draft = WizardDraft()
                 branchAt = null
                 step = 0
+                ensureStartAccount()
                 restored = false
                 problem = "Черновик не прочитан: начнём с первого шага."
             }
@@ -373,6 +375,11 @@ fun WizardDraft.withLoan(index: Int, block: (DraftLoan) -> DraftLoan): WizardDra
 
 fun WizardDraft.withoutLoan(index: Int): WizardDraft = copy(loans = loans.filterIndexed { i, _ -> i != index })
 
+fun WizardDraft.withBill(index: Int, block: (DraftBill) -> DraftBill): WizardDraft =
+    copy(bills = bills.mapIndexed { i, b -> if (i == index) block(b) else b })
+
+fun WizardDraft.withoutBill(index: Int): WizardDraft = copy(bills = bills.filterIndexed { i, _ -> i != index })
+
 // ---------------------------------------------------------------------------------------------
 // Словарь видов: одно и то же слово на плитке, в подписи и в названии по умолчанию
 // ---------------------------------------------------------------------------------------------
@@ -556,23 +563,13 @@ fun DraftWithholding.warning(): String? =
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Самая ранняя дата сущностей черновика (волна 327, `B-579`): начало оклада или приёма, дата выдачи
- * кредита, начало удержания. Пусто значит «дат ещё нет».
+ * Точка отсчёта мастера: месяц и год, всегда с 1 числа (решение владельца 17.12, `B-593`).
+ * Пустое значение значит текущий месяц; самой ранней даты сущностей больше нет.
  */
-fun WizardDraft.earliestDraftDate(): Date? {
-    val dates = ArrayList<Date>()
-    jobs.forEach { j -> parseDateOrNull(j.startFrom)?.let { dates.add(it) } }
-    loans.forEach { l -> parseDateOrNull(l.issuedOn)?.let { dates.add(it) } }
-    withholdings.forEach { w -> parseDateOrNull(w.from)?.let { dates.add(it) } }
-    return dates.minOrNull()
+fun WizardDraft.startOn(today: Date): Date {
+    val parsed = if (startDate.isNotBlank()) parseDateOrNull(startDate) else null
+    return (parsed ?: today).ym.first
 }
-
-/**
- * Точка отсчёта мастера. Если человек не задал месяц руками, расчёт начинается с самой ранней
- * даты сущностей (ответ владельца 17.12, `B-578`), а без дат с сегодняшнего дня.
- */
-fun WizardDraft.startOn(today: Date): Date =
-    if (startDate.isNotBlank()) parseDate(startDate, today) else earliestDraftDate() ?: today
 
 /**
  * Итог черновика. Профиль создаётся целиком, но применяется только по «Открыть»: до этого он существует

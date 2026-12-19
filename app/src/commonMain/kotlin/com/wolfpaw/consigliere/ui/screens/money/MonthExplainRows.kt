@@ -14,15 +14,19 @@ import com.wolfpaw.consigliere.core.engine.MonthBudget
  */
 internal data class MonthExtra(val label: String, val amount: Kop)
 
-/** Подписи трёх статей по-русски, в порядке остатка месяца: переводы, свои деньги, сверка. */
+/** Подписи статей по-русски: переводы, свои деньги, сверка и покупки внутри лимита (B-613). */
 internal fun monthExtras(month: MonthBudget): List<MonthExtra> {
     val transfers = Kop(month.transfers.sumOf { it.free.v })
     val own = Kop(month.ownGains.sumOf { it.amount.v })
     val correction = month.moneyDelta
+    // Покупка лежит в обязательствах, но тратит свободный лимит месяца (B-613): в сложении
+    // она возвращается в лимит в пределах жизни, иначе месяцы с покупкой не сходятся.
+    val covered = Kop(minOf(month.plannedSpendSum.v, month.level.v))
     return listOf(
         MonthExtra("переводы между счетами", transfers),
         MonthExtra("свои деньги карты", own),
-        MonthExtra("поправка сверки", correction),
+        MonthExtra("уточнение по сверке", correction),
+        MonthExtra("покупки внутри лимита", covered),
     ).filter { it.amount.v != 0L }
 }
 

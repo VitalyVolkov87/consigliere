@@ -18,12 +18,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
-import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
@@ -33,86 +32,78 @@ import com.wolfpaw.consigliere.ui.screens.money.OpCalendar
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 
 /**
- * Сумма на жизнь с историей (решение владельца 24.11): сумма на месяц и дата, с которой она действует.
- *
- * Сумма берётся как есть: рост дохода её не поднимает, колебания не опускают. Понижение бывает
- * только новым действием человека здесь. Прошлые месяцы не пересчитываются задним числом.
+ * Минимальный остаток на жизнь с историей (решение владельца 18.12, `B-614`): сумма, ниже которой
+ * свободные траты месяца не должны опускаться. Это не желаемая сумма на жизнь, а нижняя граница
+ * тревоги: если трата её пробивает, месяц помечается нехваткой. Ручной уровень жизни убран (B-615).
  */
 @Composable
 fun LevelSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val engine = state.engine ?: return
-    val month = engine.plan.firstOrNull { it.ym == state.asOf.ym }
-    // Сумму не надо набирать заново: в поле стоит действующая, человек меняет только то, что хочет.
-    var amountText by remember { mutableStateOf(month?.level?.let { rubText(it) } ?: "") }
-    var from by remember { mutableStateOf(state.asOf) }
-    var calendarOpen by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var minText by remember { mutableStateOf(profile.minFreeOn(state.asOf.ym)?.let { rubText(it) } ?: "") }
+    var minFrom by remember { mutableStateOf(state.asOf) }
+    var minCalendarOpen by remember { mutableStateOf(false) }
+    var minError by remember { mutableStateOf<String?>(null) }
 
-    ExplainSheet("Свободные траты", onClose) {
+    ExplainSheet("Минимальный остаток на жизнь", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MoneyRow("сейчас свободных трат", rubText(month?.level ?: Kop(0)) + "\u00A0₽", tag = "level-now")
-            MoneyRow("по расчёту выходит", rubText(month?.capacity ?: Kop(0)) + "\u00A0₽", tag = "level-capacity")
-            KitLabel("Сумма берётся как есть: рост дохода её не поднимает, понизить её может только человек.")
-
             KitCard {
-                KitTitle("Изменить сумму с даты")
+                KitTitle("Минимальный остаток на жизнь")
+                KitLabel("Ниже этой суммы свободные траты месяца не должны опускаться. Это не желаемая сумма на жизнь, а нижняя граница тревоги: если трата её пробивает, месяц помечается нехваткой.")
                 MoneyField(
-                    value = amountText,
-                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
-                    label = "Сумма на месяц",
-                    tag = "level-amount",
-                    hint = "Например, 50 000,00",
+                    value = minText,
+                    onValueChange = { minText = it.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
+                    label = "Минимум на месяц",
+                    tag = "minfree-amount",
+                    hint = "Например, 30 000,00",
                 )
                 Text(
-                    "с " + fullDate(from),
+                    "с " + fullDate(minFrom),
                     Modifier
                         .fillMaxWidth()
-                        .clickable { calendarOpen = true }
+                        .clickable { minCalendarOpen = true }
                         .padding(vertical = 8.dp)
-                        .testTag("level-date"),
+                        .testTag("minfree-date"),
                     color = Kit.Accent,
                     fontSize = KitType.Emphasis.sp,
                 )
-                if (error != null) {
-                    Text(error.orEmpty(), Modifier.testTag("level-error"), color = Kit.Danger, fontSize = KitType.Label.sp)
+                if (minError != null) {
+                    Text(minError.orEmpty(), Modifier.testTag("minfree-error"), color = Kit.Danger, fontSize = KitType.Label.sp)
                 }
-                KitButton("Сохранить сумму", Modifier.testTag("level-save")) {
-                    val value = parseRubText(amountText)
-                    when {
-                        value == null -> error = "Введите сумму: без неё менять нечего."
-                        else -> {
-                            state.edit { p -> p.withLevel(from, value) }
-                            onClose()
-                        }
+                KitQuietButton("Сохранить минимум", Modifier.testTag("minfree-save")) {
+                    val value = parseRubText(minText)
+                    if (value == null) {
+                        minError = "Введите сумму: без неё менять нечего."
+                    } else {
+                        state.edit { p -> p.withMinFree(minFrom, value) }
+                        onClose()
                     }
                 }
             }
 
             KitCard {
                 KitTitle("История изменений")
-                if (profile.levelTerms.isEmpty()) {
-                    KitLabel("Пока считаем по расчёту. Впишите сумму здесь, и она будет держаться.")
+                if (profile.minFreeTerms.isEmpty()) {
+                    KitLabel("Пока минимума нет: месяц может уйти в ноль без предупреждения.")
                 } else {
-                    profile.levelHistory.reversed().forEach { term ->
-                        MoneyRow(fullDate(term.from), rubText(term.desired) + "\u00A0₽", tag = "level-term-" + term.from)
+                    profile.minFreeHistory.reversed().forEach { term ->
+                        MoneyRow(fullDate(term.from), rubText(term.amount) + "\u00A0₽", tag = "minfree-term-" + term.from)
                     }
                 }
             }
 
             KitLabel(
                 "Месяц берёт последнюю запись с датой не позже его последнего дня. " +
-                    "Своя сумма держится, пока вы не зададите следующую.",
+                    "Свой минимум держится, пока вы не зададите следующую.",
             )
         }
 
-        if (calendarOpen) {
+        if (minCalendarOpen) {
             OpCalendar(
                 asOf = state.asOf,
-                selected = from,
+                selected = minFrom,
                 ops = emptyList(),
-                onPick = { picked -> from = picked; calendarOpen = false },
-                onClose = { calendarOpen = false },
+                onPick = { picked -> minFrom = picked; minCalendarOpen = false },
+                onClose = { minCalendarOpen = false },
             )
         }
     }

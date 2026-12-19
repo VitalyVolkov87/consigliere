@@ -33,6 +33,7 @@ import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.data.draft.DraftAccount
+import com.wolfpaw.consigliere.data.draft.DraftBill
 import com.wolfpaw.consigliere.ui.screens.data.diffPaymentsLine
 import com.wolfpaw.consigliere.data.draft.DraftBalance
 import com.wolfpaw.consigliere.data.draft.DraftLoan
@@ -46,6 +47,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconButton
 import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.MonthYearStepper
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.KitTitle
@@ -68,7 +70,7 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
  * Пустое поле значит «не задано», а не ошибку.
  */
 enum class WizardStep(val title: String) {
-    INCOMES("Источники дохода и работа"),
+    INCOMES("Когда и сколько приходит"),
     KIND("Название и тип"),
     SCHEDULE("График работы"),
     SALARY("Оклад и надбавки"),
@@ -82,7 +84,7 @@ enum class WizardStep(val title: String) {
     // Счета спрашиваются до кредитов (решение владельца 30.11, `B-157`): иначе кредит заводится
     // без счёта, а счёт становится обязательным везде (`B-156`).
     ACCOUNTS("Сколько денег сейчас"),
-    LOANS("Кредиты и карты"),
+    LOANS("Обязательные платежи"),
     RESULT("Итог"),
     ;
 
@@ -94,7 +96,7 @@ enum class WizardStep(val title: String) {
 }
 
 /**
- * Мастер первого запуска: десять шагов и итог.
+ * Мастер первого запуска: три вопроса и итог (решение владельца 17.12, `B-618`).
  *
  * Всё, что человек ввёл, лежит в черновике ([WizardDraftStore]) и в профиль попадает только по «Открыть».
  * Черновик пишется в файл после каждого изменения, поэтому мастер можно бросить на любом шаге, закрыть
@@ -133,6 +135,10 @@ fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> 
             // за границу (`B-185`).
             WizardDraftStore.problem?.let { reason ->
                 WizardNote(reason, Modifier.fillMaxWidth().testTag("wizard-draft-error"), color = Kit.Warn)
+            }
+            if (step == WizardStep.ACCOUNTS && !state.hasProfile) {
+                WizardLink("Учебный пример", "wizard-demo") { state.openDemo() }
+                WizardNote("Можно сначала посмотреть выдуманные данные: правки в них не попадут в ваш профиль.")
             }
             when (step) {
                 WizardStep.INCOMES -> IncomeStep(draft, state.asOf)
@@ -267,9 +273,9 @@ private fun Footer(step: WizardStep) {
                 wide = true,
                 description = when (command) {
                     WizardFooterButton.SKIP -> if (inBranch) {
-                        "Пропустить ветку источника"
+                        "Уточнить позже: закрыть ветку источника"
                     } else {
-                        "Пропустить раздел «" + step.section()?.title.orEmpty() + "»"
+                        "Уточнить позже: закрыть раздел «" + step.section()?.title.orEmpty() + "»"
                     }
 
                     WizardFooterButton.DONE -> "Готово: вернуться к списку источников"
@@ -347,35 +353,20 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
         "Сколько у вас на картах, в кошельке и на вкладах на дату начала расчёта. " +
             "Кредитки и кредиты уже добавлены на прошлом шаге. Пустое поле значит нулевой остаток.",
     )
-    // Слова владельца 12.12: точка отсчёта только месяцем, план начинается с 1 числа.
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        KitIconButton(
-            KitIcon.LEFT,
-            "Месяц раньше",
-            Modifier.testTag("wizard-month-prev"),
-        ) { WizardDraftStore.change { it.copy(startDate = dateText(month.prev().first)) } }
-        Column(Modifier.weight(1f)) {
-            KitLabel("Начало расчёта")
-            KitTitle(monthTitle(month.m) + " " + month.y, Modifier.testTag("wizard-month"))
-        }
-        if (month < asOf.ym) {
-            KitIconButton(
-                KitIcon.RIGHT,
-                "Месяц позже",
-                Modifier.testTag("wizard-month-next"),
-            ) { WizardDraftStore.change { it.copy(startDate = dateText(month.next().first)) } }
-        }
+    // Решение владельца 17.12 (B-593): точка отсчёта только месяцем и годом, план с 1 числа; авто по самой ранней дате убрано.
+    KitLabel("Начало расчёта")
+    MonthYearStepper(month, "wizard") { ym ->
+        WizardDraftStore.change { it.copy(startDate = dateText(ym.first)) }
     }
     WizardLink("Текущий месяц", "wizard-month-today") {
         WizardDraftStore.change { it.copy(startDate = dateText(asOf.ym.first)) }
     }
     WizardNote(
-        "Если даты оставлены пустыми, расчёт начнётся с самой ранней даты: приёма на работу, " +
-            "выдачи кредита, начала оклада. Месяц можно сдвинуть стрелками: тогда это дата начала расчёта. " +
+        "Месяц и год задают точку начала: расчёт начинается с 1 числа выбранного месяца. " +
             "Месяц может быть в прошлом: тогда приложение предложит заполнить остатки за прошедшие месяцы.",
     )
     WizardNote(
-        "Напишите остаток на каждом счёте: деньги на начало это их сумма. Можно пропустить: " +
+        "Напишите остаток на каждом счёте: деньги на начало это их сумма. Можно оставить пустым: " +
             "тогда деньги на начало будут нулевыми, а план посчитается по расходам.",
     )
     draft.accounts.forEachIndexed { i, account ->
@@ -624,16 +615,59 @@ private fun AccountCard(index: Int, account: DraftAccount, removable: Boolean) {
     }
 }
 
-/** Шаг «Кредиты и карты»: остаток, ставка, платёж и день. */
+/** Шаг «Обязательные платежи»: платежи, кредиты и карты. */
 @Composable
 private fun LoansStep(draft: WizardDraft, asOf: Date) {
     val startYm = draft.startOn(asOf).ym
-    WizardNote("Если кредитов нет, нажмите «Пропустить».")
+    WizardNote("Отметьте обязательные платежи: коммуналку, аренду, кредиты и карты. Если ничего нет, нажмите «Уточнить позже».")
+    KitLabel("Обязательные платежи")
+    draft.bills.forEachIndexed { i, bill -> BillCard(i, bill) }
+    WizardLink("Добавить платёж", "wizard-bill-add", color = Kit.Accent) {
+        WizardDraftStore.change { it.copy(bills = it.bills + DraftBill()) }
+    }
+    KitLabel("Кредиты и карты")
     draft.loans.forEachIndexed { i, loan -> LoanCard(i, loan, startYm) }
     WizardLink("Добавить кредит", "wizard-loan-add", color = Kit.Accent) {
         WizardDraftStore.change { it.copy(loans = it.loans + DraftLoan()) }
     }
-    WizardNote("Выберите, как задан кредит: по платежу из банка или по сумме, дате выдачи, ставке и сроку. График посчитается сам.")
+    WizardNote("У кредита спросим платёж и день, у платежа сумму и день. Остальные условия можно уточнить позже в «Данных».")
+}
+
+/** Карточка обязательного платежа: название, сумма и день месяца. */
+@Composable
+private fun BillCard(index: Int, bill: DraftBill) {
+    Column(
+        Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            KitLabel("Платёж ${index + 1}", Modifier.weight(1f))
+            WizardLink("Убрать", "wizard-bill-remove-$index", color = Kit.Muted) {
+                WizardDraftStore.change { d -> d.copy(bills = d.bills.filterIndexed { i, _ -> i != index }) }
+            }
+        }
+        WizardField("Название", bill.name, "wizard-bill-name-$index", placeholder = "Коммуналка") { v ->
+            WizardDraftStore.change { d -> d.withBill(index) { it.copy(name = v) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            WizardField(
+                label = "Сумма",
+                value = bill.amount,
+                tag = "wizard-bill-amount-$index",
+                numeric = true,
+                suffix = "₽",
+                modifier = Modifier.weight(1f),
+            ) { v -> WizardDraftStore.change { d -> d.withBill(index) { it.copy(amount = moneyInput(v)) } } }
+            WizardField(
+                label = "День месяца",
+                value = bill.day,
+                tag = "wizard-bill-day-$index",
+                numeric = true,
+                placeholder = "10",
+                modifier = Modifier.weight(1f),
+            ) { v -> WizardDraftStore.change { d -> d.withBill(index) { it.copy(day = dayInput(v)) } } }
+        }
+    }
 }
 
 @Composable

@@ -895,23 +895,35 @@ internal fun waterfallOf(plan: List<MonthBudget>, selected: YearMonth, partIndex
     // Платежи это счёт и повторяющаяся трата: коммуналка серией не прячется в «Прочее».
     val bills = obligations.filter { it.isBillLike() }.sumOf { it.amount.v }
     val named = sum("loan:") + bills + sum("prepay:") + sum("goal:")
+    // Покупка внутри свободного лимита месяца (B-613): в обязательствах она есть, но лимит
+    // тратит, а не вычитается сверх него. Из «Прочего» её покрытая лимитом часть убирается.
+    val plannedCovered = if (part == null) {
+        if (month.plannedSpendSum.v <= month.lifeLimit.v) month.plannedSpendSum.v else month.lifeLimit.v
+    } else if (month.plannedSpendSum.v <= month.lifeLimit.v) {
+        month.plannedSpendIn(part).v
+    } else if (month.plannedSpends.firstOrNull()?.let { part.contains(it.date) } == true) {
+        month.lifeLimit.v
+    } else {
+        0L
+    }
     val steps = listOfNotNull(
         step("Кредиты", -sum("loan:"), Kit.Danger),
         step("Платежи", -bills, Kit.Muted),
         step("Досроч.", -sum("prepay:"), Kit.Accent),
         step("Цели", -sum("goal:"), Kit.Violet),
-        step("Прочее", -(obligations.sumOf { it.amount.v } - named), Kit.Warn),
+        step("Прочее", -(obligations.sumOf { it.amount.v } - named - plannedCovered), Kit.Warn),
         // Перевод между своими счетами и поправка сверки идут со своим знаком: минус у ухода
         // в накопления и у списания, плюс у возврата и у поправки в сторону денег.
         step("Переводы", transferMove, Kit.Muted),
-        step("Поправки", corrections, Kit.Accent),
+        step("Сверка", corrections, Kit.Accent),
     )
     val start = moneyBefore + incomes.sumOf { it.amount.v }
     // Резерв это отложенное месяца: остаток минус ровная жизнь, то есть деньги, которые сглаживание
     // переносит с жирного месяца на тонкий (та же величина, что в колонке «Отложено ±» таблицы).
     // Раньше сюда шли обязательные платежи следующего месяца, и с таблицей это расходилось.
     // Отрицательное отложенное не рисуется: это не резерв, а заём из будущих месяцев.
-    val reserve = if (part == null) (month.remainder.v - month.level.v).coerceAtLeast(0L) else 0L
+    val monthPlannedCovered = if (month.plannedSpendSum.v <= month.lifeLimit.v) month.plannedSpendSum.v else month.lifeLimit.v
+    val reserve = if (part == null) (month.remainder.v + monthPlannedCovered - month.level.v).coerceAtLeast(0L) else 0L
     return Waterfall(
         start, steps, life, reserve,
         endName = if (part == null) WATERFALL_END else WATERFALL_PERIOD_END,

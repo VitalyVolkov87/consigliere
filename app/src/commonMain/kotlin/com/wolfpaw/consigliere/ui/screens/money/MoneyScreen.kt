@@ -65,6 +65,8 @@ import com.wolfpaw.consigliere.core.engine.FlowKind
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.engine.TransferMove
+import com.wolfpaw.consigliere.core.engine.cardGraceDue
+import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.engine.cashHint
 import com.wolfpaw.consigliere.core.engine.unboundOf
 import com.wolfpaw.consigliere.core.rubEquivalent
@@ -160,6 +162,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // Экран привязки записей к счёту: одна дверь для «дохода не привязан» и «записей без счёта».
     var attachOpen by remember { mutableStateOf(false) }
     var shortTransfer by remember { mutableStateOf<com.wolfpaw.consigliere.core.engine.AccountShort?>(null) }
+    var restMove by remember { mutableStateOf<RestTransfer?>(null) }
     // Настроек в шапке больше нет: лист живёт в разделе «Данные» (решение владельца 29.11, B-119).
     var searchOpen by remember { mutableStateOf(false) }
     var slipOf by remember { mutableStateOf<Pair<com.wolfpaw.consigliere.core.model.JobId, com.wolfpaw.consigliere.core.YearMonth>?>(null) }
@@ -340,6 +343,27 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 LifeCard(
                     now = now,
                     sel = sel,
+                    deferred = remember(state.plan, now.ym, now.month) {
+                        deferredOnMonth(now.month, state.plan, now.ym)
+                    },
+                    salaryLeft = remember(state.plan, state.asOf, state.engine) {
+                        salaryLeftNow(state.engine, state.plan, state.asOf)
+                    },
+                    lastChange = state.profile?.mainChanges?.lastOrNull(),
+                    canMoveRest = now.isPast && now.monthLeft.v > 0L &&
+                        state.profile?.accounts?.any { it.savings } == true,
+                    onMoveRest = {
+                        val p = state.profile
+                        val target = p?.accounts?.firstOrNull { it.savings }?.id
+                        if (target != null && p != null) {
+                            restMove = RestTransfer(
+                                from = p.accountsInDisplayOrder().firstOrNull { it.holdsFreeMoney }?.id
+                                    ?: p.accounts.firstOrNull { it.kind == Account.Kind.CREDIT_CARD }?.id,
+                                to = target,
+                                amount = now.monthLeft,
+                            )
+                        }
+                    },
                     onPickPeriod = { pickPart(it) },
                     onPickMonth = { pickPart(null) },
                     onExplain = { explain = it },
@@ -379,6 +403,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                             fundedAccounts = engine?.fundedAccounts.orEmpty(),
                             payByAccount = payByAccount,
                             unbound = unbound,
+                            belowMin = engine?.belowMinFree().orEmpty().filter { it.ym >= now.ym },
+                            grace = if (now.isPast) emptyList() else engine?.cardGraceDue().orEmpty(),
                         ),
                         plan = state.plan,
                         ym = now.ym,
@@ -395,12 +421,15 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                             state.edit { p ->
                                 p.copy(
                                     facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date } +
-                                        com.wolfpaw.consigliere.core.model.Fact(
-                                            ref = f.ref,
-                                            date = f.date,
-                                            amount = factAmount(f.kind, f.amount),
-                                            recordedAt = now.today,
-                                        ),
+                                        pendingAllFacts(listOf(f), now.today),
+                                )
+                            }
+                        },
+                        onConfirmAll = { list ->
+                            state.edit { p ->
+                                p.copy(
+                                    facts = p.facts.filterNot { fact -> list.any { it.ref == fact.ref && it.date == fact.date } } +
+                                        pendingAllFacts(list, now.today),
                                 )
                             }
                         },
@@ -435,6 +464,19 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     }
 
     if (opOpen) OpSheet(state, state.asOf, onSaved = { state.moneyUndo = it }, onTyping = onTyping) { opOpen = false }
+    restMove?.let { move ->
+        OpSheet(
+            state,
+            state.asOf,
+            startType = OpType.TRANSFER,
+            startFrom = move.from,
+            startTo = move.to,
+            startAmount = move.amount,
+            startDay = state.asOf,
+            onSaved = { state.moneyUndo = it },
+            onTyping = onTyping,
+        ) { restMove = null }
+    }
     if (accountsOpen) AccountsListSheet(
         state = state,
         now = now,
@@ -552,7 +594,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     pressed == ExplainTarget.PART,
                     "explain-section-part",
                 ) {
-                    PartExplain(state, now, partIndex)
+                    PartExplain(now, partIndex)
                 }
             }
         }
@@ -691,6 +733,11 @@ private fun MoneyHeader(
 private fun LifeCard(
     now: MoneyView,
     sel: Int?,
+    deferred: Kop,
+    salaryLeft: SalaryLeft,
+    lastChange: com.wolfpaw.consigliere.core.model.MainChange?,
+    canMoveRest: Boolean,
+    onMoveRest: () -> Unit,
     onPickPeriod: (Int?) -> Unit,
     onPickMonth: () -> Unit,
     onExplain: (ExplainTarget) -> Unit,
@@ -718,8 +765,15 @@ private fun LifeCard(
             val infoTarget = Modifier.size(Kit.Touch).clickable { onExplain(ExplainTarget.BOTH) }.semantics { contentDescription = "Как посчитано" }
             Box(infoTarget, contentAlignment = Alignment.Center) { KitIconView(KitIcon.INFO, Kit.Accent, 18.dp) }
         }
-        LifeColumns(now, shownPart, showPart, onPickPeriod, onPickMonth, onExplain)
+        LifeColumns(now, shownPart, showPart, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
         MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
+        if (deferred.v > 0L) {
+            KitLabel(deferredLimitLine(now.monthLife), Modifier.testTag("now-deferred"))
+        }
+        KitLabel(salaryLeftLine(salaryLeft), Modifier.testTag("now-to-salary"))
+        lastChange?.let { change ->
+            KitLabel(mainChangeLine(change), Modifier.testTag("now-change"))
+        }
     }
 }
 
@@ -732,6 +786,8 @@ private fun LifeColumns(
     now: MoneyView,
     shownPart: Int,
     showPart: Boolean,
+    canMoveRest: Boolean,
+    onMoveRest: () -> Unit,
     onPickPeriod: (Int?) -> Unit,
     onPickMonth: () -> Unit,
     onExplain: (ExplainTarget) -> Unit,
@@ -780,15 +836,19 @@ private fun LifeColumns(
         )
     }
     val hint: @Composable (Modifier) -> Unit = { m ->
-        // В прошлом и будущем месяце правой колонки нет. Пустое место объясняет, откуда взять период.
-        Column(m.padding(start = 12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Дни периода", color = Kit.Muted, fontSize = KitType.Caption.sp)
-            Text(
-                "Нажмите на полосу месяца: покажу дни периода, остаток и перерасход.",
-                color = Kit.Faint,
-                fontSize = KitType.Caption.sp,
-                lineHeight = 15.sp,
-            )
+        if (now.isPast) {
+            PastMonthSummary(now, canMoveRest, onMoveRest, m)
+        } else {
+            // В будущем месяце правой колонки нет. Пустое место объясняет, откуда взять период.
+            Column(m.padding(start = 12.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Дни периода", color = Kit.Muted, fontSize = KitType.Caption.sp)
+                Text(
+                    "Нажмите на полосу месяца: покажу дни периода, остаток и перерасход.",
+                    color = Kit.Faint,
+                    fontSize = KitType.Caption.sp,
+                    lineHeight = 15.sp,
+                )
+            }
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -1329,7 +1389,7 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
         }
         Text(
             if (canCut) {
-                "Взять из досрочки значит уменьшить сумму на цели с этого месяца. Часть " +
+                "Взять из досрочки значит уменьшить сумму на цели с этого месяца. Доля " +
                     "освободившихся денег уйдёт в проценты банку: долг закроется позже, " +
                     "поэтому цели урежутся больше разрыва. Жизнь останется прежней."
             } else {
@@ -1807,7 +1867,7 @@ private fun FlowDetails(
         onClick = { onPickDate(actualDay ?: f.date) },
     )
     MoneyRow(
-        label = if (f.kind == FlowKind.INCOME) "придёт по расчёту" else "спишется по расчёту",
+        label = if (f.kind == FlowKind.INCOME) "придёт" else "уйдёт по обязательствам",
         value = factText(f.kind, f.amount),
         tag = "flow-info-amount",
     )
@@ -1932,12 +1992,12 @@ internal fun partTitle(
     closed -> "Итог " + dayRange(part.start, part.end)
     // Слова владельца 09.12: дата периода стоит второй строкой, без скобок:
     // «До зарплаты» и под ним «с 1 по 9 декабря». Так заголовок читается в два приёма.
-    next == null -> "До конца месяца\n" + partRange(part)
+    next == null -> "Можно потратить до конца месяца\n" + partRange(part)
     next.openedBy == com.wolfpaw.consigliere.core.engine.PartOpener.SALARY ->
-        "До зарплаты\n" + partRange(part)
+        "Можно потратить до зарплаты\n" + partRange(part)
     next.openedBy == com.wolfpaw.consigliere.core.engine.PartOpener.ADVANCE ->
-        "До аванса\n" + partRange(part)
-    else -> "До " + dayMonth(part.end)
+        "Можно потратить до аванса\n" + partRange(part)
+    else -> "Можно потратить до " + dayMonth(part.end)
 }
 
 /** Дни периода словами для второй строки заголовка: «с 1 по 9 декабря». */

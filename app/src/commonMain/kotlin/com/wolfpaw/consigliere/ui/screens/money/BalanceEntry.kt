@@ -863,7 +863,7 @@ private fun UnknownCard(part: MonthPart?, amount: Kop, date: Date) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("Осталось уточнить " + rubText(amount) + "\u00A0₽", color = Kit.Text, fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.Bold)
-        if (part != null) MoneyRow("Часть", partLabel(part), tag = "reconcile-unknown-part")
+        if (part != null) MoneyRow("Период", partLabel(part), tag = "reconcile-unknown-part")
         Text(
             "По умолчанию: траты на жизнь " + dateLabel(date) + ", на дату новой сверки. Дата оценённая.",
             color = Kit.Muted,
@@ -900,7 +900,7 @@ private fun QuestionCard(text: String, suggestedPart: Date) {
             Text(text, Modifier.weight(1f), color = Kit.Text, fontSize = KitType.Label.sp)
         }
         Text(
-            "Ответ по умолчанию: часть с " + dateLabel(suggestedPart),
+            "Ответ по умолчанию: период с " + dateLabel(suggestedPart),
             color = Kit.Accent,
             fontSize = KitType.Small.sp,
             fontWeight = FontWeight.Medium,

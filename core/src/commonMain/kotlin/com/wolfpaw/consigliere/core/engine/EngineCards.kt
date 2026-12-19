@@ -504,3 +504,29 @@ internal fun Engine.oneOffObligations(ym: YearMonth): List<Obligation> = cardPay
             if (amount.v <= 0L) null else Obligation(o.date, o.obligationTitle(), amount, "oneoff:${o.id}", account)
         }
 
+
+/** Кредитка, у которой льготный период кончается скоро: сколько внести и к какой дате (B-610). */
+data class CardGraceDue(
+    val account: AccountId,
+    val name: String,
+    val date: Date,
+    val amount: Kop,
+    val daysLeft: Long,
+)
+
+/**
+ * Предупреждение о конце льготного периода кредитки (решение владельца 18.12, `B-610`):
+ * за 14 дней до даты окончания льготы показывается, сколько внести, чтобы не начислили проценты.
+ * Дата льготы берётся из условий карты и точки начала, сумма это долг карты на дату окончания.
+ */
+fun Engine.cardGraceDue(): List<CardGraceDue> =
+    profile.accounts.mapNotNull { acc ->
+        if (acc.kind != Account.Kind.CREDIT_CARD) return@mapNotNull null
+        val card = acc.card ?: return@mapNotNull null
+        val end = cardGraceEnd(card, profile.startDate) ?: return@mapNotNull null
+        val days = end.epochDay - asOf.epochDay
+        if (days !in 0..14) return@mapNotNull null
+        val debt = cardDebtOn(acc, end)
+        if (debt.v <= 0L) return@mapNotNull null
+        CardGraceDue(acc.id, acc.name, end, debt, days)
+    }.sortedBy { it.date }

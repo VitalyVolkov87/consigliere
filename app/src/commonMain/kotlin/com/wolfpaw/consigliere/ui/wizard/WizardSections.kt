@@ -7,26 +7,23 @@ import com.wolfpaw.consigliere.data.draft.WizardDraft
 /**
  * Разделы мастера: три, как решил владелец 28.11 (`B-75`): «Доходы · Долги · Счета».
  *
- * Раздел это то, что «Пропустить» закрывает целиком. Шаги внутри раздела идут в прежнем порядке,
- * его меняет только владелец. Платежей в разделах нет: платёж задаётся Операцией.
+ * Раздел это то, что «Уточнить позже» закрывает целиком. Порядок разделов повторяет три вопроса
+ * мастера (решение владельца 17.12, `B-618`): деньги, доходы, обязательные платежи.
  */
 enum class WizardSection(val title: String) {
+    ACCOUNTS("Деньги"),
     INCOMES("Доходы"),
-    DEBTS("Долги"),
-    ACCOUNTS("Счета"),
+    DEBTS("Платежи"),
 }
 
 /**
- * Главный маршрут мастера: список источников дохода, счета, долги и итог.
- *
- * Слова владельца 12.12 (`B-516`): каждая работа идёт своей веткой, после ветки человек возвращается
- * к списку источников. Поэтому графика, оклада, премий, дат выплат и листка в общем потоке больше нет:
- * они живут в ветке типа. Главный маршрут стал коротким, и «Пропустить» на списке закрывает доходы
- * целиком, а не пять пустых экранов.
+ * Главный маршрут мастера: три вопроса владельца (решение 17.12, `B-618`) и итог:
+ * сколько денег сейчас, когда и сколько приходит, обязательные платежи. Остальное настраивается
+ * позже, кнопкой «Уточнить позже» или во вкладке «Данные».
  */
 val MAIN_ROUTE: List<WizardStep> = listOf(
-    WizardStep.INCOMES,
     WizardStep.ACCOUNTS,
+    WizardStep.INCOMES,
     WizardStep.LOANS,
     WizardStep.RESULT,
 )
@@ -44,22 +41,11 @@ val MAIN_ROUTE: List<WizardStep> = listOf(
  * «Дальше» и «Назад» ходят, и по нему черновик помнит место.
  */
 fun branchRoute(kind: DraftJobKind): List<WizardStep> = when (kind) {
-    DraftJobKind.EMPLOYMENT -> listOf(
-        WizardStep.KIND,
-        WizardStep.SCHEDULE,
-        WizardStep.SALARY,
-        WizardStep.BONUSES,
-        WizardStep.PAYDAYS,
-        WizardStep.WITHHOLDINGS,
-    )
+    // Короткий мастер (B-618): табель, премии, график и удержания не спрашиваются сейчас,
+    // их можно уточнить позже в «Данных». Остаются оклад и дни выплат.
+    DraftJobKind.EMPLOYMENT -> listOf(WizardStep.KIND, WizardStep.SALARY, WizardStep.PAYDAYS)
 
-    DraftJobKind.HOURLY -> listOf(
-        WizardStep.KIND,
-        WizardStep.RATE,
-        WizardStep.SCHEDULE,
-        WizardStep.PAYDAYS,
-        WizardStep.WITHHOLDINGS,
-    )
+    DraftJobKind.HOURLY -> listOf(WizardStep.KIND, WizardStep.RATE, WizardStep.PAYDAYS)
 
     DraftJobKind.PENSION -> listOf(WizardStep.KIND, WizardStep.PENSION)
 
@@ -153,29 +139,26 @@ private fun mainPlaceOf(place: DraftPlace, draft: WizardDraft): RestoredPlace {
             place.step == WizardStep.RESULT.ordinal || place.step == 9 -> at(WizardStep.RESULT)
             place.step == 8 -> at(WizardStep.LOANS)
             place.step == 6 -> at(WizardStep.ACCOUNTS)
-            place.step in 1..5 -> branchOfFirstTabled(draft, place.step) ?: at(WizardStep.INCOMES)
-            else -> at(WizardStep.INCOMES)
+            place.step in 1..5 -> branchOfFirstTabled(draft, place.step) ?: at(WizardStep.ACCOUNTS)
+            else -> at(WizardStep.ACCOUNTS)
         }
     }
     return when (place.section) {
         WizardSection.ACCOUNTS.name -> at(WizardStep.ACCOUNTS)
         WizardSection.DEBTS.name, "BILLS" -> at(WizardStep.LOANS)
         WizardSection.INCOMES.name -> when (place.step) {
-            in 1..5 -> branchOfFirstTabled(draft, place.step) ?: at(WizardStep.INCOMES)
+            in 1..5 -> branchOfFirstTabled(draft, place.step) ?: at(WizardStep.ACCOUNTS)
             else -> at(WizardStep.INCOMES)
         }
-        else -> at(WizardStep.INCOMES)
+        else -> at(WizardStep.ACCOUNTS)
     }
 }
 
 /** Ветка первой работы с табелем и номер шага в ней по прежнему плоскому номеру. */
 private fun branchOfFirstTabled(draft: WizardDraft, oldStep: Int): RestoredPlace? {
     val flat = when (oldStep) {
-        1 -> WizardStep.SCHEDULE
-        2 -> WizardStep.SALARY
-        3 -> WizardStep.BONUSES
-        4 -> WizardStep.PAYDAYS
-        5 -> WizardStep.WITHHOLDINGS
+        1, 2, 3 -> WizardStep.SALARY
+        4, 5 -> WizardStep.PAYDAYS
         else -> return null
     }
     val at = draft.jobs.indexOfFirst { it.kind.hasTable }
@@ -187,8 +170,8 @@ private fun branchOfFirstTabled(draft: WizardDraft, oldStep: Int): RestoredPlace
 }
 
 /**
- * «Пропустить» в главном маршруте: следующий шаг маршрута, после кредитов итог.
- * В ветке пропуск закрывает ветку и ведёт к списку источников, им управляет мастер.
+ * «Уточнить позже» в главном маршруте: следующий шаг маршрута, после платежей итог.
+ * В ветке это закрывает ветку и ведёт к списку источников, им управляет мастер.
  */
 fun skipTarget(step: WizardStep): WizardStep {
     val at = MAIN_ROUTE.indexOf(step)
@@ -197,17 +180,17 @@ fun skipTarget(step: WizardStep): WizardStep {
 }
 
 /**
- * Полная формулировка «Пропустить»: в ветке закрывается ветка работы, в главном маршруте раздел.
- * Подпись на кнопке короткая (решение владельца 28.11, `B-85`).
+ * Полная формулировка «Уточнить позже»: в ветке закрывается ветка источника, в главном маршруте
+ * раздел; остальное можно дожить во вкладке «Данные».
  */
 internal fun skipNote(step: WizardStep): String = when {
     step.isBranchStep() ->
-        "«Пропустить» закроет ветку этого источника: введённое останется, вы вернётесь к списку источников дохода."
+        "«Уточнить позже» закроет ветку этого источника: введённое останется, вы вернётесь к списку источников дохода."
 
     step.section() == WizardSection.INCOMES ->
-        "«Пропустить» закроет весь раздел «Доходы»: работы и доходы в план не попадут."
+        "«Уточнить позже» закроет раздел «Доходы»: работы и доходы в план не попадут, их можно добавить потом."
 
-    else -> "«Пропустить» закроет раздел «" + (step.section()?.title.orEmpty()) + "»: в нём один шаг."
+    else -> "«Уточнить позже» закроет раздел «" + (step.section()?.title.orEmpty()) + "»: его можно заполнить потом в «Данных»."
 }
 
 /**
@@ -221,7 +204,7 @@ internal fun skipNote(step: WizardStep): String = when {
 internal enum class WizardFooterButton(val label: String, val tag: String) {
     NEXT("Дальше", "wizard-next"),
     DONE("Готово", "wizard-done"),
-    SKIP("Пропустить", "wizard-skip"),
+    SKIP("Уточнить позже", "wizard-later"),
 }
 
 /** Что стоит в нижней панели: у итога панели нет, у последнего шага ветки одна кнопка «Готово». */

@@ -73,7 +73,7 @@ fun PeriodsSheet(state: AppState, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MonthSwitch(month = month, onPrev = { month = month.prev() }, onNext = { month = month.next() })
 
-            // Показываем те же периоды, что на главном экране: с переносом перерасхода, если он есть.
+            // Показываем те же периоды, что на главном экране: лимиты частей без переноса (B-603).
             val planMonth = engine.plan.firstOrNull { it.ym == month }
             val parts = planMonth?.parts
                 ?: engine.parts(month, Kop(0))

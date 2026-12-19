@@ -168,10 +168,10 @@ fun WizardResult(
 
             // 5: два числа месяца, в котором живёт человек.
             KitCard {
-                ResultRow("В месяц на жизнь", rubText(month.level) + "\u00A0₽", TAG_LEVEL)
+                ResultRow("Свободные траты на месяц", rubText(month.level) + "\u00A0₽", TAG_LEVEL)
                 if (month.obligationSum.v > 0L) {
                     ResultRow(
-                        "Обязательные платежи",
+                        "Уйдёт по обязательствам",
                         rubText(month.obligationSum) + "\u00A0₽",
                         TAG_OBLIGATIONS,
                         valueColor = Kit.Warn,

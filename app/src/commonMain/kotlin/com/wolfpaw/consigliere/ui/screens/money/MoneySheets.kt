@@ -72,14 +72,12 @@ import com.wolfpaw.consigliere.core.transferBreakdown
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.engine.MonthPart
-import com.wolfpaw.consigliere.core.engine.PartSpend
 import com.wolfpaw.consigliere.core.engine.PeriodResult
 import com.wolfpaw.consigliere.core.engine.CASH_RECEIVER_HINT
 import com.wolfpaw.consigliere.core.debt.cardDebtInCurrency
 import com.wolfpaw.consigliere.core.debt.cardPayLimit
 import com.wolfpaw.consigliere.core.model.cashWithdrawal
 import com.wolfpaw.consigliere.core.engine.levelChange
-import com.wolfpaw.consigliere.core.engine.partSpend
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
@@ -190,62 +188,43 @@ private fun ScreenBody(
 /**
  * Объяснение периода месяца: откуда взялся лимит, что записано и чем период кончился.
  *
- * Потрачено это сумма записей-трат периода, а не прожитые дни: если трат нет, остаток равен лимиту
- * на любой день периода. Поэтому строки «в день по норме» здесь больше нет.
+ * Потрачено это записи человека, «Без категории» сверки и разовые покупки месяца (B-600, B-613).
+ * Нормы прожитых дней и поправок частей здесь нет: нет трат, нет и потраченного.
  */
 @Composable
-fun PartExplain(state: AppState, now: MoneyView, index: Int, onClose: () -> Unit = {}) {
+fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     val part = now.parts[index]
-    // Будущие записи в факт периода не входят: «записано трат» значит «уже потрачено».
-    val itemized = partSpend(part, part.limit, state.profile?.ops.orEmpty().filter { it.date <= now.today }).itemized
-    // Поправка сверки в движке хранится со знаком денег: минус - потрачено больше нормы.
-    // В объяснении знак обратный: плюс значит «израсходовано сверх нормы», как у partSpend.
-    val correctionExpense = Kop(-now.correction(index).v)
-    val spend = PartSpend(part.limit, correctionExpense, itemized)
+    val itemized = now.recorded(index)
+    val unknown = now.unknown(index)
+    val planned = now.month.plannedSpendIn(part)
     val left = now.left(index)
     MoneyRow("какие дни", partLabel(part), tag = "explain-part-date")
-    MoneyRow("выделено на период", rubText(part.allotted) + "\u00A0₽", tag = "explain-part-allotted")
-    if (part.carryIn.v > 0L) {
-        MoneyRow(
-            "перенос с прошлого периода",
-            rubText(part.carryIn) + "\u00A0₽",
-            tag = "explain-part-carry",
-            valueColor = Kit.Green,
-        )
+    MoneyRow("можно потратить на период", rubText(part.allotted) + " ₽", tag = "explain-part-allotted")
+    MoneyRow("записано трат", rubText(itemized) + " ₽", tag = "explain-part-itemized")
+    if (planned.v > 0L) {
+        MoneyRow("разовые покупки", rubText(planned) + " ₽", tag = "explain-part-planned")
     }
-    if (part.cut.v > 0L) {
-        MoneyRow(
-            "урезано перерасходом",
-            "−" + rubText(part.cut) + "\u00A0₽",
-            tag = "explain-part-cut",
-            valueColor = Kit.Danger,
-        )
-    }
-    MoneyRow("записано трат", rubText(spend.itemized) + "\u00A0₽", tag = "explain-part-itemized")
-    // Это не «траты без категории», а часть нормы, не разложенная по категориям: при нуле записей
-    // старая подпись читалась как противоречие «записано трат 0, из них без категории 12 807».
-    MoneyRow("не разложено по категориям", rubText(spend.unknown) + " ₽", tag = "explain-part-unknown")
-    if (spend.correction.v != 0L) {
-        MoneyRow("поправка сверки", rubText(spend.correction) + "\u00A0₽", tag = "explain-part-correction")
+    if (unknown.v > 0L) {
+        MoneyRow("не разложено по категориям", rubText(unknown) + " ₽", tag = "explain-part-unknown")
     }
     when (now.result(index)) {
-        PeriodResult.ECONOMY -> MoneyRow("экономия", rubText(left) + "\u00A0₽", tag = "explain-part-economy", valueColor = Kit.Green)
+        PeriodResult.ECONOMY -> MoneyRow("экономия", rubText(left) + " ₽", tag = "explain-part-economy", valueColor = Kit.Green)
         PeriodResult.OVERSHED -> MoneyRow(
             "перерасход",
-            rubText(Kop(-left.v)) + "\u00A0₽",
+            rubText(Kop(-left.v)) + " ₽",
             tag = "explain-part-over",
             valueColor = Kit.Danger,
         )
         PeriodResult.LEFT -> MoneyRow(
             if (part.start > now.today) "выделено" else "осталось",
-            rubText(left) + "\u00A0₽",
+            rubText(left) + " ₽",
             tag = "explain-part-left",
             valueColor = if (left.v < 0) Kit.Danger else Kit.Text,
         )
     }
     Text(
         "Сумма на период это доля общей суммы на месяц по числу дней периода. Записанные траты её не меняют: " +
-            "они показывают, сколько уже израсходовано. Меняет её сверка остатков, перерасход и остаток прошлого периода.",
+            "они показывают, сколько уже израсходовано. Разовые покупки месяца тратят этот лимит (B-613).",
         color = Kit.Muted,
         fontSize = KitType.Small.sp,
     )
@@ -267,7 +246,7 @@ fun MonthExplain(state: AppState, month: MonthBudget, onClose: () -> Unit = {}) 
             valueColor = if (extra.amount.v < 0L) Kit.Warn else Kit.Green,
         )
     }
-    MoneyRow("спишется само", rubText(month.obligationSum) + "\u00A0₽", tag = "explain-month-out", valueColor = Kit.Warn)
+    MoneyRow("уйдёт по обязательствам", rubText(month.obligationSum) + "\u00A0₽", tag = "explain-month-out", valueColor = Kit.Warn)
     MoneyRow("остаток месяца", rubText(month.remainder) + "\u00A0₽", tag = "explain-month-remainder")
     MoneyRow("сумма на жизнь", rubText(month.level) + "\u00A0₽", tag = "explain-month-life")
     MoneyRow("деньги на конец месяца", rubText(month.moneyEnd) + "\u00A0₽", tag = "explain-month-end")
@@ -289,7 +268,7 @@ fun MonthExplain(state: AppState, month: MonthBudget, onClose: () -> Unit = {}) 
         }
     }
     if (month.obligations.isNotEmpty()) {
-        Text("Что спишется само", color = Kit.Text, fontSize = KitType.Body.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+        Text("Что уйдёт по обязательствам", color = Kit.Text, fontSize = KitType.Body.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
         month.obligations.forEachIndexed { i, o ->
             MoneyRow(
                 label = dateLabel(o.date) + ", " + o.title,
@@ -500,6 +479,29 @@ fun OpSheet(
                     } else {
                         opSaveAmount(type, parsed, currency)?.let { amount ->
                             KitText(amount, color = Kit.Muted, size = KitType.Label, lineHeight = KitType.NoteLine)
+                        }
+                    }
+                    // Проверка траты до сохранения: сколько останется к зарплате после этой суммы.
+                    if (type == OpType.SPEND && parsed != null) {
+                        val left = remember(state.plan, state.asOf, state.engine) {
+                            salaryLeftNow(state.engine, state.plan, state.asOf)
+                        }
+                        val rest = left.amount.v - parsed
+                        KitText(
+                            spendAfterLine(left, Kop(parsed)),
+                            Modifier.testTag("op-save-left"),
+                            color = if (rest < 0L) Kit.Warn else Kit.Muted,
+                            size = KitType.Label,
+                            lineHeight = KitType.NoteLine,
+                        )
+                        spendFromDeferredWarning(profile, left, Kop(parsed))?.let { warning ->
+                            KitText(
+                                warning,
+                                Modifier.testTag("op-save-warning"),
+                                color = Kit.Warn,
+                                size = KitType.Label,
+                                lineHeight = KitType.NoteLine,
+                            )
                         }
                     }
                     // Причина отказа стоит рядом с кнопкой, а не в конце длинной формы: человек
@@ -774,12 +776,21 @@ fun OpSheet(
                         .fillMaxWidth()
                         .heightIn(min = Kit.Touch)
                         .clickable {
-                            amountText = rubText(Kop(kotlin.math.abs(lastSame.amount.v)))
-                            noteText = lastSame.note
-                            // Повтор это решение человека: подстановка по названию его не перебивает.
-                            categoryFill = CategoryFill(lastSame.category)
-                            if (profile.accounts.any { it.id == lastSame.account }) account = lastSame.account
-                            hint = null
+                            // Повторить последнюю трату одним нажатием: запись создаётся сразу (B-606).
+                            val nowProfile = state.profile ?: profile
+                            val copy = lastSame.copy(
+                                id = nextOpId(nowProfile),
+                                date = day,
+                                recordedAt = asOf,
+                                source = OpSource.USER,
+                                account = if (nowProfile.accounts.any { it.id == lastSame.account }) lastSame.account else account,
+                                categoryId = com.wolfpaw.consigliere.core.model.categoryIdFor(nowProfile, lastSame.category),
+                            )
+                            val outcome = state.addOp(copy)
+                            if (outcome is SaveOutcome.Failed) hint = outcome.message else {
+                                onSaved(copy)
+                                onClose()
+                            }
                         }
                         .testTag("op-repeat-last")
                         .semantics { contentDescription = repeatLabel(lastSame) },
@@ -788,6 +799,31 @@ fun OpSheet(
                 ) {
                     KitIconView(KitIcon.CLOCK, Kit.Accent, 16.dp)
                     Text(repeatLabel(lastSame), color = Kit.Accent, fontSize = KitType.Label.sp, maxLines = 2)
+                }
+            }
+            // Плитки частых трат с суммой по умолчанию (B-606): касание подставляет сумму, название, категорию и счёт.
+            if (type == OpType.SPEND) {
+                val frequent = remember(profile.ops, day) { frequentSpends(profile.ops, day) }
+                if (frequent.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        frequent.forEachIndexed { i, sp ->
+                            OpChip(
+                                text = sp.title + " · " + rubText(sp.amount) + " ₽",
+                                selected = false,
+                                tag = "op-frequent-$i",
+                                surface = KitSheet.Quick,
+                            ) {
+                                amountText = rubText(sp.amount)
+                                noteText = sp.note
+                                categoryFill = CategoryFill(sp.category)
+                                if (profile.accounts.any { it.id == sp.account }) account = sp.account
+                                hint = null
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1051,7 +1087,7 @@ fun OpSheet(
                 val reconciled = profile.observations.firstOrNull { it.date == day && it.account == account }
                 if (day > asOf) {
                     OpInfo(
-                        dateLabel(day) + " в будущем. Запись станет планом на этот день: состав части она объяснит, " +
+                        dateLabel(day) + " в будущем. Запись станет планом на этот день: она покажет, на что потрачено, " +
                             "а деньги не двинет.",
                     )
                 } else if (reconciled != null) {
@@ -1093,7 +1129,7 @@ fun OpSheet(
 
             OpNote(
                 when (type) {
-                    OpType.SPEND -> "Сумма на жизнь не изменится: трата объясняет состав части и уменьшает «Без категории»."
+                    OpType.SPEND -> "Сумма на жизнь не изменится: трата показывает, на что потрачено, и уменьшает «Без категории»."
                     OpType.INCOME -> "Доход увеличит свободные деньги месяца. Сумму на жизнь он не увеличивает сам: она пересчитается планом."
                     OpType.TRANSFER -> "Между обычными счетами свободные деньги не меняются: деньги остаются у вас. " +
                         "С копилки свободных станет больше, на копилку меньше."
@@ -1907,7 +1943,7 @@ internal fun OpCalendar(
         if (draft > asOf) {
             OpInfo(
                 futureHint ?: (dateLabel(draft) + " в будущем. Запись станет планом на этот день: " +
-                    "состав части она объяснит, а деньги не двинет."),
+                    "она покажет, на что потрачено, а деньги не двинет."),
             )
         }
     }

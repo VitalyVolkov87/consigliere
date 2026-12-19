@@ -17,9 +17,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.engine.Flow
+import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.engine.FlowKind
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.Fact
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -44,6 +46,7 @@ internal fun PendingCard(
     accounts: List<Account>,
     onConfirm: (Flow) -> Unit,
     onEdit: (Flow) -> Unit,
+    onConfirmAll: (List<Flow>) -> Unit = {},
 ) {
     val rows = now.pending
     if (rows.isEmpty()) return
@@ -67,6 +70,15 @@ internal fun PendingCard(
             "Сегодняшние доходы и платежи. Пока не подтверждены, в «Своих деньгах» их нет. " +
                 "Завтра посчитаются по плану сами.",
         )
+        // Решение владельца 17.12 (B-611): одной кнопкой подтвердить весь день как план,
+        // остальные строки по-прежнему меняются по одной.
+        KitButton(
+            "Всё прошло",
+            Modifier.fillMaxWidth().testTag("pending-confirm-all"),
+            description = "Всё прошло как план: подтвердить все строки дня",
+            secondary = true,
+            fullWidth = true,
+        ) { onConfirmAll(rows) }
         rows.forEach { flow ->
             PendingRow(flow, accounts, onConfirm, onEdit)
         }
@@ -152,6 +164,17 @@ private fun PendingRow(
         }
     }
 }
+
+/** Факты для всех строк дня сразу: суммы плановые, знак как у строки (B-611). */
+internal fun pendingAllFacts(rows: List<Flow>, today: Date): List<Fact> =
+    rows.map { f ->
+        Fact(
+            ref = f.ref,
+            date = f.date,
+            amount = factAmount(f.kind, f.amount),
+            recordedAt = today,
+        )
+    }
 
 /** Подпись строки: откуда придут деньги или по какому графику уйдёт платёж. */
 internal fun pendingSub(flow: Flow, accounts: List<Account>): String = when (flow.kind) {

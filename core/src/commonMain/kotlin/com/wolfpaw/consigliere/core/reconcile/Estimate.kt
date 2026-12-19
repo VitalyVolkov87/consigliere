@@ -2,11 +2,11 @@ package com.wolfpaw.consigliere.core.reconcile
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.rateFor
 import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.MonthPart
+import com.wolfpaw.consigliere.core.engine.cashOnDays
 import com.wolfpaw.consigliere.core.engine.distribute
+import com.wolfpaw.consigliere.core.engine.plannedLifeSpentBy
 import com.wolfpaw.consigliere.core.engine.transferMoves
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -27,18 +27,6 @@ import com.wolfpaw.consigliere.core.model.Profile
  */
 
 /**
- * Израсходовано жизнью в части по плану к концу дня [on], в копейках.
- * Закрытая часть израсходована целиком, будущая не израсходована вовсе,
- * текущая - на долю прошедших дней включительно (округление половина от нуля).
- */
-internal fun lifeSpentBy(part: MonthPart, on: Date): Long {
-    if (on < part.start) return 0L
-    if (on >= part.end) return part.limit.v
-    val passed = on.epochDay - part.start.epochDay + 1
-    return divRound(part.limit.v * passed, part.days.toLong())
-}
-
-/**
  * Деньги месяца [month] на конец дня [on] без поправок сверки:
  * начало месяца плюс доходы и минус обязательства до дня включительно, минус жизнь по плану до дня.
  */
@@ -47,13 +35,9 @@ internal fun monthMoneyOn(
     on: Date,
     pending: Set<Pair<String, Date>> = emptySet(),
 ): Long {
-    var sum = month.moneyStart.v
-    month.income.forEach { if (it.date <= on && (it.ref to it.date) !in pending) sum += it.amount.v }
-    month.obligations.forEach { if (it.date <= on && (it.ref to it.date) !in pending) sum -= it.amount.v }
-    // Переводы между своими счетами двигают свободные деньги: в накопления ушло, обратно вернулось.
-    sum += month.transferOn(on).v
-    month.parts.forEach { p -> sum -= lifeSpentBy(p, on) }
-    return sum
+    val cash = month.cashOnDays({ ref, date -> (ref to date) !in pending }, withOwnGains = false)
+    val cashAt: (Date) -> Long = { day -> cash[day.d.coerceIn(0, cash.lastIndex)] }
+    return cashAt(on) - plannedLifeSpentBy(month, on, cashAt)
 }
 
 /**

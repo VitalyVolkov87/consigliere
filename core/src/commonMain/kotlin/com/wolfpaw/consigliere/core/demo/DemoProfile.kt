@@ -18,6 +18,7 @@ import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.JobTerms
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.core.model.MinFreeTerm
 import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.OpId
 import com.wolfpaw.consigliere.core.model.OpKind
@@ -40,7 +41,10 @@ import com.wolfpaw.consigliere.core.rub
  *
  * Пример не смешивается с настоящим профилем: [Profile.demo] помечает его, а выход один - «Начать своё».
  */
-fun trainingProfile(start: Date = Date(2026, 11, 1)): Profile = Profile(
+fun trainingProfile(on: Date = Date(2026, 11, 1)): Profile {
+    // Новая модель B-593: точка начала всегда первое число выбранного месяца.
+    val start = on.ym.first
+    return Profile(
     demo = true,
     startDate = start,
     startMoney = rub(10_700),
@@ -109,6 +113,8 @@ fun trainingProfile(start: Date = Date(2026, 11, 1)): Profile = Profile(
         ),
     ),
     goalOrder = listOf("goal:demo-vacation"),
+    // Новая модель B-614: минимальный остаток на жизнь с историей с даты.
+    minFreeTerms = listOf(MinFreeTerm(start.ym.first, rub(5_000))),
     // Лента учебного примера живёт в текущем месяце, а не в ноябре 2026: человек ставит
     // приложение в любой день и должен сразу увидеть записи, а не пустой экран.
     ops = listOf(
@@ -136,4 +142,5 @@ fun trainingProfile(start: Date = Date(2026, 11, 1)): Profile = Profile(
     prepay = rub(15_000),
     prepayFrom = start.ym,
     strategy = "rate",
-)
+    )
+}

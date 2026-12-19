@@ -64,8 +64,8 @@ data class Account(
 
     /**
      * Дата открытия счёта (ответ владельца 17.12, `B-578` пункт 3, `B-579`). С неё у счёта
-     * начинается история и она же входит в самую раннюю дату расчёта. null у файлов схемы 59
-     * и старше: при чтении подставляется прежняя точка отсчёта.
+     * начинается история и идут проценты на остаток (B-577). null у файлов схемы 59 и старше:
+     * при чтении подставляется прежняя точка отсчёта.
      */
     val openedOn: Date? = null,
 
@@ -537,6 +537,10 @@ data class Fact(
 
 @Serializable
 data class ClosedPart(val start: Date, val end: Date, val allotted: Kop, val closedAt: Date)
+
+/** Изменение главного числа: было, стало и причина (решение владельца 17.12, `B-609`). */
+@Serializable
+data class MainChange(val date: Date, val was: Kop, val became: Kop, val reason: String)
 
 /** Платёж или доход по расписанию. */
 @Serializable
@@ -1499,6 +1503,16 @@ data class LevelTerm(val from: Date, val desired: Kop) {
 }
 
 /**
+ * Минимальный остаток на жизнь с даты (решение владельца 18.12, `B-614`): ниже него свободные
+ * деньги месяца не должны опускаться. Это не желаемый уровень жизни, а нижняя граница тревоги:
+ * если трата пробивает минимум, месяц помечается нехваткой.
+ */
+@Serializable
+data class MinFreeTerm(val from: Date, val amount: Kop) {
+    init { require(amount.v >= 0L) { "минимум не бывает отрицательным: ${amount.v}" } }
+}
+
+/**
  * Ключевая ставка с дня: сколько процентов годовых действует с [from] и до следующей записи.
  *
  * Решение владельца 28.11 (`B-94`): закон берёт для года максимальную ставку, а не одну на всё время,
@@ -1645,58 +1659,54 @@ fun Profile.cashAccountId(): AccountId =
  * получает его в памяти, а на диск он попадёт при первой же правке профиля.
  */
 /**
- * Самая ранняя дата среди сущностей профиля (ответ владельца 17.12, `B-577`): дата начала расчёта
- * не задаётся вручную, система строит расчёт с самой ранней даты работы, счёта, кредита, дохода,
- * сверки, записи или закрытой части.
+ * Новая точка начала по месяцу и году (решение владельца 17.12, `B-593`): расчёт начинается
+ * с 1 числа выбранного месяца. Если месяц и год совпадают с текущим началом, дата не меняется:
+ * у существующих профилей остаётся их день, например 24.03.2025.
+ *
+ * Если новая точка раньше прежней, деньги на новую дату неизвестны и равны нулю (прежнее правило:
+ * первый остаток даст сверка). Если позже, остатки и деньги на начало сохраняются.
  */
-fun Profile.earliestDate(): Date? {
-    val dates = ArrayList<Date>()
-    accounts.forEach { a -> a.openedOn?.let { dates.add(it) } }
-    jobs.forEach { j ->
-        j.startedAt?.let { dates.add(it) }
-        j.terms.firstOrNull()?.let { dates.add(it.from) }
-    }
-    loans.forEach { l -> (l.issuedOn ?: l.startsOn)?.let { dates.add(it) } }
-    incomes.forEach { dates.add(it.from) }
-    pensions.forEach { dates.add(it.from) }
-    observations.forEach { dates.add(it.date) }
-    ops.forEach { dates.add(it.date) }
-    oneOffs.forEach { dates.add(it.date) }
-    closedParts.forEach { dates.add(it.start) }
-    levelTerms.forEach { dates.add(it.from) }
-    bills.forEach { b -> b.from?.let { dates.add(it.first) } }
-    return dates.minOrNull()
+/**
+ * Чистка старых снимков частей (решение владельца 17.12, `B-616`): в прошлых месяцах периодов больше
+ * нет (B-601), поэтому снимки частей прошлых месяцев кроме одного на весь месяц отбрасываются.
+ * Снимки текущего и будущих месяцев остаются: по ним считается закрытая часть своего месяца.
+ * Повторы по дате начала заменяются последней записью, порядок по возрастанию даты.
+ */
+fun Profile.cleanClosedParts(today: Date): Profile {
+    if (closedParts.isEmpty()) return this
+    val kept = closedParts
+        .filter { c ->
+            if (c.end < c.start || c.start < startDate) return@filter false
+            val ym = c.start.ym
+            if (ym < today.ym) {
+                val from = if (ym == startMonth) startDate else ym.first
+                c.start == from && c.end == ym.last
+            } else {
+                true
+            }
+        }
+        .sortedBy { it.start }
+        .associateBy { it.start }
+        .values
+        .toList()
+    return if (kept == closedParts) this else copy(closedParts = kept)
 }
 
-/** Точка отсчёта расчёта: явная настройка [Profile.calcFrom], иначе самая ранняя дата сущностей. */
-fun Profile.computedStart(): Date = calcFrom ?: earliestDate() ?: startDate
-
-/**
- * Приводит точку начала к новому правилу (схема 60, волна 327): у старых счетов появляется дата открытия
- * (прежняя точка отсчёта), оклад работы начинается с даты приёма, а самая ранняя дата сущностей
- * становится точкой начала расчёта. Если расчёт двинулся раньше прежней точки, деньги на новую дату
- * неизвестны и по слову владельца равны нулю: первый остаток даст сверка.
- */
-fun Profile.withStartPoint(): Profile {
+fun Profile.withStartMonth(ym: YearMonth): Profile {
+    if (ym == startDate.ym) return this
+    val target = ym.first
     val fixedJobs = jobs.map { it.salaryFromHire() }
     val opened = accounts.map { if (it.openedOn == null) it.copy(openedOn = startDate) else it }
-    val withFixed = copy(jobs = fixedJobs, accounts = opened)
-    val newStart = withFixed.computedStart()
-    if (newStart <= startDate) {
-        if (newStart == startDate) return withFixed
-        return withFixed.copy(
-            startDate = newStart,
+    val base = copy(jobs = fixedJobs, accounts = opened)
+    return if (target < startDate) {
+        base.copy(
+            startDate = target,
             startMoney = Kop(0),
-            accounts = withFixed.accounts.map { it.copy(balance = Kop(0), debt = Kop(0)) },
+            accounts = base.accounts.map { it.copy(balance = Kop(0), debt = Kop(0)) },
         )
+    } else {
+        base.copy(startDate = target)
     }
-    return withFixed.copy(startDate = newStart)
-}
-
-/** Включает или выключает настройку «Дата начала расчёта». Снятая галочка возвращает самую раннюю дату. */
-fun Profile.withCalcFrom(from: Date?): Profile {
-    val base = copy(calcFrom = from)
-    return base.withStartPoint()
 }
 
 /** Дописать изменение параметров счёта с даты: повтор на ту же дату заменяет запись. */
@@ -2165,6 +2175,8 @@ data class Profile(
     val calendarEdits: List<CalendarEdit> = emptyList(),
     /** Закрытые части месяцев: их лимит заморожен, факты остаются живыми. */
     val closedParts: List<ClosedPart> = emptyList(),
+    /** Журнал изменений главного числа: последние записи, новые в конце (B-609). */
+    val mainChanges: List<MainChange> = emptyList(),
     /** Разовые операции: крупные траты, досрочки, погашения карт, разовые доходы. */
     val oneOffs: List<OneOff> = emptyList(),
     /** Что уменьшать при нехватке: жизнь или досрочку (FIN-SHORTAGE). */
@@ -2175,6 +2187,8 @@ data class Profile(
      * движок берёт его как есть и не поднимает из-за роста ёмкости (FIN-LEVEL).
      */
     val levelTerms: List<LevelTerm> = emptyList(),
+    /** История минимального остатка на жизнь: записи «с даты сумма». Пусто значит «не задан» (B-614). */
+    val minFreeTerms: List<MinFreeTerm> = emptyList(),
     /**
      * Что фиксировано при делении денег: жизнь или досрочка (решение владельца 29.11, `B-117`).
      *
@@ -2378,12 +2392,6 @@ data class Profile(
      * Решение владельца 28.11, `B-41`, схема файла 25. По умолчанию не считается.
      */
     val deduction: MortgageDeduction = MortgageDeduction(),
-    /**
-     * Необязательная настройка «Дата начала расчёта» (ответ владельца 17.12, пункт 1):
-     * если задана, план и «Деньги» начинаются с неё и не листают прошлые годы. null значит
-     * «с самой ранней даты сущностей» (`earliestDate`). Схема файла 60.
-     */
-    val calcFrom: Date? = null,
 ) {
     /** Месяц точки отсчёта: план строится помесячно, а точка - с точностью до дня. */
     val startMonth: YearMonth get() = startDate.ym
@@ -2421,6 +2429,16 @@ data class Profile(
      * null значит «не задан», и тогда уровень считается по ёмкости.
      */
     fun levelOn(ym: YearMonth): Kop? = levelHistory.lastOrNull { it.from <= ym.last }?.desired
+
+    /** История минимального остатка на жизнь по возрастанию даты. */
+    val minFreeHistory: List<MinFreeTerm> get() = minFreeTerms.sortedBy { it.from }
+
+    /** Минимальный остаток, действующий в месяце: последняя запись не позже последнего дня месяца. */
+    fun minFreeOn(ym: YearMonth): Kop? = minFreeHistory.lastOrNull { it.from <= ym.last }?.amount
+
+    /** Новая запись минимума с даты: повтор на ту же дату заменяет сумму. */
+    fun withMinFree(from: Date, amount: Kop): Profile =
+        copy(minFreeTerms = (minFreeHistory.filterNot { it.from == from } + MinFreeTerm(from, amount)).sortedBy { it.from })
 
     /**
      * Действующий способ деления денег. Файл без выбора живёт по прежнему правилу: жизнь
