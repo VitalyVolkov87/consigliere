@@ -107,6 +107,13 @@ class MainActivity : ComponentActivity() {
         if (startActionOf(extra) == StartAction.RECORD_SPEND) state.requestRecordSpend()
     }
 
+    /**
+     * Состояние экрана переживает пересоздание Activity. Смена системного масштаба шрифта
+     * пересоздаёт окно; без этого учебный режим и обход терялись и открывался стартовый экран
+     * (ревью 20.12, B-694). При первом запуске сохранённого состояния нет.
+     */
+    override fun onRetainCustomNonConfigurationInstance(): Any? = state
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Разрешение на уведомления спрашивается по кнопке в настройках, а не на входе:
@@ -115,7 +122,7 @@ class MainActivity : ComponentActivity() {
         Notifications.set(notificationsAllowed())
 
         val dataDir = File(filesDir, DATA_DIR)
-        state = AppState.fromStore(
+        state = (lastCustomNonConfigurationInstance as? AppState) ?: AppState.fromStore(
             store = FileProfileStore(dataDir),
             asOf = Date(LocalDate.now().year, LocalDate.now().monthValue, LocalDate.now().dayOfMonth),
             // Черновик мастера лежит отдельными файлами рядом с профилем: ошибка его записи
@@ -123,8 +130,9 @@ class MainActivity : ComponentActivity() {
             drafts = FileDraftStore(dataDir),
             draftStamp = { LocalDateTime.now().format(STAMP_FORMAT) },
             // Виджет читает файл профиля: после каждой записи он должен показывать новые числа,
-            // а не те, что были при последнем запуске приложения (`B-502`).
-            onSaved = { BalanceWidget.refresh(this) },
+            // а не те, что были при последнем запуске приложения (`B-502`). Контекст приложения:
+            // состояние может пережить Activity, и держать старое окно ему нельзя.
+            onSaved = { BalanceWidget.refresh(applicationContext) },
         )
         // Что просил виджет: запись траты открывается сразу после запуска (B-48).
         takeStartRequest(intent)

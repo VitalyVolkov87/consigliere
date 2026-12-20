@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.core.engine
+package com.wolfpaw.consigliere.core.engine
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
@@ -163,6 +163,11 @@ internal fun Engine.incomeAccount(ref: String, on: Date? = null): AccountId? = w
 
         // Возврат вычета идёт на свой счёт вычета (решение владельца 29.11, `B-103`).
         ref.startsWith(Engine.DEDUCTION_REF) -> profile.deduction.account ?: cashAccount
+
+        // Разовый доход приходит на указанный счёт, а без него на «Наличные» (ревью 20.12, B-686).
+        ref.startsWith("oneoff:") ->
+            profile.oneOffs.firstOrNull { "oneoff:${it.id}" == ref && it.kind == OneOffKind.INCOME }?.to
+                ?: cashAccount
 
         // Зарплата, аванс, премия, отпускные и больничный приходят на счёт работы (`B-115`).
         else -> jobAccountOf(ref)
@@ -337,4 +342,3 @@ internal fun Engine.interestTaxObligations(ym: YearMonth): List<Obligation> {
         if (tax.v <= 0L) return emptyList()
         return listOf(Obligation(ym.last, "Налог с процентов", tax, "tax-interest:$ym"))
     }
-

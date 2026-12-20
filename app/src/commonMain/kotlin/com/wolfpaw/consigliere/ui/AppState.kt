@@ -243,6 +243,14 @@ class AppState(
         }
     }
 
+    /** Показать учебный обзор ещё раз: открыть пример, если нужно, и начать с первого шага. */
+    fun replayTour() {
+        if (!demoMode) openDemo()
+        if (!demoMode) return
+        tourStep = 0
+        tab = Tab.MONEY
+    }
+
     /** Профиль, который был до примера: возвращаем его при выходе. */
     private var beforeDemo: Profile? = null
 

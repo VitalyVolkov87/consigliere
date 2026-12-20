@@ -485,14 +485,23 @@ fun OpSheet(
                     }
                     // Проверка траты до сохранения: сколько можно потратить после этой суммы.
                     if (type == OpType.SPEND && parsed != null) {
-                        val safe = remember(state.plan, state.asOf, state.engine) {
-                            state.engine?.spendableOn(state.asOf)
+                        // Прогноз считается на выбранный день: после зарплаты лимит уже другой,
+                        // и помнить старую оценку по asOf нельзя (ревью 20.12, B-688).
+                        val safe = remember(state.plan, state.asOf, state.engine, day) {
+                            state.engine?.spendableOn(day)
                         }
                         // Сумма в валюте счёта переводится в рубли по курсу на день записи, как сама
                         // запись: доллар не вычитается из рублей один к одному (B-628).
                         val spendRub = rateFor(profile.rates, currency, day).rub(parsed)
                         if (safe != null) {
                             val rest = safe.amount.v - spendRub.v
+                            KitText(
+                                "Оценка на " + dateLabel(day),
+                                Modifier.testTag("op-save-day"),
+                                color = Kit.Muted,
+                                size = KitType.Small,
+                                lineHeight = KitType.NoteLine,
+                            )
                             KitText(
                                 spendAfterLine(safe, spendRub),
                                 Modifier.testTag("op-save-left"),
@@ -539,6 +548,13 @@ fun OpSheet(
                             hint = "Выберите карту: снимать не с чего"
                         } else if (type == OpType.TRANSFER && transfer == null) {
                             hint = "Перевод между разными валютами без курса не записывается: сначала добавьте курс"
+                        } else if (
+                            opTypeRepeatsInMode(type, fullPayoff) &&
+                            repeatPeriodProblem(repeatPeriod, repeatDaysText) != null
+                        ) {
+                            // Пока шаг «Свой шаг» не число от 1 до 366, серию не создаём:
+                            // иначе пустой шаг стал бы ежемесячным повтором (ревью 20.12, B-689).
+                            hint = repeatPeriodProblem(repeatPeriod, repeatDaysText)
                         } else {
                             // Запись, которую только что создали: экран предложит её отменить.
                             val saveSum = sum ?: Kop(0)

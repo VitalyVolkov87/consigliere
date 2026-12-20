@@ -30,7 +30,12 @@ import com.wolfpaw.consigliere.ui.wizard.WizardDraftStore
 @Composable
 fun AppShell(state: AppState) {
     val action = backAction(state.navLevels())
-    BackHandler(enabled = action != BackAction.EXIT) { state.back() }
+    // «Назад» во время учебного обхода закрывает подсказки, а не приложение: иначе человек
+    // вместо возврата к примеру попадал на рабочий стол (ревью 20.12, B-692).
+    val tourOpen = state.tourStep >= 0
+    BackHandler(enabled = tourOpen || action != BackAction.EXIT) {
+        if (tourOpen) state.markTipsSeen() else state.back()
+    }
     SystemBars(state)
     App(state)
 }

@@ -30,8 +30,13 @@ class SetAsideMonth(
 
 /** Отложенное месяца по числам движка: второго расчёта нет. */
 fun MonthBudget.setAside(): SetAsideMonth {
-    val reserve = Kop(remainder.v - level.v)
-    val need = outflow
+    // Запас меняется ровно на столько, на сколько сдвинулся остаток месяца: так в нём
+    // одинаково учтены сверка, переводы и возврат переплаты по карте.
+    val reserve = Kop(plan.moneyEnd.v - plan.moneyStart.v)
+    // Разовая покупка уже входит в свободный лимит жизни: в потребность идёт только её часть
+    // сверх этого лимита, иначе одна и та же покупка считалась дважды (ревью 20.12, B-683).
+    val insideLife = minOf(plan.plannedSpend.v, plan.life.v)
+    val need = Kop(outflow.v - insideLife)
     return SetAsideMonth(
         ym = ym,
         income = incomeSum,

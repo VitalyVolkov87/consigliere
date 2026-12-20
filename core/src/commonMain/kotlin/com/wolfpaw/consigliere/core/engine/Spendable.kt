@@ -183,16 +183,18 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
         }
         .map { it.name }
     val shortAccounts = accountShortsFactOn(today).filter { it.start.v > (spare[it.account]?.v ?: 0L) }
-    val available = Kop(freeOwn.v - unseenSpends - targetShort)
+    // Свои траты ограничены и незанятым остатком счетов, и всеми своими деньгами до прихода.
+    // targetShort уже входит в beforeTarget; второй раз из freeOwn его не вычитаем (B-687).
+    val beforeTarget = own.v + incomes + moves + gains - payments - unseenSpends
+    val freeAfterSpends = Kop(freeOwn.v - unseenSpends)
+    val available = Kop(minOf(freeAfterSpends.v, beforeTarget))
     val monthAvailable = Kop(own.v + monthIncomes + monthMoves + monthGains - monthObligations - unseenSpends)
     val monthPlanLeft = view.monthLeft
     val monthSafe = Kop(minOf(monthPlanLeft.v.coerceAtLeast(0L), monthAvailable.v.coerceAtLeast(0L)))
     val planLeft = Kop(view.left(view.partIndex).v.coerceAtLeast(0L))
     val budgetLeft = planLeft
     val amount = Kop(minOf(available.v.coerceAtLeast(0L), budgetLeft.v))
-    // Нехватка до прихода по всем своим деньгам: отдельный вопрос «хватит ли на обязательные
-    // платежи». Свободные траты при этом считаются только по незанятым остаткам счетов.
-    val beforeTarget = own.v + incomes + moves + gains - payments - unseenSpends
+    // Нехватка до прихода по всем своим деньгам: отдельный вопрос «хватит ли на обязательные платежи».
     val shortfall = Kop((-beforeTarget).coerceAtLeast(0L))
     val month = view.month
     val periodLife = if (part != null) {
@@ -212,20 +214,19 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
         // периода. Иначе при нуле своих перехват был бы нулевым и жить было бы не на что.
         val wanted = (shortfall.v + lifeNeed.v).coerceAtLeast(0L)
         if (wanted > 0L) {
-            val fats = fatPeriods(plan, until)
-            val capacity = fats.sumOf { it.second }
-            val take = minOf(cards.v, wanted, capacity)
-            if (take > 0L) {
-                var acc = 0L
-                for ((end, surplus) in fats) {
-                    acc += surplus
-                    if (acc >= take) {
-                        repayBy = end
-                        break
-                    }
+            val take = minOf(cards.v, wanted)
+            // Весь путь до возврата: плюсы и минусы подряд. Отрицательный период не пропускаем,
+            // иначе тот же приход посчитан и на жизнь, и на возврат (ревью 20.12, B-684).
+            var acc = 0L
+            for ((end, surplus) in fatPeriods(plan, until)) {
+                acc += surplus
+                if (acc < 0L) break
+                if (acc >= take) {
+                    repayBy = end
+                    break
                 }
-                if (repayBy != null) borrow = take
             }
+            if (repayBy != null) borrow = take
         }
     }
 
@@ -258,8 +259,8 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
 }
 
 /**
- * Жирные периоды после [from]: в периоде приход больше обязательных платежей и его жизни.
- * Возвращает конец периода и остаток, который можно отдать на возврат перехвата.
+ * Остатки периодов после [from]: приход минус обязательные платежи и его жизнь.
+ * Возвращает и положительные, и отрицательные разницы: для возврата перехвата нужен весь путь.
  */
 private fun fatPeriods(plan: List<MonthBudget>, from: Date): List<Pair<Date, Long>> {
     val out = ArrayList<Pair<Date, Long>>()
@@ -272,7 +273,7 @@ private fun fatPeriods(plan: List<MonthBudget>, from: Date): List<Pair<Date, Lon
             val moves = month.transfers.filter { it.date in p.start..p.end }.sumOf { it.free.v }
             val gains = month.ownGains.filter { it.date in p.start..p.end }.sumOf { it.amount.v }
             val surplus = income - obligations - p.allotted.v + moves + gains
-            if (surplus > 0L) out += p.end to surplus
+            out += p.end to surplus
         }
     }
     return out

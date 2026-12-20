@@ -40,6 +40,10 @@ import com.wolfpaw.consigliere.ui.screens.data.deductionHint
 import com.wolfpaw.consigliere.ui.screens.data.deductionMonthLabel
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.ThemeKind
+import com.wolfpaw.consigliere.core.model.alignChoiceFrom
+import com.wolfpaw.consigliere.core.model.alignTimeline
+import com.wolfpaw.consigliere.core.model.withAlignChoice
+import com.wolfpaw.consigliere.ui.screens.data.ChoiceChips
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Notifications
 import com.wolfpaw.consigliere.ui.ReminderSettings
@@ -108,6 +112,7 @@ fun SettingsSheet(
                 KitCard {
                     KitRow("Учебный пример", onClick = { state.openDemo() })
                     KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")
+                    KitRow("Повторить обучение", onClick = { state.replayTour() })
                 }
             }
             // Свободные траты живут в настройках: в «Обязательствах» им не место, а второе место
@@ -645,16 +650,30 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
     KitCard {
         // Ручной уровень жизни убран (B-615): ровная жизнь считается по ёмкости. Здесь остались
         // выравнивание денег (B-677), минимальный остаток на жизнь и судьба остатка месяца.
-        // Пока выбор не сделан (старый файл, null), переключатель выключен: нажатие включает
-        // выравнивание явно. Показывать его включённым, когда считает ещё старый расчёт, нельзя.
-        val chosen = p.alignMoney
-        val align = chosen == true
-        KitSwitchRow(
-            "Выравнивать деньги",
-            align,
-            Modifier.testTag("settings-align-money"),
+        // Выбор прямой: «как раньше» (null), «да» и «нет» видны сразу, а не прячутся за
+        // выключенным переключателем (ревью 20.12, B-690).
+        val timeline = p.alignTimeline()
+        val chosen = timeline.lastOrNull()?.align
+        val choiceFrom = timeline.lastOrNull()?.from
+        KitTitle("Выравнивать деньги")
+        ChoiceChips(
+            options = listOf<Boolean?>(null, true, false),
+            selected = chosen,
+            label = { value -> when (value) { null -> "Как раньше"; true -> "Да"; false -> "Нет" } },
+            tag = { value ->
+                when (value) {
+                    null -> "settings-align-money-old"
+                    true -> "settings-align-money-yes"
+                    false -> "settings-align-money-no"
+                }
+            },
         ) { value ->
-            state.edit { profile -> profile.copy(alignMoney = value) }
+            // Дата выбора записывается в профиль: переход на другой месяц не передвинет границу
+            // и не перепишет уже показанные месяцы (ревью 20.12, B-681).
+            state.edit { profile -> profile.withAlignChoice(value, profile.alignChoiceFrom(state.asOf)) }
+        }
+        choiceFrom?.let { from ->
+            KitLabel("Выбор действует с " + dateText(from.first) + ".")
         }
         KitLabel(
             when (chosen) {
@@ -664,8 +683,7 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
                 false -> "Нет: каждый месяц тратит свой остаток после обязательных платежей. Запаса на тонкие " +
                     "месяцы не будет, суммы свободных трат будут следовать за доходом."
 
-                null -> "Выбор ещё не сделан, считается по-прежнему. Включите, чтобы выровнять свободные " +
-                    "траты по месяцам, или выключите, чтобы каждый месяц тратил свой остаток."
+                null -> "Как раньше: без выравнивания, прежний расчёт старого профиля."
             },
         )
         val month = state.engine?.plan?.firstOrNull { it.ym == state.asOf.ym }

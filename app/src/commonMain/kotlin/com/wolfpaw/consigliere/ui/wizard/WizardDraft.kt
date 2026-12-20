@@ -37,6 +37,8 @@ import com.wolfpaw.consigliere.core.model.Observation
 import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Overtime
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.alignChoiceFrom
+import com.wolfpaw.consigliere.core.model.withAlignChoice
 import com.wolfpaw.consigliere.core.model.SickLeave
 import com.wolfpaw.consigliere.core.model.UnpaidLeave
 import com.wolfpaw.consigliere.core.model.Vacation
@@ -596,7 +598,7 @@ fun WizardDraft.summary(today: Date): WizardSummary {
     val freeAccounts = accs.filter { !it.savings }
     val money = Kop(freeAccounts.sumOf { it.balance.v })
     val cashId = accs.first { it.kind == Account.Kind.CASH }.id
-    val profile = Profile(
+    val baseProfile = Profile(
         startDate = start,
         startMoney = money,
         accounts = accs,
@@ -629,6 +631,9 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         // человек сам решает, что у него есть, и включает это чек-боксом.
         goalBlocks = emptyList(),
     )
+    // Выбор из мастера тоже получает дату действия: иначе переход на следующий месяц передвинул бы
+    // границу выравнивания и переписал уже показанный план (ревью 20.12, B-681).
+    val profile = baseProfile.withAlignChoice(alignMoney, baseProfile.alignChoiceFrom(today))
     return WizardSummary(
         profile = profile,
         loansWithoutPayment = loans.count { parseKop(it.balance).v > 0L && parseKop(it.payment).v == 0L },

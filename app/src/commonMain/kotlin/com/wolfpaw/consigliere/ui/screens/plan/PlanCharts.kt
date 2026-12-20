@@ -1422,8 +1422,9 @@ private fun WaterfallView(data: Waterfall, stateWords: String) {
                             detectTapGestures { offset ->
                                 val step = size.width.toFloat() / bars.size
                                 val index = (offset.x / step).toInt().coerceIn(0, bars.lastIndex)
-                                // У начала и конца нет скрытого шага: их сумма и так стоит в строках.
-                                picked = if (bars[index].total || picked == index) -1 else index
+                                // Касание любого столбика (и итогового тоже) показывает полное имя
+                                // и сумму строкой под диаграммой (ревью 20.12, B-696).
+                                picked = if (picked == index) -1 else index
                             }
                         }
                         .semantics {
@@ -1500,8 +1501,16 @@ private fun StepRow(bar: WaterfallBar, size: TextUnit, picked: Boolean) {
 
 /** Подпись столбика: у начала и конца короткая, полное имя с суммой стоит в строке под полем. */
 private fun shortBarName(bar: WaterfallBar): String = when (bar.name) {
-    WATERFALL_START -> "Начало"
+    // Единый словарь коротких подписей под узкими столбиками. Полное имя и сумма видны
+    // по касанию, поэтому здесь не многоточие на месте слова (ревью 20.12, B-696).
+    WATERFALL_START -> "Нач."
     WATERFALL_END, WATERFALL_PERIOD_END -> "Конец"
+    "Кредиты" -> "Кред."
+    "Платежи" -> "Плат."
+    "Досроч." -> "Доср."
+    "Прочее" -> "Проч."
+    "Переводы" -> "Перев."
+    "Сверка" -> "Свер."
     else -> bar.name
 }
 

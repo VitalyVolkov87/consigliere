@@ -314,10 +314,25 @@ fun TutorialOverlay(state: AppState) {
                         )
                     }
                     val action: @Composable () -> Unit = {
-                        KitButton(
-                            if (tourIsLast(step)) "Понятно" else "Дальше",
-                            Modifier.widthIn(min = 120.dp).testTag("tour-next"),
-                        ) { state.tourNext() }
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            KitButton(
+                                if (tourIsLast(step)) "Понятно" else "Дальше",
+                                Modifier.widthIn(min = 120.dp).testTag("tour-next"),
+                            ) { state.tourNext() }
+                            // Пропустить только подсказки: учебный пример остаётся открытым.
+                            // Выйти из него целиком по-прежнему можно жёлтой полосой «Выйти».
+                            if (!tourIsLast(step)) {
+                                KitButton(
+                                    "Пропустить",
+                                    Modifier.testTag("tour-skip"),
+                                    secondary = true,
+                                    small = true,
+                                ) { state.markTipsSeen() }
+                            }
+                        }
                     }
                     if (sideBySide) {
                         Row(

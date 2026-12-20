@@ -1539,6 +1539,50 @@ data class MinFreeTerm(val from: Date, val amount: Kop) {
 }
 
 /**
+ * Выбор «выравнивать деньги» с месяца [from] (ревью 20.12, `B-681`).
+ *
+ * true включает ровную жизнь, false тратит остаток месяца, null возвращает расчёт по ёмкости.
+ * Запись действует до следующей. Начало у записи фиксированное: переход даты расчёта на другой
+ * месяц не передвигает границу и не переписывает уже показанные месяцы.
+ */
+@Serializable
+data class AlignTerm(val from: YearMonth, val align: Boolean? = null)
+
+/**
+ * Месяц, с которого новый выбор выравнивания вступает в силу: с текущего, а если в нём уже была
+ * сверка, со следующего (правило B-677). Этот месяц записывается в [AlignTerm.from].
+ */
+fun Profile.alignChoiceFrom(asOf: Date): YearMonth =
+    maxOf(asOf.ym, observations.maxOfOrNull { it.date.ym }?.next() ?: asOf.ym, startMonth)
+
+/**
+ * Действующая история выравнивания. Явные записи [Profile.alignTerms] важнее одиночного
+ * [Profile.alignMoney]: его граница у старых профилей закреплена за месяцем после последней
+ * сверки (или за началом плана), а не за сегодняшней датой (B-681).
+ */
+fun Profile.alignTimeline(): List<AlignTerm> =
+    if (alignTerms.isNotEmpty()) {
+        alignTerms.sortedBy { it.from }
+    } else {
+        listOfNotNull(
+            alignMoney?.let {
+                val from = maxOf(startMonth, observations.maxOfOrNull { o -> o.date.ym }?.next() ?: startMonth)
+                AlignTerm(from, it)
+            },
+        )
+    }
+
+/**
+ * Записать выбор выравнивания с месяца [from]. Более ранние записи остаются, записи с того же
+ * или более позднего месяца заменяются новым выбором.
+ */
+fun Profile.withAlignChoice(value: Boolean?, from: YearMonth): Profile =
+    copy(
+        alignMoney = value,
+        alignTerms = alignTimeline().filter { it.from < from } + AlignTerm(from, value),
+    )
+
+/**
  * Ключевая ставка с дня: сколько процентов годовых действует с [from] и до следующей записи.
  *
  * Решение владельца 28.11 (`B-94`): закон берёт для года максимальную ставку, а не одну на всё время,
@@ -2232,6 +2276,12 @@ data class Profile(
      * Схема файла 65.
      */
     val alignMoney: Boolean? = null,
+    /**
+     * История выбора выравнивания с месяца (`B-681`), по возрастанию даты. Если пуста, работает
+     * только [alignMoney]: его граница закрепляется за месяцем после последней сверки (или за
+     * началом плана), а не за сегодняшней датой. Схема файла 67.
+     */
+    val alignTerms: List<AlignTerm> = emptyList(),
     /** История минимального остатка на жизнь: записи «с даты сумма». Пусто значит «не задан» (B-614). */
     val minFreeTerms: List<MinFreeTerm> = emptyList(),
     /**

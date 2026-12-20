@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -531,19 +532,21 @@ private fun IntroFooter(
             // Две нижние кнопки делят ширину поровну и вместе дают ширину верхней
             // (слова владельца 04.12: «кнопки не выровнены друг с другом по ширине»).
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(Kit.BlockGap),
             ) {
                 actions.secondary.forEach { action ->
                     // Ячейка задаёт ширину, кнопка внутри заполняет её целиком:
                     // иначе фон кнопки сжимался по тексту, и «Учебный пример» был шире «К своим».
-                    Box(Modifier.weight(1f)) {
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
                         KitButton(
                             action.label,
+                            modifier = Modifier.fillMaxHeight(),
                             secondary = true,
                             fullWidth = true,
                             icon = action.icon,
                             description = action.talk,
+                            fillHeight = true,
                         ) { onPrimary(action.go) }
                     }
                 }
@@ -590,7 +593,7 @@ private fun IntroDots(page: Int, onPage: (Int) -> Unit, modifier: Modifier = Mod
                     Modifier
                         .width(if (on) 22.dp else 6.dp)
                         .height(6.dp)
-                        .background(if (on) Kit.Accent else Kit.SurfaceHigh, CircleShape),
+                        .background(if (on) Kit.Accent else Kit.Faint, CircleShape),
                 )
             }
         }

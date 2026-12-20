@@ -806,9 +806,11 @@ private fun LifeColumns(
         now.monthLife
     }
     val partSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
-    val shownPartSafe = if (current && selectedToday && spendable != null) spendable.headline else partSafe
+    // В перехвате главная цифра периода это свои деньги, а не лимит карты: лимит это долг,
+    // его сумма и срок живут в предупреждении без шкалы расходов (ревью 20.12, B-691).
+    val shownPartSafe = partSafe
     val partBudget = if (current && selectedToday && spendable != null) {
-        Kop(now.spent(shownPart).v + spendable.headline.v)
+        Kop(now.spent(shownPart).v + spendable.amount.v)
     } else {
         part.limit
     }
@@ -824,7 +826,7 @@ private fun LifeColumns(
             left = monthSafe,
             spent = now.spentMonth,
             budget = monthBudget,
-            label = if (current && spendable != null) "Осталось на месяц" else null,
+            label = if (current && spendable != null) "По плану на " + monthTitle(now.ym.m).lowercase() else null,
             selected = false,
             state = when {
                 now.isPast -> ColumnState.PAST
@@ -844,7 +846,7 @@ private fun LifeColumns(
             spent = now.spent(shownPart),
             budget = partBudget,
             label = if (current && selectedToday && spendable != null) {
-                if (spendable.isBorrowing) "Можно перехватить" else "Можно потратить"
+                if (spendable.isBorrowing) "Своих до аванса" else "Можно потратить"
             } else {
                 null
             },
@@ -858,6 +860,7 @@ private fun LifeColumns(
             onClick = { onPickPeriod(shownPart) },
             onAmountClick = { onExplain(ExplainTarget.PART) },
             tag = "now-part-column",
+            showSpent = !(current && selectedToday && spendable != null && spendable.isBorrowing),
         )
     }
     val hint: @Composable (Modifier) -> Unit = { m ->
@@ -919,6 +922,7 @@ private fun MoneyColumn(
     tag: String,
     current: Boolean = false,
     onAmountClick: (() -> Unit)? = null,
+    showSpent: Boolean = true,
 ) {
     val shape = RoundedCornerShape(Kit.RadiusSmall)
     val onPanel = selected && current
@@ -975,24 +979,29 @@ private fun MoneyColumn(
             maxLines = 2,
         )
         // Потрачено и бюджет видны вместе: из этого складывается остаток или экономия.
-        Text(
-            spentText(spent, budget),
-            color = labelColor,
-            fontSize = KitType.Caption.sp,
-            maxLines = 3,
-        )
+        // У перехвата шкалы расходов нет: занятые деньги банка не бюджет жизни.
+        if (showSpent) {
+            Text(
+                spentText(spent, budget),
+                color = labelColor,
+                fontSize = KitType.Caption.sp,
+                maxLines = 3,
+            )
+        }
         // Пустое место прижимает полосу к низу: при разной длине подписей полосы двух карточек
         // стоят на одной высоте (`B-394`).
         Spacer(Modifier.weight(1f))
         // Полоса израсходованного лимита внизу карточки (решение владельца 03.12, `B-285`):
         // заполнение от потраченного к бюджету, зелёная в норме и красная при перерасходе.
-        KitBar(
-            permille = limitPermille(spent, budget),
-            modifier = Modifier.padding(top = 6.dp).testTag(tag + "-limit"),
-            color = barColor,
-            track = if (onPanel) Kit.PeriodLine else Kit.Line,
-            description = spentText(spent, budget),
-        )
+        if (showSpent) {
+            KitBar(
+                permille = limitPermille(spent, budget),
+                modifier = Modifier.padding(top = 6.dp).testTag(tag + "-limit"),
+                color = barColor,
+                track = if (onPanel) Kit.PeriodLine else Kit.Line,
+                description = spentText(spent, budget),
+            )
+        }
     }
 }
 
@@ -1670,7 +1679,9 @@ private fun ReconciledLine(date: Date, amount: Kop) {
  */
 internal fun incomeAccountLine(accounts: List<Account>, account: String?): String {
     if (account == null) return "по расчёту · Наличные"
-    val name = accounts.firstOrNull { it.id.v == account }?.name ?: account
+    // Номер счёта человеку ничего не говорит: если счёт удалён или не найден в списке,
+    // пишем об этом словами, а не показываем acc-cash (ревью 20.12, B-695).
+    val name = accounts.firstOrNull { it.id.v == account }?.name ?: return "по расчёту · Счёт не найден"
     return "по расчёту · " + name
 }
 

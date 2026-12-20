@@ -1644,63 +1644,70 @@ internal fun Engine.goalNowNeed(
             reconcileByDay = rec.reconcileByDay,
         )
 
-        // Выравнивание денег по месяцам (решение владельца 20.12, B-677). Прошлые месяцы и месяц
-        // последней сверки не пересчитываются: выбор действует с текущего месяца, а если в нём уже
-        // была сверка, со следующего.
-        // true: заново считаем ровную жизнь от денег на начало этого месяца и всех будущих остатков.
-        // Ёмкость без поправок сверки не знает, что денег после сверки меньше, поэтому старый уровень
-        // обрезался остатком месяца и свободные траты плавали вслед за доходом.
-        // false: не откладываем с жирных месяцев. Каждый месяц тратит всё, что в нём осталось
-        // после обязательных платежей; запаса к следующему месяцу не остаётся.
-        val align = profile.alignMoney
-        if (align != null) {
-            // Новый расчёт начинается с текущего месяца. Если в нём уже была сверка, он остаётся
-            // прежним, а выравнивание вступает со следующего месяца: факт сверки не пересчитываем.
-            val lastObsYm = profile.observations.maxOfOrNull { it.date.ym }
-            val anchorYm = maxOf(asOf.ym, lastObsYm?.next() ?: asOf.ym, profile.startMonth)
-            val anchor = months.indexOfFirst { it >= anchorYm }.let { if (it < 0) months.size else it }
-            if (anchor < months.size) {
-                val newLevels = levels.toMutableList()
-                val newCaps = MutableList(months.size) { i -> capacityBase.getOrNull(i) ?: capacityBase.last() }
-                if (align) {
-                    val end = if (anchor < normMonths.size) normMonths.size.coerceAtMost(months.size) else months.size
-                    val flows = (anchor until end).map { i ->
-                        val ym = months[i]
-                        Kop(freeFlow(ym).v + rec.moneyDelta(ym).v)
+        // Выравнивание денег по месяцам (решение владельца 20.12, B-677; ревью 20.12, B-681).
+        // У режима теперь есть дата начала. Явные записи alignTerms действуют каждая со своего
+        // месяца; старый одиночный alignMoney без истории получает закреплённую границу: месяц
+        // после последней сверки (или начало плана). Переход asOf на другой месяц границу больше
+        // не передвигает и не переписывает уже показанный бюджет.
+        // true: заново считаем ровную жизнь от денег на начало месяца записи и будущих остатков.
+        // false: каждый месяц тратит всё, что в нём осталось после обязательных платежей.
+        // null: возвращает расчёт по ёмкости, как было до выбора.
+        val alignTerms: List<AlignTerm> = profile.alignTimeline()
+        if (alignTerms.isNotEmpty()) {
+            val newLevels = levels.toMutableList()
+            val newCaps = MutableList(months.size) { i -> capacityBase.getOrNull(i) ?: capacityBase.last() }
+            for (term in alignTerms) {
+                val anchor = months.indexOfFirst { it >= term.from }.let { if (it < 0) months.size else it }
+                if (anchor >= months.size) continue
+                when (term.align) {
+                    true -> {
+                        val end = if (anchor < normMonths.size) normMonths.size.coerceAtMost(months.size) else months.size
+                        val flows = (anchor until end).map { i ->
+                            val ym = months[i]
+                            Kop(freeFlow(ym).v + rec.moneyDelta(ym).v)
+                        }
+                        val smoothed = planMonths(flows, finalPlan[anchor].moneyStart)
+                        for (k in smoothed.indices) {
+                            newLevels[anchor + k] = smoothed[k].life
+                            newCaps[anchor + k] = smoothed[k]
+                        }
+                        // За горизонтом нормы жизнь остаётся последней ровной, как и раньше.
+                        for (i in anchor + smoothed.size until months.size) {
+                            newLevels[i] = smoothed.last().life
+                            newCaps[i] = smoothed.last()
+                        }
                     }
-                    val smoothed = planMonths(flows, finalPlan[anchor].moneyStart)
-                    for (k in smoothed.indices) {
-                        newLevels[anchor + k] = smoothed[k].life
-                        newCaps[anchor + k] = smoothed[k]
+                    false -> {
+                        var money = finalPlan[anchor].moneyStart
+                        for (i in anchor until months.size) {
+                            val ym = months[i]
+                            val flow = monthFlows.getValue(ym)
+                            val remainder = Kop(
+                                incomeSum(ym).v - flow.obligationSum.v + rec.moneyDelta(ym).v +
+                                    flow.transferDelta.v + cardOwnGain(ym).v,
+                            )
+                            val planned = flow.obligations.filter { it.ref in oneOffSpendRefs }.sumOf { it.amount.v }
+                            val available = money.v + remainder.v + planned
+                            val life = Kop(available.coerceAtLeast(0L))
+                            newLevels[i] = life
+                            newCaps[i] = PlanMonth(
+                                moneyStart = money,
+                                remainder = remainder,
+                                life = life,
+                                capacity = Kop(available),
+                                short = available < 0L,
+                                narrowMonths = 1,
+                                plannedSpend = Kop(planned),
+                            )
+                            money = Kop(money.v + remainder.v + minOf(planned, life.v) - life.v)
+                        }
                     }
-                    // За горизонтом нормы жизнь остаётся последней ровной, как и раньше.
-                    for (i in anchor + smoothed.size until months.size) {
-                        newLevels[i] = smoothed.last().life
-                        newCaps[i] = smoothed.last()
-                    }
-                } else {
-                    var money = finalPlan[anchor].moneyStart
-                    for (i in anchor until months.size) {
-                        val ym = months[i]
-                        val flow = monthFlows.getValue(ym)
-                        val remainder = Kop(
-                            incomeSum(ym).v - flow.obligationSum.v + rec.moneyDelta(ym).v +
-                                flow.transferDelta.v + cardOwnGain(ym).v,
-                        )
-                        val planned = flow.obligations.filter { it.ref in oneOffSpendRefs }.sumOf { it.amount.v }
-                        val available = money.v + remainder.v + planned
-                        val life = Kop(available.coerceAtLeast(0L))
-                        newLevels[i] = life
-                        newCaps[i] = PlanMonth(
-                            moneyStart = money,
-                            remainder = remainder,
-                            life = life,
-                            capacity = Kop(available),
-                            short = available < 0L,
-                            narrowMonths = 1,
-                            plannedSpend = Kop(planned),
-                        )
-                        money = Kop(money.v + remainder.v + minOf(planned, life.v) - life.v)
+                    null -> {
+                        // «Как раньше»: с месяца записи снова действует расчёт по ёмкости без выравнивания.
+                        for (i in anchor until months.size) {
+                            newLevels[i] = levels.getOrElse(i) { levels.last() }
+                            newCaps[i] = capacityBase.getOrNull(i) ?: capacityBase.last()
+                        }
                     }
                 }
                 finalPlan = buildPlan(
@@ -2217,9 +2224,12 @@ internal fun Engine.goalNowNeed(
                 return m.moneyOn(date).v - before - own
             }
             val planMove = withoutCorrections(monthAtD, d) - withoutCorrections(monthAtLast, last.date)
-            // Факт уже без неподтверждённых строк: они не входят ни в наблюдения, ни в движение плана.
-            // Второй вычет превращал 84 000 при доходе 100 000 и трате 20 000 в 4 000 (B-442).
-            return Kop(fact + planMove)
+            // Факт на дату сверки уже без неподтверждённых строк, но движение плана от неё до
+            // сегодняшнего дня их включает. Пока сверка была вчера или раньше, сегодняшний
+            // неподтверждённый доход ещё не пришёл, а платёж ещё не прошёл: исключаем их ровно
+            // один раз. Если сверка сегодня, fact + planMove их уже не содержит (B-442).
+            val pendingToday = if (d == asOf && last.date < d) pendingMoney(d).v else 0L
+            return Kop(fact + planMove - pendingToday)
         }
         val month = plan.lastOrNull { it.ym <= d.ym } ?: return profile.startMoney
         if (d.ym > plan.last().ym) return plan.last().moneyEnd
@@ -2420,7 +2430,23 @@ internal fun Engine.goalNowNeed(
      */
     val accountShorts: List<AccountShort> by lazy {
         val balances = accountEstimatesOn(asOf, allocateToPlan = true).associate { it.account to it.rub }
-        accountShortsOf(profile.accounts, balances, shortMoves, asOf, asOf.ym.next().next().last)
+        accountShortsOf(profile.accounts, balances, movesForShort(asOf), asOf, asOf.ym.next().next().last)
+    }
+
+    /**
+     * Движения для проверки нехватки и свободного остатка: будущие и сегодняшние неподтверждённые
+     * платежи. Остальные сегодняшние строки уже сидят в оценке остатка, поэтому их не повторяем.
+     */
+    private fun movesForShort(on: Date): List<ShortMove> {
+        val pendingToday = if (on == asOf) {
+            pendingOn(on).filter { it.kind != FlowKind.INCOME }.mapNotNull { f ->
+                val id = f.account ?: return@mapNotNull null
+                ShortMove(AccountId(id), f.date, f.title, Kop(-f.amount.v))
+            }
+        } else {
+            emptyList()
+        }
+        return shortMoves.filter { it.date > on } + pendingToday
     }
 
     /**
@@ -2432,13 +2458,13 @@ internal fun Engine.goalNowNeed(
         // Берём настоящие остатки счетов, а не перераспределённый план: иначе свободные деньги
         // раскладываются по счетам и «Сбер · копилка» получает чужую долю.
         val balances = accountEstimatesOn(on, allocateToPlan = false).associate { it.account to it.rub }
-        return accountSpareOf(profile.accounts, balances, shortMoves, on, on.ym.next().next().last)
+        return accountSpareOf(profile.accounts, balances, movesForShort(on), on, on.ym.next().next().last)
     }
 
     /** Нехватки на счетах по настоящим остаткам счетов, без перераспределения плана. */
     fun accountShortsFactOn(on: Date = asOf): List<AccountShort> {
         val balances = accountEstimatesOn(on, allocateToPlan = false).associate { it.account to it.rub }
-        return accountShortsOf(profile.accounts, balances, shortMoves, on, on.ym.next().next().last)
+        return accountShortsOf(profile.accounts, balances, movesForShort(on), on, on.ym.next().next().last)
     }
 
     /**

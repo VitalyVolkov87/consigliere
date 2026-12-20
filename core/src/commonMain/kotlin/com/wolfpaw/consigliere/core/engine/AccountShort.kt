@@ -91,9 +91,9 @@ fun accountShortsOf(
     if (checked.isEmpty() || until <= today) return emptyList()
     val start = checked.associate { it.id to (balances[it.id] ?: it.balance) }
 
-    // Движения окна: только вперёд от сегодня и только по проверяемым счетам.
+    // Движения окна: с сегодняшнего дня (неподтверждённые платежи дня) и только по проверяемым счетам.
     val events = moves
-        .filter { it.date > today && it.date <= until && start.containsKey(it.account) }
+        .filter { it.date >= today && it.date <= until && start.containsKey(it.account) }
         .sortedWith(compareBy({ it.date }, { -it.amount.v }, { it.title }))
 
     // Наименьший остаток за окно: по нему видно, сколько на счёте свободно после его платежей.
@@ -167,7 +167,7 @@ fun accountSpareOf(
     if (checked.isEmpty()) return emptyMap()
     val start = checked.associate { it.id to (balances[it.id] ?: it.balance) }
     val events = moves
-        .filter { it.date > today && it.date <= until && start.containsKey(it.account) }
+        .filter { it.date >= today && it.date <= until && start.containsKey(it.account) }
         .sortedWith(compareBy({ it.date }, { -it.amount.v }, { it.title }))
     return checked.associate { account ->
         var balance = start.getValue(account.id).v

@@ -238,9 +238,9 @@ private fun demoAction() = IntroAction(
 )
 
 private fun ownAction() = IntroAction(
-    "К своим",
+    "Свои данные",
     KitIcon.PERSON,
-    "К своим: перейти к вводу своих данных",
+    "Свои данные: перейти к вводу своих данных",
     IntroGo.OWN,
 )
 

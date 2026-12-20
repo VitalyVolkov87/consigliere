@@ -330,6 +330,19 @@ fun PlanTable(
                 onPast = { onPast(!showPast) },
                 pastInSheet = pastInSheet,
             )
+            // Прокрутка вбок была и раньше, но её не было видно: справа число просто обрезалось.
+            // Подсказка видна, пока таблицу не пролистали (ревью 20.12, B-696).
+            if (scroll.maxValue > 0 && scroll.value == 0) {
+                Text(
+                    "Таблицу можно листать вбок",
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, top = 2.dp, bottom = 2.dp)
+                        .testTag("plan-scroll-hint"),
+                    color = Kit.Muted,
+                    fontSize = KitType.Caption.sp,
+                )
+            }
             PlanHead(layout, scroll)
             Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(

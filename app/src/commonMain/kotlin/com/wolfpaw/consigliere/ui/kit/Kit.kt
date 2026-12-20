@@ -829,6 +829,8 @@ fun KitButton(
     enabled: Boolean = true,
     fullWidth: Boolean = false,
     description: String = text,
+    // Растянуть фон на всю высоту, которую дал родитель (равные кнопки в паре).
+    fillHeight: Boolean = false,
     onClick: () -> Unit,
 ) {
     val minHeight = if (small) Kit.CompactButton else Kit.Touch
@@ -848,6 +850,7 @@ fun KitButton(
     ) {
         Row(
             (if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+                .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
                 .heightIn(min = minHeight)
                 .widthIn(min = Kit.Touch)
                 .background(
