@@ -198,7 +198,7 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     val part = now.parts[index]
     val itemized = now.recorded(index)
     val unknown = now.unknown(index)
-    val planned = now.month.plannedSpendIn(part)
+    val planned = now.plannedSpend(index)
     val left = now.left(index)
     MoneyRow("какие дни", partLabel(part), tag = "explain-part-date")
     MoneyRow("можно потратить на период", rubText(part.allotted) + " ₽", tag = "explain-part-allotted")
@@ -289,6 +289,10 @@ fun MonthExplain(state: AppState, month: MonthBudget, onClose: () -> Unit = {}) 
  * Ряд прокручивается по горизонтали, поэтому длинные названия не сжимают плитки.
  */
 internal fun prepayLoanChoices(loans: List<Loan>): List<Loan> = loans
+
+/** Что сказать о трате, дата которой ещё не наступила: она уже входит в план месяца. */
+internal fun futureSpendNotice(): String =
+    "Трата уменьшит свободные деньги месяца: «потрачено» и остаток месяца изменятся сразу после сохранения."
 
 @Composable
 fun OpSheet(
@@ -1109,10 +1113,14 @@ fun OpSheet(
             if (type != OpType.PREPAY && type != OpType.TRANSFER) {
                 val reconciled = profile.observations.firstOrNull { it.date == day && it.account == account }
                 if (day > asOf) {
-                    OpInfo(
-                        dateLabel(day) + " в будущем. Запись станет планом на этот день: она покажет, на что потрачено, " +
-                            "а деньги не двинет.",
-                    )
+                    if (type == OpType.SPEND) {
+                        OpInfo(dateLabel(day) + " в будущем. " + futureSpendNotice())
+                    } else {
+                        OpInfo(
+                            dateLabel(day) + " в будущем. Запись станет планом на этот день: она покажет, " +
+                                "на что потрачено, а деньги не двинет.",
+                        )
+                    }
                 } else if (reconciled != null) {
                     OpInfo(
                         "Сверка счёта «" + accountName(profile, account) + "» " + dateLabel(day) +
@@ -1152,7 +1160,8 @@ fun OpSheet(
 
             OpNote(
                 when (type) {
-                    OpType.SPEND -> "Сумма на жизнь не изменится: трата показывает, на что потрачено, и уменьшает «Без категории»."
+                    OpType.SPEND -> "Лимит месяца не изменится: трата уменьшает свободные деньги и остаток месяца, " +
+                        "а в ленте показывает, на что потрачено."
                     OpType.INCOME -> "Доход увеличит свободные деньги месяца. Сумму на жизнь он не увеличивает сам: она пересчитается планом."
                     OpType.TRANSFER -> "Между обычными счетами свободные деньги не меняются: деньги остаются у вас. " +
                         "С копилки свободных станет больше, на копилку меньше."
@@ -1170,6 +1179,7 @@ fun OpSheet(
                 asOf = asOf,
                 selected = day,
                 ops = profile.ops,
+                futureHint = if (type == OpType.SPEND) futureSpendNotice() else null,
                 onPick = { picked ->
                     day = picked
                     calendarOpen = false

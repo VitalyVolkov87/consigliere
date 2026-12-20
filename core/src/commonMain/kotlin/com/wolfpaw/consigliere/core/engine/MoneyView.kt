@@ -90,29 +90,57 @@ class MoneyView(
             else -> parts.indexOfFirst { it.contains(today) }.coerceAtLeast(0)
         }
 
+    /** Записи, которые были сделаны заранее и уже входят в [MonthBudget.plannedSpends]. */
+    private val plannedOpIds: Set<String> by lazy {
+        month.plannedSpends.asSequence()
+            .map { it.ref }
+            .filter { it.startsWith(OP_SPEND_REF_PREFIX) }
+            .mapTo(HashSet()) { it.removePrefix(OP_SPEND_REF_PREFIX) }
+    }
+
+    /** Ссылки запланированных покупок, которые к дате [today] уже стали фактом, по частям месяца. */
+    private val actualAdvanceRefs: Map<Int, Set<String>> by lazy {
+        val out = HashMap<Int, MutableSet<String>>()
+        ops.forEach { op ->
+            if (op.date <= today && op.id.v in plannedOpIds) {
+                val i = parts.indexOfFirst { it.contains(op.date) }
+                if (i >= 0) out.getOrPut(i) { HashSet() } += OP_SPEND_REF_PREFIX + op.id.v
+            }
+        }
+        out
+    }
+
     /** Часть закончилась: её итог уже известен. */
     fun closed(i: Int): Boolean = parts[i].end < today
 
     fun containsToday(i: Int): Boolean = parts[i].contains(today)
 
     /** Записанные человеком траты части на сегодня (B-600): норма прожитых дней не входит. */
-    fun recorded(i: Int): Kop = partItemizedOn(parts[i], ops, today)
+    fun recorded(i: Int): Kop = partItemizedOn(parts[i], ops, today, ownAccounts)
 
     /** «Без категории» части на сегодня: расход строк сверки по дням части. */
     fun unknown(i: Int): Kop = partUnknownOn(parts[i], movesByDay, today)
 
     /**
-     * Фактические затраты периода: сумма записей-трат, чья дата попала в период и уже наступила.
-     * Плановые строки обязательств сюда не входят: платёж по кредиту не трата на жизнь.
-     *
-     * Поправка сверки входит: это тоже потраченное, просто без категории. Запись, датированная будущим,
-     * фактом не становится: будущий план не делает текущий период перерасходом.
+     * Разовые покупки части, которые ещё не стали фактом к [today]: запланированные заранее
+     * операции и `OneOff(SPEND)`. Уже наступившая такая операция входит в [recorded], а не сюда,
+     * иначе одна трата считалась бы дважды.
+     */
+    fun plannedSpend(i: Int): Kop {
+        val p = parts[i]
+        val counted = actualAdvanceRefs[i].orEmpty()
+        return Kop(month.plannedSpends.filter { p.contains(it.date) && it.ref !in counted }.sumOf { it.amount.v })
+    }
+
+    /**
+     * Потрачено части: фактические записи до [today], «Без категории» сверки и ещё не наступившие
+     * разовые покупки. Платёж по кредиту сюда не входит: это не трата на жизнь.
      */
     fun spent(i: Int): Kop {
         val p = parts[i]
         // Разовые покупки месяца уже потрачены из свободного лимита (B-613): у будущего месяца
         // «потрачено 10 из 100» видно до его наступления.
-        return partSpentOn(p, ops, movesByDay, today) + month.plannedSpendIn(p)
+        return partSpentOn(p, ops, movesByDay, today, ownAccounts) + plannedSpend(i)
     }
 
     /** Строки «Без категории» по дням: расход сверки входит в потрачено части. */

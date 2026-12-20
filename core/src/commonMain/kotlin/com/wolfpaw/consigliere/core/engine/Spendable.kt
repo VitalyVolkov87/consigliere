@@ -84,6 +84,13 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
     val view = money(today.ym, today)
     val accounts = profile.accounts
     val byId = accounts.associateBy { it.id }
+    // Записанные заранее траты уже входят в обязательства плана навсегда. При предпросмотре
+    // на другую дату не вычитаем их ещё раз как невидимые траты: иначе покупка считалась бы дважды.
+    val plannedOpIds: Set<String> = plan.asSequence()
+        .flatMap { it.obligations.asSequence() }
+        .map { it.ref }
+        .filter { it.startsWith(OP_SPEND_REF_PREFIX) }
+        .mapTo(HashSet()) { it.removePrefix(OP_SPEND_REF_PREFIX) }
     val part = view.parts.getOrNull(view.partIndex)
     val partEnd = part?.end ?: today
 
@@ -158,6 +165,9 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
     var unseenSpends = 0L
     profile.ops.forEach { op ->
         if (op.amount.v >= 0L || op.date > today) return@forEach
+        // Записанная заранее трата уже входит в обязательства плана: до своей даты её держит
+        // `payments`, после даты её видит `freeOwn`. Второй раз как невидимая трата её не берём.
+        if (op.id.v in plannedOpIds) return@forEach
         val acc = byId[op.account] ?: return@forEach
         if (acc.kind == Account.Kind.CREDIT_CARD || acc.savings) return@forEach
         if (op.kind != OpKind.SPEND && op.kind != OpKind.FEE) return@forEach
@@ -272,7 +282,10 @@ private fun fatPeriods(plan: List<MonthBudget>, from: Date): List<Pair<Date, Lon
             val obligations = month.obligations.filter { it.date in p.start..p.end }.sumOf { it.amount.v }
             val moves = month.transfers.filter { it.date in p.start..p.end }.sumOf { it.free.v }
             val gains = month.ownGains.filter { it.date in p.start..p.end }.sumOf { it.amount.v }
-            val surplus = income - obligations - p.allotted.v + moves + gains
+            // Плановая покупка сидит и в обязательствах, и внутри лимита периода. Возвращаем
+            // покрытую лимитом часть: иначе будущий излишек занижен, а возврат перехвата позже.
+            val coveredSpend = minOf(month.plannedSpendIn(p).v, p.allotted.v)
+            val surplus = income - obligations - p.allotted.v + moves + gains + coveredSpend
             out += p.end to surplus
         }
     }

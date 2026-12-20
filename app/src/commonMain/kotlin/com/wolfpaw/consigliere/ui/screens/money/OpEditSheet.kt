@@ -237,6 +237,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                 asOf = state.asOf,
                 selected = parsedDate ?: op.date,
                 ops = profile.ops,
+                futureHint = if (op.kind == OpKind.SPEND) futureSpendNotice() else null,
                 onPick = { picked ->
                     dateInput = dateText(picked)
                     calendarOpen = false
@@ -469,4 +470,3 @@ internal fun EditButton(
         }
     }
 }
-

@@ -51,9 +51,13 @@ import com.wolfpaw.consigliere.core.series.seriesEntries
 import com.wolfpaw.consigliere.core.time.ProductionCalendar
 import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.rateFor
+import com.wolfpaw.consigliere.core.rubEquivalent
 
 /** Платёж по обязательству: из расписания, договора или разовой досрочки. */
 data class Obligation(val date: Date, val title: String, val amount: Kop, val ref: String, val account: AccountId? = null)
+
+/** Ссылка будущей траты, записанной обычной операцией: до своего дня она живёт в плане месяца. */
+internal const val OP_SPEND_REF_PREFIX = "oneoff:op:"
 
 /**
  * Платёж по счёту или повторяющаяся трата: в таблице плана это столбец «Платежи».
@@ -339,10 +343,22 @@ class Engine(
 
     private val workCal = calendar
 
-    /** Ссылки разовых покупок (`oneoff:` с видом SPEND): их сумма идёт внутрь свободного лимита месяца. */
+    /**
+     * Разовые покупки месяца: `OneOff(SPEND)` и траты, записанные заранее операцией на будущую дату.
+     * Их сумма идёт внутрь свободного лимита месяца, а не сглаживается по прошлым месяцам.
+     *
+     * Признак записи «на будущее» это `date > recordedAt`, а не сравнение с сегодняшним днём:
+     * после наступления даты покупка остаётся в том же плане месяца и не переписывает прошлое.
+     */
+    private val advanceOpSpends: List<Op> = profile.ops.filter {
+        it.kind == OpKind.SPEND && it.amount.v < 0L && it.date > it.recordedAt
+    }
+    private val advanceOpSpendRefs: Set<String> = advanceOpSpends.mapTo(HashSet()) { OP_SPEND_REF_PREFIX + it.id.v }
+    private val advanceOpIds: Set<String> = advanceOpSpends.mapTo(HashSet()) { it.id.v }
     private val oneOffSpendRefs: Set<String> = profile.oneOffs
         .filter { it.kind == OneOffKind.SPEND }
         .mapTo(HashSet()) { "oneoff:${it.id}" }
+    private val plannedSpendRefs: Set<String> = oneOffSpendRefs + advanceOpSpendRefs
 
     internal val book = PayrollBook(
         cal = workCal,
@@ -475,6 +491,11 @@ class Engine(
         profile.oneOffs.filter {
             it.date.ym == ym && it.kind != OneOffKind.INCOME && it.kind != OneOffKind.PREPAY && it.amount.v > 0L
         }.forEach { add(it.amount.v) }
+        // Траты, записанные заранее операцией, уже входят в план месяца так же, как разовые покупки:
+        // без них политика «резать досрочку» не видит обязательной покупки и пропускает минус.
+        advanceOpSpends.filter { it.date.ym == ym }.forEach { op ->
+            add(-op.rubEquivalent(profile.accounts).v)
+        }
         goalObligations(ym, probe).forEach { add(it.amount.v) }
         topupObligations(ym).forEach { add(it.amount.v) }
     }.sum()
@@ -852,6 +873,24 @@ class Engine(
             addAll(sourceTaxes(ym))
             addAll(interestTaxObligations(ym))
             addAll(oneOffObligations(ym))
+            // Трата, записанная заранее операцией на будущую дату: это такой же план месяца,
+            // как OneOff(SPEND). В ленте остаётся сама запись, поэтому отдельной плановой строки
+            // для неё нет, а в деньги месяца она входит этим обязательством. Сумма в рублях по
+            // снимку курса: иначе покупка в валюте считалась бы по номиналу.
+            advanceOpSpends.filter { it.date.ym == ym }.forEach { op ->
+                val amount = Kop(-op.rubEquivalent(profile.accounts).v)
+                if (amount.v > 0L) {
+                    add(
+                        Obligation(
+                            op.date,
+                            op.note.ifBlank { op.category.ifBlank { "Трата" } },
+                            amount,
+                            OP_SPEND_REF_PREFIX + op.id.v,
+                            op.account,
+                        ),
+                    )
+                }
+            }
             if (strategyGoals != null) addAll(strategyGoals[ym].orEmpty()) else addAll(goalObligations(ym, sched))
             addAll(topupObligations(ym))
         }.filter { it.date >= profile.startDate }
@@ -1630,7 +1669,7 @@ internal fun Engine.goalNowNeed(
         // Разовые траты не сглаживаются по прошлым месяцам (решение владельца 18.12, B-613):
         // они вычитаются из свободных денег своего месяца, а не из ровной жизни предыдущих.
         fun oneOffSpends(ym: YearMonth): Long = monthFlows.getValue(ym).obligations
-            .filter { it.ref in oneOffSpendRefs }
+            .filter { it.ref in plannedSpendRefs }
             .sumOf { it.amount.v }
         fun freeFlow(ym: YearMonth): Kop = Kop(
             incomeSum(ym).v - monthFlows.getValue(ym).obligationSum.v + monthFlows.getValue(ym).transferDelta.v +
@@ -1725,7 +1764,7 @@ internal fun Engine.goalNowNeed(
                                 incomeSum(ym).v - flow.obligationSum.v + rec.moneyDelta(ym).v +
                                     flow.transferDelta.v + cardOwnGain(ym).v,
                             )
-                            val planned = flow.obligations.filter { it.ref in oneOffSpendRefs }.sumOf { it.amount.v }
+                            val planned = flow.obligations.filter { it.ref in plannedSpendRefs }.sumOf { it.amount.v }
                             val available = money.v + remainder.v + planned
                             val life = Kop(available.coerceAtLeast(0L))
                             newLevels[i] = life
@@ -1874,7 +1913,7 @@ internal fun Engine.goalNowNeed(
             // Разовые покупки месяца (B-613): покупка тратит свободный лимит месяца, поэтому
             // деньги до покупки это available + plannedSpend. Лимит остаётся 100, покупка 10
             // показывается как потрачено 10 из 100, а на жизнь остаётся 90.
-            val plannedSpends = flow.obligations.filter { it.ref in oneOffSpendRefs }
+            val plannedSpends = flow.obligations.filter { it.ref in plannedSpendRefs }
             val plannedSpend = plannedSpends.sumOf { it.amount.v }
             val monthIncomes = incomes(ym)
             val monthOwnGains = ownGains(ym)
@@ -1884,7 +1923,7 @@ internal fun Engine.goalNowNeed(
             val cashDays = if (ym < asOf.ym) null else {
                 // Разовые покупки уже внутри лимита жизни, поэтому в деньгах для раздачи по частям
                 // их не вычитаем ещё раз: лимит части это и есть деньги на жизнь вместе с покупкой.
-                val cashObl = if (plannedSpend == 0L) flow.obligations else flow.obligations.filter { it.ref !in oneOffSpendRefs }
+                val cashObl = if (plannedSpend == 0L) flow.obligations else flow.obligations.filter { it.ref !in plannedSpendRefs }
                 val arr = dailyCash(ym, money, monthIncomes, cashObl, flow.transfers, monthOwnGains)
                 // Поправка сверки видна со дня наблюдения (волна 356, B-594).
                 val dd = deltaDays[ym]
@@ -2068,7 +2107,11 @@ internal fun Engine.goalNowNeed(
 
         fun partSpend(part: MonthPart): Long {
             val before = if (anchor != null && anchor.ym == ym) {
-                partItemizedOn(part, profile.ops, anchor).v + partUnknownOn(part, reconcileByDay, anchor).v
+                // Покупки, записанные заранее, уже входят в plannedSpends ниже. В факте до
+                // наблюдения их не повторяем, иначе одна трата считалась бы дважды.
+                val factOps = profile.ops.filter { it.id.v !in advanceOpIds }
+                partItemizedOn(part, factOps, anchor, profile.accounts).v +
+                    partUnknownOn(part, reconcileByDay, anchor).v
             } else {
                 0L
             }
@@ -2597,7 +2640,7 @@ internal fun Engine.goalNowNeed(
                 // Счёт дохода виден в ленте (`B-115`): пусто значит «счёт не указан», а не «Карта».
                 Flow(it.date, FlowKind.INCOME, it.title, it.amount, it.ref, incomeAccount(it.ref, it.date)?.v)
             } +
-                monthObligations.map { obligationFlow(it) } +
+                monthObligations.filter { it.ref !in advanceOpSpendRefs }.map { obligationFlow(it) } +
                 // Вхождения трат и переводов это дневник: они видны в ленте, но денег не двигают.
                 seriesIn(mb.ym)
                     // Погашение карты по расписанию в ленту не идёт: его строка уже стоит
@@ -2646,6 +2689,7 @@ internal fun Engine.goalNowNeed(
             d.ym, schedule, remainderPass.strategy?.goalsByMonth,
         )
             .filter { it.date == d && !facts.containsKey(it.ref to it.date) }
+            .filter { it.ref !in advanceOpSpendRefs }
             .map { obligationFlow(it) }
         income + obligations
     }

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.Engine
+import com.wolfpaw.consigliere.core.engine.MonthBudget
 import com.wolfpaw.consigliere.core.engine.goalEndForecast
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -111,6 +112,14 @@ fun GoalsSheet(
  * досрочка, цели и налоги не входят (`B-152`). Сумма складывается по трём ближайшим месяцам плана,
  * а не умножается с одного. Своё число жизни заменяет план во всех трёх месяцах.
  */
+internal fun cushionFreeMoney(month: MonthBudget?): Kop {
+    if (month == null) return Kop(0)
+    // Плановая покупка входит и в обязательства, и в лимит жизни. Возвращаем только покрытую
+    // лимитом часть, иначе «свободно в месяц» уменьшается на покупку дважды.
+    val covered = minOf(month.plannedSpendSum.v, month.level.v)
+    return Kop(month.incomeSum.v - month.obligationSum.v - month.level.v + covered)
+}
+
 @Composable
 internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
     val profile = state.profile ?: return
@@ -119,7 +128,7 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
     val months = cushion?.months.orEmpty()
     val need = cushion?.need ?: Kop(0)
     val own = cushion?.ownLife
-    val free = month?.let { Kop(it.incomeSum.v - it.obligationSum.v - it.level.v) } ?: Kop(0)
+    val free = cushionFreeMoney(month)
     // Копилка в чужой валюте входит в рубли только по курсу на дату экрана.
     val savings = Kop(
         profile.accounts.filter { it.savings }.sumOf {
