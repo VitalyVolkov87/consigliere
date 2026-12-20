@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.JobId
+import com.wolfpaw.consigliere.core.model.PayslipFact
 import com.wolfpaw.consigliere.core.payroll.Payslip
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -31,8 +32,15 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 @Composable
 fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Unit) {
     val slip = state.engine?.payslip(jobId, ym)
+    val fact = state.engine?.payslipFact(jobId, ym)
     val job = state.profile?.jobs?.firstOrNull { it.id == jobId }
     ExplainSheet("Листок за " + monthTitle(ym.m) + " " + ym.y, onClose) {
+        // Если за месяц есть факт расчётного листка, показываем строки документа: командировки,
+        // доплаты и годовая премия в общую формулу оклада не входят (B-680).
+        if (fact != null) {
+            PayslipFactBody(job?.name.orEmpty(), fact)
+            return@ExplainSheet
+        }
         if (slip == null || job == null) {
             KitLabel("Листка за этот месяц нет")
             return@ExplainSheet
@@ -91,6 +99,41 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
     }
 }
 
+/** Листок, перенесённый из документа: все строки начислений, НДФЛ и выплаты как в оригинале. */
+@Composable
+private fun PayslipFactBody(jobName: String, fact: PayslipFact) {
+    KitCard {
+        if (jobName.isNotBlank()) KitTitle(jobName)
+        KitLabel("Строки начислений, НДФЛ и выплаты перенесены из расчётного листка за этот месяц.")
+    }
+    KitCard {
+        KitTitle("Начислено")
+        fact.lines.forEachIndexed { i, line ->
+            Row2(line.title, rub(line.amount), "payslip-fact-line-$i")
+        }
+        Row2("Всего начислено", rub(fact.gross), "payslip-gross", strong = true)
+    }
+    KitCard {
+        KitTitle("Удержано")
+        Row2("НДФЛ", rub(fact.ndfl), "payslip-ndfl")
+        Row2("На руки", rub(com.wolfpaw.consigliere.core.Kop(fact.gross.v - fact.ndfl.v)), "payslip-net", strong = true)
+    }
+    if (fact.payments.isNotEmpty()) {
+        KitCard {
+            KitTitle("Выплачено по листку")
+            fact.payments.forEachIndexed { i, pay ->
+                Row2(payDayText(pay.date) + " · " + pay.title, rub(pay.amount), "payslip-fact-payment-$i")
+            }
+        }
+    }
+    Text(
+        "Листок показан по факту. Будущие месяцы считаются по условиям работы и отпускам.",
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        color = Kit.Muted,
+        fontSize = KitType.Small.sp,
+    )
+}
+
 @Composable
 private fun Row2(title: String, value: String, tag: String, strong: Boolean = false) {
     Column(Modifier.fillMaxWidth().testTag(tag), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -100,4 +143,3 @@ private fun Row2(title: String, value: String, tag: String, strong: Boolean = fa
 }
 
 private fun rub(k: com.wolfpaw.consigliere.core.Kop): String = rubText(k) + "\u00A0₽"
-

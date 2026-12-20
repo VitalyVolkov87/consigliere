@@ -542,6 +542,32 @@ data class ClosedPart(val start: Date, val end: Date, val allotted: Kop, val clo
 @Serializable
 data class MainChange(val date: Date, val was: Kop, val became: Kop, val reason: String)
 
+/** Строка начисления в расчётном листке: как она названа в документе и сколько начислено. */
+@Serializable
+data class PayslipFactLine(val title: String, val amount: Kop)
+
+/** Выплата из расчётного листка: дата, короткое название и сумма на руки. */
+@Serializable
+data class PayslipFactPayment(val date: Date, val title: String, val amount: Kop)
+
+/**
+ * Факт расчётного листка за месяц (решение владельца 20.12, `B-680`).
+ *
+ * Нужен, когда бухгалтерия начислила не так, как считает общий расчёт: командировки, доплаты,
+ * льготы, годовая премия. Такой листок показывается строками документа, а не пересчитывается.
+ * Будущие месяцы и вся лента доходов по-прежнему считаются движком; выплаты закреплены `facts`.
+ * Схема файла 66.
+ */
+@Serializable
+data class PayslipFact(
+    val job: JobId,
+    val ym: YearMonth,
+    val gross: Kop,
+    val ndfl: Kop,
+    val lines: List<PayslipFactLine> = emptyList(),
+    val payments: List<PayslipFactPayment> = emptyList(),
+)
+
 /** Платёж или доход по расписанию. */
 @Serializable
 data class Bill(
@@ -2162,6 +2188,8 @@ data class Profile(
     val prepay: Kop = Kop(0),
     /** Факты по плановым строкам: реальные суммы вместо расчётных. */
     val facts: List<Fact> = emptyList(),
+    /** Факты расчётных листков: строки начислений, НДФЛ и выплаты месяца (`B-680`). */
+    val payslipFacts: List<PayslipFact> = emptyList(),
     /** Удержания из выплат: алименты, исполнительные листы, взносы. */
     val withholdings: List<Withholding> = emptyList(),
     /** Доходы сверх работы: подработка, аренда, пособие. */

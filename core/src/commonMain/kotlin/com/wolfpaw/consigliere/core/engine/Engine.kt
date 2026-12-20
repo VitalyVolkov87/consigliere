@@ -739,6 +739,10 @@ class Engine(
     fun payslip(jobId: JobId, ym: YearMonth): com.wolfpaw.consigliere.core.payroll.Payslip? =
         profile.jobs.firstOrNull { it.id == jobId }?.let { book.slip(it, ym) }
 
+    /** Факт расчётного листка за месяц: строки документа важнее расчётной формулы (B-680). */
+    fun payslipFact(jobId: JobId, ym: YearMonth): com.wolfpaw.consigliere.core.model.PayslipFact? =
+        profile.payslipFacts.firstOrNull { it.job == jobId && it.ym == ym }
+
     /** Отпускные работы: сколько дней, средний дневной заработок, начислено, НДФЛ и дата выплаты (4.13). */
     fun vacationPays(jobId: JobId): List<com.wolfpaw.consigliere.core.payroll.VacationPay> =
         profile.jobs.firstOrNull { it.id == jobId }?.let { book.vacationPays(it) }.orEmpty()
