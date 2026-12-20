@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.core.model
+package com.wolfpaw.consigliere.core.model
 
 import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
@@ -2193,6 +2193,17 @@ data class Profile(
      * движок берёт его как есть и не поднимает из-за роста ёмкости (FIN-LEVEL).
      */
     val levelTerms: List<LevelTerm> = emptyList(),
+    /**
+     * Выравнивать ли деньги по месяцам (решение владельца 20.12, `B-677`).
+     *
+     * null значит «выбор ещё не сделан»: старые файлы и учебный профиль считаются по-прежнему,
+     * без пересчёта прошлых чисел. true включает ровную жизнь с учётом сверки: с текущего месяца,
+     * а если в нём уже была сверка, со следующего, сумма на жизнь одна и та же, пока её выдерживает
+     * запас. false отключает выравнивание:
+     * свободные траты месяца равны всему, что в нём осталось после обязательных платежей.
+     * Схема файла 65.
+     */
+    val alignMoney: Boolean? = null,
     /** История минимального остатка на жизнь: записи «с даты сумма». Пусто значит «не задан» (B-614). */
     val minFreeTerms: List<MinFreeTerm> = emptyList(),
     /**

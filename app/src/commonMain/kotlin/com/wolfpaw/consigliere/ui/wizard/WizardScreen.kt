@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.ui.wizard
+package com.wolfpaw.consigliere.ui.wizard
 
 import androidx.compose.foundation.background
 import com.wolfpaw.consigliere.ui.screens.money.dateText
@@ -330,6 +330,8 @@ private fun ResultStep(draft: WizardDraft, asOf: Date, onDone: (Profile) -> Stri
             // Тема из черновика: вопрос стоит на самом итоге, выбор виден сразу (`B-142`).
             theme = draft.theme,
             onTheme = { kind -> WizardDraftStore.change { d -> d.copy(theme = kind) } },
+            alignMoney = draft.alignMoney,
+            onAlignMoney = { value -> WizardDraftStore.change { d -> d.copy(alignMoney = value) } },
             onOpen = {
                 // «Открыть» пишет профиль одной операцией и стирает черновик: следующий проход с начала.
                 // Стирание черновика живёт в одном месте с записью профиля (AppState.openAfterWizard).

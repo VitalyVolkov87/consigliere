@@ -1631,7 +1631,7 @@ internal fun Engine.goalNowNeed(
             profile.observations.map { it.date }.filter { it.ym == asOf.ym }.distinct()
                 .associateWith { d -> plannedLifeSpentBy(baseCurrent, d, baseAt) }
         }
-        val finalPlan = buildPlan(
+        var finalPlan = buildPlan(
             levels, capacityBase, { ym -> rec.moneyDelta(ym) },
             monthFlows, rec.correctionByPart,
             deltaDays = deltaDays,
@@ -1639,6 +1639,76 @@ internal fun Engine.goalNowNeed(
             lifeBeforeObs = lifeBeforeObs,
             reconcileByDay = rec.reconcileByDay,
         )
+
+        // Выравнивание денег по месяцам (решение владельца 20.12, B-677). Прошлые месяцы и месяц
+        // последней сверки не пересчитываются: выбор действует с текущего месяца, а если в нём уже
+        // была сверка, со следующего.
+        // true: заново считаем ровную жизнь от денег на начало этого месяца и всех будущих остатков.
+        // Ёмкость без поправок сверки не знает, что денег после сверки меньше, поэтому старый уровень
+        // обрезался остатком месяца и свободные траты плавали вслед за доходом.
+        // false: не откладываем с жирных месяцев. Каждый месяц тратит всё, что в нём осталось
+        // после обязательных платежей; запаса к следующему месяцу не остаётся.
+        val align = profile.alignMoney
+        if (align != null) {
+            // Новый расчёт начинается с текущего месяца. Если в нём уже была сверка, он остаётся
+            // прежним, а выравнивание вступает со следующего месяца: факт сверки не пересчитываем.
+            val lastObsYm = profile.observations.maxOfOrNull { it.date.ym }
+            val anchorYm = maxOf(asOf.ym, lastObsYm?.next() ?: asOf.ym, profile.startMonth)
+            val anchor = months.indexOfFirst { it >= anchorYm }.let { if (it < 0) months.size else it }
+            if (anchor < months.size) {
+                val newLevels = levels.toMutableList()
+                val newCaps = MutableList(months.size) { i -> capacityBase.getOrNull(i) ?: capacityBase.last() }
+                if (align) {
+                    val end = if (anchor < normMonths.size) normMonths.size.coerceAtMost(months.size) else months.size
+                    val flows = (anchor until end).map { i ->
+                        val ym = months[i]
+                        Kop(freeFlow(ym).v + rec.moneyDelta(ym).v)
+                    }
+                    val smoothed = planMonths(flows, finalPlan[anchor].moneyStart)
+                    for (k in smoothed.indices) {
+                        newLevels[anchor + k] = smoothed[k].life
+                        newCaps[anchor + k] = smoothed[k]
+                    }
+                    // За горизонтом нормы жизнь остаётся последней ровной, как и раньше.
+                    for (i in anchor + smoothed.size until months.size) {
+                        newLevels[i] = smoothed.last().life
+                        newCaps[i] = smoothed.last()
+                    }
+                } else {
+                    var money = finalPlan[anchor].moneyStart
+                    for (i in anchor until months.size) {
+                        val ym = months[i]
+                        val flow = monthFlows.getValue(ym)
+                        val remainder = Kop(
+                            incomeSum(ym).v - flow.obligationSum.v + rec.moneyDelta(ym).v +
+                                flow.transferDelta.v + cardOwnGain(ym).v,
+                        )
+                        val planned = flow.obligations.filter { it.ref in oneOffSpendRefs }.sumOf { it.amount.v }
+                        val available = money.v + remainder.v + planned
+                        val life = Kop(available.coerceAtLeast(0L))
+                        newLevels[i] = life
+                        newCaps[i] = PlanMonth(
+                            moneyStart = money,
+                            remainder = remainder,
+                            life = life,
+                            capacity = Kop(available),
+                            short = available < 0L,
+                            narrowMonths = 1,
+                            plannedSpend = Kop(planned),
+                        )
+                        money = Kop(money.v + remainder.v + minOf(planned, life.v) - life.v)
+                    }
+                }
+                finalPlan = buildPlan(
+                    newLevels, newCaps, { ym -> rec.moneyDelta(ym) },
+                    monthFlows, rec.correctionByPart,
+                    deltaDays = deltaDays,
+                    rework = true,
+                    lifeBeforeObs = lifeBeforeObs,
+                    reconcileByDay = rec.reconcileByDay,
+                )
+            }
+        }
 
         val policy = profile.remainderPolicy
         val free = LinkedHashMap<YearMonth, Kop>(months.size)

@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.ui.wizard
+package com.wolfpaw.consigliere.ui.wizard
 
 import androidx.compose.runtime.getValue
 import com.wolfpaw.consigliere.ui.kit.Months
@@ -623,6 +623,8 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i, start, today)?.let { if (it.account == null) it.copy(account = cashId) else it } },
         // Тема из вопроса на итоге (`B-142`): до ответа на итоге человек видел тему по умолчанию.
         theme = theme,
+        // Выбор с итога мастера (B-677): выравнивать деньги по месяцам или тратить остаток месяца.
+        alignMoney = alignMoney,
         // Новый профиль начинает с пустых блоков «Целей» (слова владельца 02.12, `B-261`):
         // человек сам решает, что у него есть, и включает это чек-боксом.
         goalBlocks = emptyList(),

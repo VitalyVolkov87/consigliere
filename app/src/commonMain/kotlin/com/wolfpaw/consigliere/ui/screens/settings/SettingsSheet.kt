@@ -644,7 +644,24 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
     val p = state.profile ?: return
     KitCard {
         // Ручной уровень жизни убран (B-615): ровная жизнь считается по ёмкости. Здесь остались
-        // минимальный остаток на жизнь и судьба остатка месяца.
+        // выравнивание денег (B-677), минимальный остаток на жизнь и судьба остатка месяца.
+        val align = p.alignMoney != false
+        KitSwitchRow(
+            "Выравнивать деньги",
+            align,
+            Modifier.testTag("settings-align-money"),
+        ) { value ->
+            state.edit { profile -> profile.copy(alignMoney = value) }
+        }
+        KitLabel(
+            if (align) {
+                "Да: свободные траты одинаковые. Жирный месяц откладывает запас, тонкий тратит его. " +
+                    "Если в этом месяце уже была сверка, новый расчёт вступит со следующего месяца."
+            } else {
+                "Нет: каждый месяц тратит свой остаток после обязательных платежей. Запаса на тонкие " +
+                    "месяцы не будет, суммы свободных трат будут следовать за доходом."
+            },
+        )
         val month = state.engine?.plan?.firstOrNull { it.ym == state.asOf.ym }
         if (month != null) {
             KitRow(

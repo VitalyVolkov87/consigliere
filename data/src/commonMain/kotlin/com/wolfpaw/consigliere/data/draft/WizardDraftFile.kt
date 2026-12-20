@@ -1,4 +1,4 @@
-﻿package com.wolfpaw.consigliere.data.draft
+package com.wolfpaw.consigliere.data.draft
 
 import kotlinx.serialization.Serializable
 import com.wolfpaw.consigliere.core.model.Account
@@ -133,8 +133,10 @@ object WizardDraftCodec {
      * Четырнадцатая версия: у карточки источника есть счёт для дохода и пенсии, а место в мастере
      * может быть внутри ветки работы (волна 252, `B-516`). Черновик тринадцатой версии читается
      * списком источников без ветки, счёт не выбран: доход идёт на «Наличные», как раньше.
+     * Пятнадцатая версия: выбор «выравнивать деньги по месяцам» (`B-677`). Черновик четырнадцатой
+     * версии читается с включённым выравниванием: это обычное поведение расчёта.
      */
-    const val SCHEMA = 14
+    const val SCHEMA = 15
 
     /** Первая схема черновика: ниже неё номеров нет, файл с нулём это порча (`B-489`). */
     const val SCHEMA_MIN = 1
