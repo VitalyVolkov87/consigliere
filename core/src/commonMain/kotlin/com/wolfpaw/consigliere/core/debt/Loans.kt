@@ -219,7 +219,7 @@ data class LoanMonth(
  * Разовая досрочка, доведённая до своей даты: сколько денег ушло именно в этот день.
  * Сумма может быть меньше записанной: больше остатка не платят.
  */
-data class OncePayment(val date: Date, val amount: Kop) {
+data class OncePayment(val date: Date, val amount: Kop, val account: AccountId? = null) {
     init { require(amount.v > 0) { "движение досрочки должно быть положительным: $amount" } }
 }
 
@@ -298,8 +298,9 @@ fun loanSchedule(
     // следующему по общему порядку стратегии. Иначе сумма чужой очереди достаётся постороннему долгу.
     val queueCarry = HashMap<LoanId, Long>()
     // Разовая досрочка меньше банковского минимума: банк её не принимает, и она ждёт своего кредита
-    // в следующем месяце, пока не наберётся вместе со следующей (`B-478`).
-    val onceCarry = HashMap<LoanId, Long>()
+    // в следующем месяце, пока не наберётся вместе со следующей (`B-478`). Суммы хранятся по счетам:
+    // у перенесённых досрочек может быть разный источник, и при оплате его нельзя терять.
+    val onceCarry = HashMap<LoanId, LinkedHashMap<AccountId?, Long>>()
     // Был ли у кредита долг хоть в каком-то месяце (`B-448`). По этому признаку решается, освобождать ли
     // платёж после закрытия: кредит, который был нулевым с самого начала, ничего не освобождает,
     // а закрытый кредит освобождает свой платёж каждый месяц: платить его больше не нужно.
@@ -334,13 +335,20 @@ fun loanSchedule(
             fun payOnce(opened: Date? = null) {
                 // Накопленная прошлыми месяцами разовая досрочка этого кредита: вносится, когда доросла
                 // до минимума банка или закрывает долг целиком (`B-478`).
-                val waiting = onceCarry[l.id] ?: 0L
+                val waitingParts = onceCarry[l.id]
+                val waiting = waitingParts?.values?.sum() ?: 0L
                 if (waiting > 0L && bal[i] > 0L) {
                     val x = minOf(waiting, bal[i])
                     if (x >= l.prepayMinimumOn(ym.first).v || x >= bal[i]) {
+                        var left = x
+                        waitingParts!!.forEach { (account, amount) ->
+                            if (left <= 0L) return@forEach
+                            val pay = minOf(amount, left)
+                            oncePaid[i] += OncePayment(prepay.dayIn(l, ym), Kop(pay), account)
+                            left -= pay
+                        }
                         bal[i] -= x
                         eachPre[i] += x
-                        oncePaid[i] += OncePayment(prepay.dayIn(l, ym), Kop(x))
                         onceCarry.remove(l.id)
                     }
                 }
@@ -359,29 +367,47 @@ fun loanSchedule(
                             else -> 0L
                         }
                         val total = bal[i] + extra
+                        var left = total
+                        onceCarry.remove(l.id)?.forEach { (account, amount) ->
+                            if (left <= 0L) return@forEach
+                            val pay = minOf(amount, left)
+                            oncePaid[i] += OncePayment(o.date, Kop(pay), account)
+                            left -= pay
+                        }
+                        if (left > 0L) oncePaid[i] += OncePayment(o.date, Kop(left), o.account ?: l.account)
                         bal[i] = 0L
                         closedHere[i] = true
                         eachInt[i] += extra
                         interest += extra
                         eachPre[i] += total
-                        oncePaid[i] += OncePayment(o.date, Kop(total))
                         if (o.date > payDate && o.effect == PrepayEffect.PAYMENT) latePaid = true
                         return@forEach
                     }
                     // Накопленное прошлыми месяцами идёт в один платёж с новой досрочкой (`B-478`).
-                    val x = minOf(o.amount.v + (onceCarry[l.id] ?: 0L), bal[i])
+                    val carried = onceCarry[l.id]
+                    val carriedTotal = carried?.values?.sum() ?: 0L
+                    val x = minOf(o.amount.v + carriedTotal, bal[i])
                     // Меньше минимума банк частичную досрочку не принимает: сумма ждёт следующего
                     // месяца и вносится вместе с ним. Остаток долга меньше минимума проходит
                     // всегда: это полное закрытие.
                     if (x > 0L && x < l.prepayMinimumOn(ym.first).v && x < bal[i]) {
-                        onceCarry[l.id] = x
+                        val parts = carried ?: LinkedHashMap<AccountId?, Long>().also { onceCarry[l.id] = it }
+                        val account = o.account ?: l.account
+                        parts[account] = (parts[account] ?: 0L) + o.amount.v
                         return@forEach
                     }
                     if (x > 0L) {
+                        var left = x
+                        carried?.forEach { (account, amount) ->
+                            if (left <= 0L) return@forEach
+                            val pay = minOf(amount, left)
+                            oncePaid[i] += OncePayment(o.date, Kop(pay), account)
+                            left -= pay
+                        }
+                        if (left > 0L) oncePaid[i] += OncePayment(o.date, Kop(left), o.account ?: l.account)
                         onceCarry.remove(l.id)
                         bal[i] -= x
                         eachPre[i] += x
-                        oncePaid[i] += OncePayment(o.date, Kop(x))
                         if (o.date > payDate && o.effect == PrepayEffect.PAYMENT) latePaid = true
                     }
                 }
@@ -449,7 +475,7 @@ fun loanSchedule(
                 early.forEach { o ->
                     val x = minOf(want(o, owed), left)
                     if (x > 0L) {
-                        oncePaid[i] += OncePayment(o.date, Kop(x))
+                        oncePaid[i] += OncePayment(o.date, Kop(x), o.account ?: l.account)
                         left -= x
                     }
                 }
@@ -658,7 +684,7 @@ fun loanSchedule(
             Kop(policyApplied),
             Kop(freed),
             queueLeft = queueCarry.mapValues { (_, v) -> Kop(v) },
-            onceLeft = onceCarry.mapValues { (_, v) -> Kop(v) },
+            onceLeft = onceCarry.mapValues { (_, parts) -> Kop(parts.values.sum()) },
             carryOver = Kop(carry),
         )
     }

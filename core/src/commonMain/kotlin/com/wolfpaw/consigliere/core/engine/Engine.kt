@@ -367,7 +367,9 @@ class Engine(
         once = profile.oneOffs
             .filter { it.kind == OneOffKind.PREPAY && it.loan != null && (it.amount.v > 0L || it.full) }
             .map {
-                com.wolfpaw.consigliere.core.debt.OncePrepay(it.id.v, it.date, it.loan!!, it.amount, it.full, it.effect)
+                com.wolfpaw.consigliere.core.debt.OncePrepay(
+                    it.id.v, it.date, it.loan!!, it.amount, it.full, it.effect, it.linkedAccount(profile),
+                )
             },
     )
 
@@ -801,7 +803,7 @@ class Engine(
         strategyGoals: Map<YearMonth, List<Obligation>>? = null,
     ): List<Obligation> {
         if (ym < profile.startMonth) return emptyList()
-        return buildList {
+        val raw = buildList {
             profile.bills.filter { it.active(ym) }.forEach { b ->
                 val day = ym.day(b.day)
                 val amount = b.amountOn(day)
@@ -818,15 +820,31 @@ class Engine(
             sched.firstOrNull { it.ym == ym }?.rows?.forEach { row ->
                 val loan = profile.loans.first { it.id == row.loan }
                 if (row.pay.v > 0L) add(Obligation(ym.day(loan.dayOn(ym.first)), "Платёж: ${loan.name}", row.pay, "loan:${loan.id}", loan.account))
-                // Досрочка встаёт в свою дату: у разовой она из записи, у регулярной из настроек.
-                // Одна дата даёт одну строку, чтобы две досрочки в один день не задвоили ссылку.
-                val byDate = LinkedHashMap<Date, Long>()
-                row.once.forEach { o -> byDate[o.date] = (byDate[o.date] ?: 0L) + o.amount.v }
+                // Досрочка встаёт в свою дату. Счёт входит в ключ: разовые досрочки с разных счетов
+                // и регулярная со счёта кредита остаются отдельными строками, и остатки не врут.
+                val byAccount = LinkedHashMap<Pair<Date, AccountId?>, Long>()
+                row.once.forEach { o ->
+                    val key = o.date to (o.account ?: loan.account)
+                    byAccount[key] = (byAccount[key] ?: 0L) + o.amount.v
+                }
                 val regular = row.prepay.v - row.once.sumOf { it.amount.v }
                 val regularDay = prepay.dayIn(loan, ym)
-                if (regular > 0L) byDate[regularDay] = (byDate[regularDay] ?: 0L) + regular
-                byDate.forEach { (at, sum) ->
-                    if (sum > 0L) add(Obligation(at, "Досрочно: ${loan.name}", Kop(sum), "prepay:${loan.id}", loan.account))
+                if (regular > 0L) {
+                    val key = regularDay to loan.account
+                    byAccount[key] = (byAccount[key] ?: 0L) + regular
+                }
+                byAccount.forEach { (key, sum) ->
+                    if (sum > 0L) {
+                        add(
+                            Obligation(
+                                key.first,
+                                "Досрочно: ${loan.name}",
+                                Kop(sum),
+                                "prepay:${loan.id}",
+                                key.second,
+                            ),
+                        )
+                    }
                 }
             }
             addAll(cardObligations(ym))
@@ -837,13 +855,34 @@ class Engine(
             if (strategyGoals != null) addAll(strategyGoals[ym].orEmpty()) else addAll(goalObligations(ym, sched))
             addAll(topupObligations(ym))
         }.filter { it.date >= profile.startDate }
-            // Факт обязательства всегда положительный: знак ставит только показ. Старые файлы могли
-            // записать минус, поэтому читаем по модулю, а не показываем «−−9 177».
-            .map { o ->
-                facts[o.ref to o.date]?.let {
-                    o.copy(amount = Kop(kotlin.math.abs(it.amount.v)), date = it.movedTo ?: o.date)
-                } ?: o
+        // Факт обязательства всегда положительный: знак ставит только показ. Старые файлы могли
+        // записать минус, поэтому читаем по модулю, а не показываем «−−9 177». Если у одной ссылки
+        // в этот день несколько счетов, делим сумму факта между строками пропорционально расчёту:
+        // иначе каждая строка взяла бы весь факт и удвоила бы платёж.
+        // Группируем только строки, у которых есть факт: в обычном месяце фактов нет, и общий
+        // groupBy на каждом пересчёте плана заметно замедлял бы расчёт. Без фактов вовсе не
+        // создаём ни одной лишней пары ключей: это тот же путь, что был до деления по счетам.
+        val applied = if (facts.isEmpty()) raw else buildList {
+            val emitted = HashSet<Pair<String, Date>>()
+            for (o in raw) {
+                val key = o.ref to o.date
+                val fact = facts[key]
+                if (fact == null) {
+                    add(o)
+                } else if (emitted.add(key)) {
+                    val lines = raw.filter { it.ref == o.ref && it.date == o.date }
+                    val total = kotlin.math.abs(fact.amount.v)
+                    val sum = lines.sumOf { it.amount.v }.coerceAtLeast(1L)
+                    var given = 0L
+                    lines.forEachIndexed { i, line ->
+                        val share = if (i == lines.lastIndex) total - given else total * line.amount.v / sum
+                        given += share
+                        add(line.copy(amount = Kop(share), date = fact.movedTo ?: line.date))
+                    }
+                }
             }
+        }
+        return applied
             .filter { it.amount.v != 0L }
             .filter { it.date.ym == ym }
             .sortedBy { it.date }

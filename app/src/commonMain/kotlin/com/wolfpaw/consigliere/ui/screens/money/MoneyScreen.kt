@@ -194,13 +194,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val pastOpen = state.moneyPastOpen
     // Записи без счёта (решение владельца 30.11, `B-156`): сводка считается один раз на профиль,
     // а не на каждый кадр: в большом профиле это 10 000 разовых операций.
-    val unbound = remember(state.profile) {
-        state.profile?.let { unboundOf(it) } ?: com.wolfpaw.consigliere.core.engine.Unbound(emptyList())
+    val unbound = remember(state.profile, state.asOf.ym) {
+        state.profile?.let { unboundOf(it, state.asOf.ym) } ?: com.wolfpaw.consigliere.core.engine.Unbound(emptyList())
     }
     // Любой открытый лист закрывает главное: под ним ни дерева доступности, ни клавиатурного
     // фокуса (`B-171`, `B-189`). Окна подтверждения сюда не входят: они живут поверх листа
     // и закрывают его только на время вопроса.
-    val sheetOpen = opOpen || accountsOpen ||
+    val sheetOpen = opOpen || accountsOpen || attachOpen || restMove != null ||
         setAsideOpen || warnCard != null || shortTransfer != null || searchOpen ||
         editOp != null || flowInfo != null || slipOf != null ||
         seriesEdit != null || explain != null

@@ -63,6 +63,7 @@ enum class PrepayStrategy {
  * вместе с условиями (требование владельца, пункт 27).
  * [effect]: что уменьшает досрочка, срок ([PrepayEffect.TERM], платёж прежний) или платёж
  * ([PrepayEffect.PAYMENT], срок прежний).
+ * [account]: счёт, с которого уходит эта досрочка; null значит счёт кредита.
  */
 data class OncePrepay(
     val id: String,
@@ -71,6 +72,7 @@ data class OncePrepay(
     val amount: Kop = Kop(0),
     val full: Boolean = false,
     val effect: PrepayEffect = PrepayEffect.TERM,
+    val account: AccountId? = null,
 ) {
     init { require(full || amount.v > 0) { "разовая досрочка без суммы и без полного погашения: $id" } }
 }

@@ -154,7 +154,7 @@ fun AccountsSheet(
             ) { adding = true }
             if (onlyKind == null) {
                 // Сводка «Без счёта» (решение владельца 29.11, `B-115`): что ещё не привязано и что с этим делать.
-                val unbound = unboundOf(profile)
+                val unbound = unboundOf(profile, state.asOf.ym)
                 if (!unbound.empty) {
                     KitCard {
                         KitTitle(UNBOUND_TITLE)

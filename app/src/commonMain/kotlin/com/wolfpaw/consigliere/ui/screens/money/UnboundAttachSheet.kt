@@ -12,8 +12,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.engine.bindAccount
+import com.wolfpaw.consigliere.core.engine.linkedAccount
+import com.wolfpaw.consigliere.core.engine.unboundIncomes
+import com.wolfpaw.consigliere.core.engine.unboundOneOffs
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
+import com.wolfpaw.consigliere.core.model.OneOffKind
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -50,7 +56,7 @@ internal class UnboundItem(
  * Правило сводки то же, что у `unboundOf`: работа, доходы, пенсии, платежи, кредиты, цели,
  * разовые и включённый вычет. Выключенный вычет ничего не приносит, и привязывать его нечего.
  */
-internal fun unboundItems(profile: Profile): List<UnboundItem> = buildList {
+internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym): List<UnboundItem> = buildList {
     profile.jobs.filter { it.account == null }.forEach { job ->
         add(
             UnboundItem(
@@ -62,7 +68,7 @@ internal fun unboundItems(profile: Profile): List<UnboundItem> = buildList {
             ),
         )
     }
-    profile.incomes.filter { it.account == null }.forEach { income ->
+    unboundIncomes(profile, ym).forEach { income ->
         add(
             UnboundItem(
                 title = income.name.ifBlank { "Доход" },
@@ -117,18 +123,21 @@ internal fun unboundItems(profile: Profile): List<UnboundItem> = buildList {
             ),
         )
     }
-    profile.oneOffs.filter { it.account == null && it.kind != com.wolfpaw.consigliere.core.model.OneOffKind.INCOME }
-        .forEach { one ->
-            add(
-                UnboundItem(
-                    title = one.title.ifBlank { "Разовая" },
-                    kind = "Разовая",
-                    amount = rubText(one.amount) + "\u00A0₽",
-                    account = one.account,
-                    assign = { p, a -> p.copy(oneOffs = p.oneOffs.map { if (it.id == one.id) it.copy(account = a) else it }) },
-                ),
-            )
-        }
+    unboundOneOffs(profile).forEach { one ->
+        add(
+            UnboundItem(
+                title = one.title.ifBlank {
+                    if (one.kind == OneOffKind.INCOME) "Разовый доход" else "Разовая"
+                },
+                kind = "Разовая",
+                amount = rubText(one.amount) + "\u00A0₽",
+                account = one.linkedAccount(profile),
+                assign = { p, a ->
+                    p.copy(oneOffs = p.oneOffs.map { if (it.id == one.id) it.bindAccount(a) else it })
+                },
+            ),
+        )
+    }
     val deduction = profile.deduction
     if (deduction.enabled && deduction.account == null) {
         add(
@@ -152,7 +161,7 @@ internal fun unboundItems(profile: Profile): List<UnboundItem> = buildList {
 @OptIn(ExperimentalLayoutApi::class)
 internal fun UnboundAttachSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val items = unboundItems(profile)
+    val items = unboundItems(profile, state.asOf.ym)
     val accounts = profile.accountsInDisplayOrder()
     ExplainSheet("Привязать к счёту", onClose) {
         if (items.isEmpty()) {

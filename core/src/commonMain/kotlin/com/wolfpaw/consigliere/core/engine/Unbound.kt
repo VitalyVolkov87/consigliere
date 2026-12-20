@@ -1,5 +1,8 @@
 package com.wolfpaw.consigliere.core.engine
 
+import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.IncomeSource
 import com.wolfpaw.consigliere.core.model.OneOff
 import com.wolfpaw.consigliere.core.model.OneOffKind
 import com.wolfpaw.consigliere.core.model.Profile
@@ -37,24 +40,46 @@ data class Unbound(val parts: List<UnboundKind>) {
 }
 
 /**
- * Разовая операция знает свой счёт: трата, досрочка и погашение карты берут деньги со счёта,
- * разовый доход приходит на счёт. Пустое поле значит «из общей суммы».
+ * Разовая операция знает свой счёт: трата и погашение карты берут деньги со счёта, разовый доход
+ * приходит на счёт. У разовой досрочки свой счёт сильнее счёта кредита, а без него она идёт со счёта
+ * кредита: этот же счёт видит расчёт. Пустое поле значит «из общей суммы».
  */
-private fun OneOff.hasAccount(): Boolean = when (kind) {
-    OneOffKind.INCOME -> to != null
-    OneOffKind.SPEND, OneOffKind.PREPAY, OneOffKind.CARD_PAY -> account != null
+fun OneOff.linkedAccount(profile: Profile): AccountId? = when (kind) {
+    OneOffKind.INCOME -> to
+    OneOffKind.PREPAY -> account ?: loan?.let { id -> profile.loans.firstOrNull { it.id == id }?.account }
+    OneOffKind.SPEND, OneOffKind.CARD_PAY -> account
 }
 
+/**
+ * Привязать разовую запись к счёту по правилу её вида: доход меняет счёт получения, остальные
+ * виды меняют счёт списания. Поле выбирается здесь, чтобы экран привязки не правил не тот счёт.
+ */
+fun OneOff.bindAccount(account: AccountId): OneOff = when (kind) {
+    OneOffKind.INCOME -> copy(to = account)
+    OneOffKind.SPEND, OneOffKind.PREPAY, OneOffKind.CARD_PAY -> copy(account = account)
+}
+
+/** Разовые записи, у которых ещё не выбран счёт. Один список для сводки и экрана привязки. */
+fun unboundOneOffs(profile: Profile): List<OneOff> = profile.oneOffs.filter { it.linkedAccount(profile) == null }
+
+/**
+ * Доходы, у которых на месяц [ym] нет счёта: его мог задать не только базовый параметр, но и
+ * история изменений. Смотрим тот же `accountOn`, что и расчёт: будущая запись не скрывает
+ * отсутствие счёта сегодня, а уже начавшая действовать привязка не просит привязать снова.
+ */
+fun unboundIncomes(profile: Profile, ym: YearMonth = profile.startDate.ym): List<IncomeSource> =
+    profile.incomes.filter { it.accountOn(ym) == null }
+
 /** Сводка «Без счёта» по профилю: работы, доходы, пенсии, платежи, кредиты, цели, разовые и вычет. */
-fun unboundOf(profile: Profile): Unbound {
+fun unboundOf(profile: Profile, ym: YearMonth = profile.startDate.ym): Unbound {
     val parts = listOf(
         UnboundKind("Работа", profile.jobs.count { it.account == null }),
-        UnboundKind("Доходы", profile.incomes.count { it.account == null }),
+        UnboundKind("Доходы", unboundIncomes(profile, ym).size),
         UnboundKind("Пенсии", profile.pensions.count { it.account == null }),
         UnboundKind("Платежи", profile.bills.count { it.account == null }),
         UnboundKind("Кредиты", profile.loans.count { it.account == null }),
         UnboundKind("Цели", profile.goals.count { it.account == null }),
-        UnboundKind("Разовые", profile.oneOffs.count { !it.hasAccount() }),
+        UnboundKind("Разовые", unboundOneOffs(profile).size),
         // Вычет считается, только когда он включён: выключенный ничего не приносит и привязывать нечего.
         UnboundKind("Вычет", if (profile.deduction.enabled && profile.deduction.account == null) 1 else 0),
     )
