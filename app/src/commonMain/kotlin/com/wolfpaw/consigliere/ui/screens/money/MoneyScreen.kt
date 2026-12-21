@@ -164,6 +164,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     var accountsOpen by remember { mutableStateOf(false) }
     // Лист «Доход, нужно, отложено» (B-51): причина отложенного и таблица по месяцам.
     var setAsideOpen by remember { mutableStateOf(false) }
+    // Подтверждение планового возврата перехвата (B-675): полное погашение карты на дату возврата.
+    var repayOpen by remember { mutableStateOf(false) }
     // Нехватка на счёте (B-52): лист с шагами расчёта и готовый перевод из него.
     // Открытое дело ленты предупреждений (решение владельца 02.12, пункт 6): null значит «закрыто».
     var warnCard by remember { mutableStateOf<WarnCard?>(null) }
@@ -203,7 +205,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val sheetOpen = opOpen || accountsOpen || attachOpen || restMove != null ||
         setAsideOpen || warnCard != null || shortTransfer != null || searchOpen ||
         editOp != null || flowInfo != null || slipOf != null ||
-        seriesEdit != null || explain != null
+        seriesEdit != null || explain != null || repayOpen
     // Фокус снимается с кнопки закрытого слоя: лист это новый уровень, и человек с клавиатурой
     // начинает с него, а не с команды, которую он уже не видит.
     val focus = LocalFocusManager.current
@@ -369,6 +371,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     onPickPeriod = { pickPart(it) },
                     onPickMonth = { pickPart(null) },
                     onExplain = { explain = it },
+                    onPlanRepay = { repayOpen = true },
                 )
             }
             // Единственная запись стоит сразу под бюджетом: её видно на первом кадре, не листая ленту.
@@ -504,6 +507,18 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             )
         },
     )
+    // Возврат перехвата (B-675): тот же лист записи, что и «Погасить весь долг» карты, только
+    // сумма не числом на дату возврата, а полным погашением. Траты до срока войдут в неё сами.
+    val repayDate = spendable?.takeIf { it.isBorrowing }?.repayBy
+    if (repayOpen && repayDate != null) {
+        OpSheet(
+            state = state,
+            asOf = state.asOf,
+            startType = OpType.CARD_PAY,
+            startFull = true,
+            startDay = repayDate,
+        ) { repayOpen = false }
+    }
     if (setAsideOpen) SetAsideSheet(state.plan, now.ym) { setAsideOpen = false }
     warnCard?.let { card ->
         WarnPage(
@@ -747,6 +762,7 @@ private fun LifeCard(
     onPickPeriod: (Int?) -> Unit,
     onPickMonth: () -> Unit,
     onExplain: (ExplainTarget) -> Unit,
+    onPlanRepay: () -> Unit = {},
 ) {
     // В текущем месяце период показан сразу, в прошлых и будущих он появляется только по нажатию на полосу.
     val currentMonth = now.today.ym == now.ym
@@ -775,7 +791,7 @@ private fun LifeCard(
         MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
         // Исключение владельца 20.12: кредитка не свободные траты. Предупреждаем только когда
         // своих после обязательных платежей не осталось и приходится перехватить до зарплаты.
-        if (currentMonth && spendable != null) SpendableWarning(spendable)
+        if (currentMonth && spendable != null) SpendableWarning(spendable, onPlanRepay)
     }
 }
 

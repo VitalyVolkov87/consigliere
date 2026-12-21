@@ -108,8 +108,9 @@ internal fun Engine.fullPayDates(acc: Account): List<Date> = cardPays
      * Сумма берётся из строки закрытия графика, а не хранится числом: новая трата до дня платежа
      * попадает в долг, и сумма вырастает сама. Второго расчёта нет.
      */
-internal fun Engine.fullPayAmount(acc: Account, date: Date): Kop =
-        cardRowsFor(acc, date).lastOrNull { it.date == date }?.payment ?: Kop(0)
+    internal fun Engine.fullPayAmount(acc: Account, date: Date): Kop =
+        // Горизонт на месяц вперёд: строка закрытия встаёт в ближайший день платежа после неё.
+        cardRowsFor(acc, date.plusMonths(1)).lastOrNull { it.date == date }?.payment ?: Kop(0)
 
     /**
      * Погашения карты с заданной суммой плюс переводы на карту и кэшбэк: без полных, у тех сумма
@@ -149,10 +150,11 @@ internal fun Engine.cardPurchases(acc: Account): List<CardPurchase> = cardBuys[a
      * Снятия едут в график одним списком: их тело идёт под ставку снятия, комиссия под обычную.
      * Записанные покупки идут туда же и растят долг в свой день.
      */
-internal fun Engine.cardRowsFor(acc: Account, until: Date): List<CardRow> {
+internal fun Engine.cardRowsFor(acc: Account, until: Date, extraClosing: Date? = null): List<CardRow> {
         val card = acc.card ?: return emptyList()
         val extras = fixedCardPayoffs(acc)
-        val closings = fullPayDates(acc)
+        // Пробный день закрытия нужен, чтобы показать сумму полного погашения до его записи (B-675).
+        val closings = (fullPayDates(acc) + listOfNotNull(extraClosing)).distinct().sorted()
         val draws = cashAdvances(acc)
         val buys = cardPurchases(acc)
         val cuts = profile.observationsOf(acc.id)
@@ -197,7 +199,7 @@ internal fun Engine.cardRowsFor(acc: Account, until: Date): List<CardRow> {
         rows += cardSchedule(
             card, debt, from, until, extras,
             graceFrom = profile.startDate, cash = draws, cashOpen = cashOpen,
-            purchases = buys, purchaseOpen = buyOpen,
+            purchases = buys, purchaseOpen = buyOpen, closings = closings,
         )
         return rows
     }

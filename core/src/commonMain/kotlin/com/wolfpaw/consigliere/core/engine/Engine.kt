@@ -1116,6 +1116,15 @@ class Engine(
     fun cardDebtOn(account: Account, d: Date): Kop = cardDebtOnCalc(account, d)
 
     /**
+     * Сколько нужно, чтобы закрыть карту [account] в день [d], если запланировать полное погашение.
+     * Сумма считается по графику на эту дату: траты до неё и проценты входят сами (B-675).
+     */
+    fun cardFullPayOn(account: Account, d: Date): Kop =
+        if (d < profile.startDate) Kop(0)
+        // Горизонт на месяц вперёд: строка закрытия встаёт в ближайший день платежа после неё.
+        else cardRowsFor(account, d.plusMonths(1), extraClosing = d).lastOrNull { it.date == d }?.payment ?: Kop(0)
+
+    /**
      * Сумма из валюты счёта в рубли по курсу на дату: так суммы разных валют входят в план.
      * Курса нет вовсе: счёт не входит в суммы (FIN-RATE), поэтому и рублёвая сумма нулевая,
      * а не один к одному.

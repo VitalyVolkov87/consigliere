@@ -1,6 +1,8 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.engine.Spendable
 import com.wolfpaw.consigliere.ui.kit.Kit
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.rubText
@@ -119,17 +122,30 @@ private fun reservedCaption(s: Spendable): String {
 
 /** Предупреждение о перехвате или нехватке: показывается только в исключительном случае. */
 @Composable
-internal fun SpendableWarning(s: Spendable) {
+internal fun SpendableWarning(s: Spendable, onPlanRepay: (() -> Unit)? = null) {
     val message = spendableWarningText(s) ?: return
-    KitText(
-        message,
+    Column(
         Modifier
             .fillMaxWidth()
             .background(Kit.Warn.copy(alpha = 0.13f), RoundedCornerShape(Kit.RadiusSmall))
             .padding(10.dp)
             .testTag("now-borrow-warning"),
-        color = Kit.Warn,
-        size = KitType.Label,
-        lineHeight = KitType.NoteLine,
-    )
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        KitText(
+            message,
+            color = Kit.Warn,
+            size = KitType.Label,
+            lineHeight = KitType.NoteLine,
+        )
+        val repay = s.repayBy
+        if (s.isBorrowing && repay != null && onPlanRepay != null) {
+            KitQuietButton(
+                text = "Погасить долг карты на " + dayMonth(repay),
+                modifier = Modifier.fillMaxWidth().testTag("now-plan-repay"),
+                description = "Погасить долг карты на " + dayMonth(repay) + ". Откроется подтверждение",
+                onClick = onPlanRepay,
+            )
+        }
+    }
 }

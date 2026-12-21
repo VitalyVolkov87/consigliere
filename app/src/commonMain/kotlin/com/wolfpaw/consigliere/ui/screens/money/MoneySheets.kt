@@ -328,6 +328,8 @@ fun OpSheet(
     startCard: AccountId? = null,
     startAmount: Kop? = null,
     startDay: Date? = null,
+    /** Лист открыт из возврата перехвата (B-675): сразу «Погасить весь долг» на дату возврата. */
+    startFull: Boolean = false,
     onSaved: (Op) -> Unit = {},
     /** Вход в сценарий дохода: он тоже считает копию профиля и ничего не пишет (`B-58`). */
     /**
@@ -342,7 +344,7 @@ fun OpSheet(
     var type by remember { mutableStateOf(startType) }
     var amountText by remember { mutableStateOf(startAmount?.let { rubText(it) } ?: "") }
     // Погасить карту целиком: сумма не задаётся, её посчитает день платежа (`B-260`).
-    var fullPay by remember { mutableStateOf(false) }
+    var fullPay by remember { mutableStateOf(startFull) }
     // Погасить кредит целиком (`B-477`): сумма закрытия считается в движке на выбранную дату.
     var fullLoan by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
@@ -450,6 +452,14 @@ fun OpSheet(
     }
     val payLimit = if (payDebt != null && parsed != null) cardPayLimit(payDebt, Kop(parsed)) else null
     val payOver = payLimit?.let { cardPayHint(it) }
+    // Сколько стоит закрыть карту на выбранную дату: для режима «Погасить весь долг» (B-675).
+    val fullCardAmount = if (fullCardPay && payCard != null) {
+        state.engine?.let { e ->
+            cardDebtInCurrency(e.cardFullPayOn(payCard, day), payCard.currency, currency, profile.rates, day)
+        }
+    } else {
+        null
+    }
     // Перевод с карты это снятие (решение 25.11): комиссия по условиям снятия и проценты по ставке снятия.
     val transferCard = if (type == OpType.TRANSFER) {
         profile.accounts.firstOrNull { it.id == account && it.kind == Account.Kind.CREDIT_CARD }
@@ -489,7 +499,8 @@ fun OpSheet(
                     // Сумма стоит отдельной строкой: в подписи кнопки она теряла цифры на узком экране.
                     if (fullCardPay) {
                         KitText(
-                            "Весь долг на " + dateLabel(day),
+                            "Весь долг на " + dateLabel(day) +
+                                (fullCardAmount?.let { ": " + moneyText(it.v, currency) } ?: ""),
                             color = Kit.Muted,
                             size = KitType.Label,
                             lineHeight = KitType.NoteLine,
