@@ -49,7 +49,9 @@ import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.engine.Spendable
 import com.wolfpaw.consigliere.core.engine.spendableOn
+import com.wolfpaw.consigliere.core.fmtMinor
 import com.wolfpaw.consigliere.core.fmtPpm
+import com.wolfpaw.consigliere.core.minorDigitsOf
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
@@ -196,7 +198,7 @@ private fun lastObservation(profile: Profile, id: AccountId, on: Date): Observat
 internal fun draftOf(rows: List<BalanceRow>): MutableMap<String, String> =
     mutableStateMapOf<String, String>().apply {
         rows.forEach { row ->
-            put(amountKey(row.account.id), rubText(row.prefill))
+            put(amountKey(row.account.id), fmtMinor(row.prefill.v, row.account.currency))
             if (row.foreign) put(rateKey(row.account.id), row.ratePrefill)
         }
     }
@@ -213,9 +215,19 @@ internal fun rateKey(id: AccountId): String = id.v + "/rate"
  * Минус впереди означает, что счёт ушёл в минус: такая карта бывает (Банк · карта −70 000 ₽),
  * и без знака разница на карточке выходила вдвое больше, а сохранение записало бы плюс вместо минуса.
  */
-internal fun amountOf(text: String): Kop? {
+internal fun amountOf(text: String, currency: String = Currencies.rub.code): Kop? {
     if (text.isBlank()) return null
     val negative = isNegative(text)
+    // У йены и воны нет мелких разрядов (B-673): «1000» это 1000 единиц, а не 10,00.
+    // Дробная часть для них ошибка ввода, а не копейки.
+    if (minorDigitsOf(currency) == 0) {
+        val digits = text.filter { it.isDigit() }
+        if (digits.isEmpty()) return null
+        if (text.any { it == ',' || it == '.' }) return null
+        val value = digits.toLongOrNull() ?: return null
+        if (value == 0L) return Kop(0)
+        return Kop(if (negative) -value else value)
+    }
     // parseRubText уже сохраняет знак: второй раз его переворачивать нельзя.
     parseRubText(text)?.let { return it }
     val digits = text.filter { it.isDigit() }
@@ -265,7 +277,7 @@ internal fun observationsForAll(
     newId: () -> ObservationId,
 ): List<Observation> = rows.map { row ->
     val acc = row.account
-    val main = amountOf(draft[amountKey(acc.id)].orEmpty())
+    val main = amountOf(draft[amountKey(acc.id)].orEmpty(), acc.currency)
     if (acc.kind == Account.Kind.CREDIT_CARD) {
         val available = main ?: row.prefill
         val debt = Kop((row.limit.v - available.v).coerceAtLeast(0L))
@@ -357,7 +369,7 @@ internal fun BalanceCards(
                     },
                     onMatch = {
                         // «Совпало» это не пустое поле: остаток равен тому, что мы думали, и его надо записать.
-                        onEdit(amountKey(row.account.id), rubText(row.prefill))
+                        onEdit(amountKey(row.account.id), fmtMinor(row.prefill.v, row.account.currency))
                         onTouch(row.account.id)
                     },
                     monthlyWithoutIncome = hintOf(row.account.id),
@@ -496,6 +508,7 @@ internal fun BalanceCard(
             text = draft[amountKey(acc.id)].orEmpty(),
             estimate = row.estimate,
             tag = "reconcile-diff-" + acc.id.v,
+            currency = acc.currency,
         )
         // Слова владельца 05.12 (`B-313`): число остаётся, под ним причина и действие. Счёт с платежами
         // без дохода и без переводов показывает, сколько с него уходит, и предлагает перевод.
@@ -528,8 +541,8 @@ internal fun BalanceCard(
  * отличается на эту сумму, а не узнаёт после записи факта. Пустое поле разницы не показывает.
  */
 @Composable
-private fun DiffLine(text: String, estimate: Kop, tag: String) {
-    val diff = balanceDiff(text, estimate) ?: return
+private fun DiffLine(text: String, estimate: Kop, tag: String, currency: String = Currencies.rub.code) {
+    val diff = balanceDiff(text, estimate, currency) ?: return
     // Ноль не показываем: строка «расхождение 0 ₽» на каждом счёте это шум, а не сообщение.
     if (diff.v == 0L) return
     Row(
@@ -537,7 +550,12 @@ private fun DiffLine(text: String, estimate: Kop, tag: String) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("расхождение", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Small.sp)
-        Text(signedRub(diff), color = deltaColor(diff), fontSize = KitType.Body.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            signedAmount(diff, currency),
+            color = deltaColor(diff),
+            fontSize = KitType.Body.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
         // Слово рядом с числом объясняет направление: минус значит, что приложение посчитало больше,
         // чем лежит в банке. Без него человек не понимает, в какую сторону расходится (пункт 8).
         Text(
@@ -1063,8 +1081,8 @@ internal fun editedObservation(observation: Observation, isCard: Boolean, shown:
     }
 
 /** Разница введённого и расчётного: null значит «поле пустое, счёт не проверен». */
-internal fun balanceDiff(text: String, estimate: Kop): Kop? {
-    val typed = amountOf(text) ?: return null
+internal fun balanceDiff(text: String, estimate: Kop, currency: String = Currencies.rub.code): Kop? {
+    val typed = amountOf(text, currency) ?: return null
     return Kop(typed.v - estimate.v)
 }
 
@@ -1110,12 +1128,12 @@ internal fun HistoryBody(
                         editText = editText,
                         onEditStart = {
                             editing = entry.observation.id.v
-                            editText = rubText(entry.shown)
+                            editText = fmtMinor(entry.shown.v, entry.currency)
                             hint = null
                         },
                         onEditText = { text -> editText = text },
                         onEditSave = {
-                            val fresh = amountOf(editText)
+                            val fresh = amountOf(editText, entry.currency)
                             if (fresh == null) {
                                 hint = "Сумма не разобрана: пишите 12 000 или 12000,50."
                             } else {
@@ -1216,6 +1234,7 @@ private fun HistoryRow(
                     onValueChange = onEditText,
                     description = "Новая сумма ввода остатка",
                     tag = "reconcile-history-edit-" + o.id.v,
+                    currency = entry.currency,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1278,6 +1297,13 @@ private fun partOf(state: AppState, start: Date): MonthPart? =
     state.plan.firstNotNullOfOrNull { month -> month.parts.firstOrNull { it.start == start } }
 
 private fun signedRub(k: Kop): String = if (k.v > 0L) "+" + rubText(k) + "\u00A0₽" else rubText(k) + "\u00A0₽"
+
+/** Разница в валюте счёта: у рубля прежний вид, у йены и воны без копеек и со своим знаком. */
+private fun signedAmount(k: Kop, currency: String): String {
+    if (Currencies.code(currency) == Currencies.rub.code) return signedRub(k)
+    val body = fmtMinor(k.v, currency) + "\u00A0" + com.wolfpaw.consigliere.core.signOf(currency)
+    return if (k.v > 0L) "+" + body else body
+}
 
 private fun deltaColor(k: Kop): Color = when {
     k.v < 0L -> Kit.Danger

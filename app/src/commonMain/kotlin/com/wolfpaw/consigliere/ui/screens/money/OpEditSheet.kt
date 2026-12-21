@@ -99,7 +99,10 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
     var askDelete by remember(op.id) { mutableStateOf(false) }
     var calendarOpen by remember(op.id) { mutableStateOf(false) }
 
-    val accounts = accountsFor(profile, op.account)
+    val accounts = accountsFor(profile, op.account).let { list ->
+        // Снятие бывает только с карты: чужой счёт в списке сломал бы вид записи (B-673).
+        if (op.kind == OpKind.CARD_CASH) list.filter { it.kind == Account.Kind.CREDIT_CARD } else list
+    }
     val parsedDate = parseDateText(dateInput)
     val shownName = noteText.trim().ifBlank { category.ifBlank { "Запись" } }
     // Сумма записи живёт в валюте её счёта: у долларового счёта это доллары, а не копейки.
@@ -141,8 +144,9 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                             category = category,
                             categoryId = com.wolfpaw.consigliere.core.model.categoryIdFor(p, category),
                             note = noteText.trim(),
-                            // Перевод с карты это снятие: комиссия считается заново по новой сумме и дате.
-                            fee = transferFee(p.accounts.firstOrNull { it.id == account }, sum),
+                            // Комиссия есть только у снятия и перевода с карты: у траты или дохода
+                            // правка не должна рисовать чужую комиссию снятия (B-673).
+                            fee = feeAfterEdit(op.kind, p.accounts.firstOrNull { it.id == account }, sum, day),
                             // Правка это новое решение человека: снимок курса берётся по новому счёту и дате.
                             ratePpm = com.wolfpaw.consigliere.core.rateSnapshot(p.rates, currency, day),
                         )
@@ -304,10 +308,18 @@ internal fun currencyChangeHint(newCurrency: String): String =
  * Комиссия перевода после правки: у карты-источника комиссия снятия по её условиям,
  * у обычного счёта комиссии нет. Ноль вместо старой комиссии, чтобы правка суммы её не сохраняла.
  */
-private fun transferFee(source: Account?, sum: Kop): Kop {
+private fun transferFee(source: Account?, sum: Kop, on: Date): Kop {
     val terms = source?.takeIf { it.kind == Account.Kind.CREDIT_CARD }?.card ?: return Kop(0)
-    return com.wolfpaw.consigliere.core.model.cashWithdrawal(terms, sum).fee
+    // Условия комиссии на день записи: смена тарифа позже прошлое не переписывает (B-673).
+    return com.wolfpaw.consigliere.core.model.cashWithdrawal(terms, sum, on).fee
 }
+
+/** Комиссия после правки: она есть только у снятия и перевода с карты, у остальных видов ноль. */
+internal fun feeAfterEdit(kind: OpKind, source: Account?, sum: Kop, on: Date): Kop =
+    when (kind) {
+        OpKind.CARD_CASH, OpKind.TRANSFER -> transferFee(source, sum, on)
+        else -> Kop(0)
+    }
 
 /**
  * Счета для правки: те же, что при записи (накопления жизнь не трогает), плюс счёт самой записи.

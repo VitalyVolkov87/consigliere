@@ -448,6 +448,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     onTogglePast = { state.moneyPastOpen = !state.moneyPastOpen },
                     onOp = { op -> editOp = op },
                     onFlow = { f -> flowInfo = f },
+                    onAttach = { attachOpen = true },
                 )
             }
             item { Spacer(Modifier.height(10.dp)) }
@@ -1557,6 +1558,7 @@ private fun FeedLineView(
     onTogglePast: () -> Unit,
     onOp: (Op) -> Unit,
     onFlow: (Flow) -> Unit,
+    onAttach: () -> Unit = {},
 ) {
     when (line) {
         is FeedLine.PastCollapsed -> Row(
@@ -1601,9 +1603,9 @@ private fun FeedLineView(
             val future = f.date > now.today
             if (f.kind == FlowKind.INCOME) {
                 // Доходная строка открывает тот же лист, что расходная: правятся одинаково (K12).
-                FlowLine(f, future, profile?.accounts.orEmpty()) { onFlow(f) }
+                FlowLine(f, future, profile?.accounts.orEmpty(), onAttach) { onFlow(f) }
             } else {
-                FlowLine(f, future, profile?.accounts.orEmpty()) { onFlow(f) }
+                FlowLine(f, future, profile?.accounts.orEmpty(), onAttach) { onFlow(f) }
             }
         }
 
@@ -1685,12 +1687,17 @@ internal fun incomeAccountLine(accounts: List<Account>, account: String?): Strin
     return "по расчёту · " + name
 }
 
+/** Счёт дохода не найден в профиле: строке нужен переход к привязке (B-695). */
+internal fun incomeAccountMissing(accounts: List<Account>, account: String?): Boolean =
+    account != null && accounts.none { it.id.v == account }
+
 /** Плановая строка: доход или обязательство. Знак суммы ставит только показ. */
 @Composable
 private fun FlowLine(
     f: Flow,
     planned: Boolean,
     accounts: List<Account>,
+    onAttach: () -> Unit = {},
     onClick: () -> Unit = {},
 ) {
     val income = f.kind == FlowKind.INCOME
@@ -1724,6 +1731,16 @@ private fun FlowLine(
         Column(Modifier.weight(1f)) {
             Text(title, color = if (planned) Kit.Soft else Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(sub, color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (f.kind == FlowKind.INCOME && incomeAccountMissing(accounts, f.account)) {
+                Text(
+                    "Привязать",
+                    color = Kit.Accent,
+                    fontSize = KitType.Small.sp,
+                    modifier = Modifier
+                        .testTag("flow-attach-" + f.ref)
+                        .accessibleClick(onClick = onAttach, description = "Привязать доход к счёту"),
+                )
+            }
         }
         Text(
             factText(f.kind, f.amount),

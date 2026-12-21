@@ -50,7 +50,9 @@ fun MonthBudget.moneyOn(d: Date): Kop {
     if (d < ym.first) return moneyStart
     if (d >= ym.last) return moneyEnd
     val cash = cashOnDays()
-    return Kop(cash[d.d] - plannedLifeSpentBy(this, d) { day -> cash[day.d.coerceIn(0, cash.lastIndex)] })
+    val life = plannedLifeSpentBy(this, d) { day -> cash[day.d.coerceIn(0, cash.lastIndex)] }
+    val correction = correctionByDay.getOrNull(d.d)?.v ?: 0L
+    return Kop(cash[d.d] - life + correction)
 }
 
 /**

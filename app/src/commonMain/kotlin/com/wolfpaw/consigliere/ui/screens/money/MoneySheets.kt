@@ -569,6 +569,8 @@ fun OpSheet(
                             hint = "Выберите кредит: досрочке нужен адресат"
                         } else if (type == OpType.CASH && cardTarget == null) {
                             hint = "Выберите карту: снимать не с чего"
+                        } else if (type == OpType.CARD_PAY && cardTarget == null) {
+                            hint = "Выберите карту: погашать нечего"
                         } else if (type == OpType.TRANSFER && transfer == null) {
                             hint = "Перевод между разными валютами без курса не записывается: сначала добавьте курс"
                         } else if (

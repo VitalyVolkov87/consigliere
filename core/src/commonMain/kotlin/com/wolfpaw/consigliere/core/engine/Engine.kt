@@ -259,6 +259,12 @@ data class MonthBudget(
      * [plan] и показываются в «потрачено» того месяца, даже если он ещё не наступил.
      */
     val plannedSpends: List<Obligation> = emptyList(),
+    /**
+     * Поправка сверки по дням месяца: [correctionByDay][d] это накопленная поправка с 1-го числа
+     * по день d включительно (B-669). Нужна `moneyOn` промежуточных дней; у прошлых месяцев пусто,
+     * там поправка уже в конце месяца.
+     */
+    val correctionByDay: List<Kop> = emptyList(),
 ) {
     /** Разовые покупки этого месяца: сумма, которая уже потрачена из свободного лимита (B-613). */
     val plannedSpendSum: Kop get() = Kop(plannedSpends.sumOf { it.amount.v })
@@ -1987,6 +1993,7 @@ internal fun Engine.goalNowNeed(
             // B-594 (решение владельца 18.12): лимит периода не больше денег на счетах до следующего
             // прихода. Деньги дня это начало месяца, поправка сверки, доходы минус обязательства,
             // переводы и свои деньги карты по этот день включительно. Прошлое не пересчитываем.
+            var dayCorrections: List<Kop> = emptyList()
             val cashDays = if (ym < asOf.ym) null else {
                 // Разовые покупки уже внутри лимита жизни, поэтому в деньгах для раздачи по частям
                 // их не вычитаем ещё раз: лимит части это и есть деньги на жизнь вместе с покупкой.
@@ -1998,11 +2005,14 @@ internal fun Engine.goalNowNeed(
                     arr[arr.lastIndex] += delta(ym).v
                 } else {
                     var acc = 0L
+                    val cumulative = LongArray(ym.last.d + 1)
                     for (d in 1..ym.last.d) {
                         acc += dd[d]
                         arr[d] += acc
+                        cumulative[d] = acc
                     }
                     arr[arr.lastIndex] += delta(ym).v - acc
+                    dayCorrections = cumulative.map { Kop(it) }
                 }
                 arr
             }
@@ -2054,6 +2064,7 @@ internal fun Engine.goalNowNeed(
                 correctionByPart = corrections.filterKeys { it.ym == ym },
                 moneyDelta = delta(ym),
                 plannedSpends = plannedSpends,
+                correctionByDay = dayCorrections,
             )
             money = planMonth.moneyEnd
         }
@@ -2481,7 +2492,12 @@ internal fun Engine.goalNowNeed(
                 val before = reconciliation.moneyDeltaByMonth
                     .filterKeys { it < m.ym }
                     .values.sumOf { it.v }
-                val own = if (date >= m.ym.last) reconciliation.moneyDelta(m.ym).v else 0L
+                // Внутри месяца поправка уже видна по дням (B-669), в конце месяца это вся delta.
+                val own = if (date >= m.ym.last) {
+                    reconciliation.moneyDelta(m.ym).v
+                } else {
+                    m.correctionByDay.getOrNull(date.d)?.v ?: 0L
+                }
                 return m.moneyOn(date).v - before - own
             }
             val planMove = withoutCorrections(monthAtD, d) - withoutCorrections(monthAtLast, last.date)
@@ -2496,9 +2512,9 @@ internal fun Engine.goalNowNeed(
         if (d.ym > plan.last().ym) return plan.last().moneyEnd
         // В последний день месяца moneyOn отдаёт moneyEnd, где поправка сверки уже есть.
         if (d == d.ym.last) return Kop(month.moneyOn(d).v - pendingMoney(d).v)
-        // Внутри месяца поправка сверки относится к месяцу целиком, а не к дню наблюдения:
-        // сверка на ту же дату считает её так же, иначе два числа на один вопрос расходятся.
-        return Kop(month.moneyOn(d).v + reconciliation.moneyDelta(d.ym).v - pendingMoney(d).v)
+        // Сверки на дату [d] ещё не было: поправка месяца из будущего наблюдения сюда не входит
+        // (B-669). После первой сверки работает ветка выше, где факт уже содержит поправку.
+        return Kop(month.moneyOn(d).v - pendingMoney(d).v)
     }
 
     /**
