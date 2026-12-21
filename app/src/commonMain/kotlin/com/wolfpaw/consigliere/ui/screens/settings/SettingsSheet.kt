@@ -80,6 +80,7 @@ fun SettingsSheet(
     onProfiles: () -> Unit = {},
     onLevel: () -> Unit = {},
     onRemainder: () -> Unit = {},
+    onV09: () -> Unit = {},
     /**
      * Заголовок с кнопкой назад. У вкладки «Настройки» его нет: вкладки это верхний уровень,
      * полоса разделов уже показывает, где человек, а назад ведут нижние вкладки и системная кнопка.
@@ -120,6 +121,10 @@ fun SettingsSheet(
             // карточка «Деньги месяца» на «Целях».
             LevelCard(state, onLevel, onRemainder)
             StartDateCard(state, onConfirmEarlier = { startAsk = it })
+            KitCard {
+                KitRow("Расчёт 0.9", Modifier.testTag("v09-open"), onClick = onV09)
+                KitLabel("Опытный расчёт по ТЗ 2.0: предел месяца, сверка и доли. Главный экран пока живёт по прежним правилам.")
+            }
             KitCard {
                 KitTitle("Тема")
                 val theme = state.profile?.theme ?: ThemeKind.SYSTEM

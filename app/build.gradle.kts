@@ -134,7 +134,7 @@ android {
         targetSdk = 35
         // Ставится рядом с прежней версией: можно сравнить обе на одних данных.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "0.3.0"
+        versionName = System.getenv("VERSION_NAME") ?: "0.9.0"
     }
     // Ключ WolfPaw приходит из секретов GitHub: тем же ключом подписан прошлый выпуск,
     // поэтому телефон не считает приложение чужим. Без ключа сборка остаётся неподписанной.

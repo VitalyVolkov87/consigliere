@@ -111,6 +111,7 @@ private fun DataSettingsScreen(
                 onProfiles = onProfiles,
                 onLevel = { onOpen(Section.LEVEL) },
                 onRemainder = { onOpen(Section.REMAINDER) },
+                onV09 = { onOpen(Section.V09) },
                 showHeader = false,
             )
         }
@@ -151,6 +152,7 @@ private fun SectionView(
         Section.MONTH_REPORT -> SpendReportSheet(state, close)
         Section.CURRENCIES -> CurrenciesSheet(state, close)
         Section.INVEST -> InvestSheet(state, close)
+        Section.V09 -> V09Screen(state, close)
         is Section.Part -> DataPartScreen(
             state = state,
             jump = opened.jump,
@@ -726,6 +728,7 @@ internal sealed interface Section {
     data object MONTH_REPORT : Section
     data object CURRENCIES : Section
     data object INVEST : Section
+    data object V09 : Section
     data object PROFILES : Section
 
     /** Одна из пяти главных частей: свой экран со своими карточками. */
