@@ -42,8 +42,14 @@ object BackupPolicy {
      * Копия месяца «2026-11» повторяет последнее сохранение своего месяца (`B-497`), поэтому внутри
      * месяца она свежее любой дневной и стоит выше них. По алфавиту было наоборот: точка в
      * «2026-11.json» больше дефиса в «2026-11-28.json», и список показывал сверху самую старую копию.
+     *
+     * Копии заменённого профиля `replaced-*` не имеют даты в имени (`B-729`). Они встают ниже
+     * всех датированных копий, а не выше: иначе «самая свежая копия» оказывалась чужой и старой.
      */
-    fun freshFirst(all: List<String>): List<String> = all.sortedByDescending(::dateKey)
+    fun freshFirst(all: List<String>): List<String> {
+        val (dated, other) = all.partition { isDaily(it) || isMonthly(it) }
+        return dated.sortedByDescending(::dateKey) + other
+    }
 
     /**
      * Ключ даты копии: «2026-11-28.json» как есть, «2026-11.json» тридцать вторым числом месяца.

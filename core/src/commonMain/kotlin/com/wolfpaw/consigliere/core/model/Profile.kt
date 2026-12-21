@@ -131,17 +131,20 @@ data class Account(
     /** История по возрастанию даты. */
     private val accountHistory: List<AccountChange> get() = changes.sortedBy { it.from }
 
-    /** Ставка на остаток, действующая в день [d]. */
-    fun rateOn(d: Date): Bp = accountHistory.lastOrNull { it.from <= d }?.rateBp ?: rateBp
+    /**
+     * Ставка на остаток, действующая в день [d]. Пустое поле записи значит «не менялось»,
+     * поэтому берётся последняя запись, где ставка заполнена (`B-722`).
+     */
+    fun rateOn(d: Date): Bp = accountHistory.lastOrNull { it.from <= d && it.rateBp != null }?.rateBp ?: rateBp
 
-    /** Лимит карты, действующий в день [d]. */
-    fun limitOn(d: Date): Kop = accountHistory.lastOrNull { it.from <= d }?.limit ?: limit
+    /** Лимит карты, действующий в день [d]: последняя запись с заполненным лимитом. */
+    fun limitOn(d: Date): Kop = accountHistory.lastOrNull { it.from <= d && it.limit != null }?.limit ?: limit
 
-    /** Галочка накоплений, действующая в день [d]. */
-    fun savingsOn(d: Date): Boolean = accountHistory.lastOrNull { it.from <= d }?.savings ?: savings
+    /** Галочка накоплений, действующая в день [d]: последняя запись с заполненной галочкой. */
+    fun savingsOn(d: Date): Boolean = accountHistory.lastOrNull { it.from <= d && it.savings != null }?.savings ?: savings
 
-    /** Валюта счёта, действующая в день [d]. */
-    fun currencyOn(d: Date): String = accountHistory.lastOrNull { it.from <= d }?.currency ?: currency
+    /** Валюта счёта, действующая в день [d]: последняя запись с заполненной валютой. */
+    fun currencyOn(d: Date): String = accountHistory.lastOrNull { it.from <= d && it.currency != null }?.currency ?: currency
 
     /** Кэшбэк карты, действующий в день [d]: история счёта, история условий карты или основной. */
     fun cashbackOn(d: Date): Cashback? =
@@ -448,6 +451,15 @@ data class Cycle(
     val nightActive: Boolean get() = nightMinutes > 0 && nightBp.v > 0
 }
 
+/** График работы с даты [from]: режим, почасовая оплата и цикл смен. Режим действует с первого числа месяца. */
+@Serializable
+data class JobSchedule(
+    val from: Date,
+    val mode: WorkMode = WorkMode.FIVE,
+    val hourly: Boolean = false,
+    val cycle: Cycle = Cycle(),
+)
+
 /** Работа: история условий, отпуска, больничные, стаж, базы налога. */
 @Serializable
 data class Job(
@@ -484,10 +496,19 @@ data class Job(
      * поэтому ни одна сумма книги не меняется (схема файла 33).
      */
     val account: AccountId? = null,
+    /**
+     * История графика работы. Пустой список значит старый файл или новая работа: действуют поля
+     * [mode], [hourly] и [cycle]. Иначе каждая запись действует до следующей, а первая хранит
+     * прежний график, поэтому смена режима не пересчитывает прошлое.
+     */
+    val scheduleHistory: List<JobSchedule> = emptyList(),
 ) {
     init {
         require(terms.isNotEmpty()) { "у работы нет ни одного условия" }
         require(terms.zipWithNext().all { (a, b) -> a.from < b.from }) { "условия работы должны идти по возрастанию даты" }
+        require(scheduleHistory.zipWithNext().all { (a, b) -> a.from < b.from }) {
+            "история графика работы должна идти по возрастанию даты"
+        }
     }
 
     /** Условия, действующие на дату: последняя запись с from не позже даты. */

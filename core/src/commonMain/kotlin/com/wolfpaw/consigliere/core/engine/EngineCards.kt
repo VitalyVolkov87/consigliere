@@ -241,7 +241,7 @@ internal fun Engine.cardPaymentsCalc(id: AccountId): List<CardRow> = cardRows[id
      * ([CardMoney.available]): кредит плюс свои деньги.
      */
 internal fun Engine.cardMoneyOnCalc(account: Account, d: Date): CardMoney =
-        CardMoney(debt = cardDebtOn(account, d), own = cardOwnOn(account, d), limit = account.limit).netted()
+        CardMoney(debt = cardDebtOn(account, d), own = cardOwnOn(account, d), limit = account.limitOn(d)).netted()
 
     /**
      * Сколько своих денег на картах прибавилось за месяц: переплата погашений, которая не сгорает.
@@ -392,7 +392,18 @@ internal fun Engine.tailInterest(
             }
         }
         // Снятие в льготу сначала только сидит в долге, а счёт дней открывает отдельным событием.
-        val moves = ArrayList<CashTail>()
+        // Покупка со сроком льготы не приносит процентов до срока (`B-718`): её тело ждёт в отдельной
+        // корзине и переходит в процентный долг только в свой срок, если к тому дню не погашено.
+        class TailMove(
+            val date: Date,
+            val amount: Long,
+            val kind: CashMoveKind,
+            val deadline: Date? = null,
+            val release: Boolean = false,
+        )
+        class GraceBucket(var amount: Long, val deadline: Date)
+        val buckets = ArrayList<GraceBucket>()
+        val moves = ArrayList<TailMove>()
         val firstDay = anchor == profile.startDate
         cashAdvances(account)
             .filter {
@@ -401,20 +412,35 @@ internal fun Engine.tailInterest(
             .forEach { draw ->
                 val start = cashAccrualFrom(card, profile.startDate, draw.date)
                 val inGrace = start > draw.date
-                moves += CashTail(draw.date, draw.rise.v, if (inGrace) CashMoveKind.GRACE_DRAW else CashMoveKind.DRAW)
-                if (inGrace && start <= d) moves += CashTail(start, 0L, CashMoveKind.START)
+                moves += TailMove(draw.date, draw.rise.v, if (inGrace) CashMoveKind.GRACE_DRAW else CashMoveKind.DRAW)
+                if (inGrace && start <= d) moves += TailMove(start, 0L, CashMoveKind.START)
             }
         cardPurchases(account)
             .filter { it.date <= d && (it.date > anchor || (firstDay && it.date == anchor)) }
-            .forEach { buy -> moves += CashTail(buy.date, buy.amount.v, CashMoveKind.BUY) }
+            .forEach { buy ->
+                val deadline = purchaseDeadline(card, buy.date)
+                moves += TailMove(buy.date, buy.amount.v, CashMoveKind.BUY, deadline)
+                if (deadline != null && deadline > buy.date && deadline <= d) {
+                    moves += TailMove(deadline, 0L, CashMoveKind.BUY, deadline, release = true)
+                }
+            }
         cardPayoffs(account).filter { it.first > anchor && it.first <= d }
-            .forEach { (date, sum) -> moves += CashTail(date, sum.v, CashMoveKind.PAY) }
+            .forEach { (date, sum) -> moves += TailMove(date, sum.v, CashMoveKind.PAY) }
         moves.sortWith(compareBy({ it.date }, { it.kind == CashMoveKind.PAY }))
         moves.forEach { move ->
             addDays(restNum, at, move.date, rest * rate, graceEnd)
             addDays(cashNum, at, move.date, accruing * cashRate, null)
             at = move.date
-            when (move.kind) {
+            if (move.release) {
+                val it = buckets.iterator()
+                while (it.hasNext()) {
+                    val bucket = it.next()
+                    if (bucket.deadline <= move.date) {
+                        rest += bucket.amount
+                        it.remove()
+                    }
+                }
+            } else when (move.kind) {
                 CashMoveKind.DRAW -> {
                     open += move.amount
                     accruing += move.amount
@@ -422,16 +448,37 @@ internal fun Engine.tailInterest(
                 CashMoveKind.GRACE_DRAW -> {
                     open += move.amount
                 }
-                CashMoveKind.BUY -> rest += move.amount
+                CashMoveKind.BUY -> {
+                    val deadline = move.deadline
+                    if (deadline != null && deadline > move.date) {
+                        buckets += GraceBucket(move.amount, deadline)
+                    } else {
+                        rest += move.amount
+                    }
+                }
                 CashMoveKind.START -> accruing = open
                 CashMoveKind.PAY -> {
-                    val toOther = minOf(move.amount, rest)
+                    var left = move.amount
+                    val toOther = minOf(left, rest)
                     rest -= toOther
-                    val toCash = move.amount - toOther
-                    val free = open - accruing
-                    val fromFree = minOf(toCash, free)
-                    open = (open - toCash).coerceAtLeast(0L)
-                    accruing = (accruing - (toCash - fromFree)).coerceAtLeast(0L)
+                    left -= toOther
+                    if (left > 0L) {
+                        buckets.sortBy { it.deadline }
+                        val it = buckets.iterator()
+                        while (it.hasNext() && left > 0L) {
+                            val bucket = it.next()
+                            val x = minOf(left, bucket.amount)
+                            bucket.amount -= x
+                            left -= x
+                            if (bucket.amount <= 0L) it.remove()
+                        }
+                    }
+                    if (left > 0L) {
+                        val free = open - accruing
+                        val fromFree = minOf(left, free)
+                        open = (open - left).coerceAtLeast(0L)
+                        accruing = (accruing - (left - fromFree)).coerceAtLeast(0L)
+                    }
                 }
             }
         }
@@ -537,7 +584,10 @@ fun Engine.cardGraceDue(): List<CardGraceDue> =
                 .minOrNull()
                 ?: return@mapNotNull null
             end = deadline
-            amount = Kop(buys.filter { purchaseDeadline(card, it.date) == deadline }.sumOf { it.amount.v })
+            // Просим остаток покупок этого срока, а не исходную сумму (`B-720`): погашения уже
+            // уменьшили долг, и после полного погашения предупреждать не о чем.
+            val purchaseDue = buys.filter { purchaseDeadline(card, it.date) == deadline }.sumOf { it.amount.v }
+            amount = Kop(minOf(purchaseDue, cardDebtOn(acc, asOf).v))
         } else {
             end = cardGraceEnd(card, profile.startDate) ?: return@mapNotNull null
             amount = cardDebtOn(acc, end)

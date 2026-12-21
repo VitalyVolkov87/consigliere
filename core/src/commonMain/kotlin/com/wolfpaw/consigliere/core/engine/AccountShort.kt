@@ -162,8 +162,9 @@ fun accountSpareOf(
     moves: List<ShortMove>,
     today: Date,
     until: Date,
+    /** Какие счета считать: предупреждения только о рублёвых своих, свободные деньги шире (B-717). */
+    checked: List<Account> = checkedAccounts(accounts),
 ): Map<AccountId, Kop> {
-    val checked = checkedAccounts(accounts)
     if (checked.isEmpty()) return emptyMap()
     val start = checked.associate { it.id to (balances[it.id] ?: it.balance) }
     val events = moves

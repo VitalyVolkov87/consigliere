@@ -190,7 +190,7 @@ private fun ScreenBody(
 /**
  * Объяснение периода месяца: откуда взялся лимит, что записано и чем период кончился.
  *
- * Потрачено это записи человека, «Без категории» сверки и разовые покупки месяца (B-600, B-613).
+ * Потрачено это записи человека, «Без категории» сверки и запланированные траты месяца.
  * Нормы прожитых дней и поправок частей здесь нет: нет трат, нет и потраченного.
  */
 @Composable
@@ -204,7 +204,7 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     MoneyRow("можно потратить на период", rubText(part.allotted) + " ₽", tag = "explain-part-allotted")
     MoneyRow("записано трат", rubText(itemized) + " ₽", tag = "explain-part-itemized")
     if (planned.v > 0L) {
-        MoneyRow("разовые покупки", rubText(planned) + " ₽", tag = "explain-part-planned")
+        MoneyRow("запланированные траты", rubText(planned) + " ₽", tag = "explain-part-planned")
     }
     if (unknown.v > 0L) {
         MoneyRow("не разложено по категориям", rubText(unknown) + " ₽", tag = "explain-part-unknown")
@@ -226,7 +226,8 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     }
     Text(
         "Сумма на период это доля общей суммы на месяц по числу дней периода. Записанные траты её не меняют: " +
-            "они показывают, сколько уже израсходовано. Разовые покупки месяца тратят этот лимит (B-613).",
+            "они показывают, сколько уже израсходовано. Запланированные траты месяца уменьшают этот лимит заранее: " +
+            "и разовые траты из плана, и траты, записанные на будущий день.",
         color = Kit.Muted,
         fontSize = KitType.Small.sp,
     )
@@ -293,6 +294,24 @@ internal fun prepayLoanChoices(loans: List<Loan>): List<Loan> = loans
 /** Что сказать о трате, дата которой ещё не наступила: она уже входит в план месяца. */
 internal fun futureSpendNotice(): String =
     "Трата уменьшит свободные деньги месяца: «потрачено» и остаток месяца изменятся сразу после сохранения."
+
+/**
+ * Что сказать о будущей записи, которая не трата: она станет планом на свой день,
+ * а деньги до этой даты не изменятся.
+ */
+internal fun futurePlanNotice(day: Date): String =
+    dateLabel(day) + " в будущем. Запись станет планом на этот день, а деньги до даты не изменятся."
+
+/**
+ * Подсказка листа записи для будущего дня: своя у траты, дохода и остальных видов.
+ * Доход не «показывает, на что потрачено», а погашение карты и снятие не трата вовсе.
+ */
+internal fun futureOpNotice(type: OpType, day: Date): String = when (type) {
+    OpType.SPEND -> dateLabel(day) + " в будущем. " + futureSpendNotice()
+    OpType.INCOME -> dateLabel(day) + " в будущем. Доход появится в плане на этот день, " +
+        "а деньги до даты не изменятся."
+    else -> futurePlanNotice(day)
+}
 
 @Composable
 fun OpSheet(
@@ -782,7 +801,7 @@ fun OpSheet(
                     val labelWidthDp = widestLabelDp(quick.map { it.first }, opChipLabelSp(scale), FontWeight.Normal)
                     val columns = quickAddColumns(maxWidth.value, labelWidthDp)
                     OpEqualGrid(gridRows(quick, columns), columns) { (label, add), tile ->
-                        OpChip(label, false, "op-quick-" + add.v, tile, KitSheet.Quick) {
+                        OpChip(label, false, "op-quick-" + add.v, tile, KitSheet.Quick, choice = false) {
                             amountText = addAmountText(amountText, add)
                             hint = null
                         }
@@ -842,6 +861,7 @@ fun OpSheet(
                                 selected = false,
                                 tag = "op-frequent-$i",
                                 surface = KitSheet.Quick,
+                                choice = false,
                             ) {
                                 amountText = rubText(sp.amount)
                                 noteText = sp.note
@@ -1116,10 +1136,7 @@ fun OpSheet(
                     if (type == OpType.SPEND) {
                         OpInfo(dateLabel(day) + " в будущем. " + futureSpendNotice())
                     } else {
-                        OpInfo(
-                            dateLabel(day) + " в будущем. Запись станет планом на этот день: она покажет, " +
-                                "на что потрачено, а деньги не двинет.",
-                        )
+                        OpInfo(futureOpNotice(type, day))
                     }
                 } else if (reconciled != null) {
                     OpInfo(
@@ -1369,6 +1386,11 @@ internal fun OpChip(
     surface: Color = KitSheet.Kind,
     /** Значок над подписью: у шести видов записи свой (решение владельца 03.12, `B-285`). */
     icon: KitIcon? = null,
+    /**
+     * Чип выбирает один вариант из группы: тогда у узла роль переключателя и состояние «выбрано».
+     * Быстрые суммы и частые траты это действия, у них остаётся роль кнопки.
+     */
+    choice: Boolean = true,
     onClick: () -> Unit,
 ) {
     // Три чипа в ряд: при системном шрифте 2,0 «Погасить» и «Досрочка» перестают влезать
@@ -1379,7 +1401,18 @@ internal fun OpChip(
             .heightIn(min = Kit.Touch)
             // Подложка листа это SurfaceHigh: невыбранный чип на ней должен быть темнее, иначе он невидим.
             .background(if (selected) Kit.Accent else surface, RoundedCornerShape(Kit.RadiusSmall))
-            .accessibleClick(onClick, text)
+            .then(
+                if (choice) {
+                    Modifier.accessibleClick(
+                        onClick = onClick,
+                        description = text,
+                        role = Role.RadioButton,
+                        selected = selected,
+                    )
+                } else {
+                    Modifier.accessibleClick(onClick = onClick, description = text)
+                },
+            )
             .testTag(tag)
             .padding(horizontal = ChoiceTilePadDp.dp, vertical = Kit.Space8),
         contentAlignment = Alignment.Center,
@@ -1975,8 +2008,8 @@ internal fun OpCalendar(
         }
         if (draft > asOf) {
             OpInfo(
-                futureHint ?: (dateLabel(draft) + " в будущем. Запись станет планом на этот день: " +
-                    "она покажет, на что потрачено, а деньги не двинет."),
+                futureHint ?: (dateLabel(draft) + " в будущем. Запись станет планом на этот день, " +
+                    "а деньги до даты не изменятся."),
             )
         }
     }

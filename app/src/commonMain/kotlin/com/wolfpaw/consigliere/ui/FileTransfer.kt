@@ -1,10 +1,22 @@
 package com.wolfpaw.consigliere.ui
 
+import com.wolfpaw.consigliere.data.SaveOutcome
+
 /**
  * Прочитанная выписка для листа импорта. Ошибка кодировки приходит отдельно от текста:
  * человек должен увидеть предложение пересохранить файл, а не пустой экран.
  */
 data class PickedStatement(val name: String, val text: String, val error: String)
+
+/** Текст исхода импорта профиля: замечание после записи это не отказ (`B-710`). */
+fun profileImportMessage(outcome: SaveOutcome): String = when (outcome) {
+    is SaveOutcome.Saved -> "Профиль заменён из файла"
+    is SaveOutcome.SavedWithWarning -> "Профиль заменён из файла. Замечание: " + outcome.message
+    is SaveOutcome.Failed -> "Не получилось записать: " + outcome.message
+}
+
+/** Импорт записал основной файл: после замечания профиль тоже обязан перечитаться (`B-710`). */
+fun profileImportReplaced(message: String): Boolean = message.startsWith("Профиль заменён")
 
 /**
  * Мостик к выбору файла: общий код не знает про Android, поэтому кнопки в настройках зовут эти функции,

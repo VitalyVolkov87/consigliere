@@ -121,7 +121,15 @@ fun reconcile(
     val byId = accounts.associateBy { it.id }
     val moves = accountMoves(profile, months, pending)
     // Записи человека по счетам: из них видно, сколько «Без категории» он уже разобрал.
-    val opsByAccount = if (profile.ops.isEmpty()) emptyMap() else profile.ops.groupBy { it.account }
+    // Заранее записанная трата уже стоит обязательством плана (B-707): в формуле она вторая, не эта.
+    val plannedOpIds = profile.ops.asSequence()
+        .filter { it.kind == OpKind.SPEND && it.amount.v < 0L && it.date > it.recordedAt }
+        .mapTo(HashSet()) { it.id.v }
+    val opsByAccount = if (profile.ops.isEmpty()) {
+        emptyMap()
+    } else {
+        profile.ops.filter { it.id.v !in plannedOpIds }.groupBy { it.account }
+    }
 
     val entries = ArrayList<ReconcileEntry>()
     val errors = ArrayList<String>()

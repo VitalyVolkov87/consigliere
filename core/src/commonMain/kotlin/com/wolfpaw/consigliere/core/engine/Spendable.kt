@@ -4,6 +4,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.rubEquivalent
 
@@ -163,6 +164,7 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
     val spare = accountSpareOn(today)
     val freeOwn = Kop(spare.values.sumOf { it.v })
     var unseenSpends = 0L
+    val unseenByAccount = HashMap<AccountId, Long>()
     profile.ops.forEach { op ->
         if (op.amount.v >= 0L || op.date > today) return@forEach
         // Записанная заранее трата уже входит в обязательства плана: до своей даты её держит
@@ -171,13 +173,14 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
         val acc = byId[op.account] ?: return@forEach
         if (acc.kind == Account.Kind.CREDIT_CARD || acc.savings) return@forEach
         if (op.kind != OpKind.SPEND && op.kind != OpKind.FEE) return@forEach
-        // Трата со счёта, у которого и так нет свободного остатка, не уменьшает свободные
-        // деньги других счетов: она только увеличивает его нехватку.
-        if ((spare[op.account]?.v ?: 0L) <= 0L) return@forEach
         val since = lastObs[op.account] ?: profile.startDate.plusDays(-1)
         // Трата в день последней сверки тоже может быть записана уже после неё: без времени
         // в записях считаем её новой и уменьшаем остаток. Лучше показать меньше, чем обещать лишнее.
-        if (op.date >= since) unseenSpends += -op.rubEquivalent(accounts).v
+        if (op.date >= since) {
+            val loss = -op.rubEquivalent(accounts).v
+            unseenSpends += loss
+            unseenByAccount[op.account] = (unseenByAccount[op.account] ?: 0L) + loss
+        }
     }
 
     val own = view.ownMoney
@@ -192,13 +195,26 @@ fun Engine.spendableOn(today: Date = asOf): Spendable {
                 it.rub.v > (spare[it.account]?.v ?: 0L) && it.rub.v > 0L
         }
         .map { it.name }
-    val shortAccounts = accountShortsFactOn(today).filter { it.start.v > (spare[it.account]?.v ?: 0L) }
+    val shortAccounts = accountShortsFactOn(
+        today, unseenByAccount.mapValues { (_, v) -> Kop(v) },
+    ).filter { it.start.v > (spare[it.account]?.v ?: 0L) }
     // Свои траты ограничены и незанятым остатком счетов, и всеми своими деньгами до прихода.
     // targetShort уже входит в beforeTarget; второй раз из freeOwn его не вычитаем (B-687).
-    val beforeTarget = own.v + incomes + moves + gains - payments - unseenSpends
+    // Доход, пришедший после последней сверки, уже на счёте: freeOwn его видит, а факт own ещё нет.
+    // Поэтому деньги на сегодня по плану считаются от последней сверки до вчера (B-705). Сегодняшние
+    // строки без сверки дня учитывает payments и день прихода; сверка сегодня уже дала факт в own.
+    val seenBefore = profile.observations.filter { it.date <= today }
+    val plannedOwn = if (seenBefore.isEmpty() || seenBefore.any { it.date == today }) {
+        own.v
+    } else {
+        accountEstimatesOn(today.plusDays(-1), allocateToPlan = false, factOnly = false)
+            .filter { !it.protectedMoney && !it.rateMissing }
+            .sumOf { it.rub.v }
+    }
+    val beforeTarget = plannedOwn + incomes + moves + gains - payments - unseenSpends
     val freeAfterSpends = Kop(freeOwn.v - unseenSpends)
     val available = Kop(minOf(freeAfterSpends.v, beforeTarget))
-    val monthAvailable = Kop(own.v + monthIncomes + monthMoves + monthGains - monthObligations - unseenSpends)
+    val monthAvailable = Kop(plannedOwn + monthIncomes + monthMoves + monthGains - monthObligations - unseenSpends)
     val monthPlanLeft = view.monthLeft
     val monthSafe = Kop(minOf(monthPlanLeft.v.coerceAtLeast(0L), monthAvailable.v.coerceAtLeast(0L)))
     val planLeft = Kop(view.left(view.partIndex).v.coerceAtLeast(0L))

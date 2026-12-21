@@ -34,6 +34,18 @@ import com.wolfpaw.consigliere.ui.screens.data.Section
 import com.wolfpaw.consigliere.ui.wizard.WizardDraftStore
 
 /**
+ * Итог импорта выписки для экрана (`B-726`): [written] это сколько строк реально записано,
+ * а [save] несёт отказ или замечание записи. При отказе записи [written] равен нулю.
+ */
+data class StatementImportResult(
+    val outcome: ImportOutcome,
+    val save: SaveOutcome,
+) {
+    val written: Int get() = if (save is SaveOutcome.Failed) 0 else outcome.written
+    val failed: Boolean get() = save is SaveOutcome.Failed
+}
+
+/**
  * Состояние приложения: один профиль, один расчёт на всё приложение (архитектурное решение 8).
  * Экраны не создают [Engine] сами: считается один раз на изменение профиля, иначе карточка, таблица
  * и объяснение разойдутся (требование 43).
@@ -499,7 +511,7 @@ class AppState(
         account: AccountId,
         keepDisputed: Set<Int> = emptySet(),
         transfers: Map<Int, AccountId> = emptyMap(),
-    ): ImportOutcome? {
+    ): StatementImportResult? {
         val p = profile ?: return null
         val outcome = com.wolfpaw.consigliere.core.imports.importStatement(
             profile = p,
@@ -510,8 +522,9 @@ class AppState(
             keepDisputed = keepDisputed,
             transfers = transfers,
         )
-        if (outcome.written > 0) update(outcome.profile)
-        return outcome
+        // Отказ записи не отменяет профиль в памяти, но и не становится успехом (`B-726`).
+        val save = if (outcome.written > 0) update(outcome.profile) else SaveOutcome.Saved
+        return StatementImportResult(outcome, save)
     }
 
     /**
@@ -546,7 +559,10 @@ class AppState(
                 // Счёт «Наличные» есть всегда (слова владельца 05.12, `B-314`). В памяти он появляется
                 // сразу, а на диск попадёт при первой правке: одно открытие файл не переписывает.
                 profile = migrated.withCashAccount()
-                profileId = store.currentProfileId()
+                // Подпись и номер пришли из файла вместе с данными (`B-727`): иначе после импорта
+                // переименование и открытие идут по старому имени и задевают одноимённый чужой файл.
+                profileName = r.profileName.ifBlank { MAIN_PROFILE }
+                profileId = r.profileId.ifBlank { store.currentProfileId() }
                 cached = null
                 saveError = null
                 loadError = null
@@ -616,7 +632,8 @@ class AppState(
         }
         profileName = next
         profileId = store.currentProfileId()
-        return problem
+        // Отдельного файла профиля может не быть: тогда переименован основной, и это успех.
+        return null
     }
 
     /**
@@ -703,6 +720,10 @@ class AppState(
                 backupSource = null
                 val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
                 profile = migrated.withCashAccount()
+                // Копия приносит свою подпись и номер: восстановленный чужой снимок не становится
+                // двойником под текущим именем (`B-729`).
+                profileName = r.profileName.ifBlank { profileName }
+                profileId = r.profileId.ifBlank { store.currentProfileId().ifBlank { profileId } }
                 cached = null
                 // Замечание после записи (дневная копия) это не отказ: профиль уже восстановлен,
                 // но человеку сказать надо, иначе он не узнает, что копии дня нет (`B-467`).
@@ -789,6 +810,8 @@ class AppState(
         profileName = name
         profileId = ""
         store.adopt("", name)
+        // Новый профиль это новый основной файл, а не запись в копию, из которой он начат (`B-728`).
+        backupSource = null
         profile = null
         cached = null
         loadError = null

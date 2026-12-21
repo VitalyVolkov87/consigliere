@@ -39,6 +39,7 @@ import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
@@ -160,31 +161,30 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                     KitTitle("Свой порядок")
                     order.forEachIndexed { index, id ->
                         val loan = profile.loans.firstOrNull { it.id == id }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val name = loan?.name ?: id.v
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             KitText(
-                                (index + 1).toString() + " · " + (loan?.name ?: id.v),
+                                (index + 1).toString() + " · " + name,
                                 Modifier.weight(1f),
                                 color = Kit.Text,
                                 size = KitType.Body,
                             )
-                            KitText(
+                            KitQuietButton(
                                 "выше",
-                                Modifier
-                                    .clickable { order = moveOrder(order, index, -1) }
-                                    .padding(4.dp)
-                                    .testTag("prepay-up-" + id.v),
-                                color = if (index == 0) Kit.Faint else Kit.Accent,
-                                size = KitType.Small,
-                            )
-                            KitText(
+                                Modifier.testTag("prepay-up-" + id.v),
+                                description = prepayMoveTalk(name, up = true),
+                                enabled = index > 0,
+                            ) { order = moveOrder(order, index, -1) }
+                            KitQuietButton(
                                 "ниже",
-                                Modifier
-                                    .clickable { order = moveOrder(order, index, 1) }
-                                    .padding(4.dp)
-                                    .testTag("prepay-down-" + id.v),
-                                color = if (index == order.lastIndex) Kit.Faint else Kit.Accent,
-                                size = KitType.Small,
-                            )
+                                Modifier.testTag("prepay-down-" + id.v),
+                                description = prepayMoveTalk(name, up = false),
+                                enabled = index < order.lastIndex,
+                            ) { order = moveOrder(order, index, 1) }
                         }
                     }
                 }
@@ -308,6 +308,10 @@ private fun moveOrder(list: List<LoanId>, index: Int, delta: Int): List<LoanId> 
     out[j] = tmp
     return out
 }
+
+/** Что диктор слышит на стрелке своего порядка: имя кредита и куда он переедет. */
+internal fun prepayMoveTalk(name: String, up: Boolean): String =
+    if (up) "Поднять кредит «" + name + "» выше" else "Опустить кредит «" + name + "» ниже"
 
 /** Месяц в виде 02.2027 из поля. */
 private fun parseMonth(text: String): YearMonth? {

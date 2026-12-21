@@ -590,7 +590,14 @@ class FileProfileStore(
         }
         if (name !in backupNames()) return LoadResult.Failed("копия $name не найдена")
         return when (val r = read(File(backupsDir, name), remember = false)) {
-            is LoadResult.Ok -> restoredFromCopy(r.profile, saveOutcome(r.profile, now()), name)
+            is LoadResult.Ok -> {
+                // Личность копии едет в основной файл вместе с данными (`B-729`): иначе снимок
+                // другого профиля ложится под текущим именем и номером и становится двойником.
+                val id = r.profileId.ifBlank { identityId }
+                val title = r.profileName.ifBlank { identityName }
+                adopt(id, title)
+                restoredFromCopy(r.profile, saveOutcome(r.profile, now()), name, id, title)
+            }
             else -> r
         }
     }
@@ -601,11 +608,21 @@ class FileProfileStore(
      * Если дневная копия не сделалась, профиль уже записан на место основного. Раньше это называлось
      * отказом, память оставалась со старым профилем, и следующая правка затирала восстановление.
      */
-    internal fun restoredFromCopy(profile: Profile, outcome: SaveOutcome, copyName: String): LoadResult =
+    internal fun restoredFromCopy(
+        profile: Profile,
+        outcome: SaveOutcome,
+        copyName: String,
+        profileId: String = "",
+        profileName: String = "",
+    ): LoadResult =
         when (outcome) {
-            is SaveOutcome.Saved -> LoadResult.Ok(profile, ProfileSource.BACKUP)
+            is SaveOutcome.Saved ->
+                LoadResult.Ok(profile, ProfileSource.BACKUP, profileId = profileId, profileName = profileName)
             is SaveOutcome.SavedWithWarning ->
-                LoadResult.Ok(profile, ProfileSource.BACKUP, notice = outcome.message)
+                LoadResult.Ok(
+                    profile, ProfileSource.BACKUP, notice = outcome.message,
+                    profileId = profileId, profileName = profileName,
+                )
             is SaveOutcome.Failed ->
                 LoadResult.Failed("копия $copyName прочитана, но не записана: ${outcome.message}")
         }
@@ -927,6 +944,9 @@ class FileProfileStore(
             profile = oldFile.profile.copy(ops = old),
             appVersion = oldFile.appVersion.ifBlank { appVersion },
             savedAt = oldFile.savedAt,
+            // `.bak` это копия того же профиля, а не безымянный «Основной» с новым номером (`B-745`).
+            profileId = oldFile.profileId.ifBlank { identityId },
+            profileName = oldFile.profileName.ifBlank { identityName },
         )
         val bakText = try {
             ProfileCodec.encode(selfContained)

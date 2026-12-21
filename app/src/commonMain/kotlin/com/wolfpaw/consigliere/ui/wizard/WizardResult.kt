@@ -31,6 +31,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.engine.MonthBudget
+import com.wolfpaw.consigliere.core.engine.spendableOn
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.ThemeKind
@@ -70,10 +71,10 @@ private const val TAG_OPEN = "wizard-result-open"
  * Пять чисел первого запуска: сколько можно потратить до конца текущей части, когда придут следующие деньги,
  * когда закроется кредитка, какой месяц тонкий, сколько в месяц на жизнь и сколько забирают обязательные платежи.
  *
- * Второго расчёта здесь нет: движок один, [Engine] по профилю и дате, а остаток части, ближайший доход, уровень
- * и обязательства берутся теми же функциями, что на экране «Деньги» ([Engine.money], `MoneyView.left`,
- * `MoneyView.nextIncome`, [MonthBudget.level], [MonthBudget.obligationSum]). Поэтому собранный мастер и
- * открытые «Деньги» показывают одно и то же до копейки: это и есть приёмка мастера.
+ * Второго расчёта здесь нет: движок один, [Engine] по профилю и дате, а главное число и свободные траты месяца
+ * берутся из того же [Engine.spendableOn], что на экране «Деньги». Ближайший доход и обязательства тоже
+ * приходят из [Engine.money]. Поэтому собранный мастер и открытые «Деньги» показывают одно и то же до копейки:
+ * это и есть приёмка мастера.
  *
  * Пустых строк и прочерков нет: если карты с долгом нет, строки про кредитку не будет; если нет узкого месяца,
  * не будет строки про тонкий. Нет доходов: вместо даты следующей выплаты стоит честная фраза, что план посчитан
@@ -100,6 +101,8 @@ fun WizardResult(
     // Месяц и часть выбираются так же, как у экрана «Деньги»: месяц, внутри которого сегодня.
     val view = remember(engine) { engine.money(engine.monthOn(asOf)?.ym, asOf) }
     val part = view.parts.getOrNull(view.partIndex)
+    // Главное число то же, что на главном экране: свои деньги до ближайшего прихода, а не лимит части по плану.
+    val spendable = remember(engine, asOf) { engine.spendableOn(asOf) }
     val nextIncome = remember(view) {
         view.nextIncome()?.let { NextMoney(it.date, it.title, it.amount) }
             ?: firstIncomeLater(engine, asOf)?.let { NextMoney(it.date, it.title, it.amount) }
@@ -123,17 +126,18 @@ fun WizardResult(
                 weight = FontWeight.ExtraBold,
             )
 
-            // 1. Главная строка: сколько можно потратить до конца текущей части месяца.
+            // 1. Главная строка: сколько можно потратить до ближайшего прихода (Spendable.amount).
             if (part != null) {
-                val left = view.left(view.partIndex)
-                val until = dayWords(part.end)
+                val left = spendable.amount
+                val until = dayWords(spendable.until)
+                val label = if (spendable.isBorrowing) "Своих до аванса" else "До $until можно потратить"
                 KitCard {
-                    KitLabel("До $until можно потратить", Modifier.testTag(TAG_LEFT_LABEL))
+                    KitLabel(label, Modifier.testTag(TAG_LEFT_LABEL))
                     KitText(
                         rubText(left) + "\u00A0₽",
                         Modifier
                             .testTag(TAG_LEFT)
-                            .semantics { contentDescription = "Можно потратить до $until: " + rubText(left) + " рублей" },
+                            .semantics { contentDescription = "$label: " + rubText(left) + " рублей" },
                         color = if (left.v < 0) Kit.Danger else Kit.Text,
                         size = KitType.Number,
                         weight = FontWeight.ExtraBold,
@@ -168,9 +172,10 @@ fun WizardResult(
                 if (thinText != null) ResultRow("Тонкий месяц", thinText, TAG_THIN)
             }
 
-            // 5: два числа месяца, в котором живёт человек.
+            // 5: два числа месяца, в котором живёт человек. Свободные траты месяца ограничены
+            // деньгами до конца месяца (Spendable.monthSafe), как в колонке месяца на главном.
             KitCard {
-                ResultRow("Свободные траты на месяц", rubText(month.level) + "\u00A0₽", TAG_LEVEL)
+                ResultRow("Свободные траты на месяц", rubText(spendable.monthSafe) + "\u00A0₽", TAG_LEVEL)
                 if (month.obligationSum.v > 0L) {
                     ResultRow(
                         "Уйдёт по обязательствам",

@@ -131,6 +131,17 @@ class Payroll(
         // Больничный и «без сохранения» в отпуске не считаются: за этот день оклад и так не платится.
         val sickDays = days.count { sch.scheduled(cal, it) && !onVacation(it) && onSick(it) }
         val unpaidDays = days.count { sch.scheduled(cal, it) && !onVacation(it) && !onSick(it) && onUnpaid(it) }
+        // Работа в выходной (ст. 153 ТК): вдвое дневной или сменной ставки либо один раз с отгулом.
+        // День после увольнения или до приёма не оплачивается: [days] уже обрезан по since и until.
+        val weekendByTerms = LinkedHashMap<JobTerms, Long>()
+        var weekendSum = 0L
+        weekendWork.filter { it.date in days }.forEach { ww ->
+            val t = termsAt(history, ww.date)
+            val daily = weekendDaily(t, ym, normHours, norm)
+            val amount = if (ww.pay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE) daily.v * 2 else daily.v
+            weekendByTerms[t] = (weekendByTerms[t] ?: 0L) + amount
+            weekendSum += amount
+        }
 
         // Условия на 15-е задают аванс: день выплаты, доля или сумма. Условия на последний день месяца - день зарплаты.
         val tAdv = termsAt(history, ym.day(15))
@@ -159,7 +170,10 @@ class Payroll(
             // При почасовой оплате оклада нет: полный оклад куска - начисление за все дни графика куска.
             val fullPart = if (sch.paidByHours) sch.pay(cal, t, ds.filter { sch.scheduled(cal, it) }, normHours, rateOf(t)) else Kop(0)
             fun bonusOf(b: Bonus): Kop = when {
-                b.fixed.v > 0 -> Kop(divRound(b.fixed.v * calWork, norm))
+                b.fixed.v > 0 -> {
+                    val daysBase = if (b.onWorked) ds.count { worked(it) } else calWork
+                    Kop(divRound(b.fixed.v * daysBase, norm))
+                }
                 b.onWorked -> part.of(b.bp)
                 sch.paidByHours -> fullPart.of(b.bp)
                 else -> Kop(divRound(t.salary.v * b.bp.v * calWork, 10_000L * norm))
@@ -172,7 +186,10 @@ class Payroll(
             val partBonus = Kop(due.sumOf { bonusOf(it).v })
             // Премия без коэффициентов в базу районного и северного не входит: 10 000 без коэффициентов дают
             // 78 000 вместо 81 600 при окладе 50 000, районном 20 и северной 16 процентах.
-            val coefBase = part + partOvertime + Kop(due.filter { it.withCoefficients }.sumOf { bonusOf(it).v })
+            // Работа в выходной входит в базу районного и северной: доплата 10 476,20 при 110 000
+            // и надбавках 20 и 16 процентов даёт 3 771,43 сверху.
+            val weekendPart = weekendByTerms[t] ?: 0L
+            val coefBase = part + partOvertime + Kop(due.filter { it.withCoefficients }.sumOf { bonusOf(it).v } + weekendPart)
             due.forEach { b ->
                 val was = bonusLines[b.name]?.amount?.v ?: 0L
                 bonusLines[b.name] = BonusLine(b, Kop(was + bonusOf(b).v))
@@ -186,7 +203,7 @@ class Payroll(
             overtimeMinutes += ot.sumOf { it.minutes }
             district += partDistrict.v
             north += partNorth.v
-            pieces += t to Kop(part.v + partOvertime.v + partBonus.v + partDistrict.v + partNorth.v)
+            pieces += t to Kop(part.v + partOvertime.v + partBonus.v + weekendPart + partDistrict.v + partNorth.v)
             // Аванс: оклад за отработанные дни 1–15 с районным коэффициентом и северной, без премии.
             if (advByDays) {
                 val a = if (sch.paidByHours) sch.pay(cal, t, ds.filter { it.d <= 15 && worked(it) }, normHours, rateOf(t))
@@ -221,21 +238,15 @@ class Payroll(
             return pay(date, tLast.shiftPayday)
         }
 
-        val advanceDate = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday)
+        val wantedAdvance = pay(ym.day(tAdv.advanceDay), tAdv.shiftPayday)
+        // До приёма человек ещё не работал: перенос на праздник не может датировать аванс раньше startedAt.
+        val advanceDate = if (since != null && wantedAdvance < since) since else wantedAdvance
         // Работа закончилась раньше дня аванса (последний день - [until] минус один день): аванса нет, заработанное
         // приходит с зарплатой.
         if (until != null && advanceDate >= until) {
             advBase = 0L
             advExtra = 0L
         }
-        // Работа в выходной (ст. 153 ТК): вдвое дневной ставки или обычная оплата с отгулом.
-        var weekendSum = 0L
-        weekendWork.filter { it.date.ym == ym }.forEach { ww ->
-            val t = termsAt(history, ww.date)
-            val daily = divRound(t.salary.v, norm)
-            weekendSum += if (ww.pay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE) daily * 2 else daily
-        }
-
         // НДФЛ - при выплате аванса и по итогам месяца.
         val advNdfl = Ndfl.tax(ytdMain, Kop(advBase), Ndfl.MAIN) + Ndfl.tax(ytdDistrict, Kop(advExtra), Ndfl.DISTRICT)
         val ndflMain = Ndfl.tax(ytdMain, Kop(base + bonus + overtimeSum + weekendSum), Ndfl.MAIN)
@@ -254,6 +265,29 @@ class Payroll(
 
     /** Ставка в час куска: своя у условия на этот день, иначе переданная снаружи. */
     private fun rateOf(t: JobTerms): Kop = if (t.hourlyRate.v > 0L) t.hourlyRate else rate
+
+    /**
+     * Дневная оплата выхода в выходной. У окладника это оклад ÷ рабочие дни месяца.
+     * У почасовика часы берутся из смены цикла или нормы дня графика, а не из нулевого оклада.
+     * Праздничное удвоение здесь не применяется: его задаёт вид оплаты самого выхода.
+     */
+    private fun weekendDaily(t: JobTerms, ym: YearMonth, normHours: Int, norm: Long): Kop {
+        if (!sch.paidByHours) return Kop(divRound(t.salary.v, norm))
+        val hourly = rateOf(t)
+        val minutes = if (sch.byCycle) {
+            sch.cycle.shiftMinutes.toLong() * 10_000L
+        } else {
+            val six = sch.mode == WorkMode.SIX
+            val anchor = ym.dates().firstOrNull {
+                sch.scheduled(cal, it) && cal.dayHours(it, six) > 0 && (!six || it.dayOfWeek != 6)
+            }
+            val hours = anchor?.let { cal.dayHours(it, six) } ?: if (six) 7 else 8
+            hours.toLong() * 60L * 10_000L
+        }
+        val minorUnits = if (hourly.v > 0L) hourly.v else t.salary.v
+        val divisor = if (hourly.v > 0L) 600_000L else 600_000L * maxOf(1, normHours)
+        return Kop(divRound(minorUnits * minutes, divisor))
+    }
 
     /** Надбавка за день вахты куска: своя у условия на этот день, иначе переданная снаружи. */
     private fun watchOf(t: JobTerms): Kop = if (t.watchDaily.v > 0L) t.watchDaily else watchDaily

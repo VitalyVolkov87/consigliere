@@ -7,8 +7,11 @@ import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.fmtRub
 import com.wolfpaw.consigliere.core.model.Bonus
 import com.wolfpaw.consigliere.core.model.Bp
+import com.wolfpaw.consigliere.core.model.Cycle
 import com.wolfpaw.consigliere.core.model.Job
+import com.wolfpaw.consigliere.core.model.JobSchedule
 import com.wolfpaw.consigliere.core.model.JobTerms
+import com.wolfpaw.consigliere.core.model.WorkMode
 
 /*
  * История условий работы (FIN-SALARY, FIN-RECALC): каждая запись условий действует с даты [JobTerms.from]
@@ -25,7 +28,17 @@ import com.wolfpaw.consigliere.core.model.JobTerms
 fun Job.changedFrom(from: Date, today: Date? = null, edit: (JobTerms) -> JobTerms): Job {
     val same = terms.firstOrNull { it.from == from }
     val entered = if (same != null) same.enteredOn else today?.takeIf { from < it }
-    val next = edit(termsAt(terms, from)).copy(from = from, enteredOn = entered)
+    val old = termsAt(terms, from)
+    val edited = edit(old)
+    // Новая сумма с даты это личное повышение, пока не доказано обратное через indexedFrom.
+    // Иначе признак «для всех» старой индексации пересчитает ею весь прошлый заработок.
+    val personalRaise = edited.salary != old.salary
+    val next = edited.copy(
+        from = from,
+        enteredOn = entered,
+        raiseForAll = if (personalRaise) false else edited.raiseForAll,
+        raiseBp = if (personalRaise) Bp(0) else edited.raiseBp,
+    )
     return copy(terms = (terms.filter { it.from != from } + next).sortedBy { it.from })
 }
 
@@ -33,15 +46,56 @@ fun Job.changedFrom(from: Date, today: Date? = null, edit: (JobTerms) -> JobTerm
  * Индексация: оклад × (1 + [bp]) с даты [from], округление до копейки, остальные условия прежние.
  * Индексация - повышение для всех сотрудников, поэтому в среднем заработке даёт коэффициент (ПП 922, п. 16).
  */
-fun Job.indexedFrom(from: Date, bp: Bp, today: Date? = null): Job =
-    changedFrom(from, today) {
+fun Job.indexedFrom(from: Date, bp: Bp, today: Date? = null): Job {
+    val changed = changedFrom(from, today) {
         it.copy(
             salary = Kop(divRound(it.salary.v * (10_000L + bp.v), 10_000L)),
-            raiseForAll = true,
-            // Процент хранится в условии: история называет число, которым получен оклад (`B-110`).
-            raiseBp = bp,
         )
     }
+    // Индексация это повышение для всех. Признак и процент ставим после changedFrom,
+    // который для обычной смены суммы очищает унаследованные признаки.
+    return changed.copy(
+        terms = changed.terms.map {
+            if (it.from == from) it.copy(raiseForAll = true, raiseBp = bp) else it
+        },
+    )
+}
+
+/** График на дату: последняя запись истории не позже даты, до первой действует первая. */
+fun Job.scheduleOn(d: Date): JobSchedule {
+    if (scheduleHistory.isEmpty()) return currentSchedule
+    return scheduleHistory.lastOrNull { it.from <= d } ?: scheduleHistory.first()
+}
+
+/** Действующий график: последняя запись истории, а у старого файла поля работы. */
+val Job.currentSchedule: JobSchedule
+    get() = scheduleHistory.lastOrNull() ?: JobSchedule(startedAt ?: terms.first().from, mode, hourly, cycle)
+
+/**
+ * Сменить график с первого числа месяца [from], не пересчитывая прошлое.
+ * При первой смене история начинается с прежнего графика, действовавшего до этой даты.
+ */
+fun Job.scheduleFrom(from: Date, mode: WorkMode, hourly: Boolean, cycle: Cycle): Job {
+    val effective = YearMonth(from.y, from.m).first
+    val next = JobSchedule(effective, mode, hourly, cycle)
+    val history = if (scheduleHistory.isEmpty()) {
+        val baselineFrom = listOfNotNull(startedAt, terms.minOfOrNull { it.from }, effective).minOrNull() ?: effective
+        if (effective <= baselineFrom) {
+            listOf(next)
+        } else {
+            (listOf(JobSchedule(baselineFrom, this.mode, this.hourly, this.cycle), next)).sortedBy { it.from }
+        }
+    } else {
+        (scheduleHistory.filter { it.from != effective } + next).sortedBy { it.from }
+    }
+    val current = history.last()
+    return copy(
+        mode = current.mode,
+        hourly = current.hourly,
+        cycle = current.cycle,
+        scheduleHistory = history,
+    )
+}
 
 /**
  * Индексация «с месяца»: то же, что [indexedFrom], но новый оклад действует с первого числа месяца [ym].

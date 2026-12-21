@@ -47,6 +47,8 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.MonthPart
+import com.wolfpaw.consigliere.core.engine.Spendable
+import com.wolfpaw.consigliere.core.engine.spendableOn
 import com.wolfpaw.consigliere.core.fmtPpm
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.core.model.Account
@@ -720,6 +722,10 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
     val profile = state.profile ?: return
     val result = state.engine?.reconciliation
     val now = state.money()
+    // То же число, что на главном: при текущем месяце итог сверки берёт Spendable, а не лимит по плану.
+    val spendable = remember(state.plan, state.asOf, state.engine) {
+        if (now != null && now.ym == state.asOf.ym) state.engine?.spendableOn(state.asOf) else null
+    }
     val names = profile.accounts.associate { it.id to it.name }
     val entries = result?.entries.orEmpty().filter { it.date == saved.date && it.account in saved.accounts }
     val corrections = result?.correctionByPart.orEmpty()
@@ -772,7 +778,7 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
         entries.forEachIndexed { index, entry -> EntryCard(entry, names[entry.account].orEmpty(), index) }
         UncheckedCard(profile, saved.date)
         // Одно число на один вопрос: окно сверки показывает то же «Свои деньги», что и главный экран.
-        TotalCard(now, now?.ownMoney ?: Kop(0))
+        TotalCard(now, now?.ownMoney ?: Kop(0), spendable)
         Text(
             "Покупки можно добавить позже. Они уточнят расходы и не будут учтены повторно.",
             color = Kit.Muted,
@@ -943,9 +949,9 @@ private fun UncheckedCard(profile: Profile, on: Date) {
     }
 }
 
-/** Сколько денег стало и что это значит для суммы на жизнь. */
+/** Сколько денег стало и что это значит для суммы на жизнь: те же числа, что на главном. */
 @Composable
-private fun TotalCard(now: com.wolfpaw.consigliere.core.engine.MoneyView?, ownMoney: Kop) {
+private fun TotalCard(now: com.wolfpaw.consigliere.core.engine.MoneyView?, ownMoney: Kop, spendable: Spendable?) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -956,12 +962,18 @@ private fun TotalCard(now: com.wolfpaw.consigliere.core.engine.MoneyView?, ownMo
     ) {
         MoneyRow("Свои деньги", rubText(ownMoney) + "\u00A0₽", tag = "reconcile-own-money")
         if (now != null && now.parts.isNotEmpty()) {
-            val part = now.parts[now.partIndex.coerceIn(0, now.parts.lastIndex)]
+            val index = now.partIndex.coerceIn(0, now.parts.lastIndex)
+            val part = now.parts[index]
+            // Месяц ограничен деньгами до конца месяца, период - деньгами до ближайшего прихода.
+            val monthLeft = spendable?.monthSafe ?: now.monthLeft
+            val canSpend = spendable?.amount ?: now.left(index)
+            val until = spendable?.until ?: part.end
             MoneyRow(
                 label = "Осталось в " + monthIn(now.ym.m),
-                value = rubText(now.monthLeft) + "\u00A0₽",
+                value = rubText(monthLeft) + "\u00A0₽",
                 tag = "reconcile-month-left",
-                caption = "можно потратить до " + dateLabel(part.end) + " · выделено " + rubText(now.monthLife) + "\u00A0₽",
+                caption = "можно потратить до " + dateLabel(until) + " " + rubText(canSpend) +
+                    "\u00A0₽ · выделено " + rubText(now.monthLife) + "\u00A0₽",
             )
         }
         Text(

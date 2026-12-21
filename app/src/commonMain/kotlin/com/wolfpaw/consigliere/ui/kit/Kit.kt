@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onClick as semanticsOnClick
 import androidx.compose.ui.semantics.onLongClick as semanticsOnLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
@@ -394,6 +395,9 @@ fun periodSurface(selected: Boolean, current: Boolean): Color = when {
  *
  * Подпись обязательна: собирать её из трёх чисел карточки или двух строк ленты должен тот,
  * кто знает числа, а не озвучивание, читающее по одному слову.
+ *
+ * [selected] не null у плиток выбора: тогда у узла есть роль переключателя и состояние «выбрано»,
+ * и диктор слышит, какой вариант выбран, а не только его название.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.accessibleClick(
@@ -401,6 +405,7 @@ fun Modifier.accessibleClick(
     description: String,
     role: Role = Role.Button,
     onLongClick: (() -> Unit)? = null,
+    selected: Boolean? = null,
 ): Modifier = this
     .then(
         if (onLongClick == null) {
@@ -412,6 +417,7 @@ fun Modifier.accessibleClick(
     .clearAndSetSemantics {
         contentDescription = description
         this.role = role
+        if (selected != null) this.selected = selected
         semanticsOnClick(label = description) {
             onClick()
             true

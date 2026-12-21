@@ -57,7 +57,9 @@ import com.wolfpaw.consigliere.core.model.SickLeave
 import com.wolfpaw.consigliere.core.model.Vacation
 import com.wolfpaw.consigliere.core.model.WorkMode
 import com.wolfpaw.consigliere.core.payroll.canIndexFrom
+import com.wolfpaw.consigliere.core.payroll.currentSchedule
 import com.wolfpaw.consigliere.core.payroll.indexedFromMonth
+import com.wolfpaw.consigliere.core.payroll.scheduleFrom
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -150,9 +152,10 @@ fun JobsSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
 @Composable
 private fun JobCard(job: Job, accounts: List<Account>, open: () -> Unit) {
     val last = job.terms.last()
+    val schedule = job.currentSchedule
     val payLine = buildList {
         add(
-            if (job.hourly && last.hourlyRate.v > 0L) {
+            if (schedule.hourly && last.hourlyRate.v > 0L) {
                 "ставка " + rubText(last.hourlyRate) + "\u00A0₽ в час · выплаты " + last.advanceDay + " и " + last.salaryDay + " числа"
             } else {
                 "оклад " + rubText(last.salary) + "\u00A0₽ · аванс " + last.advanceDay + ", зарплата " + last.salaryDay + " числа"
@@ -162,7 +165,7 @@ private fun JobCard(job: Job, accounts: List<Account>, open: () -> Unit) {
     }.joinToString(" · ")
     val end = job.endedOn
     val tail = buildList {
-        add(modeTitle(job.mode))
+        add(modeTitle(schedule.mode))
         if (end != null) add("конец " + longDate(end))
         // Куда приходит зарплата (решение владельца 29.11, `B-115`): счёт виден в списке, а не только в форме.
         job.account?.let { add("счёт " + accountName(accounts, it)) }
@@ -211,12 +214,13 @@ private fun JobForm(
     val asOf = state.asOf
     val isNew = job == null
     val last = job?.terms?.lastOrNull()
+    val scheduleNow = job?.currentSchedule
 
     var name by remember { mutableStateOf(job?.name.orEmpty()) }
     var salary by remember { mutableStateOf(last?.salary?.let { rubText(it) }.orEmpty()) }
     // Почасовая работа: ставка в час вместо оклада. Поля уже есть в модели и в расчёте зарплаты,
     // лист их не спрашивал, поэтому почасовую из мастера нельзя было ни увидеть, ни поправить.
-    var hourly by remember { mutableStateOf(job?.hourly ?: false) }
+    var hourly by remember { mutableStateOf(scheduleNow?.hourly ?: false) }
     var hourlyRate by remember {
         mutableStateOf(last?.hourlyRate?.takeIf { it.v > 0L }?.let { rubText(it) }.orEmpty())
     }
@@ -231,11 +235,11 @@ private fun JobForm(
     var advancePct by remember {
         mutableStateOf(last?.advancePctBp?.takeIf { it.v > 0 }?.let { percentText(it) }.orEmpty())
     }
-    var mode by remember { mutableStateOf(job?.mode ?: WorkMode.FIVE) }
-    var cycleOn by remember { mutableStateOf(job?.cycle?.on?.takeIf { it > 0 }?.toString().orEmpty()) }
-    var cycleOff by remember { mutableStateOf(job?.cycle?.off?.takeIf { it > 0 }?.toString().orEmpty()) }
+    var mode by remember { mutableStateOf(scheduleNow?.mode ?: WorkMode.FIVE) }
+    var cycleOn by remember { mutableStateOf(scheduleNow?.cycle?.on?.takeIf { it > 0 }?.toString().orEmpty()) }
+    var cycleOff by remember { mutableStateOf(scheduleNow?.cycle?.off?.takeIf { it > 0 }?.toString().orEmpty()) }
     var cycleStart by remember {
-        mutableStateOf(job?.cycle?.start?.let { dateText(it) } ?: if (isNew) dateText(asOf) else "")
+        mutableStateOf(scheduleNow?.cycle?.start?.let { dateText(it) } ?: if (isNew) dateText(asOf) else "")
     }
     var started by remember {
         mutableStateOf(job?.startedAt?.let { dateText(it) } ?: if (isNew) dateText(asOf) else "")
@@ -387,12 +391,17 @@ private fun JobForm(
             SickLeave(from, to)
         }
 
+        val indexing = raiseByPercent && (indexPct.isNotBlank() || indexMonth.isNotBlank())
         val oldTerms = job?.terms.orEmpty()
         val previous = oldTerms.lastOrNull()
+        val candidateSalary = if (hourly) Kop(0) else money
+        val candidateHourlyRate = if (hourly) hourlyKop else Kop(0)
+        val payChanged = previous != null &&
+            (previous.salary != candidateSalary || previous.hourlyRate != candidateHourlyRate)
         val candidate = (previous ?: JobTerms(from = startDate ?: asOf, salary = Kop(0))).copy(
             from = previous?.from ?: (startDate ?: asOf),
-            salary = if (hourly) Kop(0) else money,
-            hourlyRate = if (hourly) hourlyKop else Kop(0),
+            salary = candidateSalary,
+            hourlyRate = candidateHourlyRate,
             districtBp = Bp(districtBp ?: 0),
             northBp = Bp(northBp ?: 0),
             advanceDay = advanceDayValue ?: 25,
@@ -401,6 +410,8 @@ private fun JobForm(
             shiftPayday = shiftPayday,
             advancePctBp = Bp(if (advanceByPercent) (pctBp ?: 0) else 0),
             bonuses = bonusList,
+            raiseForAll = if (payChanged && !indexing) false else previous?.raiseForAll ?: false,
+            raiseBp = if (payChanged && !indexing) Bp(0) else previous?.raiseBp ?: Bp(0),
         )
 
         val changed = previous == null || candidate != previous
@@ -444,7 +455,6 @@ private fun JobForm(
         }
 
         // Второй способ повышения (`B-60`): процент с месяца. Новую сумму считает ядро, здесь только ввод.
-        val indexing = raiseByPercent && (indexPct.isNotBlank() || indexMonth.isNotBlank())
         val indexMonthValue = parseIndexMonth(indexMonth)
         val indexBpValue = parseIndexPercent(indexPct)
         if (indexing) {
@@ -471,13 +481,13 @@ private fun JobForm(
         error = null
 
         val cycle = if (shift) {
-            (job?.cycle ?: Cycle()).copy(
+            (scheduleNow?.cycle ?: Cycle()).copy(
                 on = onDays ?: 0,
                 off = offDays ?: 0,
                 start = cycleStartDate ?: startDate ?: asOf,
             )
         } else {
-            job?.cycle ?: Cycle()
+            scheduleNow?.cycle ?: Cycle()
         }
 
         // Стаж нужен для больничного: 60, 80 или 100 процентов. Пусто значит "неизвестен".
@@ -505,7 +515,7 @@ private fun JobForm(
                 account = account,
             )
         } else {
-            base.copy(
+            val edited = base.copy(
                 name = title,
                 terms = terms,
                 vacations = vacationList,
@@ -513,12 +523,17 @@ private fun JobForm(
                 weekendWork = weekend,
                 startedAt = startDate,
                 endedOn = endDate,
-                hourly = hourly,
-                mode = mode,
-                cycle = cycle,
                 seniorityMonths = seniorityTotal,
                 account = account,
             )
+            val scheduleChanged = scheduleNow == null ||
+                scheduleNow.mode != mode || scheduleNow.hourly != hourly || scheduleNow.cycle != cycle
+            if (scheduleChanged) {
+                val effective = YearMonth(asOf.y, asOf.m).next().first
+                edited.scheduleFrom(effective, mode, hourly, cycle)
+            } else {
+                edited.copy(hourly = hourly, mode = mode, cycle = cycle)
+            }
         }
 
         // Проверки выше прошли: месяц и процент разобраны, месяц позже прежнего условия.
@@ -730,6 +745,13 @@ private fun JobForm(
                         cycleStart = dateInput(it)
                     }
                     EditNote("Цикл повторяется: рабочие дни подряд, потом выходные.")
+                }
+                if (job != null) {
+                    val effective = YearMonth(asOf.y, asOf.m).next().first
+                    EditNote(
+                        "Новый режим, оплата по часам или цикл начнут действовать с " +
+                            longDate(effective) + ": прошлые месяцы останутся прежними.",
+                    )
                 }
 
                 EditLabel("Начало и окончание")

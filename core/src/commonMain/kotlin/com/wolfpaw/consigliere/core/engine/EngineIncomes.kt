@@ -111,16 +111,25 @@ internal fun Engine.deductionIncomes(ym: YearMonth): List<Income> {
 
 internal fun Engine.computeIncomes(ym: YearMonth): List<Income> {
         if (ym < profile.startMonth) return emptyList()
-        return (book.incomes(ym) + sourceIncomes(ym) + pensionIncomes(ym) + seriesIncomes(ym) +
-            oneOffIncomes(ym) + interestIncomes(ym) + deductionIncomes(ym) + cashbackIncomes(ym))
-            .filter { it.date >= profile.startDate }
-            .map { i ->
+        val raw = rawIncomes(ym).map { i ->
                 facts[i.ref to i.date]?.let { i.copy(amount = it.amount, date = it.movedTo ?: i.date) } ?: i
             }
-            // Факт мог сдвинуть день в соседний месяц: в этом месяце такой строки больше нет.
-            .filter { it.date.ym == ym }
-            .sortedBy { it.date }
+        // Факт мог сдвинуть день в соседний месяц (B-708): строка приходит из своего прежнего месяца.
+        val movedIn = facts.values.mapNotNull { f ->
+            val to = f.movedTo ?: return@mapNotNull null
+            if (to.ym != ym || f.date.ym == ym) return@mapNotNull null
+            rawIncomes(f.date.ym).firstOrNull { it.ref == f.ref && it.date == f.date }
+                ?.copy(amount = f.amount, date = to)
+        }
+        // В этом месяце строки, сдвинутой в соседний, уже нет.
+        return (raw + movedIn).filter { it.date.ym == ym }.sortedBy { it.date }
     }
+
+    /** Доходы месяца до применения фактов. */
+internal fun Engine.rawIncomes(ym: YearMonth): List<Income> =
+        (book.incomes(ym) + sourceIncomes(ym) + pensionIncomes(ym) + seriesIncomes(ym) +
+            oneOffIncomes(ym) + interestIncomes(ym) + deductionIncomes(ym) + cashbackIncomes(ym))
+            .filter { it.date >= profile.startDate }
 
     /**
      * Доходы сверх работы: подработка, аренда, пособие. Приходят в свой день месяца уже без налога:
@@ -168,6 +177,9 @@ internal fun Engine.incomeAccount(ref: String, on: Date? = null): AccountId? = w
         ref.startsWith("oneoff:") ->
             profile.oneOffs.firstOrNull { "oneoff:${it.id}" == ref && it.kind == OneOffKind.INCOME }?.to
                 ?: cashAccount
+
+        // Доход серии приходит на её счёт (B-725): ссылка помнит серию и исходную дату вхождения.
+        ref.startsWith("series:") -> series.firstOrNull { it.ref == ref }?.account
 
         // Зарплата, аванс, премия, отпускные и больничный приходят на счёт работы (`B-115`).
         else -> jobAccountOf(ref)

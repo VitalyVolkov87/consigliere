@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -108,20 +109,31 @@ fun KitQuietButton(
     modifier: Modifier = Modifier,
     color: Color = Kit.Accent,
     description: String = text,
+    /** Выключенная кнопка не нажимается и говорит диктору, что недоступна. */
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier
             .heightIn(min = Kit.Touch)
             .border(1.dp, Kit.Line, RoundedCornerShape(Kit.RadiusSmall))
-            .accessibleClick(onClick, description)
+            .then(
+                if (enabled) {
+                    Modifier.accessibleClick(onClick, description)
+                } else {
+                    Modifier.semantics {
+                        contentDescription = description
+                        disabled()
+                    }
+                },
+            )
             .padding(horizontal = Kit.Space12, vertical = Kit.Space8),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(
             text,
-            color = color,
+            color = if (enabled) color else Kit.Faint,
             fontSize = KitType.Emphasis.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 2,

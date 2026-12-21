@@ -41,6 +41,7 @@ import com.wolfpaw.consigliere.core.imports.importPreview
 import com.wolfpaw.consigliere.core.imports.rowIsOwnTransfer
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.FileTransfer
+import com.wolfpaw.consigliere.ui.StatementImportResult
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -48,6 +49,7 @@ import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
+import com.wolfpaw.consigliere.data.SaveOutcome
 
 /**
  * Импорт выписки банка: текст со вставки или файл Android.
@@ -367,17 +369,18 @@ fun StatementSheet(state: AppState, onClose: () -> Unit) {
                     preview.rejectedFileType != null -> message = preview.rejectedFileType
                     preview.writeCount == 0 -> message = "Новых строк нет"
                     else -> {
-                        val outcome = state.importStatement(text, options, chosen, keep, transfers)
+                        val result = state.importStatement(text, options, chosen, keep, transfers)
                         message = when {
-                            outcome == null -> "Профиль не открыт"
-                            outcome.written == 0 -> "Эти строки уже записаны"
-                            transfers.isNotEmpty() -> "Записано строк: " + outcome.written + ", из них переводов: " + transfers.size
-                            else -> "Записано строк: " + outcome.written
+                            result == null -> "Профиль не открыт"
+                            else -> statementSaveWords(result, transfers.size)
                         }
-                        keep = emptySet()
-                        transferAsIncome = emptySet()
-                        transferSources = emptyMap()
-                        allErrors = false
+                        // При отказе записи выбор строк и решения по спорным остаются на месте (`B-726`).
+                        if (result != null && !result.failed) {
+                            keep = emptySet()
+                            transferAsIncome = emptySet()
+                            transferSources = emptyMap()
+                            allErrors = false
+                        }
                     }
                 }
             }
@@ -431,4 +434,12 @@ private fun writeLabel(count: Int): String = when {
     count % 10 == 1 && count % 100 != 11 -> "Записать $count строку"
     count % 10 in 2..4 && count % 100 !in 12..14 -> "Записать $count строки"
     else -> "Записать $count строк"
+}
+
+/** Слова под кнопкой импорта выписки: отказ записи не выдаётся за «Записано строк» (`B-726`). */
+internal fun statementSaveWords(result: StatementImportResult, transfers: Int): String = when {
+    result.save is SaveOutcome.Failed -> "Не получилось записать: " + result.save.message
+    result.written == 0 -> "Эти строки уже записаны"
+    transfers > 0 -> "Записано строк: " + result.written + ", из них переводов: " + transfers
+    else -> "Записано строк: " + result.written
 }

@@ -14,10 +14,12 @@ import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.data.SchemaMismatchException
 import com.wolfpaw.consigliere.data.ProfileCodec
 import com.wolfpaw.consigliere.data.decodeFileForTransfer
-import com.wolfpaw.consigliere.data.replaceProfileFromImport
+import com.wolfpaw.consigliere.data.replaceProfileFromImportOutcome
 import com.wolfpaw.consigliere.data.ProfileFile
 import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.PickedStatement
+import com.wolfpaw.consigliere.ui.profileImportMessage
+import com.wolfpaw.consigliere.ui.profileImportReplaced
 import java.io.File
 
 /**
@@ -255,10 +257,10 @@ object ProfileTransfer {
         val incoming = decodeFileForTransfer(bytes)
         val s = store(context)
         // Копия текущего состояния и замена: пустой профиль после удаления приложения не мешает.
-        val problem = replaceProfileFromImport(
+        val outcome = replaceProfileFromImportOutcome(
             s, incoming.profile, profileId = incoming.profileId, profileName = incoming.profileName,
         )
-        done(if (problem == null) "Профиль заменён из файла" else "Не получилось записать: $problem")
+        done(profileImportMessage(outcome))
         } catch (e: SchemaMismatchException) {
             done("Файл другой схемы: ${e.message}")
         } catch (e: Exception) {
@@ -297,7 +299,7 @@ fun ComponentActivity.registerProfileTransfer() {
             if (result.resultCode == Activity.RESULT_OK && uri != null) {
                 val message = ProfileTransfer.readFrom(this, uri)
                 com.wolfpaw.consigliere.ui.FileTransfer.message = message
-                if (message.startsWith("Профиль заменён")) {
+                if (profileImportReplaced(message)) {
                     com.wolfpaw.consigliere.ui.FileTransfer.onImported?.invoke()
                 }
             }

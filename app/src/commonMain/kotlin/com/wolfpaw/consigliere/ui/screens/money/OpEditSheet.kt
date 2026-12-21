@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -43,7 +44,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.signOf
 import com.wolfpaw.consigliere.core.engine.CASH_RECEIVER_HINT
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -167,13 +170,24 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                 },
                 onClear = { amountText = "" },
                 tag = "op-edit-amount",
+                currency = currency,
             )
 
             EditLabel("С какого счёта")
             if (accounts.isEmpty()) {
                 EditNote("Запись останется в общей сумме: счёт можно не выбирать")
             } else {
-                EditAccountChips(accounts, account, "op-edit-account") { picked -> account = picked }
+                EditAccountChips(accounts, account, "op-edit-account") { picked ->
+                    // Цифры не переносятся на счёт в другой валюте молча: поле очищается и человек
+                    // вводит сумму заново уже в валюте нового счёта.
+                    val nextCurrency = profile.accounts.firstOrNull { it.id == picked }?.currency
+                        ?: Currencies.rub.code
+                    if (amountNeedsReentry(currency, nextCurrency)) {
+                        amountText = ""
+                        hint = currencyChangeHint(nextCurrency)
+                    }
+                    account = picked
+                }
             }
 
             // Снятие: куда пришли наличные. «Без счёта» больше нет, по умолчанию «Наличные».
@@ -278,6 +292,14 @@ private fun initialAmountText(profile: Profile, op: Op): String {
     return com.wolfpaw.consigliere.core.fmtMinor(abs(op.amount.v), currency)
 }
 
+/** Счёт сменился на счёт в другой валюте: те же цифры значили бы другую сумму. */
+internal fun amountNeedsReentry(fromCurrency: String, toCurrency: String): Boolean =
+    Currencies.code(fromCurrency) != Currencies.code(toCurrency)
+
+/** Что сказать, когда счёт сменился на счёт в другой валюте: поле суммы очищено. */
+internal fun currencyChangeHint(newCurrency: String): String =
+    "Счёт в другой валюте. Введите сумму заново, теперь в " + signOf(newCurrency) + "."
+
 /**
  * Комиссия перевода после правки: у карты-источника комиссия снятия по её условиям,
  * у обычного счёта комиссии нет. Ноль вместо старой комиссии, чтобы правка суммы её не сохраняла.
@@ -353,7 +375,7 @@ internal fun EditChip(text: String, on: Boolean, tag: String, description: Strin
         Modifier
             .heightIn(min = Kit.Touch)
             .background(if (on) Kit.Cobalt else Kit.Surface, RoundedCornerShape(24.dp))
-            .accessibleClick(onClick, description)
+            .accessibleClick(onClick = onClick, description = description, role = Role.RadioButton, selected = on)
             .padding(horizontal = 14.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
@@ -390,9 +412,15 @@ internal fun EditHint(text: String) {
     Text(text, color = Kit.Warn, fontSize = KitType.Label.sp)
 }
 
-/** Сумма крупным полем (макет 2.19): подпись, кегль 34, знак ₽ и кнопка «Очистить». */
+/** Сумма крупным полем (макет 2.19): подпись, кегль 34, знак валюты счёта и кнопка «Очистить». */
 @Composable
-internal fun EditAmountField(value: String, onValueChange: (String) -> Unit, onClear: () -> Unit, tag: String) {
+internal fun EditAmountField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onClear: () -> Unit,
+    tag: String,
+    currency: String = Currencies.rub.code,
+) {
     Column(Modifier.fillMaxWidth()) {
         EditLabel("Сумма")
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -408,10 +436,10 @@ internal fun EditAmountField(value: String, onValueChange: (String) -> Unit, onC
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag(tag)
-                        .semantics { contentDescription = "Сумма" },
+                        .semantics { contentDescription = "Сумма, " + signOf(currency) },
                 )
             }
-            Text("₽", color = Kit.Muted, fontSize = 26.sp, modifier = Modifier.padding(start = 8.dp))
+            Text(signOf(currency), color = Kit.Muted, fontSize = 26.sp, modifier = Modifier.padding(start = 8.dp))
             Box(
                 Modifier
                     .size(Kit.Touch)

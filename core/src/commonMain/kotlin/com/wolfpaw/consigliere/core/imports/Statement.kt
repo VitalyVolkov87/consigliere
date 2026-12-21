@@ -15,6 +15,8 @@ import com.wolfpaw.consigliere.core.Kop
  *   означают 2000-2099; несуществующая дата это ошибка;
  * - кавычки защищают разделитель и перевод строки: файл не режется по строкам до разбора кавычек,
  *   а удвоенная кавычка внутри поля даёт одну;
+ * - пробелы по краям описания и категории это часть значения: поле пишется как есть, а не чистится
+ *   вместе с датой и суммой (`B-746`);
  * - разделитель `;` по умолчанию, табуляция и запятая распознаются по совместимой шапке или по числу
  *   разобранных строк; неоднозначный выбор виден предпросмотру ([StatementParse.separatorAmbiguous]);
  * - годовой отчёт отвергается как тип файла, а не разбирается в мусорные ошибки.
@@ -103,7 +105,8 @@ fun parseStatement(text: String, options: StatementOptions = StatementOptions())
     var dataStarted = false
 
     records.forEach { record ->
-        val parts = splitLine(record.text, choice.separator).map { it.trim() }
+        // Дату, сумму, валюту и bankId чистят их читатели, а описание и категорию не трогаем (`B-746`).
+        val parts = splitLine(record.text, choice.separator)
         if (!dataStarted && isHeaderRecord(parts)) {
             if (columns.isEmpty()) columns = headerColumns(parts)
             return@forEach
@@ -129,7 +132,7 @@ fun parseStatement(text: String, options: StatementOptions = StatementOptions())
                     is AmountRead.Ok -> {
                         val note = unprotectText(parts.getOrNull(2).orEmpty())
                         val category = unprotectText(parts.getOrNull(3).orEmpty())
-                        val bankId = columns["bankid"]?.let { parts.getOrNull(it).orEmpty() }.orEmpty()
+                        val bankId = columns["bankid"]?.let { parts.getOrNull(it).orEmpty().trim() }.orEmpty()
                         drafts += RowDraft(
                             date = date.date,
                             amount = amount.amount,

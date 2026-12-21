@@ -35,10 +35,13 @@ class PayrollBook(
 ) {
     // ---------- листки и выплаты ----------
 
-    private fun payroll(job: Job, ym: YearMonth) = Payroll(
-        cal, job.terms, job.startedAt, job.endedOn?.plusDays(1),
-        sch = WorkSchedule(job.mode, job.hourly, job.cycle),
-    )
+    private fun payroll(job: Job, ym: YearMonth): Payroll {
+        val schedule = job.scheduleOn(ym.first)
+        return Payroll(
+            cal, job.terms, job.startedAt, job.endedOn?.plusDays(1),
+            sch = WorkSchedule(schedule.mode, schedule.hourly, schedule.cycle),
+        )
+    }
 
     /** Отпуска, за которыми приходят отпускные: начавшийся после последнего рабочего дня отбрасывается, идущий обрезается по него. */
     private fun vacationsOf(job: Job): List<Vacation> {
@@ -85,7 +88,8 @@ class PayrollBook(
         val out = ArrayList<JobPay>()
         val start = job.startedAt
         val end = job.endedOn
-        for (x in listOf(ym.prev().prev(), ym.prev(), ym)) {
+        // Следующий месяц нужен для аванса, перенесённого на конец этого месяца.
+        for (x in listOf(ym.prev().prev(), ym.prev(), ym, ym.next())) {
             if (start != null && x.last < start) continue
             if (end != null && x.first > end) continue
             val p = slip(job, x)
@@ -221,7 +225,9 @@ class PayrollBook(
     private fun buildYearTax(job: Job, y: Int): YearTax {
         val pays = ArrayList<BasePay>()
         var m = YearMonth(y - 1, 12)
-        while (m.y <= y) {
+        // Январь следующего года нужен для аванса, выплаченного в декабре этого года.
+        val last = YearMonth(y, 12).next()
+        while (m <= last) {
             val s = rawSlip(job, m)
             if (s.advanceDate.y == y) pays += BasePay("adv:$m", s.advanceDate, 1, s.advanceBase, s.advanceGross - s.advanceBase)
             if (s.salaryDate.y == y) pays += BasePay("sal:$m", s.salaryDate, 0, s.salaryMain, s.salaryDistrict)
@@ -325,8 +331,10 @@ class PayrollBook(
         // П. 8: дни месяца отпуска до его начала, отработанные на самом деле.
         val m = v.start.ym
         val worked = m.dates().count { d -> d < v.start && (start == null || d >= start) && !otherLeave(job, d, v) }
+        val schedule = job.scheduleOn(m.first)
         val pay = Payroll(
-            cal, job.terms, job.startedAt, v.start, sch = WorkSchedule(job.mode, job.hourly, job.cycle),
+            cal, job.terms, job.startedAt, v.start,
+            sch = WorkSchedule(schedule.mode, schedule.hourly, schedule.cycle),
         ).month(m, job.vacations, sick = job.sick, unpaid = job.unpaid, overtime = job.overtime, weekendWork = job.weekendWork).gross
         if (pay.v > 0 && worked > 0) {
             val dayNum = 2930L * worked * (COMMON_MONTH_DAYS / m.days)

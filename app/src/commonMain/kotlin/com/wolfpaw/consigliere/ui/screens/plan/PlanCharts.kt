@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.ui.screens.plan
 import androidx.compose.foundation.Canvas
 import com.wolfpaw.consigliere.ui.kit.Months
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -42,10 +43,20 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
@@ -1407,7 +1418,6 @@ private fun WaterfallView(data: Waterfall, stateWords: String) {
         val namesH = (lineH * 2f + 2f).dp
         // Касание по всему полю, а не по столбику: доля ширины на узком экране меньше 48 dp,
         // а зона касания меньше не бывает. Номер столбика считается по доле ширины.
-        val pickedName = bars.getOrNull(picked)?.let { it.name + ", " + valueOf(it) }
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().height(PlotField + namesH)) {
                 Canvas(Modifier.width(scaleW).height(PlotField)) {
@@ -1427,10 +1437,40 @@ private fun WaterfallView(data: Waterfall, stateWords: String) {
                                 picked = if (picked == index) -1 else index
                             }
                         }
+                        // Тот же выбор шага без сырого касания: диктор и клавиатура водят по шагам
+                        // действием, фокусом и стрелками, а полные имена и суммы слышны из описания.
+                        .focusable()
+                        .onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            when (event.key) {
+                                Key.DirectionRight, Key.DirectionDown, Key.Enter, Key.Spacebar -> {
+                                    picked = nextWaterfallStep(bars.size, picked)
+                                    true
+                                }
+                                Key.DirectionLeft, Key.DirectionUp -> {
+                                    picked = previousWaterfallStep(bars.size, picked)
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
                         .semantics {
-                            val place = if (data.endName == WATERFALL_END) "Водопад месяца" else "Водопад периода"
-                            contentDescription = (pickedName?.let { place + ", выбран шаг " + it }
-                                ?: place + ". Касание выбирает шаг") + ", " + stateWords
+                            contentDescription = waterfallTalk(bars, picked, stateWords)
+                            role = Role.Button
+                            semanticsOnClick(label = "Следующий шаг") {
+                                picked = nextWaterfallStep(bars.size, picked)
+                                true
+                            }
+                            customActions = listOf(
+                                CustomAccessibilityAction("Следующий шаг") {
+                                    picked = nextWaterfallStep(bars.size, picked)
+                                    true
+                                },
+                                CustomAccessibilityAction("Предыдущий шаг") {
+                                    picked = previousWaterfallStep(bars.size, picked)
+                                    true
+                                },
+                            )
                         }
                         .testTag("plan-waterfall"),
                 ) {
@@ -1521,6 +1561,26 @@ private fun valueOf(bar: WaterfallBar): String = when {
     bar.reserve > 0L -> money(bar.to) + " · резерв " + money(bar.reserve)
     bar.total -> money(bar.to)
     else -> signedMoney(bar.delta)
+}
+
+/** Следующий шаг водопада для доступности и клавиатуры: по кругу. */
+internal fun nextWaterfallStep(count: Int, picked: Int): Int =
+    if (count <= 0) -1 else if (picked + 1 >= count) 0 else picked + 1
+
+/** Предыдущий шаг водопада: с невыбранного попадает на последний. */
+internal fun previousWaterfallStep(count: Int, picked: Int): Int =
+    if (count <= 0) -1 else if (picked <= 0) count - 1 else picked - 1
+
+/**
+ * Что диктор говорит о водопаде: полное имя и сумма каждого шага перечислены словами,
+ * чтобы их можно было услышать без касания по столбику.
+ */
+internal fun waterfallTalk(bars: List<WaterfallBar>, picked: Int, stateWords: String): String {
+    if (bars.isEmpty()) return "Водопад пуст, $stateWords"
+    val place = if (bars.last().name == WATERFALL_END) "Водопад месяца" else "Водопад периода"
+    val steps = bars.joinToString("; ") { it.name + " " + valueOf(it) }
+    val chosen = bars.getOrNull(picked)?.let { ", выбран шаг " + it.name + ", " + valueOf(it) }.orEmpty()
+    return place + ". Шаги: " + steps + chosen + ". " + stateWords + ". Двойное нажатие выбирает следующий шаг."
 }
 
 /** Столбик водопада: высота и подпись считаются по одной шкале [moneyY]. */

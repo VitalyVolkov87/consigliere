@@ -38,6 +38,7 @@ import com.wolfpaw.consigliere.core.model.pensionsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.portfoliosInDisplayOrder
 import com.wolfpaw.consigliere.core.model.toolsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.withholdingsInDisplayOrder
+import com.wolfpaw.consigliere.core.payroll.currentSchedule
 import com.wolfpaw.consigliere.core.series.activeVersion
 import com.wolfpaw.consigliere.core.series.seriesEntries
 import com.wolfpaw.consigliere.core.series.seriesFirstVersion
@@ -256,8 +257,9 @@ private fun IncomeCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                     // Условия на сегодня, а не последняя редакция: будущая индексация не должна
                     // показывать зарплату, которой ещё нет.
                     val terms = j.termsAt(state.asOf)
+                    val schedule = j.currentSchedule
                     // Почасовая работа называет ставку в час: ноль рублей оклада ничего не говорит человеку.
-                    val paid = if (j.hourly && terms.hourlyRate.v > 0L) {
+                    val paid = if (schedule.hourly && terms.hourlyRate.v > 0L) {
                         rubText(terms.hourlyRate) + "\u00A0₽ в час · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
                     } else {
                         rubText(terms.salary) + "\u00A0₽ · " + terms.advanceDay + " и " + terms.salaryDay + " числа"

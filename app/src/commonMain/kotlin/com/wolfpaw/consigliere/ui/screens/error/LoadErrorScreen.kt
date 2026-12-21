@@ -253,12 +253,19 @@ private fun BackupRow(info: BackupInfo, onRestore: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             KitText(words, size = KitType.Emphasis, maxLines = 1)
-            KitLabel(if (info.savedAt.length > 7) "копия дня" else "копия месяца")
+            KitLabel(backupKindWords(info.name))
         }
         KitButton("Восстановить", Modifier.testTag("load-error-restore-" + info.savedAt), description = "Восстановить копию от $words") {
             onRestore()
         }
     }
+}
+
+/** Вид копии по имени файла: `replaced-*` это не копия дня (`B-729`). */
+internal fun backupKindWords(name: String): String = when {
+    BackupPolicy.isDaily(name) -> "копия дня"
+    BackupPolicy.isMonthly(name) -> "копия месяца"
+    else -> "копия заменённого профиля"
 }
 
 /** Дата словами: «22 ноября 2026». */

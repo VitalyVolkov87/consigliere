@@ -351,7 +351,8 @@ class Engine(
      * после наступления даты покупка остаётся в том же плане месяца и не переписывает прошлое.
      */
     private val advanceOpSpends: List<Op> = profile.ops.filter {
-        it.kind == OpKind.SPEND && it.amount.v < 0L && it.date > it.recordedAt
+        it.kind == OpKind.SPEND && it.amount.v < 0L && it.date > it.recordedAt &&
+            profile.accounts.firstOrNull { a -> a.id == it.account }?.kind != Account.Kind.CREDIT_CARD
     }
     private val advanceOpSpendRefs: Set<String> = advanceOpSpends.mapTo(HashSet()) { OP_SPEND_REF_PREFIX + it.id.v }
     private val advanceOpIds: Set<String> = advanceOpSpends.mapTo(HashSet()) { it.id.v }
@@ -824,7 +825,65 @@ class Engine(
         strategyGoals: Map<YearMonth, List<Obligation>>? = null,
     ): List<Obligation> {
         if (ym < profile.startMonth) return emptyList()
-        val raw = buildList {
+        val raw = rawObligations(ym, sched, strategyGoals)
+        // Факт обязательства всегда положительный: знак ставит только показ. Старые файлы могли
+        // записать минус, поэтому читаем по модулю, а не показываем «−−9 177». Если у одной ссылки
+        // в этот день несколько счетов, делим сумму факта между строками пропорционально расчёту:
+        // иначе каждая строка взяла бы весь факт и удвоила бы платёж.
+        // Группируем только строки, у которых есть факт: в обычном месяце фактов нет, и общий
+        // groupBy на каждом пересчёте плана заметно замедлял бы расчёт. Без фактов вовсе не
+        // создаём ни одной лишней пары ключей: это тот же путь, что был до деления по счетам.
+        val applied = if (facts.isEmpty()) raw else buildList {
+            val emitted = HashSet<Pair<String, Date>>()
+            for (o in raw) {
+                val key = o.ref to o.date
+                val fact = facts[key]
+                if (fact == null) {
+                    add(o)
+                } else if (emitted.add(key)) {
+                    val lines = raw.filter { it.ref == o.ref && it.date == o.date }
+                    val total = kotlin.math.abs(fact.amount.v)
+                    val sum = lines.sumOf { it.amount.v }.coerceAtLeast(1L)
+                    var given = 0L
+                    lines.forEachIndexed { i, line ->
+                        val share = if (i == lines.lastIndex) total - given else total * line.amount.v / sum
+                        given += share
+                        add(line.copy(amount = Kop(share), date = fact.movedTo ?: line.date))
+                    }
+                }
+            }
+        }
+        // Факт мог сдвинуть день в соседний месяц (B-708): тогда строка приходит из своего
+        // прежнего месяца с той же суммой и той же ссылкой. В своём месяце она уже отброшена.
+        val movedIn = if (facts.isEmpty()) emptyList() else buildList {
+            facts.values.forEach { f ->
+                val to = f.movedTo ?: return@forEach
+                if (to.ym != ym || f.date.ym == ym) return@forEach
+                val lines = rawObligations(f.date.ym, sched, strategyGoals)
+                    .filter { it.ref == f.ref && it.date == f.date }
+                if (lines.isEmpty()) return@forEach
+                val total = kotlin.math.abs(f.amount.v)
+                val sum = lines.sumOf { it.amount.v }.coerceAtLeast(1L)
+                var given = 0L
+                lines.forEachIndexed { i, line ->
+                    val share = if (i == lines.lastIndex) total - given else total * line.amount.v / sum
+                    given += share
+                    add(line.copy(amount = Kop(share), date = to))
+                }
+            }
+        }
+        return (applied + movedIn)
+            .filter { it.amount.v != 0L }
+            .filter { it.date.ym == ym }
+            .sortedBy { it.date }
+    }
+
+    /** Обязательства месяца по условиям до применения фактов: факты двигают и заменяют суммы. */
+    private fun rawObligations(
+        ym: YearMonth,
+        sched: List<LoanMonth> = schedule,
+        strategyGoals: Map<YearMonth, List<Obligation>>? = null,
+    ): List<Obligation> = buildList {
             profile.bills.filter { it.active(ym) }.forEach { b ->
                 val day = ym.day(b.day)
                 val amount = b.amountOn(day)
@@ -894,38 +953,6 @@ class Engine(
             if (strategyGoals != null) addAll(strategyGoals[ym].orEmpty()) else addAll(goalObligations(ym, sched))
             addAll(topupObligations(ym))
         }.filter { it.date >= profile.startDate }
-        // Факт обязательства всегда положительный: знак ставит только показ. Старые файлы могли
-        // записать минус, поэтому читаем по модулю, а не показываем «−−9 177». Если у одной ссылки
-        // в этот день несколько счетов, делим сумму факта между строками пропорционально расчёту:
-        // иначе каждая строка взяла бы весь факт и удвоила бы платёж.
-        // Группируем только строки, у которых есть факт: в обычном месяце фактов нет, и общий
-        // groupBy на каждом пересчёте плана заметно замедлял бы расчёт. Без фактов вовсе не
-        // создаём ни одной лишней пары ключей: это тот же путь, что был до деления по счетам.
-        val applied = if (facts.isEmpty()) raw else buildList {
-            val emitted = HashSet<Pair<String, Date>>()
-            for (o in raw) {
-                val key = o.ref to o.date
-                val fact = facts[key]
-                if (fact == null) {
-                    add(o)
-                } else if (emitted.add(key)) {
-                    val lines = raw.filter { it.ref == o.ref && it.date == o.date }
-                    val total = kotlin.math.abs(fact.amount.v)
-                    val sum = lines.sumOf { it.amount.v }.coerceAtLeast(1L)
-                    var given = 0L
-                    lines.forEachIndexed { i, line ->
-                        val share = if (i == lines.lastIndex) total - given else total * line.amount.v / sum
-                        given += share
-                        add(line.copy(amount = Kop(share), date = fact.movedTo ?: line.date))
-                    }
-                }
-            }
-        }
-        return applied
-            .filter { it.amount.v != 0L }
-            .filter { it.date.ym == ym }
-            .sortedBy { it.date }
-    }
 
     /**
      * Удержания из выплат: алименты, исполнительные листы, взносы (FIN-WITHHOLD).
@@ -1186,11 +1213,16 @@ class Engine(
         if (months.isEmpty()) {
             GoalRoad(emptyList(), emptyList())
         } else {
-            // Деньги накопительных счетов: подушка занимает их первой, остальное это накопления.
-            // Так одно и то же не считается дважды, когда счёт у подушки и накоплений один.
+            // Деньги накопительных счетов: активная подушка занимает их первой, остальное это накопления.
+            // Неактивная подушка денег не получает и счёт не резервирует (решение владельца 21.12, B-736).
+            val cushionActive = "cushion" in profile.goalOrderOn()
             val onAccounts = capital.lastOrNull { it.ym <= from }?.savings
                 ?: capital.firstOrNull()?.savings ?: Kop(0)
-            val cushionSaved = Kop(minOf(onAccounts.v, cushion.need.v).coerceAtLeast(0L))
+            val cushionSaved = if (cushionActive) {
+                Kop(minOf(onAccounts.v, cushion.need.v).coerceAtLeast(0L))
+            } else {
+                Kop(0)
+            }
             val savingsSaved = Kop((onAccounts.v - cushionSaved.v).coerceAtLeast(0L))
             val need: (String, YearMonth) -> GoalStepNeed? = { key, ym ->
                 goalStepNeedAt(key, ym, cushionSaved, savingsSaved)
@@ -1219,8 +1251,10 @@ internal fun Engine.baseStrategy(): StrategyPlan? {
 internal fun Engine.savingsOn(date: Date): Kop = Kop(
         profile.accounts.filter { it.savingsOn(date) }.sumOf { a ->
             val fx = rateFor(profile.rates, a.currencyOn(date), date)
-            // Счёт в валюте без курса не входит в суммы (FIN-RATE).
-            if (fx.missing) 0L else fx.rub(a.balance.v).v
+            // Счёт в валюте без курса не входит в суммы (FIN-RATE). Остаток берётся из последней
+            // сверки на дату: введённый человеком balance после сверки остаётся старым (B-713).
+            val last = profile.observationsOf(a.id).lastOrNull { it.date <= date }?.balance ?: a.balance
+            if (fx.missing) 0L else fx.rub(last.v).v
         },
     )
 
@@ -1267,12 +1301,19 @@ internal fun Engine.strategyRoad(base: RemainderPass): GoalRoad {
         val onAccounts = savingsOn(asOf)
         val count = profile.cushionMonths.coerceAtLeast(0)
         val own = profile.cushionOwn?.takeIf { it.v > 0L }
-        // Нужда подушки на сегодня: по ней же делим счета на подушку и накопления.
+        val ownLife = profile.cushionLife?.takeIf { it.v > 0L }
+        // Нужда подушки на сегодня: по ней же делим счета на подушку и накопления, если подушка
+        // в ленте. Неактивная ступень счёт не резервирует (решение владельца 21.12, B-736).
+        val cushionActive = "cushion" in profile.goalOrderOn()
         val cushionNeed = own ?: Kop(
             base.plan.filter { it.ym >= asOf.ym && it.ym < asOf.ym.plusMonths(count) }
-                .sumOf { it.mustPay.v + it.level.v },
+                .sumOf { it.mustPay.v + (ownLife ?: it.level).v },
         )
-        val cushionSaved = Kop(minOf(onAccounts.v, cushionNeed.v).coerceAtLeast(0L))
+        val cushionSaved = if (cushionActive) {
+            Kop(minOf(onAccounts.v, cushionNeed.v).coerceAtLeast(0L))
+        } else {
+            Kop(0)
+        }
         val savingsSaved = Kop((onAccounts.v - cushionSaved.v).coerceAtLeast(0L))
         // Одна и та же нужда ступени за месяц считается один раз: дорога спрашивает её дважды.
         val cache = HashMap<String, GoalStepNeed?>()
@@ -1334,9 +1375,10 @@ internal fun Engine.goalStepNeedAt(
         key == "cushion" -> {
             val count = profile.cushionMonths.coerceAtLeast(0)
             val own = profile.cushionOwn?.takeIf { it.v > 0L }
+            val ownLife = profile.cushionLife?.takeIf { it.v > 0L }
             val need = own ?: Kop(
                 planForNeed.filter { it.ym >= ym && it.ym < ym.plusMonths(count) }
-                    .sumOf { it.mustPay.v + it.level.v },
+                    .sumOf { it.mustPay.v + (ownLife ?: it.level).v },
             )
             val title = "Подушка на " + count + " " + monthsWord(count)
             GoalStepNeed(
@@ -1383,7 +1425,11 @@ internal fun Engine.goalStepNeedAt(
                 queueOrder(queue, profile.loans).mapNotNull { id ->
                     val loan = profile.loans.firstOrNull { it.id == id } ?: return@mapNotNull null
                     val row = month?.row(id) ?: return@mapNotNull null
-                    val capacity = Kop((row.balance.v + row.prepay.v).coerceAtLeast(0L))
+                    // Разовая досрочка уже оплачена и входит в row.prepay: в цену очереди для
+                    // бюджета она второй раз не входит (B-735). Остаётся только регулярная и стратегия.
+                    val capacity = Kop(
+                        (row.balance.v + row.prepay.v - row.once.sumOf { it.amount.v }).coerceAtLeast(0L),
+                    )
                     if (capacity.v <= 0L) return@mapNotNull null
                     GoalPartNeed(id.v, loan.name, capacity, Kop(0))
                 }
@@ -1416,7 +1462,7 @@ internal fun Engine.goalStepNeedAt(
                     key = key,
                     kind = GoalStepKind.GOAL,
                     title = goal.name,
-                    parts = listOf(GoalPartNeed(key, goal.name, profile.goalNeed(goal), goal.savedTotal())),
+                    parts = listOf(GoalPartNeed(key, goal.name, goal.target, goal.savedTotal())),
                 )
             }
         }
@@ -1439,9 +1485,10 @@ internal fun Engine.goalNowNeed(
     key == "cushion" -> {
         val count = profile.cushionMonths.coerceAtLeast(0)
         val own = profile.cushionOwn?.takeIf { it.v > 0L }
+        val ownLife = profile.cushionLife?.takeIf { it.v > 0L }
         val need = own ?: Kop(
             planForNeed.filter { it.ym >= asOf.ym && it.ym < asOf.ym.plusMonths(count) }
-                .sumOf { it.mustPay.v + it.level.v },
+                .sumOf { it.mustPay.v + (ownLife ?: it.level).v },
         )
         val title = "Подушка на " + count + " " + monthsWord(count)
         GoalStepNeed(
@@ -1493,7 +1540,7 @@ internal fun Engine.goalNowNeed(
             key = key,
             kind = GoalStepKind.GOAL,
             title = goal.name,
-            parts = listOf(GoalPartNeed(key, goal.name, profile.goalNeed(goal), goal.savedTotal())),
+            parts = listOf(GoalPartNeed(key, goal.name, goal.target, goal.savedTotal())),
         )
     }
 
@@ -1688,6 +1735,7 @@ internal fun Engine.goalNowNeed(
                 .filter { it.date == asOf && !facts.containsKey(it.ref to it.date) }
             val obligations = computeObligations(asOf.ym, sched, strategy?.goalsByMonth)
                 .filter { it.date == asOf && !facts.containsKey(it.ref to it.date) }
+                .filter { it.ref !in advanceOpSpendRefs }
             (income.map { it.ref to it.date } + obligations.map { it.ref to it.date }).toSet()
         } else {
             emptySet()
@@ -1744,15 +1792,34 @@ internal fun Engine.goalNowNeed(
                             val ym = months[i]
                             Kop(freeFlow(ym).v + rec.moneyDelta(ym).v)
                         }
-                        val smoothed = planMonths(flows, finalPlan[anchor].moneyStart)
-                        for (k in smoothed.indices) {
-                            newLevels[anchor + k] = smoothed[k].life
-                            newCaps[anchor + k] = smoothed[k]
+                        // Закрытая часть месяца это уже прожитое: её снимок не пересчитывается,
+                        // значит жизнь такого месяца не ниже суммы снимков. Сглаживание обязано
+                        // это учесть, иначе следующие месяцы получат меньше денег (B-724).
+                        var money = finalPlan[anchor].moneyStart
+                        var idx = 0
+                        var last = PlanMonth(Kop(0), Kop(0), Kop(0))
+                        while (idx < flows.size) {
+                            val smoothed = planMonths(flows.subList(idx, flows.size), money)
+                            val first = smoothed[0]
+                            val floor = closedInfo(months[anchor + idx]).sum
+                            val life = maxOf(first.life.v, floor.v)
+                            last = first.copy(
+                                life = Kop(life),
+                                capacity = if (first.capacity.v >= 0L) {
+                                    Kop(maxOf(first.capacity.v, life))
+                                } else {
+                                    first.capacity
+                                },
+                            )
+                            newLevels[anchor + idx] = last.life
+                            newCaps[anchor + idx] = last
+                            money = Kop(money.v + flows[idx].v - life)
+                            idx += 1
                         }
                         // За горизонтом нормы жизнь остаётся последней ровной, как и раньше.
-                        for (i in anchor + smoothed.size until months.size) {
-                            newLevels[i] = smoothed.last().life
-                            newCaps[i] = smoothed.last()
+                        for (i in anchor + flows.size until months.size) {
+                            newLevels[i] = last.life
+                            newCaps[i] = last
                         }
                     }
                     false -> {
@@ -2121,31 +2188,143 @@ internal fun Engine.goalNowNeed(
 
         val out = LongArray(bounds.size)
         bounds.forEachIndexed { i, (s, _) -> frozen[s]?.let { out[i] = it.allotted.v } }
-        var remaining = openMoney
+        // Решение владельца 20.12: плановая трата в следующем периоде не оставляет его в минусе.
+        // Сначала период получает свою плановую трату и долю минимального остатка по дням, а
+        // недостающее перераспределяется из других открытых периодов этого месяца.
+        val targets = plannedPeriodTargets(
+            openMoney = openMoney,
+            bounds = bounds,
+            openIdx = openIdx,
+            openWeights = openWeights,
+            plannedSpends = plannedSpends,
+            minFree = profile.minFreeOn(ym)?.v ?: 0L,
+        )
         var cumLimit = 0L
         var cumSpent = 0L
+        // Остаток, не влезший в ранний период из-за денег на его конец, идёт следующим открытым
+        // периодам по числу дней. При обычных долях без плановой траты это прежний алгоритм.
+        var spill = 0L
         for ((pos, idx) in openIdx.withIndex()) {
             val end = bounds[idx].second
+            val extra = if (pos == openIdx.lastIndex) {
+                spill
+            } else {
+                splitKop(Kop(spill), openWeights.subList(pos, openWeights.size))[0].v
+            }
+            spill -= extra
+            val want = targets[pos] + extra
+            cumSpent += partSpend(MonthPart(bounds[idx].first, end, Kop(0)))
+            val room = (cashAt(end) + cumSpent - cumLimit).coerceAtLeast(0L)
+            val give = minOf(want, room)
+            out[idx] = give
+            cumLimit += give
+            spill += want - give
+        }
+        // Сумма частей всегда равна жизни месяца (FIN-PARTS). Если деньги на конец месяца
+        // не покрыли остаток открытых частей, остаток получает последняя: иначе месяц потерял бы
+        // часть своего лимита, а не только отложил его на следующий период.
+        if (spill > 0L && openIdx.isNotEmpty()) out[openIdx.last()] += spill
+        val openers = paydayOpeners(ym)
+        return bounds.mapIndexed { i, (s, e) ->
+            MonthPart(s, e, Kop(out[i]), openers[s])
+        }
+    }
+
+    /**
+     * Доли открытых частей до ограничения деньгами на конец периода.
+     *
+     * Без плановой траты это прежнее деление жизни месяца по дням. Если в части есть плановая
+     * трата, её доля поднимается до этой траты плюс минимальный остаток на жизнь, приходящийся
+     * на дни части. Недостающее берётся у других открытых частей пропорционально их дням.
+     * Когда на все такие доли денег месяца не хватает, деление остаётся прежним: нехватка
+     * не прячется, её показывает обычный расчёт.
+     */
+    private fun plannedPeriodTargets(
+        openMoney: Long,
+        bounds: List<Pair<Date, Date>>,
+        openIdx: List<Int>,
+        openWeights: List<Int>,
+        plannedSpends: List<Obligation>,
+        minFree: Long,
+    ): LongArray {
+        val base = LongArray(openIdx.size)
+        var remaining = openMoney
+        for (pos in openIdx.indices) {
             val want = if (pos == openIdx.lastIndex) {
                 remaining
             } else {
                 splitKop(Kop(remaining), openWeights.subList(pos, openWeights.size))[0].v
             }
-            cumSpent += partSpend(MonthPart(bounds[idx].first, end, Kop(0)))
-            val room = (cashAt(end) + cumSpent - cumLimit).coerceAtLeast(0L)
-            val give = minOf(want, room)
-            out[idx] = give
-            remaining -= give
-            cumLimit += give
+            base[pos] = want
+            remaining -= want
         }
-        // Сумма частей всегда равна жизни месяца (FIN-PARTS). Если деньги на конец месяца
-        // не покрыли остаток открытых частей, остаток получает последняя: иначе месяц потерял бы
-        // часть своего лимита, а не только отложил его на следующий период.
-        if (remaining > 0L && openIdx.isNotEmpty()) out[openIdx.last()] += remaining
-        val openers = paydayOpeners(ym)
-        return bounds.mapIndexed { i, (s, e) ->
-            MonthPart(s, e, Kop(out[i]), openers[s])
+        if (remaining != 0L && base.isNotEmpty()) base[base.lastIndex] += remaining
+        if (openIdx.isEmpty() || plannedSpends.isEmpty()) return base
+
+        val partDays = bounds.map { (s, e) -> (e.epochDay - s.epochDay + 1).toInt() }
+        val minShares = if (minFree > 0L) splitKop(Kop(minFree), partDays) else partDays.map { Kop(0) }
+        val plannedOnly = LongArray(openIdx.size)
+        val floors = LongArray(openIdx.size)
+        var sumPlanned = 0L
+        var sumFloors = 0L
+        for (pos in openIdx.indices) {
+            val idx = openIdx[pos]
+            val (s, e) = bounds[idx]
+            val planned = plannedSpends.filter { it.date >= s && it.date <= e }.sumOf { it.amount.v }
+            if (planned > 0L) {
+                plannedOnly[pos] = planned
+                floors[pos] = planned + minShares[idx].v
+                sumPlanned += planned
+                sumFloors += floors[pos]
+            }
         }
+        if (sumPlanned == 0L) return base
+
+        // Если денег месяца не хватает даже на плановые траты, отдаём их частям с планом
+        // по дням: нехватка остаётся видимой, но не прячется в других периодах.
+        if (sumPlanned > openMoney) {
+            val takers = openIdx.indices.filter { plannedOnly[it] > 0L }
+            val shares = splitKop(Kop(openMoney), takers.map { openWeights[it] })
+            return LongArray(openIdx.size).also { result ->
+                takers.forEachIndexed { j, pos -> result[pos] = shares[j].v }
+            }
+        }
+
+        // На плановые траты денег хватает, а на все минимальные остатки после них ещё нет:
+        // сначала траты целиком, затем остаток месяца в те же части пропорционально дням.
+        if (sumFloors > openMoney) {
+            val takers = openIdx.indices.filter { plannedOnly[it] > 0L }
+            val extra = splitKop(Kop(openMoney - sumPlanned), takers.map { openWeights[it] })
+            return LongArray(openIdx.size).also { result ->
+                takers.forEachIndexed { j, pos ->
+                    result[pos] = plannedOnly[pos] + extra[j].v
+                }
+            }
+        }
+
+        val out = base.copyOf()
+        var deficit = 0L
+        for (i in out.indices) {
+            if (out[i] < floors[i]) {
+                deficit += floors[i] - out[i]
+                out[i] = floors[i]
+            }
+        }
+        var need = deficit
+        while (need > 0L) {
+            val donors = out.indices.filter { out[it] > floors[it] }
+            if (donors.isEmpty()) return base
+            val shares = splitKop(Kop(need), donors.map { openWeights[it] })
+            var given = 0L
+            donors.forEachIndexed { j, i ->
+                val take = minOf(shares[j].v, out[i] - floors[i])
+                out[i] -= take
+                given += take
+            }
+            if (given == 0L) return base
+            need -= given
+        }
+        return out
     }
 
     /**
@@ -2540,13 +2719,23 @@ internal fun Engine.goalNowNeed(
         // Берём настоящие остатки счетов, а не перераспределённый план: иначе свободные деньги
         // раскладываются по счетам и «Сбер · копилка» получает чужую долю.
         val balances = accountEstimatesOn(on, allocateToPlan = false).associate { it.account to it.rub }
-        return accountSpareOf(profile.accounts, balances, movesForShort(on), on, on.ym.next().next().last)
+        // Свободные деньги это все свои счета, а не только рублёвые для предупреждений о нехватке:
+        // валютный счёт по курсу и переплата кредитной карты тоже свои (B-717).
+        val freeAccounts = profile.accounts.filter { !it.savings }
+        return accountSpareOf(
+            profile.accounts, balances, movesForShort(on), on, on.ym.next().next().last, freeAccounts,
+        )
     }
 
     /** Нехватки на счетах по настоящим остаткам счетов, без перераспределения плана. */
-    fun accountShortsFactOn(on: Date = asOf): List<AccountShort> {
+    fun accountShortsFactOn(on: Date = asOf, spent: Map<AccountId, Kop> = emptyMap()): List<AccountShort> {
         val balances = accountEstimatesOn(on, allocateToPlan = false).associate { it.account to it.rub }
-        return accountShortsOf(profile.accounts, balances, movesForShort(on), on, on.ym.next().next().last)
+        // Записанные траты после последней сверки уже потрачены, но в оценку остатка ещё не вошли:
+        // уменьшаем ими старт счёта, иначе нехватка остаётся прежней (B-706).
+        val start = balances.mapValues { (id, amount) ->
+            Kop(amount.v - (spent[id]?.v ?: 0L))
+        }
+        return accountShortsOf(profile.accounts, start, movesForShort(on), on, on.ym.next().next().last)
     }
 
     /**

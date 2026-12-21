@@ -76,7 +76,7 @@ internal fun Engine.goalObligations(ym: YearMonth, sched: List<LoanMonth> = sche
         return buildList {
             ordered.forEach { g ->
                 if (left <= 0L) return@forEach
-                val need = (profile.goalNeed(g).v - g.savedTotal().v).coerceAtLeast(0L)
+                val need = (g.target.v - g.savedTotal().v).coerceAtLeast(0L)
                 val amount = minOf(need, left)
                 if (amount <= 0L) return@forEach
                 add(Obligation(ym.day(g.day), "Цель: " + g.name, Kop(amount), "goal:" + g.id, g.account))

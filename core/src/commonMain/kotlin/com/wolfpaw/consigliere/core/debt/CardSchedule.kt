@@ -180,9 +180,17 @@ fun cardSchedule(
 
     if (debt.v <= 0L && draws.isEmpty() && prepays.isEmpty() && buys.isEmpty()) return emptyList()
 
-    // Льгота: начало начисления не раньше её конца. Дней льготы в процентах нет вовсе.
-    val accrual = maxOf(from, graceCut(card, graceFrom) ?: graceFrom)
-    if (accrual > until) return emptyList()
+    // Льгота карты от точки отсчёта: начало начисления не раньше её конца. Дней льготы в процентах нет вовсе.
+    val baseAccrual = maxOf(from, graceCut(card, graceFrom) ?: graceFrom)
+    // Покупка со своим сроком льготы не приносит ни процентов, ни платежа до этого срока (`B-718`):
+    // тело такой покупки не входит в процентный долг до её срока. Первый день, когда вообще что-то
+    // должно платиться, это срок покупки или конец льготы остального долга карты.
+    val hasOtherDebt = debt.v > purchaseOpen.v || draws.isNotEmpty()
+    val dueStarts = ArrayList<Date>()
+    if (hasOtherDebt) dueStarts += baseAccrual
+    buys.forEach { buy -> dueStarts += purchaseDeadline(card, buy.date) ?: baseAccrual }
+    val dueFrom = dueStarts.minOrNull() ?: baseAccrual
+    if (baseAccrual > until && dueFrom > until) return emptyList()
 
     val lines = minLines(card)
     val rows = ArrayList<CardRow>()
@@ -190,7 +198,7 @@ fun cardSchedule(
     // Долг снятия в долге и его часть, на которую уже идут проценты: в льготу снятия вторая меньше.
     var open = if (card.cashRateOn(from).v > 0) minOf(cashOpen.v, owed) else 0L
     var accruing = open
-    var since = accrual
+    var since = baseAccrual
     var cashSince = from
     var interest = 0L
     var cashUnpaid = 0L
@@ -206,7 +214,7 @@ fun cardSchedule(
     var closeIdx = 0
     // Тело, закрытое полным погашением: оно входит в платёж строки, но не в проценты.
     var closedBody = 0L
-    var next = nextPayDay(card, after = accrual)
+    var next = nextPayDay(card, after = dueFrom)
 
     /**
      * Погасить [x] основного долга: сначала долг из выписки, потом записанные покупки, потом тело снятия,
@@ -267,10 +275,14 @@ fun cardSchedule(
         .mapNotNull { slot -> slot.deadline?.takeIf { it < day } }
         .minOrNull()
 
+    /** Тело покупок, которые ещё в льготе: процентов на него до срока нет (`B-718`). */
+    fun graceBought(): Long =
+        minOf(bought.coerceAtLeast(0L), slots.values.filter { it.deadline != null && it.left > 0L }.sumOf { it.left })
+
     /** Начислить проценты до дня [t]: обычные с дня [since], по снятию с дня [cashSince]. */
     fun accrueTo(t: Date) {
         if (t > since) {
-            interest += interestOf(Kop((owed - open).coerceAtLeast(0L)), card.rateOn(next), since, t)
+            interest += interestOf(Kop((owed - open - graceBought()).coerceAtLeast(0L)), card.rateOn(next), since, t)
             since = t
         }
         if (t > cashSince) {

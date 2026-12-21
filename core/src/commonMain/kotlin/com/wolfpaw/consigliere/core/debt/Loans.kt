@@ -272,12 +272,11 @@ fun loanSchedule(
     val payOverrideFrom = arrayOfNulls<YearMonth>(loans.size)
     // Поздняя досрочка: платёж следующего месяца пересчитывается по остатку (`B-336`).
     val pendingRecalc = BooleanArray(loans.size)
-    // Тело дифференцированного платежа: считается один раз из остатка и срока, а потом
-    // уменьшает остаток равными долями. Ноль значит аннуитет: у него платёж один на весь срок.
-    val body = LongArray(loans.size) { i ->
-        val l = loans[i]
-        if (l.kind == PaymentKind.DIFFERENTIATED) differentiatedBody(l.balance, l.termMonths).v else 0L
-    }
+    // Тело дифференцированного платежа: считается из остатка и срока, а потом уменьшает остаток
+    // равными долями. Смена вида или срока в истории пересчитывает его с месяца смены (`B-709`).
+    val body = LongArray(loans.size)
+    val bodyKind = arrayOfNulls<PaymentKind>(loans.size)
+    val bodyTerm = IntArray(loans.size) { -1 }
     // Последний уплаченный платёж: у дифференцированного только по нему видно, сколько освободилось.
     val lastPay = LongArray(loans.size)
     // Прежняя дата окончания для этого режима: считается один раз на кредит, без всякой досрочки.
@@ -328,6 +327,21 @@ fun loanSchedule(
             }
             // Долг был: кредит открыт и ещё не закрыт. Признак не снимается до конца плана (`B-448`).
             if (bal[i] > 0L) hadDebt[i] = true
+            // Вид платежа и срок читаются из истории на этот месяц (`B-709`): смена на дифференцированный
+            // или новый срок делит остаток заново. Без смены вида и срока тело остаётся прежним.
+            val kindNow = l.kindOn(ym.first)
+            if (kindNow != bodyKind[i]) {
+                payOverride[i] = null
+                payOverrideFrom[i] = null
+                bodyKind[i] = kindNow
+            }
+            if (kindNow == PaymentKind.DIFFERENTIATED) {
+                val termNow = l.termMonthsOn(ym.first)
+                if (bodyTerm[i] != termNow) {
+                    body[i] = if (bal[i] > 0L && termNow >= 1) differentiatedBody(Kop(bal[i]), termNow).v else 0L
+                    bodyTerm[i] = termNow
+                }
+            }
             // Разовые досрочки этого кредита в этом месяце: у каждой своя дата из записи.
             val mine = prepay.once.filter { it.loan == l.id && it.date.ym == ym }.sortedBy { it.date }
             // Досрочки после платежа: каждая гасит то, что осталось на её день.
@@ -435,7 +449,14 @@ fun loanSchedule(
                 // долга не было никогда, не освобождает ничего: платёж по нему не платился.
                 // У аннуитета это платёж по договору, у дифференцированного последний уплаченный.
                 if (closed == null && hadDebt[i]) {
-                    freed += if (l.kindOn(ym.first) == PaymentKind.DIFFERENTIATED) lastPay[i] else l.paymentAt(payDate).v
+                    // Аннуитет после пересчёта «уменьшить платёж» освобождает новый действующий платёж,
+                    // а не договорный (`B-721`): именно его человек перестаёт платить.
+                    val active = payOverride[i]
+                    freed += when {
+                        active != null -> active
+                        l.kindOn(ym.first) == PaymentKind.DIFFERENTIATED -> lastPay[i]
+                        else -> l.paymentAt(payDate).v
+                    }
                 }
                 return@forEachIndexed
             }
@@ -493,7 +514,7 @@ fun loanSchedule(
                     // Дифференцированный: тело равными долями и проценты на остаток. Досрочка «уменьшать
                     // платёж» пересчитывает тело так, чтобы кредит закрылся в прежний месяц, и срок остаётся.
                     l.kindOn(ym.first) == PaymentKind.DIFFERENTIATED -> {
-                        if (recalc) {
+                        if (recalc || pendingRecalc[i]) {
                             val afterPrepay = maxOf(0L, bal[i] - early.sumOf { minOf(want(it, bal[i]), bal[i]) })
                             val by = naturalEndOf(i)
                             body[i] = if (by == null || by < ym || afterPrepay == 0L) {
@@ -501,6 +522,7 @@ fun loanSchedule(
                             } else {
                                 bodyToCloseBy(Kop(afterPrepay), ym, by).v
                             }
+                            pendingRecalc[i] = false
                         }
                         body[i] + int.v
                     }
