@@ -123,7 +123,7 @@ fun SettingsSheet(
             StartDateCard(state, onConfirmEarlier = { startAsk = it })
             KitCard {
                 KitRow("Расчёт 0.9", Modifier.testTag("v09-open"), onClick = onV09)
-                KitLabel("Опытный расчёт по ТЗ 2.0: предел месяца, сверка и доли. Главный экран пока живёт по прежним правилам.")
+                KitLabel("Расчёт 0.9 по ТЗ 2.0: предел месяца, сверка и доли. Его числа теперь на экранах «Деньги» и «План». Прошлые месяцы пока прежние.")
             }
             KitCard {
                 KitTitle("Тема")

@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.widget
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.engine.Engine
+import com.wolfpaw.consigliere.core.engine.v09Money
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.ui.kit.rubRoundText
 import com.wolfpaw.consigliere.ui.screens.money.monthName
@@ -24,7 +25,7 @@ data class WidgetLines(
 fun widgetLines(profile: Profile, asOf: Date): WidgetLines {
     val engine = Engine(profile, asOf = asOf)
     // Движок всегда отдаёт вид денег на дату; проверка на null была мёртвой ветвью.
-    val view = engine.money(asOf.ym, asOf)
+    val view = engine.v09Money(asOf.ym, asOf) ?: engine.money(asOf.ym, asOf)
     val end = view.parts.getOrNull(view.partIndex)?.end ?: asOf
     return WidgetLines(
         partLabel = "На жизнь до " + end.d + " " + monthName(end.m),

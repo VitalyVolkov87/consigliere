@@ -134,8 +134,10 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     }
     // Главное число: сколько действительно можно потратить до ближайшего прихода.
     // Считает движок; экран только печатает его и показывает состав.
-    val spendable = remember(state.plan, state.asOf, state.engine) {
-        state.engine?.spendableOn(state.asOf)
+    val spendable = remember(state.plan, state.asOf, state.engine, now.v09) {
+        // Месяц 0.9: сколько можно потратить, говорят его предел и доли. Старый перехват
+        // с кредитки и его ограничение деньгами к новому расчёту ещё не переведены.
+        if (now.v09) null else state.engine?.spendableOn(state.asOf)
     }
     // Выбор периода, раскрытые дни, прокрутка и отмена живут в состоянии: правка профиля
     // пересчитывает план, экран на миг уходит с композиции, и место человека не должно теряться.
@@ -853,6 +855,7 @@ private fun LifeColumns(
             onClick = onPickMonth,
             onAmountClick = { onExplain(ExplainTarget.MONTH) },
             tag = "now-month-column",
+            v09 = now.v09,
         )
     }
     val partCell: @Composable (Modifier) -> Unit = { m ->
@@ -878,6 +881,7 @@ private fun LifeColumns(
             onAmountClick = { onExplain(ExplainTarget.PART) },
             tag = "now-part-column",
             showSpent = !(current && selectedToday && spendable != null && spendable.isBorrowing),
+            v09 = now.v09,
         )
     }
     val hint: @Composable (Modifier) -> Unit = { m ->
@@ -940,6 +944,7 @@ private fun MoneyColumn(
     current: Boolean = false,
     onAmountClick: (() -> Unit)? = null,
     showSpent: Boolean = true,
+    v09: Boolean = false,
 ) {
     val shape = RoundedCornerShape(Kit.RadiusSmall)
     val onPanel = selected && current
@@ -961,8 +966,10 @@ private fun MoneyColumn(
         onPanel -> Kit.OnPeriodGood
         else -> Kit.Green
     }
-    val shownLabel = label ?: leftLabel(left, state)
-    val talk = title + ". " + shownLabel + " " + rubAmountRound(left) + ". " + spentText(spent, budget)
+    val overrun = v09 && state == ColumnState.CURRENT && left.v < 0L
+    val shownValue = if (overrun) Kop(-left.v) else left
+    val shownLabel = label ?: if (overrun) "Превышение" else leftLabel(left, state)
+    val talk = title + ". " + shownLabel + " " + rubAmountRound(shownValue) + ". " + spentText(spent, budget)
     Column(
         modifier
             .background(periodSurface(selected, current), shape)
@@ -987,7 +994,7 @@ private fun MoneyColumn(
         // сумма остаётся прежней, подписи растут. Правило и числа держит `MoneyAmountTest`.
         val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
         Text(
-            rubAmountRound(left),
+            rubAmountRound(shownValue),
             // Нажатие на само число открывает расчёт: так обещает учебная подсказка 1.08.
             modifier = if (onAmountClick != null) Modifier.clickable(onClick = onAmountClick) else Modifier,
             color = amountColor,

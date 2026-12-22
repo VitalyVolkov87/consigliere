@@ -8,6 +8,7 @@ import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.engine.MonthBudget
+import com.wolfpaw.consigliere.core.engine.v09Money
 import com.wolfpaw.consigliere.core.imports.ImportOutcome
 import com.wolfpaw.consigliere.core.imports.StatementOptions
 import com.wolfpaw.consigliere.core.model.Account
@@ -300,7 +301,13 @@ class AppState(
      * Месяц глазами экрана «Деньги»: один расчёт на карточку, ленту и объяснение (требование 43).
      * Живёт в состоянии, а не в композиции: экран не создаёт второй движок.
      */
-    fun money(): MoneyView? = engine?.money(shiftedMonth(), asOf)
+    fun money(): MoneyView? {
+        val shift = shiftedMonth()
+        val engine = engine ?: return null
+        // Месяц 0.9: предел, доли и сверки из книги 0.9. Старые месяцы и дальний горизонт
+        // (за 12 месяцев) остаются на прежнем расчёте до перевода плана.
+        return engine.v09Money(shift, asOf) ?: engine.money(shift, asOf)
+    }
 
     /**
      * Запись профиля: в копию, если профиль прочитан из неё, иначе в основной файл.
@@ -488,8 +495,10 @@ class AppState(
     }
 
     /** Главное число месяца: свободные траты за месяц (жизнь минус потраченное). */
-    private fun mainNumber(p: Profile): com.wolfpaw.consigliere.core.Kop =
-        Engine(p, asOf = asOf).money(asOf.ym, asOf)?.monthLeft ?: com.wolfpaw.consigliere.core.Kop(0)
+    private fun mainNumber(p: Profile): com.wolfpaw.consigliere.core.Kop {
+        val e = Engine(p, asOf = asOf)
+        return (e.v09Money(asOf.ym, asOf) ?: e.money(asOf.ym, asOf)).monthLeft
+    }
 
     private fun recordMainChange(old: Profile, next: Profile, reason: String): Profile {
         if (old == next) return next

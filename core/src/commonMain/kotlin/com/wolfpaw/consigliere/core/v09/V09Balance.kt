@@ -37,11 +37,13 @@ data class V09MonthRow(
     val ordinary: Kop,
     val closing: Kop,
     val bound: V09Bound,
+    /** Уже занято: расходы по сверкам и операциям плюс неоплаченные назначенные покупки (U + P). */
+    val used: Kop = ordinary,
 ) {
-    /** Осталось по бюджету: только неотрицательная часть разницы лимита и занятого. */
-    val left: Kop get() = Kop(maxOf(0L, cap.v - ordinary.v))
-    /** Превышение общего лимита: знаковая разница, показанная отдельно от остатка. */
-    val over: Kop get() = Kop(maxOf(0L, ordinary.v - cap.v))
+    /** Осталось по бюджету: max(0, L - U - P). */
+    val left: Kop get() = Kop(maxOf(0L, cap.v - used.v))
+    /** Превышение общего лимита: max(0, U + P - L). */
+    val over: Kop get() = Kop(maxOf(0L, used.v - cap.v))
 }
 
 object V09Balance {
@@ -105,6 +107,29 @@ object V09Balance {
         spent: Kop = Kop(0),
         span: Int = 12,
         months: Int = 13,
+    ): List<V09MonthRow> = walkMonths(
+        moves = moves,
+        startMonth = startMonth,
+        opening = opening,
+        spentByMonth = if (spent.v == 0L) emptyMap() else mapOf(startMonth to spent),
+        buysByMonth = if (buy.v == 0L) emptyMap() else mapOf(startMonth to buy),
+        span = span,
+        months = months,
+    )
+
+    /**
+     * Та же цепочка, но со своим фактом и своими покупками у любого месяца окна. Это нужно
+     * экрану «Деньги»: при просмотре месяца назад или вперёд сверки уже известных месяцев
+     * входят в цепочку своими суммами, а не предполагаемым расходом всего предела.
+     */
+    fun walkMonths(
+        moves: List<V09Move>,
+        startMonth: YearMonth,
+        opening: Kop,
+        spentByMonth: Map<YearMonth, Kop>,
+        buysByMonth: Map<YearMonth, Kop>,
+        span: Int = 12,
+        months: Int = 13,
     ): List<V09MonthRow> {
         val out = ArrayList<V09MonthRow>(months)
         var balance = opening.v
@@ -118,7 +143,7 @@ object V09Balance {
             for (event in fixed) {
                 if (event.amount.v > 0L) income += event.amount.v else payments -= event.amount.v
             }
-            val used = if (i == 0) spent.v + buy.v else 0L
+            val used = (spentByMonth[ym]?.v ?: 0L) + (buysByMonth[ym]?.v ?: 0L)
             val ordinary = maxOf(used, cap)
             val end = balance + income - payments - ordinary
             out += V09MonthRow(
@@ -130,6 +155,7 @@ object V09Balance {
                 ordinary = Kop(ordinary),
                 closing = Kop(end),
                 bound = top,
+                used = Kop(used),
             )
             balance = end
         }

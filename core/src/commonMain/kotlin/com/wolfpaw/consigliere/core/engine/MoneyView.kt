@@ -77,6 +77,8 @@ class MoneyView(
     val shorts: List<AccountShort> = emptyList(),
     /** Строки «Без категории» сверки этого месяца по дням: из них в ленте дня появляется строка сверки. */
     val reconcileMoves: List<ReconcileMove> = emptyList(),
+    /** Месяц считается книгой 0.9: предел, доли и сверки новые, а не прежние. */
+    val v09: Boolean = false,
 ) {
     val parts: List<MonthPart> get() = month.parts
     val isPast: Boolean get() = ym < today.ym

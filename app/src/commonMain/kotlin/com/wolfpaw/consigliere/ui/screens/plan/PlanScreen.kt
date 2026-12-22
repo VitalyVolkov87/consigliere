@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.engine.v09Plan
 import com.wolfpaw.consigliere.core.model.PLAN_HORIZON_DEFAULT_MONTHS
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Tab
@@ -80,7 +81,8 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 fun PlanScreen(state: AppState) {
     val engine = state.engine
     val profile = state.profile
-    val all = state.plan
+    // Месяцы от сегодняшнего считает книга 0.9; прошлое и последние месяцы горизонта пока прежние.
+    val all = remember(engine, state.asOf) { engine?.v09Plan(state.asOf) ?: state.plan }
     if (engine == null || profile == null || all.isEmpty()) {
         PlanEmpty(state)
         return

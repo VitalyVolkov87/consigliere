@@ -46,47 +46,16 @@ data class V09Pilot(
  * Функция ничего не пишет в профиль и не зависит от состояния экранов.
  */
 fun Engine.v09Pilot(asOf: Date = this.asOf): V09Pilot? {
+    val book = v09Book(asOf) ?: return null
     val month = asOf.ym
-    val allMonths = plan
-    if (allMonths.isEmpty()) return null
-    val firstDay = allMonths.first().ym.first
-    if (allMonths.last().ym < month.plusMonths(23)) return null
-    // Срезы в окне календаря; более ранние не входят: движений для них всё равно нет.
-    val observed = profile.observations.filter { it.date >= firstDay && it.date <= asOf }
-    if (observed.isEmpty()) return null
-    val checkpoints = observed.sortedWith(observationOrder).groupBy { it.date }.toSortedMap().entries
-        .mapIndexed { index, entry ->
-            val latest = LinkedHashMap<String, Observation>()
-            for (o in entry.value) latest[o.account.v] = o
-            V09Checkpoint(
-                date = entry.key,
-                order = index.toLong(),
-                lines = latest.keys.sorted().map { key ->
-                    val o = latest.getValue(key)
-                    V09Line(o.account.v, o.balance, o.debt)
-                },
-            )
-        }
-    val moves = ArrayList<V09Move>()
-    for (m in allMonths) {
-        for (i in m.income) moves += V09Move(i.date, i.amount, i.ref)
-        for (o in m.obligations) moves += V09Move(o.date, Kop(-o.amount.v), o.ref)
-    }
-    val checks = V09Ledger.reconcile(moves, checkpoints)
-    val opening = V09Ledger.moneyAtStartOf(moves, checkpoints, month.first)?.own ?: return null
-    val inMonth = checks.filter { it.date.y == month.y && it.date.m == month.m }
-    val spentThisMonth = V09Ledger.spentByChecks(inMonth)
-    val incomeThisMonth = V09Ledger.incomeByChecks(inMonth)
-    val buy = moves.filter { it.date.y == month.y && it.date.m == month.m && it.ref.startsWith("oneoff:") }
-        .sumOf { -it.amount.v }
-    val rows = V09Balance.walk(moves, month, opening, Kop(buy), spentThisMonth)
+    val inMonth = book.checks.filter { it.date.y == month.y && it.date.m == month.m }
     return V09Pilot(
         month = month,
-        checks = checks,
-        spentThisMonth = spentThisMonth,
-        incomeThisMonth = incomeThisMonth,
-        buyThisMonth = Kop(buy),
-        opening = opening,
-        rows = rows,
+        checks = book.checks,
+        spentThisMonth = V09Ledger.spentByChecks(inMonth),
+        incomeThisMonth = V09Ledger.incomeByChecks(inMonth),
+        buyThisMonth = book.buysByMonth[month] ?: Kop(0),
+        opening = book.opening,
+        rows = book.rows,
     )
 }
