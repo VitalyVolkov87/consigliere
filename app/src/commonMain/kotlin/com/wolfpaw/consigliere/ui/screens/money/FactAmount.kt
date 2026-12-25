@@ -19,6 +19,7 @@ fun factAmount(kind: FlowKind, value: Kop): Kop = when (kind) {
     FlowKind.PREPAY,
     FlowKind.GOAL,
     FlowKind.SPEND,
+    FlowKind.TRANSFER,
     -> Kop(kotlin.math.abs(value.v))
 }
 

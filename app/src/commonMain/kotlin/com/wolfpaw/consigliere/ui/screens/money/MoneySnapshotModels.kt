@@ -12,6 +12,7 @@ import com.wolfpaw.consigliere.core.finance.FinanceEngine
 import com.wolfpaw.consigliere.core.finance.FinanceMonth
 import com.wolfpaw.consigliere.core.finance.FinancePart
 import com.wolfpaw.consigliere.core.finance.FinancePartOpener
+import com.wolfpaw.consigliere.core.finance.FinanceSeriesKind
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.finance.FinanceWindow
 import com.wolfpaw.consigliere.core.model.Account
@@ -33,8 +34,8 @@ import com.wolfpaw.consigliere.core.transferBreakdown
  * не зовут и его типов не импортируют: только чистые данные снимка и простые вычисления показа.
  */
 
-/** Вид строки в ленте месяца: доход, платёж, досрочка, взнос в цель, разовая трата. */
-enum class FlowKind { INCOME, PAYMENT, PREPAY, GOAL, SPEND }
+/** Вид строки в ленте месяца: доход, платёж, досрочка, взнос в цель, разовая трата, перевод. */
+enum class FlowKind { INCOME, PAYMENT, PREPAY, GOAL, SPEND, TRANSFER }
 
 /** Что показывает блок периода: остаток у открытого, экономию или перерасход у закрытого. */
 enum class PeriodResult { LEFT, ECONOMY, OVERSHED }
@@ -644,6 +645,79 @@ internal fun transferMovesOf(profile: Profile): List<TransferMove> {
         .sortedWith(compareBy({ it.date }, { it.id.v }))
 }
 
+/**
+ * Переводы по расписанию за месяц с фактической суммой из снимка.
+ *
+ * У покрытия нехватки берётся [FinanceSeriesEntry.paid], а не сумма версии: движок мог не
+ * перевести ничего или перевести меньше. Переводы без суммы в план не попадают.
+ */
+internal fun seriesTransferMoves(
+    snapshot: FinanceSnapshot?,
+    profile: Profile?,
+    ym: YearMonth,
+): List<TransferMove> {
+    if (snapshot == null || profile == null) return emptyList()
+    val accounts = profile.accounts.associateBy { it.id }
+    return snapshot.seriesEntries
+        .filter {
+            it.kind == FinanceSeriesKind.TRANSFER && it.date.ym == ym && it.paid.v > 0L
+        }
+        .mapNotNull { entry ->
+            val targetId = entry.to ?: return@mapNotNull null
+            val source = accounts[entry.account] ?: return@mapNotNull null
+            val target = accounts[targetId] ?: return@mapNotNull null
+            if (source.id == target.id) return@mapNotNull null
+            val cut = transferBreakdown(source, target, entry.paid, profile.rates, entry.date)
+                ?: return@mapNotNull null
+            val isCard = target.kind == Account.Kind.CREDIT_CARD
+            val free = when {
+                source.savings && !target.savings -> cut.rubCredited
+                !source.savings && target.savings -> Kop(-cut.rubDebited.v)
+                isCard -> Kop(-cut.rubDebited.v)
+                else -> Kop(cut.rubCredited.v - cut.rubDebited.v)
+            }
+            TransferMove(
+                id = OpId(entry.ref),
+                date = entry.date,
+                from = source.id,
+                to = target.id,
+                creditedMinor = cut.credited,
+                debited = cut.rubDebited,
+                credited = cut.rubCredited,
+                free = free,
+                difference = cut.difference,
+                cross = cut.cross,
+                toCard = isCard,
+            )
+        }
+        .sortedWith(compareBy({ it.date }, { it.id.v }))
+}
+
+/** Строки ленты для переводов по расписанию, где движок действительно перевёл сумму. */
+internal fun seriesTransferFlows(
+    profile: Profile?,
+    snapshot: FinanceSnapshot?,
+    ym: YearMonth,
+): List<Flow> {
+    if (snapshot == null || profile == null) return emptyList()
+    val accounts = profile.accounts.associateBy { it.id }
+    return snapshot.seriesEntries
+        .filter {
+            it.kind == FinanceSeriesKind.TRANSFER && it.date.ym == ym && it.paid.v > 0L && it.to != null
+        }
+        .map { entry ->
+            val toName = accounts[entry.to]?.name ?: entry.to?.v.orEmpty()
+            Flow(
+                date = entry.date,
+                kind = FlowKind.TRANSFER,
+                title = "Перевод на «" + toName + "»",
+                amount = entry.paid,
+                ref = entry.ref,
+                account = entry.account.v,
+            )
+        }
+}
+
 /** Счёт строки календаря по ссылке, если его можно назвать из профиля. */
 internal fun entryAccount(profile: Profile, ref: String): AccountId? {
     val parts = ref.split(':')
@@ -807,7 +881,8 @@ private fun monthBudgetOf(month: FinanceMonth, snapshot: FinanceSnapshot, profil
         Obligation(s.date, s.title.ifBlank { "Крупная трата" }, s.amount, "oneoff:" + s.id)
     }
     val plannedSum = Kop(planned.sumOf { it.amount.v })
-    val transfers = transferMovesOf(profile).filter { it.date.ym == month.ym }
+    val transfers = transferMovesOf(profile).filter { it.date.ym == month.ym } +
+        seriesTransferMoves(snapshot, profile, month.ym)
     val transferSum = Kop(transfers.sumOf { it.free.v })
     val covered = minOf(plannedSum.v, row.cap.v)
     val delta = Kop(row.cap.v - row.ordinary.v - transferSum.v - covered)
@@ -923,13 +998,14 @@ internal fun moneyViewOf(
     val entries = snapshot.calendar.ofMonth(month.ym)
     val pendingToday = pendingFlowsOf(snapshot, profile, asOf)
     val pendingKeys = if (month.ym == asOf.ym) pendingToday.mapTo(HashSet()) { it.ref to it.date } else emptySet()
-    val flows = entries
+    val flows = (entries
         .filter { it.amount.v != 0L && !it.ref.startsWith("financecheck:") }
         // Записанная заранее трата уже показана строкой записи с категорией; её строка
         // календаря нужна бюджету месяца, но второй строкой с подписью «разово» в ленте не идёт.
         .filter { !it.ref.startsWith("oneoff:op:") }
         .filter { (it.ref to it.date) !in pendingKeys }
-        .map { entryFlow(profile, it.date, it.amount, it.ref, it.title) }
+        .map { entryFlow(profile, it.date, it.amount, it.ref, it.title) } +
+        seriesTransferFlows(profile, snapshot, month.ym))
         .sortedBy { it.date }
     val ops = profile.ops.filter { it.date.ym == month.ym }.sortedBy { it.date }
     val observations = profile.observations
@@ -938,7 +1014,8 @@ internal fun moneyViewOf(
         .map { ReconcileMove(it.date, it.diff) }
         .sortedBy { it.date }
     val estimates = accountEstimatesOn(snapshot, profile, asOf)
-    val transfers = transferMovesOf(profile).filter { it.date.ym == month.ym }
+    val transfers = transferMovesOf(profile).filter { it.date.ym == month.ym } +
+        seriesTransferMoves(snapshot, profile, month.ym)
     val shorts = accountShortsOf(snapshot, profile, asOf)
     val pending = pendingToday
     val parts = budget.parts

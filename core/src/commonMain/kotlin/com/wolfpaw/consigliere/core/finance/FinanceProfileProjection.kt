@@ -13,6 +13,7 @@ import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.OpSource
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.SeriesAmountMode
 import com.wolfpaw.consigliere.core.model.cashAccountId
 import com.wolfpaw.consigliere.core.model.observationOrder
 
@@ -979,6 +980,26 @@ internal fun projectFinance(
     // добавляются операциями перевода: их сумма зависит от остатков получателя и источника.
     val coverOps = financeCoverTransfers(profile, seriesEntriesApplied, baseOps)
     val allOps = if (coverOps.isEmpty()) baseOps else FinanceOperations.normalize(baseOps + coverOps)
+    // Фактическая сумма вхождения: у покрытия нехватки это сумма перевода из операции
+    // `cover:<ref>`, а если перевода не было, ноль. Обычные серии показывают свою сумму.
+    val coverPaid: Map<String, Kop> = coverOps.mapNotNull { op ->
+        val ref = op.id.removePrefix("cover:")
+        if (ref == op.id) return@mapNotNull null
+        val amount = op.postings.firstOrNull { it.own.v < 0L }?.own?.v?.let { -it }
+            ?: return@mapNotNull null
+        ref to Kop(amount)
+    }.toMap()
+    val seriesEntriesShown = if (seriesEntriesApplied.any { it.mode == SeriesAmountMode.COVER_SHORTFALL }) {
+        seriesEntriesApplied.map { entry ->
+            if (entry.mode == SeriesAmountMode.COVER_SHORTFALL) {
+                entry.copy(paid = coverPaid[entry.ref] ?: Kop(0))
+            } else {
+                entry
+            }
+        }
+    } else {
+        seriesEntriesApplied
+    }
 
     val movesByAccount = HashMap<String, MutableList<FinanceMove>>()
     for (op in allOps) {
@@ -1241,7 +1262,7 @@ internal fun projectFinance(
             facts,
             matchedFacts,
         ),
-        seriesEntries = seriesEntriesApplied,
+        seriesEntries = seriesEntriesShown,
         payslipFacts = payslipFacts,
         withholdingLines = withheld.lines,
         deductionYears = deductionResult.years,

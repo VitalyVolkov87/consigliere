@@ -160,6 +160,18 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         flowDateOpen = false
     }
     var seriesEdit by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.SeriesId?>(null) }
+    // Перевод по расписанию не имеет строки в календаре: нажатие открывает его серию, где видна
+    // сумма и её можно поправить. Остальные плановые строки идут в лист подробностей.
+    fun openFlowDetails(f: Flow) {
+        if (f.kind == FlowKind.TRANSFER && f.ref.startsWith("series:")) {
+            val id = f.ref.split(':').getOrNull(1).orEmpty()
+            if (id.isNotBlank()) {
+                seriesEdit = com.wolfpaw.consigliere.core.model.SeriesId(id)
+            }
+        } else {
+            flowInfo = f
+        }
+    }
     var accountsOpen by remember { mutableStateOf(false) }
     // Лист «Доход, нужно, отложено» (B-51): причина отложенного и таблица по месяцам.
     var setAsideOpen by remember { mutableStateOf(false) }
@@ -553,7 +565,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                                 )
                             }
                         },
-                        onEdit = { f -> flowInfo = f },
+                        onEdit = { f -> openFlowDetails(f) },
                     )
                     MoneyBlock.FEED -> FeedHead(now, onSearch = { searchOpen = true })
                 }
@@ -565,7 +577,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     profile = state.profile,
                     onTogglePast = { state.moneyPastOpen = !state.moneyPastOpen },
                     onOp = { op -> editOp = op },
-                    onFlow = { f -> flowInfo = f },
+                    onFlow = { f -> openFlowDetails(f) },
                     onAttach = { attachOpen = true },
                 )
             }
@@ -1946,6 +1958,10 @@ private fun FlowLine(
         FlowKind.PAYMENT -> if (f.ref.startsWith("loan:")) "платёж по графику" else "каждый месяц"
         FlowKind.GOAL -> "перевод в цель"
         FlowKind.SPEND -> if (f.ref.startsWith("series:")) "по серии" else "разово"
+        FlowKind.TRANSFER -> {
+            val from = accounts.firstOrNull { it.id.v == f.account }?.name
+            listOfNotNull(from?.let { "с «" + it + "»" }, "по серии").joinToString(" · ")
+        }
     }
     Row(
         Modifier
@@ -1956,13 +1972,30 @@ private fun FlowLine(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val transfer = f.kind == FlowKind.TRANSFER
         Box(
-            Modifier.size(32.dp).background(if (income) Kit.Green.copy(alpha = 0.14f) else Kit.SurfaceHigh, RoundedCornerShape(Kit.Radius)),
+            Modifier.size(32.dp).background(
+                when {
+                    income -> Kit.Green.copy(alpha = 0.14f)
+                    transfer -> Kit.Accent.copy(alpha = 0.14f)
+                    else -> Kit.SurfaceHigh
+                },
+                RoundedCornerShape(Kit.Radius),
+            ),
             contentAlignment = Alignment.Center,
         ) {
             KitIconView(
-                if (income) KitIcon.PLUS else if (f.kind == FlowKind.PREPAY) KitIcon.BOLT else KitIcon.DOT,
-                if (income) Kit.Green else Kit.Muted,
+                when {
+                    income -> KitIcon.PLUS
+                    transfer -> KitIcon.RIGHT
+                    f.kind == FlowKind.PREPAY -> KitIcon.BOLT
+                    else -> KitIcon.DOT
+                },
+                when {
+                    income -> Kit.Green
+                    transfer -> Kit.Accent
+                    else -> Kit.Muted
+                },
                 16.dp,
             )
         }
@@ -1983,11 +2016,38 @@ private fun FlowLine(
         Text(
             factText(f.kind, f.amount),
             // Слова владельца 04.12: приходы зелёные, расходы красные, в том числе плановые строки.
-            color = if (income) Kit.Green else Kit.Danger,
+            // Перевод между своими счетами не трата и не приход: цвет обычный.
+            color = when {
+                income -> Kit.Green
+                f.kind == FlowKind.TRANSFER -> Kit.Text
+                else -> Kit.Danger
+            },
             fontSize = KitType.Emphasis.sp,
             fontWeight = FontWeight.SemiBold,
         )
     }
+}
+
+/**
+ * Заголовок записи в ленте: у перевода без названия это «Перевод», а не «Запись».
+ * Перевод без названия больше не выглядит тратой с неизвестной категорией.
+ */
+internal fun opLineTitle(op: Op, category: String): String =
+    op.note.ifBlank {
+        when {
+            op.kind == OpKind.TRANSFER -> "Перевод"
+            category.isNotBlank() -> category
+            else -> "Запись"
+        }
+    }
+
+/** Счета перевода для подписи строки: «с «ВТБ · карта» на «Сбер · копилка»». */
+internal fun transferPartiesLine(op: Op, profile: com.wolfpaw.consigliere.core.model.Profile?): String {
+    if (op.kind != OpKind.TRANSFER) return ""
+    val from = profile?.accounts?.firstOrNull { it.id == op.account }?.name
+    val to = op.to?.let { id -> profile?.accounts?.firstOrNull { it.id == id }?.name }
+    return listOfNotNull(from?.let { "с «" + it + "»" }, to?.let { "на «" + it + "»" })
+        .joinToString(" ")
 }
 
 /** Запись человека в ленте. */
@@ -2000,6 +2060,9 @@ private fun OpLine(
 ) {
     val category = profile?.let { com.wolfpaw.consigliere.core.model.categoryNameFor(it, op) } ?: op.category
     val positive = op.amount.v > 0
+    val isTransfer = op.kind == OpKind.TRANSFER
+    val title = opLineTitle(op, category)
+    val parties = transferPartiesLine(op, profile)
     // Сумма записи живёт в валюте её счёта, а рублёвый эквивалент считается по снимку курса:
     // прошлое не пересчитывается сегодняшним курсом.
     val currency = profile?.accounts?.firstOrNull { it.id == op.account }?.currency
@@ -2007,8 +2070,11 @@ private fun OpLine(
     val foreign = com.wolfpaw.consigliere.core.Currencies.code(currency) !=
         com.wolfpaw.consigliere.core.Currencies.rub.code
     val rubEquivalent = op.rubEquivalent(profile?.accounts.orEmpty())
-    val talk = (op.note.ifBlank { category.ifBlank { "Запись" } }) +
-        ", " + (if (positive) "+" else "−") + moneyText(kotlin.math.abs(op.amount.v), currency)
+    val talk = listOfNotNull(
+        title,
+        parties.takeIf { it.isNotBlank() },
+        (if (positive) "+" else "−") + moneyText(kotlin.math.abs(op.amount.v), currency),
+    ).joinToString(", ")
     Row(
         Modifier
             .fillMaxWidth()
@@ -2019,17 +2085,27 @@ private fun OpLine(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
-            Modifier.size(32.dp)
-                .background(if (positive) Kit.Green.copy(alpha = 0.14f) else Kit.Warn.copy(alpha = 0.14f), RoundedCornerShape(Kit.Radius)),
+            Modifier.size(32.dp).background(
+                when {
+                    isTransfer -> Kit.Accent.copy(alpha = 0.14f)
+                    positive -> Kit.Green.copy(alpha = 0.14f)
+                    else -> Kit.Warn.copy(alpha = 0.14f)
+                },
+                RoundedCornerShape(Kit.Radius),
+            ),
             contentAlignment = Alignment.Center,
         ) {
-            if (positive) KitIconView(KitIcon.PLUS, Kit.Green, 16.dp)
-            else CategoryIcon(categoryGlyph(category), categoryColor(category), 18.dp, label = category)
+            when {
+                isTransfer -> KitIconView(KitIcon.RIGHT, Kit.Accent, 16.dp)
+                positive -> KitIconView(KitIcon.PLUS, Kit.Green, 16.dp)
+                else -> CategoryIcon(categoryGlyph(category), categoryColor(category), 18.dp, label = category)
+            }
         }
         Column(Modifier.weight(1f)) {
-            Text(op.note.ifBlank { category.ifBlank { "Запись" } }, color = Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = listOfNotNull(
-                category.takeIf { it.isNotBlank() && it != op.note },
+                parties.takeIf { it.isNotBlank() },
+                category.takeIf { it.isNotBlank() && it != op.note && !isTransfer },
                 if (op.kind.name == "RECONCILE") "сверка" else null,
                 // Снятие наличных: комиссия банка отдельно от суммы на руки, она увеличила долг карты.
                 if (op.fee.v > 0L) "комиссия " + moneyText(op.fee.v, currency) + ", долг вырос" else null,

@@ -619,45 +619,71 @@ fun OpSheet(
                                         }
                                     } else if (repeatPeriod != RepeatPeriod.NONE) {
                                     // Серия это правило на будущее: сетка месяцев, а не одна запись.
-                                    outcome = state.edit { p ->
-                                        p.copy(
-                                            seriesVersions = p.seriesVersions + SeriesVersion(
-                                                seriesId = newSeriesId(p),
-                                                validFrom = day,
-                                                anchorMonth = day.ym,
-                                                day = day.d,
-                                                everyMonths = repeatEveryMonths(repeatPeriod),
-                                                everyDays = repeatEveryDays(repeatPeriod, repeatDaysText),
-                                                // Повтор живёт в плане, а план считается в рублях: сумма
-                                                // переводится курсом на день записи один раз, как снимок.
-                                                amount = com.wolfpaw.consigliere.core.rateFor(
-                                                    profile.rates,
-                                                    currency,
-                                                    day,
-                                                ).rub(saveSum.v),
-                                                kind = when (type) {
-                                                    OpType.SPEND -> OpKind.SPEND
-                                                    OpType.INCOME -> OpKind.INCOME
-                                                    // Погашение карты это перевод на карту, но в ленте
-                                                    // оно не появляется: платёж уже стоит в плане (пункт 17).
-                                                    else -> OpKind.TRANSFER
-                                                },
-                                                accountId = account,
-                                                // Получатель и режим нужны переводу и погашению карты:
-                                                // у траты и дохода получателя нет.
-                                                to = when (type) {
-                                                    OpType.TRANSFER -> toAccount
-                                                    OpType.CARD_PAY -> card
-                                                    else -> null
-                                                },
-                                                payCard = type == OpType.CARD_PAY,
-                                                mode = if (type == OpType.TRANSFER) repeatMode
-                                                else com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED,
-                                                categoryId = if (type == OpType.SPEND) categoryIdFor(p, category) else "",
-                                                categoryName = if (type == OpType.SPEND) category else "",
-                                                note = noteText.trim().ifBlank { if (type == OpType.SPEND) "Трата" else "Доход" },
-                                            ),
+                                    val seriesId = newSeriesId(profile)
+                                    val version = SeriesVersion(
+                                        seriesId = seriesId,
+                                        validFrom = day,
+                                        anchorMonth = day.ym,
+                                        day = day.d,
+                                        everyMonths = repeatEveryMonths(repeatPeriod),
+                                        everyDays = repeatEveryDays(repeatPeriod, repeatDaysText),
+                                        // Повтор живёт в плане, а план считается в рублях: сумма
+                                        // переводится курсом на день записи один раз, как снимок.
+                                        amount = com.wolfpaw.consigliere.core.rateFor(
+                                            profile.rates,
+                                            currency,
+                                            day,
+                                        ).rub(saveSum.v),
+                                        kind = when (type) {
+                                            OpType.SPEND -> OpKind.SPEND
+                                            OpType.INCOME -> OpKind.INCOME
+                                            // Погашение карты это перевод на карту, но в ленте
+                                            // оно не появляется: платёж уже стоит в плане (пункт 17).
+                                            else -> OpKind.TRANSFER
+                                        },
+                                        accountId = account,
+                                        // Получатель и режим нужны переводу и погашению карты:
+                                        // у траты и дохода получателя нет.
+                                        to = when (type) {
+                                            OpType.TRANSFER -> toAccount
+                                            OpType.CARD_PAY -> card
+                                            else -> null
+                                        },
+                                        payCard = type == OpType.CARD_PAY,
+                                        mode = if (type == OpType.TRANSFER) repeatMode
+                                        else com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED,
+                                        categoryId = if (type == OpType.SPEND) categoryIdFor(profile, category) else "",
+                                        categoryName = if (type == OpType.SPEND) category else "",
+                                        note = noteText.trim().ifBlank {
+                                            when (type) {
+                                                OpType.SPEND -> "Трата"
+                                                // Перевод без названия не называется «Доход».
+                                                OpType.TRANSFER -> ""
+                                                else -> "Доход"
+                                            }
+                                        },
+                                    )
+                                    // Покрытие нехватки сохраняется только тогда, когда первый же день
+                                    // реально что-то переводит: иначе человек видит пустоту и жмёт снова.
+                                    val preview = if (
+                                        type == OpType.TRANSFER &&
+                                        repeatMode == com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL
+                                    ) {
+                                        state.previewSnapshot(
+                                            profile.copy(seriesVersions = profile.seriesVersions + version),
                                         )
+                                    } else {
+                                        null
+                                    }
+                                    val emptyCover = coverSeriesZeroHint(preview, seriesId.v)
+                                    if (emptyCover != null) {
+                                        hint = emptyCover
+                                        // Форма остаётся открытой: человек меняет день, а не ищет пустой перевод.
+                                        outcome = SaveOutcome.Failed(emptyCover)
+                                    } else {
+                                        outcome = state.edit { p ->
+                                            p.copy(seriesVersions = p.seriesVersions + version)
+                                        }
                                     }
                                 } else if (type == OpType.CARD_PAY) {
                                     record(
@@ -1528,6 +1554,28 @@ internal fun defaultTransferSource(profile: Profile, target: com.wolfpaw.consigl
         profile.accounts.firstOrNull { it.id != target }?.id,
         defaultSpendAccount(profile),
     ).first()
+
+/**
+ * Причина не сохранять серию «покрыть нехватку», если в первом вхождении движок не перевёл
+ * ни копейки: человек видит, что перевод в этот день пустой, и выбирает другой день.
+ */
+internal fun coverSeriesZeroHint(
+    preview: com.wolfpaw.consigliere.core.finance.FinanceSnapshot?,
+    seriesId: String,
+): String? {
+    if (preview == null || preview.blocked) return null
+    val first = preview.seriesEntries
+        .filter {
+            it.seriesId == seriesId &&
+                it.kind == com.wolfpaw.consigliere.core.finance.FinanceSeriesKind.TRANSFER
+        }
+        .minByOrNull { it.date }
+        ?: return null
+    if (first.mode != com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL) return null
+    if (first.paid.v > 0L) return null
+    return "Перевод в этот день ничего не переведёт: нехватка получателя до конца месяца 0 ₽. " +
+        "Выберите другой день или «Одна сумма»."
+}
 
 /** Название счёта словами; счёт без записи в профиле показывается как «Карта». */
 private fun accountName(profile: Profile, id: AccountId): String =

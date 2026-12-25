@@ -4,7 +4,9 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
+import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.rubEquivalent
 
 /** Один платёж в агрегированном предложении перевода. */
 data class FinanceIncomeTopUpLine(
@@ -78,6 +80,33 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
             Event(e.date, e.amount.v, e.title, e.ref, acc)
         }
         .sortedWith(compareBy({ it.date }, { -it.amount }))
+    // Уже назначенные переводы двигают остатки так же, как платежи: иначе подсказка
+    // просит перевести второй раз то, что уже закрыто серией или записью.
+    val transferEvents = ArrayList<Event>()
+    for (entry in snapshot.seriesEntries) {
+        if (entry.kind != FinanceSeriesKind.TRANSFER || entry.paid.v <= 0L || entry.date <= on) continue
+        val to = entry.to?.v ?: continue
+        if (entry.account.v in checkedIds) {
+            transferEvents += Event(entry.date, -entry.paid.v, entry.title, entry.ref, entry.account.v)
+        }
+        if (to in checkedIds) {
+            transferEvents += Event(entry.date, entry.paid.v, entry.title, "cover:" + entry.ref, to)
+        }
+    }
+    for (op in profile.ops) {
+        if (op.kind != OpKind.TRANSFER || op.date <= on) continue
+        val to = op.to?.v ?: continue
+        val amount = kotlin.math.abs(op.rubEquivalent(profile.accounts).v)
+        if (amount <= 0L) continue
+        val title = op.note.ifBlank { "Перевод" }
+        if (op.account.v in checkedIds) {
+            transferEvents += Event(op.date, -amount, title, "op:" + op.id.v, op.account.v)
+        }
+        if (to in checkedIds) {
+            transferEvents += Event(op.date, amount, title, "op:" + op.id.v + ":to", to)
+        }
+    }
+    val allEvents = (events + transferEvents).sortedWith(compareBy({ it.date }, { -it.amount }))
     val anchors = snapshot.calendar.entries
         .filter { it.amount.v > 0L && it.date >= on }
         .mapNotNull { e ->
@@ -91,7 +120,7 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
     val anchorDates = anchors.map { it.date }.distinct().sorted()
     // События до первого прихода попадают в остаток на начало его периода.
     val firstAnchor = anchorDates.first()
-    for (e in events) {
+    for (e in allEvents) {
         if (e.date < firstAnchor) balances[e.account] = (balances[e.account] ?: 0L) + e.amount
     }
     val out = ArrayList<FinanceIncomeTopUp>()
@@ -100,7 +129,7 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
         val next = if (i + 1 < anchorDates.size) anchorDates[i + 1] else lastDate.plusDays(1)
         val periodStart = maxOf(d, on.plusDays(1))
         val periodEnd = next.plusDays(-1)
-        val periodEvents = events.filter { it.date >= periodStart && it.date <= periodEnd }
+        val periodEvents = allEvents.filter { it.date >= periodStart && it.date <= periodEnd }
         val anchorsAt = anchors.filter { it.date == d }
         val byAccount = periodEvents.groupBy { it.account }
         for (a in checked) {

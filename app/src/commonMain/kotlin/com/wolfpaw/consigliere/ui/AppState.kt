@@ -302,6 +302,12 @@ class AppState(
      * «профиль + снимок»: для текущего профиля повторное чтение возвращает тот же объект, а
      * журнал главного числа получает снимок правленого профиля до его сохранения в [profile].
      */
+    /**
+     * Пробный снимок для ещё не записанной правки: считает тот же движок, профиль на диске
+     * и в памяти не меняется. Нужен форме, чтобы не сохранить серию, которая ничего не переведёт.
+     */
+    fun previewSnapshot(next: Profile): FinanceSnapshot? = runCatching { snapshotFor(next) }.getOrNull()
+
     private fun snapshotFor(p: Profile): FinanceSnapshot {
         val kept = snapshotCache
         if (kept != null && kept.first === p) return kept.second

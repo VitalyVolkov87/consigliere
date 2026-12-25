@@ -180,4 +180,5 @@ internal fun pendingSub(flow: Flow, accounts: List<Account>): String = when (flo
     FlowKind.PAYMENT -> if (flow.ref.startsWith("loan:")) "платёж по графику" else "каждый месяц"
     FlowKind.GOAL -> "перевод в цель"
     FlowKind.SPEND -> if (flow.ref.startsWith("series:")) "по серии" else "разово"
+    FlowKind.TRANSFER -> "перевод по расписанию"
 }
