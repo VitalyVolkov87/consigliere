@@ -24,7 +24,7 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      VERSION_NAME: 1.0.6
+      VERSION_NAME: 1.0.7
       # Отпечаток сертификата WolfPaw: выпуск без него не публикуется.
       WOLFPAW_SHA256: fe96ce1beac2c1c9ff96a24ec6c3cf9ff1c6d1168a6b5a20b51b6eb9ab8739a4
     steps:
@@ -64,6 +64,10 @@ jobs:
           body: |
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
             Установите Consigliere.apk. Пакет com.wolfpaw.consigliere, ключ WolfPaw.
+
+            В сборке 1.0.7:
+            - Старые разовые записи до начала плана (например, доходы 2025 года) больше не висят
+              в «Без счёта» и не просят привязать счёт: на расчёт они не влияют.
 
             В сборке 1.0.6:
             - Перевод по расписанию с режимом «Покрывать нехватку» снова считается: сумма равна

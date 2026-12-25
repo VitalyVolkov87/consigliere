@@ -58,9 +58,13 @@ fun OneOff.bindAccount(account: AccountId): OneOff = when (kind) {
     OneOffKind.SPEND, OneOffKind.PREPAY, OneOffKind.CARD_PAY -> copy(account = account)
 }
 
-/** Разовые записи, у которых ещё не выбран счёт. Один список для сводки и экрана привязки. */
+/**
+ * Разовые записи, у которых ещё не выбран счёт. Один список для сводки и экрана привязки.
+ * Записи до начала плана в расчёт не входят ([FinanceOneOffsTest]): спрашивать для них счёт
+ * нечего, иначе старые доходы 2025 года висят в «Без счёта» без единого влияния на числа.
+ */
 fun financeUnboundOneOffs(profile: Profile): List<OneOff> =
-    profile.oneOffs.filter { it.linkedAccount(profile) == null }
+    profile.oneOffs.filter { it.date >= profile.startDate && it.linkedAccount(profile) == null }
 
 /**
  * Доходы, у которых на месяц [ym] нет счёта: его мог задать не только базовый параметр, но и
