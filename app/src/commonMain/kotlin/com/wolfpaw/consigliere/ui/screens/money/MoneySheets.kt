@@ -568,7 +568,7 @@ fun OpSheet(
                         if (sum == null && !fullPayoff) {
                             hint = "Введите сумму: без неё записывать нечего"
                         } else if (type == OpType.TRANSFER && toAccount == account) {
-                            hint = "Перевод самому себе: выберите другой счёт"
+                            hint = TRANSFER_SELF_HINT
                         } else if (type == OpType.PREPAY && loan == null) {
                             hint = "Выберите кредит: досрочке нужен адресат"
                         } else if (type == OpType.CASH && cardTarget == null) {
@@ -576,7 +576,7 @@ fun OpSheet(
                         } else if (type == OpType.CARD_PAY && cardTarget == null) {
                             hint = "Выберите карту: погашать нечего"
                         } else if (type == OpType.TRANSFER && transfer == null) {
-                            hint = "Перевод между разными валютами без курса не записывается: сначала добавьте курс"
+                            hint = TRANSFER_NO_RATE_HINT
                         } else if (
                             opTypeRepeatsInMode(type, fullPayoff) &&
                             repeatPeriodProblem(repeatPeriod, repeatDaysText) != null
@@ -1167,10 +1167,7 @@ fun OpSheet(
             // Перевод в другую валюту: сколько зачислится и сколько рублей съест округление курса.
             if (type == OpType.TRANSFER && parsed != null && transferFrom != null && transferTo != null) {
                 if (transfer == null) {
-                    OpInfo(
-                        "Курс для счёта в валюте вводится в «Данных», раздел «Валюты и курсы». " +
-                            "Без курса перевод между разными валютами не записывается.",
-                    )
+                    OpInfo(TRANSFER_RATE_NOTE)
                 } else if (transfer.cross) {
                     OpInfo(
                         "Спишется " + moneyText(transfer.debited.v, transfer.fromCurrency) + ", зачислится " +

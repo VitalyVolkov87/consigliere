@@ -92,13 +92,15 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
     var noteText by remember(op.id) { mutableStateOf(op.note) }
     var category by remember(op.id) { mutableStateOf(op.category) }
     var account by remember(op.id) { mutableStateOf(op.account) }
+    // Куда приходит перевод: правится вместе с остальными полями записи (`B-762`).
+    var transferTo by remember(op.id) { mutableStateOf(op.to) }
     var cashTo by remember(op.id) { mutableStateOf(op.to ?: profile.accounts.firstOrNull { it.kind == Account.Kind.CASH }?.id) }
     var dateInput by remember(op.id) { mutableStateOf(dateText(op.date)) }
     var hint by remember(op.id) { mutableStateOf<String?>(null) }
     var askDelete by remember(op.id) { mutableStateOf(false) }
     var calendarOpen by remember(op.id) { mutableStateOf(false) }
 
-    val accounts = accountsFor(profile, op.account).let { list ->
+    val accounts = editSourceAccounts(profile, op).let { list ->
         // Снятие бывает только с карты: чужой счёт в списке сломал бы вид записи (B-673).
         if (op.kind == OpKind.CARD_CASH) list.filter { it.kind == Account.Kind.CREDIT_CARD } else list
     }
@@ -107,15 +109,19 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
     // Сумма записи живёт в валюте её счёта: у долларового счёта это доллары, а не копейки.
     val currency = profile.accounts.firstOrNull { it.id == account }?.currency
         ?: com.wolfpaw.consigliere.core.Currencies.rub.code
-    val transferFrom = if (op.kind == OpKind.TRANSFER) profile.accounts.firstOrNull { it.id == op.account } else null
-    val transferTo = if (op.kind == OpKind.TRANSFER) profile.accounts.firstOrNull { it.id == op.to } else null
-    val breakdown = if (transferFrom != null && transferTo != null) {
+    val parsedAmount = parseMoneyText(amountText, currency)
+    // Валюта и сумма перевода живут в выбранных полях, а не в старой записи: подсказки меняются вместе с ними.
+    val transferFrom = if (op.kind == OpKind.TRANSFER) profile.accounts.firstOrNull { it.id == account } else null
+    val transferToAccount = if (op.kind == OpKind.TRANSFER) profile.accounts.firstOrNull { it.id == transferTo } else null
+    val breakdown = if (transferFrom != null && transferToAccount != null &&
+        transferToAccount.id != transferFrom.id && parsedAmount != null
+    ) {
         com.wolfpaw.consigliere.core.transferBreakdown(
             transferFrom,
-            transferTo,
-            Kop(kotlin.math.abs(op.amount.v)),
+            transferToAccount,
+            Kop(parsedAmount),
             profile.rates,
-            op.date,
+            parsedDate ?: op.date,
         )
     } else {
         null
@@ -129,6 +135,13 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
             return
         }
         val day = parsedDate ?: op.date
+        if (op.kind == OpKind.TRANSFER) {
+            val problem = transferEditProblem(profile, account, transferTo, sum, day)
+            if (problem != null) {
+                hint = problem
+                return
+            }
+        }
         val amount = Kop(if (negative) -sum.v else sum.v)
         val outcome = state.edit { p ->
             p.copy(
@@ -138,8 +151,12 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                             date = day,
                             amount = amount,
                             account = account,
-                            // Куда пришли наличные: правится вместе с остальными полями записи.
-                            to = if (op.kind == OpKind.CARD_CASH) cashTo else current.to,
+                            // Получатель: у снятия наличные, у перевода второй счёт записи.
+                            to = when (op.kind) {
+                                OpKind.CARD_CASH -> cashTo
+                                OpKind.TRANSFER -> transferTo
+                                else -> current.to
+                            },
                             category = category,
                             categoryId = com.wolfpaw.consigliere.core.model.categoryIdFor(p, category),
                             note = noteText.trim(),
@@ -190,6 +207,22 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                         hint = currencyChangeHint(nextCurrency)
                     }
                     account = picked
+                    // Получатель не может стать источником: старый выбор снимается, человек укажет новый.
+                    if (op.kind == OpKind.TRANSFER && transferTo == picked) transferTo = null
+                }
+            }
+
+            // Перевод: на какой счёт приходят деньги. Получатель обязателен и выбирается из всех, кроме источника.
+            if (op.kind == OpKind.TRANSFER) {
+                EditLabel("На какой счёт")
+                val targets = editTransferTargets(profile, account)
+                if (targets.isEmpty()) {
+                    EditNote("Заведите второй счёт: переводу нужен получатель")
+                } else {
+                    EditAccountChips(targets, transferTo, "op-edit-transfer-to") { picked ->
+                        transferTo = picked
+                        hint = null
+                    }
                 }
             }
 
@@ -231,6 +264,13 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                         com.wolfpaw.consigliere.core.fmtPpm(breakdown.ppm) + "\u00A0₽ за единицу.",
                 )
                 EditNote("Разница курса: " + com.wolfpaw.consigliere.core.fmtMoney(breakdown.difference.v, "RUB") + ".")
+            }
+
+            // Перевод между валютами без курса: сохранить нельзя, человек видит, где ввести курс.
+            if (op.kind == OpKind.TRANSFER && transferFrom != null && transferToAccount != null &&
+                transferToAccount.id != transferFrom.id && parsedAmount != null && breakdown == null
+            ) {
+                EditNote(TRANSFER_RATE_NOTE)
             }
 
             EditNote(opEditNote(op.kind))
@@ -321,12 +361,44 @@ internal fun feeAfterEdit(kind: OpKind, source: Account?, sum: Kop, on: Date): K
     }
 
 /**
- * Счета для правки: те же, что при записи (накопления жизнь не трогает), плюс счёт самой записи.
- * Так запись со счёта, которого нет в списке, не переедет на другой счёт молча.
+ * Счета «С какого счёта» при правке: те же, что при записи. У траты и дохода накопления не
+ * предлагаются (жизнь их не трогает), у перевода видны все счета: переводить на копилку и
+ * с копилки можно. Счёт самой записи остаётся в списке, чтобы запись не переехала молча.
  */
-private fun accountsFor(profile: Profile, current: AccountId): List<Account> =
-    (profile.accountsInDisplayOrder().filter { !it.savings } + profile.accountsInDisplayOrder().filter { it.id == current })
-        .distinctBy { it.id }
+internal fun editSourceAccounts(profile: Profile, op: Op): List<Account> {
+    val ordered = profile.accountsInDisplayOrder()
+    val base = if (op.kind == OpKind.TRANSFER) ordered else ordered.filter { !it.savings }
+    return (base + ordered.filter { it.id == op.account }).distinctBy { it.id }
+}
+
+/**
+ * Счета «На какой счёт» при правке перевода: все счета в порядке отображения, кроме выбранного
+ * источника. Копилка здесь есть: перевод на неё это обычный перевод.
+ */
+internal fun editTransferTargets(profile: Profile, source: AccountId): List<Account> =
+    profile.accountsInDisplayOrder().filter { it.id != source }
+
+/**
+ * Почему перевод после правки нельзя сохранить. null значит можно.
+ * Отказы те же, что при записи: получатель обязателен, не совпадает с источником и имеет курс,
+ * если валюты счетов разные.
+ */
+internal fun transferEditProblem(
+    profile: Profile,
+    source: AccountId,
+    target: AccountId?,
+    sum: Kop,
+    day: Date,
+): String? {
+    if (target == null) return TRANSFER_TARGET_HINT
+    if (target == source) return TRANSFER_SELF_HINT
+    val from = profile.accounts.firstOrNull { it.id == source } ?: return null
+    val to = profile.accounts.firstOrNull { it.id == target } ?: return TRANSFER_TARGET_HINT
+    if (com.wolfpaw.consigliere.core.transferBreakdown(from, to, sum, profile.rates, day) == null) {
+        return TRANSFER_NO_RATE_HINT
+    }
+    return null
+}
 
 /**
  * Набор плиток для правки: категория не из набора встаёт первой, иначе она потерялась бы при сохранении.
@@ -364,7 +436,7 @@ private fun EditDateRow(day: Date, onClick: () -> Unit) {
 @Composable
 private fun EditAccountChips(
     accounts: List<Account>,
-    selected: AccountId,
+    selected: AccountId?,
     tagPrefix: String,
     onPick: (AccountId) -> Unit,
 ) {
