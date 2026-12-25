@@ -86,7 +86,7 @@ fun KitField(
     // в «50 007» (проверено на эмуляторе 28.11).
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     LaunchedEffect(value) {
-        if (typed.text != value) typed = TextFieldValue(value, TextRange(value.length))
+        if (typed.text != value) typed = syncFieldValue(typed, value, numeric)
     }
     Column(
         modifier
@@ -114,10 +114,10 @@ fun KitField(
             BasicTextField(
                 value = typed,
                 onValueChange = { next ->
-                    // В числах курсор идёт в конец: разделитель разрядов приходит из форматирования
-                    // уже после ввода. В названиях место курсора остаётся там, куда его поставил человек:
-                    // иначе букву нельзя вписать в середину слова, только стереть и набрать заново.
-                    typed = fieldValueAfter(next, numeric)
+                    // Место курсора остаётся там, куда его поставил человек, и в числах тоже:
+                    // правку 5 на 7 в середине «123 456,78» нельзя заставлять делать заново.
+                    // Разряды пересобирает форматирование, а курсор переносится по числу знаков.
+                    typed = next
                     onValueChange(next.text)
                 },
                 singleLine = true,
@@ -155,7 +155,7 @@ fun KitTextInput(
 ) {
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     LaunchedEffect(value) {
-        if (typed.text != value) typed = TextFieldValue(value, TextRange(value.length))
+        if (typed.text != value) typed = syncFieldValue(typed, value, numeric)
     }
     Box {
         if (typed.text.isEmpty() && placeholder.isNotEmpty()) {
@@ -164,7 +164,7 @@ fun KitTextInput(
         BasicTextField(
             value = typed,
             onValueChange = { next ->
-                typed = fieldValueAfter(next, numeric)
+                typed = next
                 onValueChange(next.text)
             },
             singleLine = singleLine,
@@ -179,9 +179,42 @@ fun KitTextInput(
 }
 
 /**
- * Что делать с местом курсора после ввода. В текстовых полях оно остаётся там, где человек его
- * поставил: иначе букву нельзя вписать в середину слова. В числовых курсор идёт в конец, потому
- * что разделитель разрядов приходит из форматирования уже после ввода.
+ * Курсор после форматирования числового поля: считаем значащие знаки до курсора (цифры, запятую,
+ * точку и минус), затем находим место после того же их числа в новой строке. Так «123 4|56,7»
+ * при замене 4 на 9 остаётся «123 9|56,7», а пробелы разрядов не уводят курсор в конец.
  */
-internal fun fieldValueAfter(next: TextFieldValue, numeric: Boolean): TextFieldValue =
-    if (numeric) TextFieldValue(next.text, TextRange(next.text.length)) else next
+internal fun significantPrefixLength(text: String, end: Int): Int =
+    text.take(end.coerceIn(0, text.length)).count { isNumberSign(it) }
+
+private fun isNumberSign(ch: Char): Boolean =
+    ch.isDigit() || ch == ',' || ch == '.' || ch == '-' || ch == '\u2212'
+
+internal fun caretAfterSignificant(formatted: String, count: Int): Int {
+    var pos = 0
+    var seen = 0
+    while (pos < formatted.length && seen < count) {
+        if (isNumberSign(formatted[pos])) seen++
+        pos++
+    }
+    return pos
+}
+
+/** Те же значащие знаки строки без пробелов разрядов: форматирование их не меняет. */
+internal fun sameNumberSigns(a: String, b: String): Boolean =
+    a.filter(::isNumberSign) == b.filter(::isNumberSign)
+
+/**
+ * Синхронизируя поле со значением снаружи: если человек сам правил число и пришло только его
+ * форматирование, курсор остаётся на своём месте по числу знаков; если значение сменили извне
+ * (быстрая кнопка, выбор суммы), курсор идёт в конец.
+ */
+internal fun syncFieldValue(typed: TextFieldValue, value: String, numeric: Boolean): TextFieldValue {
+    if (typed.text == value) return typed
+    if (!numeric) return TextFieldValue(value, TextRange(value.length))
+    return if (sameNumberSigns(typed.text, value)) {
+        val count = significantPrefixLength(typed.text, typed.selection.end)
+        TextFieldValue(value, TextRange(caretAfterSignificant(value, count)))
+    } else {
+        TextFieldValue(value, TextRange(value.length))
+    }
+}

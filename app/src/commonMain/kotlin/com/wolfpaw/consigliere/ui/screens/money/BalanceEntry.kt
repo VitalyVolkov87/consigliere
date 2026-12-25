@@ -70,6 +70,7 @@ import com.wolfpaw.consigliere.ui.kit.icon
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.rubText
+import com.wolfpaw.consigliere.ui.kit.signedMoneyTyping
 import com.wolfpaw.consigliere.ui.kit.fontStepOf
 
 /**
@@ -239,13 +240,10 @@ internal fun isNegative(text: String): Boolean {
 }
 
 /**
- * Ввод суммы: цифры, пробелы, разделитель копеек и минус только впереди.
- * Запятая и точка остаются как есть: разбор понимает оба вида.
+ * Ввод суммы: цифры, разряды узким пробелом, разделитель копеек и минус только впереди.
+ * Разряды пересобираются на каждом вводе, чтобы пробел не пропадал при правке середины числа.
  */
-internal fun filterAmount(text: String): String {
-    val digits = text.filter { it.isDigit() || it == ' ' || it == ',' || it == '.' }.trimEnd(' ')
-    return if (isNegative(text)) "\u2212" + digits else digits
-}
+internal fun filterAmount(text: String): String = signedMoneyTyping(text)
 
 /** Что сказать про дату сверки: null значит дату можно записывать. */
 internal fun balanceSaveHint(day: Date?, asOf: Date, startDate: Date): String? = when {

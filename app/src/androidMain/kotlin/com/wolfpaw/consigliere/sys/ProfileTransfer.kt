@@ -300,7 +300,7 @@ fun ComponentActivity.registerProfileTransfer() {
                 val message = ProfileTransfer.readFrom(this, uri)
                 com.wolfpaw.consigliere.ui.FileTransfer.message = message
                 if (profileImportReplaced(message)) {
-                    com.wolfpaw.consigliere.ui.FileTransfer.onImported?.invoke()
+                    com.wolfpaw.consigliere.ui.FileTransfer.onImported?.invoke(message)
                 }
             }
         }

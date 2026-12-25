@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
+import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -146,7 +147,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                     KitTitle("Правка вхождения")
                     KitLabel("Сумма за этот день")
                     SeriesField(amountText, { text ->
-                        amountText = text.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' || ch == ' ' }
+                        amountText = moneyTyping(text)
                         hint = null
                     }, "series-amount", "Сумма вхождения")
                     KitLabel("Дата этого дня")

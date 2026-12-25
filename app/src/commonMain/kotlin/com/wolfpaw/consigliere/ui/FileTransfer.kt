@@ -66,8 +66,8 @@ object FileTransfer {
 
     private val statementState = androidx.compose.runtime.mutableStateOf<PickedStatement?>(null)
 
-    /** Импорт профиля удался: приложению нужно перечитать профиль с диска. */
-    var onImported: (() -> Unit)? = null
+    /** Импорт профиля удался: приложению нужно перечитать профиль с диска и показать исход. */
+    var onImported: ((String) -> Unit)? = null
 
     /**
      * Открыт выбор файла Android. Пока он открыт, приложение для системы уходит на паузу, но человек

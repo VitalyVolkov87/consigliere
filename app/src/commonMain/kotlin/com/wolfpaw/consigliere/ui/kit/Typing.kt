@@ -52,6 +52,17 @@ fun moneyTyping(text: String): String {
 }
 
 /**
+ * То же для сумм со знаком: минус впереди сохраняется, пока есть цифры.
+ * «−78392» даёт «−78 392», «78-392» остаётся «78 392»: минус бывает только первым знаком.
+ */
+fun signedMoneyTyping(text: String): String {
+    val trimmed = text.trimStart()
+    val negative = trimmed.startsWith("-") || trimmed.startsWith("\u2212")
+    val body = moneyTyping(text)
+    return if (negative && body.isNotEmpty()) "\u2212" + body else body
+}
+
+/**
  * Проценты и доли: один разделитель, до трёх знаков до запятой и двух после.
  * «14,9» остаётся «14,9», «36.5» становится «36,5», второй разделитель отбрасывается.
  */

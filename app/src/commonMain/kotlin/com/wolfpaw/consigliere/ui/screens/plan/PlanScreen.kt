@@ -386,12 +386,15 @@ private fun PlanEmpty(state: AppState, snapshot: FinanceSnapshot?) {
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
         KitTitle("Пока нечего считать")
-        if (reason != null) {
-            KitLabel("Расчёт недоступен: " + reason)
+        if (state.hasProfile) {
+            if (reason != null) KitLabel("Профиль на месте, расчёт недоступен: " + reason.replace('\u2014', '-'))
+            else KitLabel("План появится, когда будет точка отсчёта и деньги на начало. Профиль на месте.")
+            KitButton("Открыть Данные", Modifier.testTag("plan-setup"), fullWidth = true) { state.tab = Tab.DATA }
         } else {
-            KitLabel("План появится, когда будет точка отсчёта и деньги на начало.")
+            if (reason != null) KitLabel("Расчёт недоступен: " + reason.replace('\u2014', '-'))
+            else KitLabel("План появится, когда будет точка отсчёта и деньги на начало.")
+            KitButton("Настроить", Modifier.testTag("plan-setup")) { state.openWizard() }
         }
-        KitButton("Настроить", Modifier.testTag("plan-setup")) { state.openWizard() }
     }
 }
 

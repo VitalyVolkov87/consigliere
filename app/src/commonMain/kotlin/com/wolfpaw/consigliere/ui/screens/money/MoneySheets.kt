@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
+import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.KitScreen
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.KitType
@@ -785,7 +786,7 @@ fun OpSheet(
                     value = amountText,
                     sign = signOf(currency),
                     onValueChange = { text ->
-                        amountText = text.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' || ch == ' ' }
+                        amountText = moneyTyping(text)
                         hint = null
                     },
                     onClear = {

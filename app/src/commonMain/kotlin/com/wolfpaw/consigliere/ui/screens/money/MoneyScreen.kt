@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
+import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
@@ -209,10 +210,10 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     }
     val incomeTopUps = remember(state.profile, snapshot, now.ym, now.today, now.finance, now.isPast) {
         val p = state.profile
-        if (p == null || snapshot == null || !now.finance || now.isPast || now.ym != now.today.ym) {
+        if (p == null || snapshot == null || !now.finance || now.isPast) {
             emptyList()
         } else {
-            financeIncomeTopUps(p, snapshot).filter { it.incomeDate.ym == now.ym }
+            incomeTopUpsForMonth(financeIncomeTopUps(p, snapshot), now.ym)
         }
     }
     val incomeTopUpCards = remember(incomeTopUps) { financeIncomeTopUpCards(incomeTopUps) }
@@ -222,23 +223,27 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val financeCards = remember(incomeTopUpCards, now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
         if (!now.finance || now.isPast) {
             emptyList()
-        } else if (now.ym == now.today.ym) {
-            val other = if (financeDispatch != null) {
-                FinanceDispatchActions.all(financeDispatch, financeAccounts)
-                    .filter {
-                        it.kind != FinanceDispatchActionKind.TOP_UP &&
-                            it.kind != FinanceDispatchActionKind.RISK &&
-                            it.date.ym == now.ym
-                    }
-                    .map { it.card }
-            } else if (incomeTopUpCards.isEmpty()) {
-                financeShortActionCards(now.shorts)
+        } else {
+            // Ручные платежи и остальные дела диспетчера остаются у текущего месяца; подсказки
+            // пополнений по приходам видны на том месяце, где стоит их приход или их платёж.
+            val other = if (now.ym == now.today.ym) {
+                if (financeDispatch != null) {
+                    FinanceDispatchActions.all(financeDispatch, financeAccounts)
+                        .filter {
+                            it.kind != FinanceDispatchActionKind.TOP_UP &&
+                                it.kind != FinanceDispatchActionKind.RISK &&
+                                it.date.ym == now.ym
+                        }
+                        .map { it.card }
+                } else if (incomeTopUpCards.isEmpty()) {
+                    financeShortActionCards(now.shorts)
+                } else {
+                    emptyList()
+                }
             } else {
                 emptyList()
             }
             incomeTopUpCards + other
-        } else {
-            emptyList()
         }
     }
     // Карточка агрегированного пополнения открывает перевод с прихода на счёт-получатель.
@@ -384,20 +389,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         val fundedAccounts = remember(snapshot, state.profile, state.asOf) {
             fundedAccountsOf(snapshot, state.profile, state.asOf)
         }
-        val cardConsents = remember(snapshot, state.profile, now.ym, now.today.ym) {
-            if (snapshot == null || snapshot.blocked || now.ym != now.today.ym) {
-                emptyList()
-            } else {
-                snapshot.cardPayments
-                    .filter { it.automatic && it.needsConsent && it.date >= state.asOf && it.ref !in state.cardMinApproved }
-                    .map { payment ->
-                    CardMinConsent(
-                        payment = payment,
-                        cardName = state.profile?.accounts?.firstOrNull { it.id == payment.cardId }?.name
-                            ?: payment.cardId.v,
-                    )
-                }
-            }
+        val cardConsents = remember(snapshot, state.profile, state.asOf, now.ym, now.today.ym) {
+            if (now.ym != now.today.ym) emptyList()
+            else cardMinConsentsFor(snapshot, state.profile, state.asOf, now.ym)
         }
         // Слова владельца 09.12: «Категории трат» стоят прямо над лентой «Декабрь по дням».
         // Порядок блоков задаёт одна функция: экран его не переставляет (`B-505`).
@@ -669,9 +663,45 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 warnCard = null
                 attachOpen = true
             },
-            onCardMinApprove = { ref ->
-                state.approveCardMin(ref)
+            onCardMinPaid = { consent ->
+                val pay = consent.payment
+                // Минимум уже погашен в этом месяце: плановое списание снимается, деньги уже ушли
+                // раньше и сидят в сверках. Нулевой факт убирает строку из календаря и графика.
+                state.edit { p ->
+                    p.copy(
+                        facts = p.facts.filterNot { it.ref == pay.ref && it.date == pay.date } +
+                            com.wolfpaw.consigliere.core.model.Fact(
+                                ref = pay.ref,
+                                date = pay.date,
+                                amount = Kop(0),
+                                note = "Минимальный платёж уже погашен",
+                                recordedAt = state.asOf,
+                            ),
+                    )
+                }
                 warnCard = null
+            },
+            onCardMinAgree = { consent ->
+                val pay = consent.payment
+                state.edit { p ->
+                    p.copy(
+                        facts = p.facts.filterNot { it.ref == pay.ref && it.date == pay.date } +
+                            com.wolfpaw.consigliere.core.model.Fact(
+                                ref = pay.ref,
+                                date = pay.date,
+                                amount = pay.amount,
+                                note = "Минимальный платёж: согласен на списание",
+                                recordedAt = state.asOf,
+                            ),
+                    )
+                }
+                warnCard = null
+            },
+            onCardMinOpen = { consent ->
+                warnCard = null
+                val pay = consent.payment
+                flowInfo = now.flows.firstOrNull { it.ref == pay.ref && it.date == pay.date }
+                    ?: now.flows.firstOrNull { it.ref == pay.ref }
             },
             onClose = { warnCard = null },
         )
@@ -2124,17 +2154,38 @@ private fun PlanBoundaryLine() {
 @Composable
 private fun EmptyMoney(state: AppState, snapshot: com.wolfpaw.consigliere.core.finance.FinanceSnapshot?, ym: com.wolfpaw.consigliere.core.YearMonth) {
     val blocked = snapshot?.gaps?.firstOrNull { it.blocking }
-    val reason = blocked?.detail?.takeIf { it.isNotBlank() } ?: blocked?.code?.name
+    val reason = blocked?.detail?.takeIf { it.isNotBlank() }?.replace('\u2014', '-')
+        ?: blocked?.code?.name
     Column(Modifier.fillMaxSize().padding(Kit.ScreenPad), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
         KitTitle("Пока нечего считать")
-        if (reason != null) {
-            KitLabel("Расчёт недоступен: " + reason)
-        } else if (snapshot != null && snapshot.months.none { it.ym == ym }) {
-            KitLabel("В расчётном окне " + monthTitle(ym.m) + " " + ym.y + " нет данных.")
-        } else {
+        if (!state.hasProfile) {
             KitLabel("Задайте точку отсчёта и сколько денег сейчас: остальное приложение посчитает само.")
+            KitButton("Настроить", Modifier.testTag("money-setup")) { state.openWizard() }
+        } else if (reason != null) {
+            KitLabel("Профиль на месте, расчёт недоступен: " + reason)
+            KitLabel("Поправьте данные профиля: мастер настройки их не чинит и не заменяет.")
+            KitButton(
+                "Открыть Данные",
+                Modifier.fillMaxWidth().testTag("money-empty-data"),
+                fullWidth = true,
+            ) { state.tab = Tab.DATA }
+        } else {
+            KitLabel("В расчётном окне " + monthTitle(ym.m) + " " + ym.y + " нет данных. Профиль на месте.")
+            KitButton(
+                "Сегодня",
+                Modifier.fillMaxWidth().testTag("money-empty-today"),
+                fullWidth = true,
+            ) {
+                state.monthShift = 0
+                state.moneyPart = null
+            }
+            KitButton(
+                "Открыть Данные",
+                Modifier.fillMaxWidth().testTag("money-empty-data"),
+                secondary = true,
+                fullWidth = true,
+            ) { state.tab = Tab.DATA }
         }
-        KitButton("Настроить") { state.openWizard() }
     }
 }
 
@@ -2153,7 +2204,15 @@ private fun FlowDetails(
 ) {
     val profile = state.profile
     val today = state.asOf
-    val existing = profile?.facts?.firstOrNull { it.ref == f.ref && it.date == f.date }
+    val cardMin = f.ref.startsWith("cardmin:")
+    // У cardmin в ключе лежит плановая дата: после переноса строка календаря уже на новом дне,
+    // а факт всё ещё числится за исходным.
+    val factDate = if (cardMin) {
+        runCatching { Date.parse(f.ref.substringAfterLast(':')) }.getOrNull() ?: f.date
+    } else {
+        f.date
+    }
+    val existing = profile?.facts?.firstOrNull { it.ref == f.ref && it.date == factDate }
     // В поле сумма без знака: знак показывает подпись, а не ввод.
     var amountText by remember(f.ref, f.date) {
         mutableStateOf(rubText(factAmount(f.kind, existing?.amount ?: f.amount)))
@@ -2210,14 +2269,19 @@ private fun FlowDetails(
     }
 
     Text(
-        "Сумма и день здесь меняются только у этого факта: остальные месяцы по-прежнему считаются " +
-            "по условиям. Если это сегодняшняя строка, подтверждение включает её в «Свои деньги».",
+        if (cardMin) {
+            "Сумма 0 отменяет минимальный платёж этого месяца. Другая дата переносит его на выбранный " +
+                "день; следующие месяцы по-прежнему считаются по условиям карты."
+        } else {
+            "Сумма и день здесь меняются только у этого факта: остальные месяцы по-прежнему считаются " +
+                "по условиям. Если это сегодняшняя строка, подтверждение включает её в «Свои деньги»."
+        },
         color = Kit.Muted,
         fontSize = KitType.Small.sp,
     )
     KitTextInput(
         value = amountText,
-        onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
+        onValueChange = { amountText = moneyTyping(it) },
         textStyle = androidx.compose.ui.text.TextStyle(color = Kit.Text, fontSize = 24.sp),
         numeric = true,
         modifier = Modifier
@@ -2228,22 +2292,23 @@ private fun FlowDetails(
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KitButton(if (saved) "Сохранено" else "Сохранить сумму", Modifier.testTag("flow-fact-save")) {
-            val value = parseRubText(amountText)
+            val value = if (cardMin) parseRubSumText(amountText) else parseRubText(amountText)
             if (value == null) {
-                error = "Введите сумму: ноль или пустое поле не сохраняются"
+                error = if (cardMin) "Введите сумму: 0 отменяет платёж этого месяца"
+                else "Введите сумму: ноль или пустое поле не сохраняются"
                 return@KitButton
             }
             // В профиль идёт величина без знака: движок сам знает, что платёж уменьшает деньги (K12).
             val stored = factAmount(f.kind, value)
             val outcome = state.edit { p ->
                 p.copy(
-                    facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date } +
+                    facts = p.facts.filterNot { it.ref == f.ref && it.date == factDate } +
                         com.wolfpaw.consigliere.core.model.Fact(
                             ref = f.ref,
-                            date = f.date,
+                            date = factDate,
                             amount = stored,
                             recordedAt = today,
-                            movedTo = (movedTo ?: existing?.movedTo)?.takeIf { it != f.date },
+                            movedTo = (movedTo ?: existing?.movedTo)?.takeIf { it != factDate },
                     ),
                 )
             }
@@ -2258,7 +2323,7 @@ private fun FlowDetails(
         if (existing != null) {
             KitButton("Вернуть расчёт", Modifier.testTag("flow-fact-reset"), secondary = true) {
                 val outcome = state.edit { p ->
-                    p.copy(facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date })
+                    p.copy(facts = p.facts.filterNot { it.ref == f.ref && it.date == factDate })
                 }
                 when (outcome) {
                     is com.wolfpaw.consigliere.data.SaveOutcome.Failed -> error = outcome.message

@@ -419,6 +419,27 @@ internal fun profileCreditCards(
             }
             minMonth = minMonth.next()
         }
+        // Факты по строке cardmin: нулевой факт отменяет платёж этого месяца, movedTo переносит
+        // его на выбранный день. Минимальный платёж больше не заперт: его можно снять или сдвинуть.
+        val cardMinFacts = profile.facts.filter { it.ref.startsWith("cardmin:$key:") }
+        for (f in cardMinFacts) {
+            val target = f.movedTo
+            if (target != null && target >= planStart.first) boundarySet += target
+        }
+        data class CardMinDue(val planDate: Date, val amount: Kop?, val fact: Boolean)
+        val dueAt = HashMap<Date, MutableList<CardMinDue>>()
+        for (d in minimumDates) {
+            val ref = "cardmin:$key:$d"
+            val fact = cardMinFacts.firstOrNull { it.ref == ref && it.date == d }
+            if (fact != null) {
+                if (fact.amount.v == 0L) continue
+                val target = fact.movedTo ?: d
+                if (target < planStart.first) continue
+                dueAt.getOrPut(target) { ArrayList() } += CardMinDue(d, Kop(kotlin.math.abs(fact.amount.v)), true)
+            } else {
+                dueAt.getOrPut(d) { ArrayList() } += CardMinDue(d, null, false)
+            }
+        }
         val boundaries = boundarySet.filter { it >= planStart.first }.sorted()
         val eventsAt = evs.groupBy { it.date }
         val observationsAtStart = latestObservations.associateBy { it.date }
@@ -496,8 +517,9 @@ internal fun profileCreditCards(
             // и видны уже на следующей границе, то есть в конце своего дня.
             stateAt[boundary] = state
             val sameDayPayment = eventsAt[boundary].orEmpty().any { it.kind == FinanceCardEventKind.PAYMENT }
-            if (boundary in minimumDates && !sameDayPayment) {
-                val minimum = financeCardAutomaticMinimum(state, card, boundary, profile.startDate)
+            for (due in dueAt[boundary].orEmpty()) {
+                if (!due.fact && sameDayPayment) continue
+                val minimum = due.amount ?: financeCardAutomaticMinimum(state, card, boundary, profile.startDate)
                 if (minimum.v > 0L) {
                     val result = FinanceCredit.apply(
                         state,
@@ -516,7 +538,7 @@ internal fun profileCreditCards(
                         break
                     }
                     state = result.state
-                    val ref = "cardmin:$key:$boundary"
+                    val ref = "cardmin:$key:${due.planDate}"
                     val title = "Минимальный платёж: ${a.name}"
                     monthPayments[boundary.ym] = (monthPayments[boundary.ym] ?: 0L) + minimum.v
                     val source = financeCardMinimumSource(profile, a.id)
@@ -528,23 +550,23 @@ internal fun profileCreditCards(
                         ref = ref,
                         source = source,
                         automatic = true,
-                        needsConsent = true,
+                        needsConsent = !due.fact,
                     )
                     if (source != null) {
                         operations += FinanceOperation(
                             id = ref,
                             kind = FinanceOperationKind.PAYMENT,
-                            date = boundary,
+                            date = due.planDate,
                             postings = listOf(FinancePosting(source.v, own = Kop(-minimum.v))),
                             purpose = title,
                         )
                     }
-                    if (boundary.ym >= walkStart) {
+                    if (due.planDate.ym >= walkStart) {
                         entries += FinanceCalendarEntry(
-                            date = boundary,
+                            date = due.planDate,
                             amount = Kop(-minimum.v),
                             ref = ref,
-                            ym = boundary.ym,
+                            ym = due.planDate.ym,
                             title = title,
                         )
                     }

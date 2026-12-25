@@ -64,7 +64,7 @@ internal object FinanceFacts {
     private val supportedPrefixes = listOf(
         "bill:", "loan:", "prepay:", "loanprepay:", "series:",
         "advance:", "salary:", "bonus:", "vacation:", "sick:",
-        "income:", "pension:", "tax:", "oneoff:", "financebuy:",
+        "income:", "pension:", "tax:", "oneoff:", "financebuy:", "cardmin:",
     )
 
     /** Ключи, которые существуют в старом плане, но в чистом срезе фактом не меняются. */

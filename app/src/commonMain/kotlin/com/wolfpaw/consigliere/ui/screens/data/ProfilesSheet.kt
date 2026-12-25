@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,9 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
     val current = state.profileName
     var name by remember { mutableStateOf("") }
     var hint by remember { mutableStateOf<String?>(null) }
+    // Исход загрузки из файла приходит через общее сообщение обмена: показываем его прямо в листе.
+    val transferNote = FileTransfer.message
+    DisposableEffect(Unit) { onDispose { FileTransfer.message = null } }
     // Все профили папки. Скрытия по имени нет: копия с именем текущего профиля это другой профиль,
     // и терять её из списка нельзя (`B-518`). Открытый профиль показан первой строкой.
     var others by remember { mutableStateOf(state.otherProfiles()) }
@@ -288,7 +292,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     rubText(profile.startMoney) + "\u00A0₽.")
             }
 
-            hint?.let { KitLabel(it, Modifier.testTag("profile-hint")) }
+            (transferNote ?: hint)?.let { KitLabel(it, Modifier.testTag("profile-hint")) }
         }
     }
 

@@ -442,11 +442,19 @@ private fun GoalsEmpty(state: AppState, snapshot: FinanceSnapshot? = null) {
         KitTitle("Пока нечего считать")
         val reason = snapshot?.gaps?.firstOrNull()?.detail
             ?.takeIf { it.isNotBlank() }?.replace('\u2014', '-')
-        KitLabel(
-            if (reason != null) "Снимок не посчитан: " + reason
-            else "Дорога целей появится, когда будет точка отсчёта и деньги на начало.",
-        )
-        KitButton("Настроить", Modifier.testTag("goals-setup")) { state.openWizard() }
+        if (state.hasProfile) {
+            KitLabel(
+                if (reason != null) "Профиль на месте, снимок не посчитан: " + reason
+                else "Дорога целей появится, когда будет точка отсчёта и деньги на начало. Профиль на месте.",
+            )
+            KitButton("Открыть Данные", Modifier.testTag("goals-setup"), fullWidth = true) { state.openDataTab() }
+        } else {
+            KitLabel(
+                if (reason != null) "Снимок не посчитан: " + reason
+                else "Дорога целей появится, когда будет точка отсчёта и деньги на начало.",
+            )
+            KitButton("Настроить", Modifier.testTag("goals-setup")) { state.openWizard() }
+        }
     }
 }
 

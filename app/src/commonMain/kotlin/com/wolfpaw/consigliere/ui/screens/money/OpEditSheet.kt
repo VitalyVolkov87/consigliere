@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
+import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
@@ -185,7 +186,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
             EditAmountField(
                 value = amountText,
                 onValueChange = { text ->
-                    amountText = text.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' || ch == ' ' }
+                    amountText = moneyTyping(text)
                     hint = null
                 },
                 onClear = { amountText = "" },

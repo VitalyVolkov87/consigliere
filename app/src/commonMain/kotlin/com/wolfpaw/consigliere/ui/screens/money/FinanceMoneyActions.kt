@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.finance.FinanceCreditUnknown
 import com.wolfpaw.consigliere.core.finance.FinanceIncomeTopUp
 import com.wolfpaw.consigliere.core.finance.FinanceTransferOption
@@ -80,6 +81,14 @@ internal fun financeIncomeTopUpCards(topUps: List<FinanceIncomeTopUp>): List<Fin
             tone = FinanceActionTone.ATTENTION,
         )
     }
+
+/**
+ * Предложения пополнений для показанного месяца: либо сам приход в этом месяце, либо один из
+ * платежей его периода в этом месяце. Так подсказка «с зарплаты 30.12» видна и в декабре,
+ * и в январе, где стоят платежи 12.01 и 21.01, а не пропадает при перелистывании месяца.
+ */
+internal fun incomeTopUpsForMonth(topUps: List<FinanceIncomeTopUp>, ym: YearMonth): List<FinanceIncomeTopUp> =
+    topUps.filter { t -> t.incomeDate.ym == ym || t.payments.any { it.date.ym == ym } }
 
 /** Черновик листа «Пополнить»: счёт прихода, получатель, сумма и дата прихода. */
 internal fun financeIncomeTopUpDraft(t: FinanceIncomeTopUp, asOf: Date): FinanceDispatchTransferDraft =

@@ -136,6 +136,16 @@ class AppState(
         notice = null
     }
 
+    /** Показать короткое сообщение о только что сделанном действии (например, импорте профиля). */
+    fun showNotice(text: String) {
+        notice = text
+    }
+
+    /** Перейти в «Данные»: так пустое состояние с блокирующей причиной ведёт к её исправлению. */
+    fun openDataTab() {
+        tab = Tab.DATA
+    }
+
     /**
      * План явной миграции рабочего каталога на схему 0.9 (`B-757`). null значит план ещё не
      * запрашивали или хранилище этого не умеет. Заполняется только явным [readFinanceMigrationPlan]:
@@ -412,14 +422,6 @@ class AppState(
     /** Устойчивые ключи вариантов диспетчера, уже выбранных человеком в этом сеансе. */
     var financeDispatchChosen: Set<String> by mutableStateOf(emptySet())
         private set
-
-    /** Платежи карты, на списание которых человек согласился в этом сеансе (B-761). */
-    var cardMinApproved: Set<String> by mutableStateOf(emptySet())
-        private set
-
-    fun approveCardMin(ref: String) {
-        cardMinApproved = cardMinApproved + ref
-    }
 
     /**
      * ID напоминаний, закрытых человеком. Это только память экрана: закрытие ничего не платит

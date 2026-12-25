@@ -186,7 +186,9 @@ internal fun WarnPage(
     onTransfer: (AccountShort) -> Unit,
     onSetAside: () -> Unit,
     onAttach: () -> Unit,
-    onCardMinApprove: (String) -> Unit = {},
+    onCardMinPaid: (CardMinConsent) -> Unit = {},
+    onCardMinAgree: (CardMinConsent) -> Unit = {},
+    onCardMinOpen: (CardMinConsent) -> Unit = {},
     onClose: () -> Unit,
 ) {
     when (card) {
@@ -256,18 +258,37 @@ internal fun WarnPage(
         }
         is WarnCard.CardMin -> ExplainSheet(card.title, onClose) {
             KitLabel(
-                card.value + ". Банк спишет минимальный платёж сам в свой день. " +
-                    "Перед списанием приложение спрашивает согласие, чтобы платёж не прошёл без ведома человека.",
+                card.value + ". Если минимум уже погашен в этом месяце, отметьте «Уже оплатил»: платёж " +
+                    "снимется из плана. Если платёж нужен, согласитесь на списание или откройте его: там " +
+                    "дата переносится, а сумма 0 отменяет платёж месяца.",
             )
-            card.item.payment.source?.let { source ->
-                KitLabel("Счёт списания: " + source.v)
+            card.item.sourceName?.let { source ->
+                KitLabel("Счёт списания: " + source)
+            }
+            KitButton(
+                "Уже оплатил",
+                Modifier.fillMaxWidth().testTag("warn-cardmin-paid"),
+                fullWidth = true,
+            ) {
+                onCardMinPaid(card.item)
+                onClose()
             }
             KitButton(
                 "Согласен",
-                Modifier.fillMaxWidth().testTag("warn-cardmin-approve"),
+                Modifier.fillMaxWidth().testTag("warn-cardmin-agree"),
+                secondary = true,
                 fullWidth = true,
             ) {
-                onCardMinApprove(card.item.payment.ref)
+                onCardMinAgree(card.item)
+                onClose()
+            }
+            KitButton(
+                "Открыть платёж",
+                Modifier.fillMaxWidth().testTag("warn-cardmin-open"),
+                secondary = true,
+                fullWidth = true,
+            ) {
+                onCardMinOpen(card.item)
                 onClose()
             }
         }

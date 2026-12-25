@@ -115,7 +115,7 @@ fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> 
 
     // У итога своя прокрутка и своя кнопка «Открыть»: общий каркас мастера ему не нужен (1.22).
     if (step == WizardStep.RESULT) {
-        ResultStep(draft, state.asOf, onDone)
+        ResultStep(draft, state.asOf, onDone, state.hasProfile, onCancel)
         return
     }
 
@@ -300,7 +300,13 @@ private fun Footer(step: WizardStep) {
  * профиль не записался, стоит строкой сверху: сам итог её не рисует, а мастер при ошибке остаётся открытым.
  */
 @Composable
-private fun ResultStep(draft: WizardDraft, asOf: Date, onDone: (Profile) -> String?) {
+private fun ResultStep(
+    draft: WizardDraft,
+    asOf: Date,
+    onDone: (Profile) -> String?,
+    canClose: Boolean,
+    onClose: () -> Unit,
+) {
     var openError by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize()) {
         // Один шаг назад остаётся: у итога по спеке одна кнопка «Открыть», но не тупик же.
@@ -313,6 +319,7 @@ private fun ResultStep(draft: WizardDraft, asOf: Date, onDone: (Profile) -> Stri
                 WizardDraftStore.back()
             }
             KitLabel("Итог", Modifier.weight(1f).padding(start = 4.dp))
+            if (canClose) WizardLink("Закрыть", "wizard-result-close", color = Kit.Muted, onClick = onClose)
         }
         openError?.let { reason ->
             WizardNote(

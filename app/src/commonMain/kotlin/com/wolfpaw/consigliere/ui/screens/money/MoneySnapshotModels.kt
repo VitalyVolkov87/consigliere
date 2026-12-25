@@ -351,7 +351,12 @@ data class CardGraceDue(
 data class BelowMinFree(val ym: YearMonth, val life: Kop, val min: Kop)
 
 /** Платёж карты, который банк спишет автоматически и который ждёт согласия человека. */
-data class CardMinConsent(val payment: FinanceCardPayment, val cardName: String)
+data class CardMinConsent(
+    val payment: FinanceCardPayment,
+    val cardName: String,
+    /** Имя счёта списания для человека, а не внутренний номер вроде vtb-card. */
+    val sourceName: String? = null,
+)
 
 /** Сколько действительно можно потратить с сегодняшнего дня до ближайшего прихода. */
 enum class SpendableHorizon { PAYDAY, INCOME, PERIOD_END }
@@ -1113,18 +1118,40 @@ internal fun cardGraceDueOf(snapshot: FinanceSnapshot?): List<CardGraceDue> {
     return snapshot.cardGraceDue.map { CardGraceDue(it.id, it.name, it.date, it.amount, it.daysLeft) }
 }
 
-/** Платежи карт, ждущие согласия на автоматический минимальный платёж. */
-internal fun cardMinConsentsOf(snapshot: FinanceSnapshot?, profile: Profile?): List<CardMinConsent> {
+/**
+ * Платежи карт, ждущие согласия на автоматический минимальный платёж в этом месяце: по одному
+ * ближайшему на карту, а не все двадцать четыре месяца вперёд. Факт по платежу (оплачено или
+ * отменено) снимает вопрос: деньги уже решены человеком.
+ */
+internal fun cardMinConsentsFor(
+    snapshot: FinanceSnapshot?,
+    profile: Profile?,
+    asOf: Date,
+    ym: YearMonth,
+): List<CardMinConsent> {
     if (snapshot == null || snapshot.blocked) return emptyList()
+    val accounts = profile?.accounts.orEmpty()
     return snapshot.cardPayments
-        .filter { it.automatic && it.needsConsent }
+        .filter {
+            it.automatic && it.needsConsent && it.date >= asOf && it.date.ym == ym &&
+                !cardPaymentCovered(profile, it)
+        }
+        .groupBy { it.cardId }
+        .values
+        .mapNotNull { list -> list.minByOrNull { it.date } }
+        .sortedBy { it.date }
         .map { payment ->
-            val name = profile?.accounts?.firstOrNull { it.id == payment.cardId }?.name
-                ?: snapshot.cards.firstOrNull { it.id == payment.cardId }?.name
-                ?: payment.cardId.v
-            CardMinConsent(payment, name)
+            CardMinConsent(
+                payment = payment,
+                cardName = accounts.firstOrNull { it.id == payment.cardId }?.name ?: payment.cardId.v,
+                sourceName = payment.source?.let { id -> accounts.firstOrNull { it.id == id }?.name },
+            )
         }
 }
+
+/** По этому платежу карты уже записан факт: человек отметил «оплатил» или отменил месяц. */
+internal fun cardPaymentCovered(profile: Profile?, payment: FinanceCardPayment): Boolean =
+    profile != null && factCovers(profile, payment.ref, payment.date)
 
 /** Деньги карты на дату по снимку: сегодня точное состояние, другой день по графику месяца. */
 internal fun cardMoneyOn(snapshot: FinanceSnapshot?, profile: Profile?, account: Account, day: Date): CardMoney? {

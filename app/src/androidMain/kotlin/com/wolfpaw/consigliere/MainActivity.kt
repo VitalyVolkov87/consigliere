@@ -144,7 +144,12 @@ class MainActivity : ComponentActivity() {
         FileTransfer.exportHtml = { text, name -> ProfileTransfer.exportHtml(this, text, name) }
         FileTransfer.importStatement = { ProfileTransfer.pickStatement(this) }
         FileTransfer.exportOps = { bytes, name -> ProfileTransfer.exportOps(this, bytes, name) }
-        FileTransfer.onImported = { state.reload() }
+        FileTransfer.onImported = { message ->
+            state.reload()
+            // Загрузка из файла обязана оставить след на экране: иначе человек не знает,
+            // заменился профиль или нет. Строка состояния живёт над вкладками и гаснет по «Понятно».
+            state.showNotice(message)
+        }
         // Напоминания: местный будильник, без сети. Разрешение на уведомления не спрашиваем
         // на входе: оно не должно закрывать первый экран. Без разрешения напоминание просто молчит.
         // Выключенное напоминание помнит настройка, иначе будильник возвращался бы после каждого запуска.
