@@ -30,6 +30,8 @@ data class FinanceSeriesEntry(
     val account: AccountId,
     val to: AccountId? = null,
     val title: String = "",
+    /** Режим суммы версии: фиксированная или покрытие нехватки получателя. */
+    val mode: SeriesAmountMode = SeriesAmountMode.FIXED,
 )
 
 /** Внутренний итог генератора серий: строки календаря, операции книги и вхождения снимка. */
@@ -59,10 +61,11 @@ internal data class FinanceProfileSeries(
  * суммой двигает деньги между своими счетами и общий итог не меняет. Ссылки:
  * `series:<id>:<исходная дата>`.
  *
- * Режим суммы `COVER_SHORTFALL`, погашение карты `payCard`, счёт не из среза или кредитная
- * карта, неизвестный вид, пересечение версий, исключение без серии, две замены одного вхождения
- * и перенос за пределы расчётного горизонта дают blocking gap [FinanceGapCode.SERIES_OUT_OF_SLICE],
- * а не ноль и не пропуск строки.
+ * Режим суммы `COVER_SHORTFALL` поддержан для перевода: сумма вхождения не берётся из версии,
+ * а считается в [financeCoverTransfers] по остаткам получателя и свободному остатку источника.
+ * Погашение карты `payCard`, счёт не из среза или кредитная карта, неизвестный вид, пересечение
+ * версий, исключение без серии, две замены одного вхождения и перенос за пределы расчётного
+ * горизонта дают blocking gap [FinanceGapCode.SERIES_OUT_OF_SLICE], а не ноль и не пропуск строки.
  */
 internal fun profileSeries(
     profile: Profile,
@@ -101,7 +104,9 @@ internal fun profileSeries(
         if (version.payCard) {
             gap("$owner: погашение карты по расписанию payCard не входит в срез")
         }
-        if (version.mode != SeriesAmountMode.FIXED) {
+        if (version.mode != SeriesAmountMode.FIXED &&
+            !(kind == OpKind.TRANSFER && version.mode == SeriesAmountMode.COVER_SHORTFALL)
+        ) {
             gap("$owner: режим суммы ${version.mode} не входит в срез")
         }
         when (kind) {
@@ -269,7 +274,9 @@ internal fun profileSeries(
                     val target = to
                     if (target == null) {
                         gap("$owner: перевод без счёта получателя")
-                    } else {
+                    } else if (version.mode != SeriesAmountMode.COVER_SHORTFALL) {
+                        // Покрытие нехватки считается после сборки остальных движений:
+                        // сумма зависит от остатков получателя и источника.
                         operations += FinanceOperations.transfer(
                             id = ref,
                             date = date,
@@ -291,6 +298,7 @@ internal fun profileSeries(
                 account = ownerAccount,
                 to = to,
                 title = title,
+                mode = version.mode,
             )
         }
     }

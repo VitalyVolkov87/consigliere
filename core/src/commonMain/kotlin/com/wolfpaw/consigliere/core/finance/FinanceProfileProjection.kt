@@ -953,6 +953,7 @@ internal fun projectFinance(
         }
     }
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
+    val seriesEntriesApplied = FinanceFacts.adjustedSeriesEntries(seriesResult.seriesEntries, facts, matchedFacts)
     // Удержания из выплат считаются после фактов: факт меняет сумму и дату выплаты, а удержание
     // берётся уже с фактической выплаты. База это заработок и пенсия, поэтому сюда идут только они.
     val adjustedSalary = FinanceFacts.adjustedPayments(work.payments, facts, matchedFacts)
@@ -973,7 +974,11 @@ internal fun projectFinance(
     val adjustedEntries = (entriesApplied.entries + withheld.entries).toList()
     entries.clear()
     entries.addAll(adjustedEntries)
-    val allOps = FinanceOperations.normalize(opsApplied.operations + withheld.operations)
+    val baseOps = FinanceOperations.normalize(opsApplied.operations + withheld.operations)
+    // Переводы «покрыть нехватку» считаются по уже собранным движениям остальных счетов и
+    // добавляются операциями перевода: их сумма зависит от остатков получателя и источника.
+    val coverOps = financeCoverTransfers(profile, seriesEntriesApplied, baseOps)
+    val allOps = if (coverOps.isEmpty()) baseOps else FinanceOperations.normalize(baseOps + coverOps)
 
     val movesByAccount = HashMap<String, MutableList<FinanceMove>>()
     for (op in allOps) {
@@ -1236,7 +1241,7 @@ internal fun projectFinance(
             facts,
             matchedFacts,
         ),
-        seriesEntries = FinanceFacts.adjustedSeriesEntries(seriesResult.seriesEntries, facts, matchedFacts),
+        seriesEntries = seriesEntriesApplied,
         payslipFacts = payslipFacts,
         withholdingLines = withheld.lines,
         deductionYears = deductionResult.years,

@@ -24,7 +24,7 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      VERSION_NAME: 1.0.5
+      VERSION_NAME: 1.0.6
       # Отпечаток сертификата WolfPaw: выпуск без него не публикуется.
       WOLFPAW_SHA256: fe96ce1beac2c1c9ff96a24ec6c3cf9ff1c6d1168a6b5a20b51b6eb9ab8739a4
     steps:
@@ -64,6 +64,11 @@ jobs:
           body: |
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
             Установите Consigliere.apk. Пакет com.wolfpaw.consigliere, ключ WolfPaw.
+
+            В сборке 1.0.6:
+            - Перевод по расписанию с режимом «Покрывать нехватку» снова считается: сумма равна
+              разрыву получателя до конца месяца, но не больше свободного остатка источника.
+              Экран «Пока нечего считать» из-за этой серии больше не появляется.
 
             В сборке 1.0.5:
             - Разовая трата, записанная заранее, в ленте одна: строка записи с категорией.
