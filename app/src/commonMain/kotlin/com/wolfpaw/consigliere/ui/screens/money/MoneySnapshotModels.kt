@@ -776,7 +776,7 @@ private fun pendingFactRef(ref: String): Boolean =
 private fun pendingFlowsOf(snapshot: FinanceSnapshot, profile: Profile, today: Date): List<Flow> {
     if (today.ym != snapshot.asOf.ym && today != snapshot.asOf) return emptyList()
     return snapshot.calendar.on(today)
-        .filter { it.amount.v != 0L && !it.ref.startsWith("financecheck:") && pendingFactRef(it.ref) }
+        .filter { it.amount.v != 0L && !it.ref.startsWith("financecheck:") && !it.ref.startsWith("oneoff:op:") && pendingFactRef(it.ref) }
         .filter { !factCovers(profile, it.ref, it.date) }
         .map { entryFlow(profile, it.date, it.amount, it.ref, it.title) }
         .sortedWith(compareBy({ if (it.kind == FlowKind.INCOME) 0 else 1 }, { it.date }, { it.ref }))
@@ -925,6 +925,9 @@ internal fun moneyViewOf(
     val pendingKeys = if (month.ym == asOf.ym) pendingToday.mapTo(HashSet()) { it.ref to it.date } else emptySet()
     val flows = entries
         .filter { it.amount.v != 0L && !it.ref.startsWith("financecheck:") }
+        // Записанная заранее трата уже показана строкой записи с категорией; её строка
+        // календаря нужна бюджету месяца, но второй строкой с подписью «разово» в ленте не идёт.
+        .filter { !it.ref.startsWith("oneoff:op:") }
         .filter { (it.ref to it.date) !in pendingKeys }
         .map { entryFlow(profile, it.date, it.amount, it.ref, it.title) }
         .sortedBy { it.date }
