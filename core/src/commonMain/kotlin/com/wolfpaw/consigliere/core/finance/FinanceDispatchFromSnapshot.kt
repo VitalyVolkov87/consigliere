@@ -92,6 +92,7 @@ fun financeDispatchPlanFromSnapshot(
         transitDays = 0,
         transferFee = Kop(0),
         dismissedReminders = emptySet(),
+        usedTransferIds = profile.ops.filter { it.kind == OpKind.TRANSFER }.mapTo(HashSet()) { it.id.v },
     )
 }
 

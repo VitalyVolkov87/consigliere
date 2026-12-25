@@ -480,8 +480,13 @@ class AppState(
         if (key in financeDispatchChosen) return SaveOutcome.Failed("Этот перевод уже запланирован")
         val transferId = option.transferId
             ?: return SaveOutcome.Failed("У варианта нет идентификатора перевода")
+        // В карточке с датой стоит нужда к сроку, а не всё свободное донора: amountNow может закрывать
+        // и следующие сроки. Столько же пишется в запись, чтобы карточка и лист не расходились.
+        val toTransfer = Kop(minOf(option.amountNow.v, option.needByDeadline.v))
+        if (toTransfer.v <= 0L) return SaveOutcome.Failed("Сумма перевода нулевая: обновите план")
+        val planned = if (toTransfer == option.amountNow) option else option.copy(amountNow = toTransfer)
         try {
-            FinanceDispatcher.schedule(today.plan, option)
+            FinanceDispatcher.schedule(today.plan, planned)
         } catch (error: IllegalArgumentException) {
             return SaveOutcome.Failed(error.message ?: "Перевод не проходит проверку")
         }
@@ -498,7 +503,7 @@ class AppState(
                     ops = current.ops + Op(
                         id = OpId(transferId.value),
                         date = option.date,
-                        amount = Kop(-option.amountNow.v),
+                        amount = Kop(-toTransfer.v),
                         account = AccountId(donor.value),
                         to = AccountId(option.recipientId.value),
                         kind = OpKind.TRANSFER,

@@ -136,21 +136,45 @@ internal object FinanceDispatchActions {
         if (donorId == option.recipientId || option.amountNow.v <= 0L) return null
         val donor = name(donorId, accountNames)
         val id = financeDispatchCardId(option)
+        // К сроку нужно ровно needByDeadline, а amountNow может закрывать и следующие сроки.
+        // В карточке с датой стоит нужда к сроку, но не больше того, что донор может дать сейчас.
+        val toTransfer = minOf(option.amountNow.v, option.needByDeadline.v)
         return action(
             id = id,
             kind = FinanceDispatchActionKind.TOP_UP,
             uiKind = FinanceActionKind.TOP_UP,
             title = name(option.recipientId, accountNames),
-            amount = option.amountNow,
+            amount = Kop(toTransfer),
             date = option.date,
             deadline = option.deadline,
             dateText = "к " + dateText(option.deadline),
-            detailText = "Перевести с «" + donor + "». " + option.reason,
+            detailText = scheduleDetail(option, donor),
             tone = FinanceActionTone.ATTENTION,
             accountId = option.recipientId,
             donorId = donorId,
             transferId = option.transferId,
         )
+    }
+
+    /**
+     * Пояснение карточки пополнения по ТЗ 9.1 п.4: нужно к сроку (в сумме и дате карточки),
+     * можно перевести сейчас и останется обеспечить. Числа только готовые из варианта.
+     */
+    private fun scheduleDetail(option: FinanceTransferOption, donor: String): String {
+        val out = StringBuilder()
+        out.append("Перевести с «").append(donor).append("».")
+        if (option.amountNow.v > option.needByDeadline.v) {
+            out.append(" Можно перевести сейчас ").append(rubAmount(option.amountNow))
+            out.append(": это закроет нужду к сроку и следующие платежи.")
+        } else if (option.amountNow.v < option.needByDeadline.v) {
+            out.append(" К сроку нужно ").append(rubAmount(option.needByDeadline))
+            out.append(", донор может дать только ").append(rubAmount(option.amountNow)).append(".")
+        }
+        if (option.remainsToFund.v > 0L) {
+            out.append(" Останется обеспечить ").append(rubAmount(option.remainsToFund)).append(".")
+        }
+        if (option.reason.isNotBlank()) out.append(' ').append(option.reason)
+        return out.toString()
     }
 
     private fun moveEarlier(

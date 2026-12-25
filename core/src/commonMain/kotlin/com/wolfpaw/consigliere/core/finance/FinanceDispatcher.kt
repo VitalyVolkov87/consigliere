@@ -70,6 +70,11 @@ data class FinanceDispatchPlan(
     val transitDays: Int = 0,
     val transferFee: Kop = Kop(0),
     val dismissedReminders: Set<String> = emptySet(),
+    /**
+     * ID уже записанных переводов профиля. Перевод самого дня и прошлых дней уже в остатке
+     * счетов и в [transfers] не лежит, но новый вариант не должен получить его ID.
+     */
+    val usedTransferIds: Set<String> = emptySet(),
 )
 
 enum class FinanceOptionStatus { SCHEDULE, ALREADY_TRANSFERRED, MOVE_EARLIER, LEAVE }
@@ -199,7 +204,7 @@ object FinanceDispatcher {
                     working[index] = current.copy(amount = current.amount + amount)
                 } else {
                     val baseId = "dispatch:${claim.recipientId.value}:${chosen.donorId.value}:${chosen.date}"
-                    val newId = uniqueTransferId(working, baseId)
+                    val newId = uniqueTransferId(working, baseId, plan.usedTransferIds)
                     val transfer = FinanceTransfer(
                         id = newId,
                         from = chosen.donorId,
@@ -276,8 +281,9 @@ object FinanceDispatcher {
         options += alreadyTransferredOptions(plan, basePoints, finalPoints)
 
         val risks = paymentAccounts.flatMap { account ->
-            claimsFor(finalPoints[account.id] ?: emptyList(), plan.horizon, account.id)
-                .map { FinanceRisk(account.id, it.date, it.amount) }
+            val accountPoints = finalPoints[account.id] ?: emptyList()
+            claimsFor(accountPoints, plan.horizon, account.id)
+                .map { FinanceRisk(account.id, it.date, FinanceFunding.needAt(accountPoints, it.date)) }
         }.sortedWith(compareBy({ it.date.epochDay }, { it.recipientId.value }))
 
         return FinanceDispatchResult(
@@ -299,6 +305,7 @@ object FinanceDispatcher {
         require(donorId != option.recipientId) { "перевод себе не создаётся" }
         require(option.date >= plan.asOf) { "дата перевода уже прошла" }
         require(plan.transfers.none { it.id == transferId }) { "перевод с таким ID уже есть" }
+        require(transferId.value !in plan.usedTransferIds) { "перевод с таким ID уже есть в записях" }
         require(option.fee == plan.transferFee) { "комиссия варианта не совпадает с тарифом плана" }
         val donor = plan.accounts.firstOrNull { it.id == donorId }
             ?: throw IllegalArgumentException("счёт донора не найден")
@@ -691,11 +698,19 @@ object FinanceDispatcher {
         return out
     }
 
-    private fun uniqueTransferId(working: List<FinanceTransfer>, base: String): FinanceTransferId {
-        val used = working.map { it.id }.toSet()
+    private fun uniqueTransferId(
+        working: List<FinanceTransfer>,
+        base: String,
+        usedIds: Set<String> = emptySet(),
+    ): FinanceTransferId {
+        val used = working.map { it.id.value }.toSet()
+        // Запланированный перевод из профиля лежит в working как planned:<id записи>, а новая
+        // запись получит тот же id без приставки. Поэтому занятым считается и planned:<id>,
+        // и ID уже записанных переводов профиля (в том числе сегодняшних и прошлых).
+        fun taken(id: String): Boolean = id in used || "planned:$id" in used || id in usedIds
         var candidate = FinanceTransferId(base)
         var suffix = 2
-        while (candidate in used) {
+        while (taken(candidate.value)) {
             candidate = FinanceTransferId("$base~$suffix")
             suffix += 1
         }

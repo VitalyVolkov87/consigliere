@@ -43,29 +43,13 @@ internal fun financeDispatchCardId(option: FinanceTransferOption): String =
 /**
  * Карточки пополнения из результата [FinanceDispatchResult]. Показывает только новые переводы
  * (SCHEDULE): уже запланированный перенос это не новая карточка, а предложение изменить старую.
- * Сумма, даты, донор и причина уже посчитаны диспетчером; экран их не пересчитывает.
+ * Текст и ID те же, что у [FinanceDispatchActions.cards]: одна карточка строится в одном месте.
  */
 internal fun financeDispatchTopUpCards(
     result: FinanceDispatchResult,
     accountNames: Map<String, String>,
-): List<FinanceActionCard> = result.options
-    .filter {
-        it.status == FinanceOptionStatus.SCHEDULE && it.donorId != null &&
-            it.donorId != it.recipientId && it.amountNow.v > 0L
-    }
-    .map { option ->
-        val recipient = accountNames[option.recipientId.value] ?: option.recipientId.value
-        val donor = option.donorId?.value?.let { accountNames[it] ?: it }.orEmpty()
-        FinanceActionCard(
-            id = financeDispatchCardId(option),
-            kind = FinanceActionKind.TOP_UP,
-            title = recipient,
-            amountText = rubAmount(option.amountNow),
-            dateText = "к " + dateText(option.deadline),
-            detailText = "Перевести с «" + donor + "». " + option.reason,
-            tone = FinanceActionTone.ATTENTION,
-        )
-    }
+): List<FinanceActionCard> = FinanceDispatchActions.cards(result, accountNames)
+    .filter { it.kind == FinanceActionKind.TOP_UP }
 
 /** Найти вариант диспетчера, из которого построена карточка: только он открывает лист. */
 internal fun financeDispatchOptionFor(result: FinanceDispatchResult, card: FinanceActionCard): FinanceTransferOption? =
