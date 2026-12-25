@@ -145,7 +145,7 @@ internal object FinanceDispatchActions {
             uiKind = FinanceActionKind.TOP_UP,
             title = name(option.recipientId, accountNames),
             amount = Kop(toTransfer),
-            date = option.date,
+            date = option.planDate,
             deadline = option.deadline,
             dateText = "к " + dateText(option.deadline),
             detailText = scheduleDetail(option, donor),
@@ -157,14 +157,14 @@ internal object FinanceDispatchActions {
     }
 
     /**
-     * Пояснение карточки пополнения по ТЗ 9.1 п.4: нужно к сроку (в сумме и дате карточки),
-     * можно перевести сейчас и останется обеспечить. Числа только готовые из варианта.
+     * Пояснение карточки пополнения по ТЗ 9.1 п.4: дата перевода, можно перевести больше нужды
+     * к сроку, останется обеспечить. Числа только готовые из варианта.
      */
     private fun scheduleDetail(option: FinanceTransferOption, donor: String): String {
         val out = StringBuilder()
-        out.append("Перевести с «").append(donor).append("».")
+        out.append("Перевести ").append(dateText(option.planDate)).append(" с «").append(donor).append("».")
         if (option.amountNow.v > option.needByDeadline.v) {
-            out.append(" Можно перевести сейчас ").append(rubAmount(option.amountNow))
+            out.append(" Можно перевести ").append(rubAmount(option.amountNow))
             out.append(": это закроет нужду к сроку и следующие платежи.")
         } else if (option.amountNow.v < option.needByDeadline.v) {
             out.append(" К сроку нужно ").append(rubAmount(option.needByDeadline))

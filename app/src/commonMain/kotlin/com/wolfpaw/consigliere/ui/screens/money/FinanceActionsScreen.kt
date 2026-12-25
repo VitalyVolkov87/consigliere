@@ -218,9 +218,6 @@ sealed interface FinanceActionsState {
  */
 data class FinanceActionsCallbacks(
     val onTopUp: (FinanceActionCard) -> Unit = {},
-    val onScheduleTopUp: (FinanceActionCard) -> Unit = {},
-    /** «Запланировать перевод» по SCHEDULE-варианту. По умолчанию работает прежний лист. */
-    val onScheduleTransfer: (FinanceActionCard) -> Unit = onScheduleTopUp,
     val onAlreadyPaid: (FinanceActionCard) -> Unit = {},
     val onPostpone: (FinanceActionCard) -> Unit = {},
     val onEdit: (FinanceActionCard) -> Unit = {},
@@ -237,7 +234,7 @@ data class FinanceActionsCallbacks(
  * Блок «Что сделать» без своей прокрутки: вставляется в ленту «Денег».
  *
  * Показывает шапку, до трёх действий по приоритету, ссылку на остальные действия и свёрнутый
- * список обеспеченных списаний. Кнопки карточек: пополнение («Пополнить», «Запланировать»),
+ * список обеспеченных списаний. Кнопки карточек: пополнение («Пополнить»),
  * ручной платёж («Уже оплатил», «Перенести», «Изменить»), льгота («Проверить льготу»).
  * Риск просрочки информационный: его закрывает карточка пополнения.
  */
@@ -492,21 +489,12 @@ private fun FinanceActionButtons(card: FinanceActionCard, callbacks: FinanceActi
     when (card.kind) {
         FinanceActionKind.OVERDUE_RISK, FinanceActionKind.SECURED_WRITEOFF,
         FinanceActionKind.LEAVE, FinanceActionKind.ALREADY_TRANSFERRED -> Unit
-        FinanceActionKind.TOP_UP -> Column(verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
-            FinanceActionButton(
-                text = "Пополнить",
-                tag = "finance-action-" + card.id + "-topup",
-                description = financeActionTalk("Пополнить", card),
-                fullWidth = true,
-            ) { callbacks.onTopUp(card) }
-            FinanceActionButton(
-                text = "Запланировать",
-                tag = "finance-action-" + card.id + "-schedule",
-                description = financeActionTalk("Запланировать", card),
-                fullWidth = true,
-                secondary = true,
-            ) { callbacks.onScheduleTransfer(card) }
-        }
+        FinanceActionKind.TOP_UP -> FinanceActionButton(
+            text = "Пополнить",
+            tag = "finance-action-" + card.id + "-topup",
+            description = financeActionTalk("Пополнить", card),
+            fullWidth = true,
+        ) { callbacks.onTopUp(card) }
         FinanceActionKind.PAY_MANUAL -> FinanceActionButton(
             text = "Оплатить",
             tag = "finance-action-" + card.id + "-pay",

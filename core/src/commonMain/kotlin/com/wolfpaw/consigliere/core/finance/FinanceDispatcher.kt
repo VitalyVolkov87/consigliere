@@ -103,6 +103,8 @@ data class FinanceFreeFunds(
  * нужды. [remainsToFund] - что останется обеспечить на горизонте после всех рекомендаций расчёта.
  * [budgetDecrease] - новое уменьшение свободного бюджета: у внутреннего перевода это только комиссия.
  * Для LEAVE [donorId] пуст: доход уже лежит на платёжном счёте, перевод себе не нужен.
+ * [planDate] - дата, на которую по умолчанию ставить перевод: день ближайшего поступления
+ * донору до срока (получка, с которой переводят деньги), иначе день срока.
  */
 data class FinanceTransferOption(
     val recipientId: FinanceAccountId,
@@ -117,6 +119,7 @@ data class FinanceTransferOption(
     val transferId: FinanceTransferId? = null,
     val budgetDecrease: Kop = Kop(0),
     val reason: String = "",
+    val planDate: Date = deadline,
 )
 
 data class FinanceReminder(
@@ -220,7 +223,13 @@ object FinanceDispatcher {
                         basePoints[claim.recipientId] ?: emptyList(),
                         claim.date,
                     )
-                    proposalMeta[newId] = ProposalMeta(claim.date, baseNeed)
+                    val donorAccount = plan.accounts.firstOrNull { it.id == chosen.donorId }
+                    val planDate = if (donorAccount != null) {
+                        preferredPlanDate(donorAccount, claim.date, plan)
+                    } else {
+                        claim.date
+                    }
+                    proposalMeta[newId] = ProposalMeta(claim.date, baseNeed, planDate)
                 }
                 remaining = Kop(remaining.v - amount.v)
             }
@@ -274,6 +283,7 @@ object FinanceDispatcher {
                 transferId = transfer.id,
                 budgetDecrease = transfer.fee,
                 reason = reason,
+                planDate = meta.planDate,
             )
         }
 
@@ -390,6 +400,7 @@ object FinanceDispatcher {
     private data class ProposalMeta(
         val deadline: Date,
         val baseNeed: Kop,
+        val planDate: Date,
     )
 
     private data class MoveRecord(
@@ -696,6 +707,19 @@ object FinanceDispatcher {
             }
         }
         return out
+    }
+
+    /**
+     * Дата, на которую по умолчанию ставить перевод: день ближайшего поступления донору
+     * не позже крайнего срока отправки (получка, с которой переводят деньги), иначе сам срок.
+     */
+    private fun preferredPlanDate(account: FinanceAccount, deadline: Date, plan: FinanceDispatchPlan): Date {
+        val sendBy = deadline.plusDays(-plan.transitDays.toLong())
+        val income = account.incomes
+            .filter { it.date > plan.asOf && it.date <= sendBy }
+            .minOfOrNull { it.date }
+        if (income != null) return income
+        return if (sendBy > plan.asOf) sendBy else plan.asOf
     }
 
     private fun uniqueTransferId(

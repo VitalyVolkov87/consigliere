@@ -3,8 +3,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.finance.FinanceCreditUnknown
-import com.wolfpaw.consigliere.core.finance.FinanceDispatchResult
-import com.wolfpaw.consigliere.core.finance.FinanceOptionStatus
+import com.wolfpaw.consigliere.core.finance.FinanceIncomeTopUp
 import com.wolfpaw.consigliere.core.finance.FinanceTransferOption
 
 /** Устойчивый ключ карточки пополнения: один счёт и один день дают одну карточку. */
@@ -41,21 +40,55 @@ internal fun financeDispatchCardId(option: FinanceTransferOption): String =
     "dispatch:" + (option.transferId?.value ?: (option.recipientId.value + ":" + option.date.epochDay))
 
 /**
- * Карточки пополнения из результата [FinanceDispatchResult]. Показывает только новые переводы
- * (SCHEDULE): уже запланированный перенос это не новая карточка, а предложение изменить старую.
- * Текст и ID те же, что у [FinanceDispatchActions.cards]: одна карточка строится в одном месте.
+ * Карточки агрегированных предложений по каждому приходу денег (решение владельца 25.12):
+ * одна карточка на счёт-получатель и приход, в сумме все платежи до следующего прихода.
  */
-internal fun financeDispatchTopUpCards(
-    result: FinanceDispatchResult,
-    accountNames: Map<String, String>,
-): List<FinanceActionCard> = FinanceDispatchActions.cards(result, accountNames)
-    .filter { it.kind == FinanceActionKind.TOP_UP }
+private fun incomePrefix(ref: String): String = when (ref.substringBefore(':')) {
+    "salary" -> "с зарплаты"
+    "advance" -> "с аванса"
+    "bonus" -> "с премии"
+    "vacation" -> "с отпускных"
+    "sick" -> "с больничного"
+    "pension" -> "с пенсии"
+    "income" -> "с дохода"
+    else -> "с поступления"
+}
 
-/** Найти вариант диспетчера, из которого построена карточка: только он открывает лист. */
-internal fun financeDispatchOptionFor(result: FinanceDispatchResult, card: FinanceActionCard): FinanceTransferOption? =
-    result.options.firstOrNull {
-        it.status == FinanceOptionStatus.SCHEDULE && it.donorId != null && financeDispatchCardId(it) == card.id
+/** Устойчивый ключ карточки агрегированного пополнения: приход и счёт-получатель. */
+internal fun financeIncomeTopUpCardId(t: FinanceIncomeTopUp): String =
+    "incometopup:" + t.incomeDate.epochDay + ":" + t.recipient.v + ":" + t.incomeRef
+
+/** Карточки агрегированных пополнений: сумма, дата прихода и состав платежей готовыми строками. */
+internal fun financeIncomeTopUpCards(topUps: List<FinanceIncomeTopUp>): List<FinanceActionCard> =
+    topUps.map { t ->
+        val pays = t.payments.joinToString(", ") {
+            dateText(it.date) + " " + it.title.removePrefix("Платёж: ") + " " + rubAmount(it.amount)
+        }
+        val applied = Kop(t.paymentsTotal.v - t.amount.v)
+        val tail = if (applied.v > 0L) {
+            " Всего " + rubAmount(t.paymentsTotal) + ", на счёте уже " + rubAmount(applied) + "."
+        } else {
+            " Всего " + rubAmount(t.paymentsTotal) + "."
+        }
+        FinanceActionCard(
+            id = financeIncomeTopUpCardId(t),
+            kind = FinanceActionKind.TOP_UP,
+            title = t.recipientName,
+            amountText = rubAmount(t.amount),
+            dateText = incomePrefix(t.incomeRef) + " " + dateText(t.incomeDate),
+            detailText = "Платежи: " + pays + "." + tail,
+            tone = FinanceActionTone.ATTENTION,
+        )
     }
+
+/** Черновик листа «Пополнить»: счёт прихода, получатель, сумма и дата прихода. */
+internal fun financeIncomeTopUpDraft(t: FinanceIncomeTopUp, asOf: Date): FinanceDispatchTransferDraft =
+    FinanceDispatchTransferDraft(
+        from = t.incomeAccount,
+        to = t.recipient,
+        amount = t.amount,
+        date = maxOf(t.incomeDate, asOf),
+    )
 
 /**
  * Строка календарной доступности 0.9 для карточки «Свободные деньги» (ТЗ 2.0, 7.4 п.5).

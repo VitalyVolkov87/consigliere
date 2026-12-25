@@ -14,9 +14,7 @@ import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Observation
 import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Op
-import com.wolfpaw.consigliere.core.model.OpId
 import com.wolfpaw.consigliere.core.model.OpKind
-import com.wolfpaw.consigliere.core.model.OpSource
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.Rate
 import com.wolfpaw.consigliere.core.model.prepayNotGoal
@@ -460,63 +458,6 @@ class AppState(
 
     /** Результат диспетчера на сегодня. null значит, что мост недоступен. */
     val financeDispatchResult: FinanceDispatchResult? get() = financeDispatchSnapshot?.result
-
-    /**
-     * «Запланировать перевод» по варианту диспетчера 0.9.
-     *
-     * Вариант обязан быть из текущего результата. Сначала [FinanceDispatcher.schedule] проверяет
-     * перенос и сроки, потом в профиль пишется один будущий перевод ([OpKind.TRANSFER]).
-     * Это только местный план: оплата не проводится и факт платежа не меняется. После записи
-     * план и результат диспетчера пересчитываются из нового расчёта. При ошибке или отказе
-     * записи профиль, план и результат остаются прежними.
-     */
-    fun financeSchedule(option: FinanceTransferOption): SaveOutcome {
-        val today = financeDispatchSnapshot
-            ?: return SaveOutcome.Failed("Диспетчер не рассчитан: нет проверяемых счетов")
-        if (option.status != FinanceOptionStatus.SCHEDULE || option !in today.result.options) {
-            return SaveOutcome.Failed("Вариант не из текущего расчёта: обновите план")
-        }
-        val key = financeDispatchOptionKey(option)
-        if (key in financeDispatchChosen) return SaveOutcome.Failed("Этот перевод уже запланирован")
-        val transferId = option.transferId
-            ?: return SaveOutcome.Failed("У варианта нет идентификатора перевода")
-        // В карточке с датой стоит нужда к сроку, а не всё свободное донора: amountNow может закрывать
-        // и следующие сроки. Столько же пишется в запись, чтобы карточка и лист не расходились.
-        val toTransfer = Kop(minOf(option.amountNow.v, option.needByDeadline.v))
-        if (toTransfer.v <= 0L) return SaveOutcome.Failed("Сумма перевода нулевая: обновите план")
-        val planned = if (toTransfer == option.amountNow) option else option.copy(amountNow = toTransfer)
-        try {
-            FinanceDispatcher.schedule(today.plan, planned)
-        } catch (error: IllegalArgumentException) {
-            return SaveOutcome.Failed(error.message ?: "Перевод не проходит проверку")
-        }
-        val p = profile ?: return SaveOutcome.Failed("профиля нет")
-        if (p.ops.any { it.id.v == transferId.value }) {
-            return SaveOutcome.Failed("Перевод с этим идентификатором уже записан")
-        }
-        val donor = option.donorId ?: return SaveOutcome.Failed("У варианта нет счёта-донора")
-        val outcome = editAs("перевод по плану") { current ->
-            if (current.ops.any { it.id.v == transferId.value }) {
-                current
-            } else {
-                current.copy(
-                    ops = current.ops + Op(
-                        id = OpId(transferId.value),
-                        date = option.date,
-                        amount = Kop(-toTransfer.v),
-                        account = AccountId(donor.value),
-                        to = AccountId(option.recipientId.value),
-                        kind = OpKind.TRANSFER,
-                        recordedAt = asOf,
-                        source = OpSource.USER,
-                        note = "Перевод по плану",
-                    ),
-                )
-            }
-        }
-        if (outcome !is SaveOutcome.Failed) financeDispatchChosen = financeDispatchChosen + key
-        return outcome
-    }
 
     /**
      * «Перенести перевод» раньше срока по варианту [FinanceOptionStatus.MOVE_EARLIER].

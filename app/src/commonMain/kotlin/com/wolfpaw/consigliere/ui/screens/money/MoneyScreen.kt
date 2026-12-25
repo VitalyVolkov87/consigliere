@@ -60,6 +60,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.finance.FinanceOptionStatus
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
+import com.wolfpaw.consigliere.core.finance.financeIncomeTopUps
 import com.wolfpaw.consigliere.core.finance.financePeriodSpend
 import com.wolfpaw.consigliere.core.finance.financeUnboundOf
 import com.wolfpaw.consigliere.core.rubEquivalent
@@ -198,26 +199,57 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val unbound = remember(state.profile, state.asOf.ym) {
         state.profile?.let { financeUnboundOf(it, state.asOf.ym) } ?: com.wolfpaw.consigliere.core.finance.FinanceUnbound(emptyList())
     }
-    // Блок «Что сделать» 0.9: карточки пополнения строятся из уже посчитанной нехватки на счетах.
-    // Прошлый месяц не советуем: он уже прожит. Деньги, дату и донора экран не пересчитывает.
-    // Диспетчер отвечает из плана на сегодня; его карточки показываем в текущем месяце.
-    // Если мост недоступен, остаётся прежний источник нехватки, чтобы блок не исчезал молча.
+    // Блок «Что сделать»: агрегированные предложения переводов по каждому приходу денег текущего
+    // месяца (решение владельца 25.12): одна карточка на счёт-получатель и приход, в сумме
+    // несколько платежей до следующего прихода. Далёкие месяцы в текущем не показываем.
+    // Остальные действия диспетчера (ручные платежи, переносы) берём только за этот месяц.
     val financeDispatch = state.financeDispatchResult
     val financeAccounts = remember(state.profile) {
         state.profile?.accounts.orEmpty().associate { it.id.v to it.name }
     }
-    val financeCards = remember(now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
-        if (!now.finance || now.isPast) {
+    val incomeTopUps = remember(state.profile, snapshot, now.ym, now.today, now.finance, now.isPast) {
+        val p = state.profile
+        if (p == null || snapshot == null || !now.finance || now.isPast || now.ym != now.today.ym) {
             emptyList()
-        } else if (financeDispatch != null && now.ym == now.today.ym) {
-            FinanceDispatchActions.cards(financeDispatch, financeAccounts)
         } else {
-            financeShortActionCards(now.shorts)
+            financeIncomeTopUps(p, snapshot).filter { it.incomeDate.ym == now.ym }
         }
     }
+    val incomeTopUpCards = remember(incomeTopUps) { financeIncomeTopUpCards(incomeTopUps) }
+    val incomeTopUpDrafts = remember(incomeTopUps, now.today) {
+        incomeTopUps.associate { financeIncomeTopUpCardId(it) to financeIncomeTopUpDraft(it, now.today) }
+    }
+    val financeCards = remember(incomeTopUpCards, now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
+        if (!now.finance || now.isPast) {
+            emptyList()
+        } else if (now.ym == now.today.ym) {
+            val other = if (financeDispatch != null) {
+                FinanceDispatchActions.all(financeDispatch, financeAccounts)
+                    .filter {
+                        it.kind != FinanceDispatchActionKind.TOP_UP &&
+                            it.kind != FinanceDispatchActionKind.RISK &&
+                            it.date.ym == now.ym
+                    }
+                    .map { it.card }
+            } else if (incomeTopUpCards.isEmpty()) {
+                financeShortActionCards(now.shorts)
+            } else {
+                emptyList()
+            }
+            incomeTopUpCards + other
+        } else {
+            emptyList()
+        }
+    }
+    // Карточка агрегированного пополнения открывает перевод с прихода на счёт-получатель.
     // Карточка диспетчера открывает только свой источник. Старые карточки нехватки
     // по-прежнему находят свой AccountShort по financeTopUpId.
     fun openDispatchTopUp(card: FinanceActionCard) {
+        val direct = incomeTopUpDrafts[card.id]
+        if (direct != null) {
+            dispatchTransfer = direct
+            return
+        }
         val action = financeDispatch?.let { FinanceDispatchActions.find(it, card, financeAccounts) }
         val draft = action?.topUpDraft()
         if (draft != null) {
@@ -236,13 +268,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         val action = financeDispatch?.let { FinanceDispatchActions.find(it, card, financeAccounts) }
         val reminderId = action?.dismissReminderId() ?: return
         state.financeDismissReminder(reminderId)
-    }
-    // «Запланировать перевод»: SCHEDULE-вариант пишется в AppState (schedule + будущий перевод).
-    // Если вариант уже неактуален или запись не прошла, остаётся существующий лист перевода.
-    fun scheduleDispatchTransfer(card: FinanceActionCard) {
-        val option = financeDispatch?.let { financeDispatchOptionFor(it, card) }
-        if (option != null && state.financeSchedule(option) !is SaveOutcome.Failed) return
-        openDispatchTopUp(card)
     }
     fun openDispatchMove(card: FinanceActionCard) {
         val action = financeDispatch?.let { FinanceDispatchActions.find(it, card, financeAccounts) }
@@ -460,8 +485,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         state = FinanceActionsState.Ready(FinanceActionsContent(cards = financeCards)),
                         callbacks = FinanceActionsCallbacks(
                             onTopUp = { card -> openDispatchTopUp(card) },
-                            onScheduleTopUp = { card -> openDispatchTopUp(card) },
-                            onScheduleTransfer = { card -> scheduleDispatchTransfer(card) },
                             onPayManual = { card -> openDispatchFlow(card) },
                             onCheckPayment = { card -> openDispatchFlow(card) },
                             onMoveEarlier = { card -> openDispatchMove(card) },
