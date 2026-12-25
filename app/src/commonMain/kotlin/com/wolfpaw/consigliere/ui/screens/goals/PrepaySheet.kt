@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.core.model.Profile
@@ -117,15 +118,13 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
             Field("День месяца", dayText, "prepay-day", "День досрочки, от 1 до 31") { dayText = it; error = null }
             KitLabel("Общий день досрочки. У кредита можно задать свой день в его карточке.")
 
-            // Сколько можно отдать в досрочку, не роняя уровень: остаток месяца по расчёту, но не больше долга.
-            val engine = state.engine
-            val month = engine?.plan?.firstOrNull { it.ym == state.asOf.ym }
-            if (engine != null && month != null) {
-                val free = engine.remainder.freeOn(month.ym)
-                val debt = Kop(engine.schedule.firstOrNull { it.ym == month.ym }?.rows?.sumOf { it.balance.v } ?: 0L)
+            // Сколько можно отдать в досрочку, не роняя уровень: свободный остаток месяца и
+            // остаток долга на конец месяца из одного снимка. У blocked-снимка чисел нет.
+            val room = prepayRoomNumbers(state.financeSnapshot)
+            if (room != null) {
                 KitCard {
                     KitText(
-                        prepayRoomText(month.level, free, debt),
+                        prepayRoomText(room.level, room.free, room.debt),
                         Modifier.fillMaxWidth().testTag("prepay-room"),
                         color = Kit.Text,
                         size = KitType.Body,
@@ -245,7 +244,7 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
             KitLabel("Досрочка уменьшает долг и не тратит жизнь. Порядок решает, кому уйдёт платёж закрытого кредита.")
             // Сравнение с досрочкой и без неё живёт здесь, рядом с кредитами, а не на главном «Целей»:
             // цели это не только кредиты (слова владельца 07.12).
-            state.engine?.prepayCompare?.takeIf { profile.loans.isNotEmpty() }?.let { compare ->
+            state.prepayCompare?.let { compare ->
                 PrepayCompareCard(compare, profile.goalMonthly)
             }
         }
@@ -321,6 +320,20 @@ private fun parseMonth(text: String): YearMonth? {
     val y = parts[1].toIntOrNull() ?: return null
     if (m !in 1..12 || y !in 2000..2100) return null
     return YearMonth(y, m)
+}
+
+/**
+ * Числа строки «сколько можно досрочить» из одного снимка: жизнь месяца, свободный остаток
+ * месяца до политики и остаток долга на конец месяца. У blocked-снимка и без остатка чисел нет.
+ */
+internal data class PrepayRoomNumbers(val level: Kop, val free: Kop, val debt: Kop)
+
+internal fun prepayRoomNumbers(snapshot: FinanceSnapshot?): PrepayRoomNumbers? {
+    if (snapshot == null || snapshot.blocked) return null
+    val month = snapshot.months.firstOrNull { it.ym == snapshot.asOf.ym } ?: return null
+    val free = snapshot.remainder?.freeOn(month.ym) ?: return null
+    val debt = Kop(snapshot.loanSchedule.filter { it.ym == month.ym }.sumOf { it.closing.v })
+    return PrepayRoomNumbers(level = month.row.cap, free = free, debt = debt)
 }
 
 private fun monthText(ym: YearMonth?): String =

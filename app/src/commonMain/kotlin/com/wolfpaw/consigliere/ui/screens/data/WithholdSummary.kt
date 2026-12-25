@@ -2,7 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.WithholdLine
+import com.wolfpaw.consigliere.core.finance.FinanceWithholdingLine
 import com.wolfpaw.consigliere.core.model.WithholdId
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitlePrepositional
@@ -16,8 +16,8 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitlePrepositional
  *
  * null значит, что в этом месяце удержания нет: лист начинается позже или уже кончился.
  */
-internal fun withholdMonthLine(id: WithholdId, lines: List<WithholdLine>, ym: YearMonth): String? {
-    val mine = lines.filter { it.withholding.id == id }
+internal fun withholdMonthLine(id: WithholdId, lines: List<FinanceWithholdingLine>, ym: YearMonth): String? {
+    val mine = lines.filter { it.withholdingId == id.v && it.paymentDate.ym == ym }
     if (mine.isEmpty()) return null
     val held = Kop(mine.sumOf { it.withheld.v })
     val rest = Kop(mine.sumOf { it.uncovered.v })

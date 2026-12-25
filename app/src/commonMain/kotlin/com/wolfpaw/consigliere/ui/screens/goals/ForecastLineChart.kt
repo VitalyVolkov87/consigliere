@@ -30,7 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.wolfpaw.consigliere.core.engine.CapitalMonth
+import com.wolfpaw.consigliere.core.finance.FinanceCapitalMonth
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
@@ -47,7 +47,7 @@ import com.wolfpaw.consigliere.ui.screens.money.rubAmount
  * Нажатие ставит вертикальную полосу и показывает точную сумму и месяц.
  */
 @Composable
-internal fun ForecastLineChart(line: List<CapitalMonth>) {
+internal fun ForecastLineChart(line: List<FinanceCapitalMonth>) {
     if (line.size < 2) return
     val values = remember(line) { line.map { it.capital.v.toFloat() } }
     val lo = remember(values) { minOf(0f, values.min()) }
@@ -71,7 +71,7 @@ internal fun ForecastLineChart(line: List<CapitalMonth>) {
         // Ноль у самой верхней или нижней подписи не рисуем: две подписи в одной строке не читаются.
         val zeroVisible = lo < 0f && hi > 0f
         val zeroRaw = if (zeroVisible) chartH * (1f - (0f - lo) / span) else 0.dp
-        val zeroY = (zeroRaw - labelH / 2).coerceIn(0.dp, chartH - labelH)
+        val zeroY = (zeroRaw - labelH / 2).coerceIn(0.dp, (chartH - labelH).coerceAtLeast(0.dp))
         val zeroLabelFits = zeroVisible && zeroY > labelH + 2.dp && zeroY < chartH - labelH - 2.dp
         Box(Modifier.fillMaxWidth().height(chartH)) {
             Canvas(

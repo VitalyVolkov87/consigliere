@@ -1,6 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
-import com.wolfpaw.consigliere.core.engine.UnboundKind
+import com.wolfpaw.consigliere.core.finance.FinanceUnboundKind
 import com.wolfpaw.consigliere.ui.kit.countWord
 
 /**
@@ -25,7 +25,7 @@ internal fun unboundCountLine(count: Int): String =
  * Точка в середине, как в остальных подписях счёта, а не запятая: перечень читается перечислением
  * того, что человек ещё не привязал. Пустой список даёт пустую строку, и карточка тогда не рисуется.
  */
-internal fun unboundKindsLine(parts: List<UnboundKind>): String =
+internal fun unboundKindsLine(parts: List<FinanceUnboundKind>): String =
     parts.joinToString(" · ") { it.title + " " + it.count }
 
 /**

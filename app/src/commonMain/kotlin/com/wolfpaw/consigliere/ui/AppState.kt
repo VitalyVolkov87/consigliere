@@ -1,14 +1,12 @@
 package com.wolfpaw.consigliere.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.Engine
-import com.wolfpaw.consigliere.core.engine.MoneyView
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.v09Money
 import com.wolfpaw.consigliere.core.imports.ImportOutcome
 import com.wolfpaw.consigliere.core.imports.StatementOptions
 import com.wolfpaw.consigliere.core.model.Account
@@ -16,6 +14,9 @@ import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Observation
 import com.wolfpaw.consigliere.core.model.ObservationId
 import com.wolfpaw.consigliere.core.model.Op
+import com.wolfpaw.consigliere.core.model.OpId
+import com.wolfpaw.consigliere.core.model.OpKind
+import com.wolfpaw.consigliere.core.model.OpSource
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.Rate
 import com.wolfpaw.consigliere.core.model.prepayNotGoal
@@ -28,10 +29,23 @@ import com.wolfpaw.consigliere.data.MAIN_PROFILE
 import com.wolfpaw.consigliere.data.ProfileEntry
 import com.wolfpaw.consigliere.data.ProfileStore
 import com.wolfpaw.consigliere.data.SaveOutcome
+import com.wolfpaw.consigliere.data.FinanceMigration
+import com.wolfpaw.consigliere.data.FinanceMigrationStore
 import com.wolfpaw.consigliere.data.draft.DraftSlot
 import com.wolfpaw.consigliere.data.draft.DraftStore
 import com.wolfpaw.consigliere.data.draft.MemoryDraftStore
+import com.wolfpaw.consigliere.core.finance.FinanceDispatchPlan
+import com.wolfpaw.consigliere.core.finance.FinanceDispatchResult
+import com.wolfpaw.consigliere.core.finance.FinanceDispatcher
+import com.wolfpaw.consigliere.core.finance.FinanceEngine
+import com.wolfpaw.consigliere.core.finance.FinanceOptionStatus
+import com.wolfpaw.consigliere.core.finance.FinancePrepayCompare
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.finance.FinanceWindow
+import com.wolfpaw.consigliere.core.finance.FinanceTransferOption
+import com.wolfpaw.consigliere.core.finance.financePrepayCompare
 import com.wolfpaw.consigliere.ui.screens.data.Section
+import com.wolfpaw.consigliere.ui.screens.money.financeDispatchOptionKey
 import com.wolfpaw.consigliere.ui.wizard.WizardDraftStore
 
 /**
@@ -123,6 +137,36 @@ class AppState(
     fun dismissNotice() {
         notice = null
     }
+
+    /**
+     * План явной миграции рабочего каталога на схему 0.9 (`B-757`). null значит план ещё не
+     * запрашивали или хранилище этого не умеет. Заполняется только явным [readFinanceMigrationPlan]:
+     * ни load, ни reload миграцию не запускают.
+     */
+    var financeMigrationPlan: FinanceMigration.Plan? by mutableStateOf(null)
+        private set
+
+    /** Идёт явная миграция 0.9: повторное нажатие её не запускает. */
+    var financeMigrationBusy: Boolean by mutableStateOf(false)
+        private set
+
+    /** Ошибка явной миграции 0.9 словами для человека. Профиль в памяти при ней остаётся прежним. */
+    var financeMigrationError: String? by mutableStateOf(null)
+        private set
+
+    /** Итог удачной явной миграции 0.9 словами для человека; null значит её ещё не запускали. */
+    var financeMigrationMessage: String? by mutableStateOf(null)
+        private set
+
+    /** Хранилище умеет явную миграцию 0.9: файловое умеет, память нет. */
+    val financeMigrationAvailable: Boolean get() = store is FinanceMigrationStore
+
+    /**
+     * Сейчас запуск разрешён: основной профиль на диске, не учебный пример и не копия из
+     * резервного файла. Пока false, кнопка в настройках недоступна.
+     */
+    val financeMigrationAllowed: Boolean
+        get() = financeMigrationAvailable && !demoMode && backupSource == null && profile != null
 
     var tab: Tab by mutableStateOf(Tab.MONEY)
 
@@ -222,7 +266,107 @@ class AppState(
     var backupSource: String? by androidx.compose.runtime.mutableStateOf(null)
         private set
 
-    private var cached: Engine? = null
+    /**
+     * Последний чистый снимок и профиль, для которого он посчитан. Ключ это сам объект профиля:
+     * каждая правка создаёт новую копию, поэтому старый снимок не выдаётся за новый.
+     */
+    private var snapshotCache: Pair<Profile, FinanceSnapshot>? = null
+    private var planSnapshotCache: Pair<Profile, FinanceSnapshot>? = null
+    /** Меняется после фонового прогрева полного плана: экраны видят готовый снимок и перерисовываются. */
+    private var planReadyEpoch by mutableStateOf(0)
+
+    /** Последнее сравнение досрочки и профиль, для которого оно посчитано. */
+    private var prepayCompareCache: Pair<Profile, FinancePrepayCompare?>? = null
+
+    /**
+     * Единственный чистый расчёт приложения 1.0 на пару «профиль + asOf»: [FinanceEngine.calculate].
+     * Пока профиль тот же, повторные чтения получают тот же неизменяемый снимок, поэтому карточка,
+     * таблица и объяснение не могут разойтись. После любой правки профиля (новый объект) снимок
+     * считается заново. У заблокированного снимка [FinanceSnapshot.remaining] и
+     * [FinanceSnapshot.availableNow] равны null: подменять неизвестное нулём нельзя.
+     * Старый [engine] остаётся для ещё не переведённых экранов и этим снимком не используется.
+     */
+    val financeSnapshot: FinanceSnapshot?
+        get() = profile?.let { snapshotFor(it) }
+
+    /**
+     * Чистый снимок для конкретного профиля на дату [asOf]. Кэш хранит только последнюю пару
+     * «профиль + снимок»: для текущего профиля повторное чтение возвращает тот же объект, а
+     * журнал главного числа получает снимок правленого профиля до его сохранения в [profile].
+     */
+    private fun snapshotFor(p: Profile): FinanceSnapshot {
+        val kept = snapshotCache
+        if (kept != null && kept.first === p) return kept.second
+        val fresh = FinanceEngine().calculate(p, asOf)
+        // Пробный снимок чужой копии профиля (журнал главного числа до сохранения) не вытесняет
+        // снимок текущего профиля: после отказа записи экран получает тот же объект.
+        if (profile === p) snapshotCache = p to fresh
+        return fresh
+    }
+
+    /**
+     * Полный план на горизонт профиля: не меньше двадцати лет (240 месяцев), как старый план,
+     * и не меньше выбранного человеком [Profile.planHorizonMonths]. Нужен «Плану», отчёту за год
+     * и капиталу на 20 лет; главный экран продолжает читать короткий снимок на 13 месяцев.
+     */
+    val financePlanSnapshot: FinanceSnapshot?
+        get() {
+            val p = profile ?: return null
+            val kept = planSnapshotCache
+            if (kept != null && kept.first === p) return kept.second
+            val months = maxOf(240, p.planHorizonMonths)
+            val fresh = FinanceEngine(FinanceWindow(months = months, span = 12)).calculate(p, asOf)
+            planSnapshotCache = p to fresh
+            return fresh
+        }
+
+    /**
+     * Уже посчитанный полный план для текущего профиля или null, пока фоновый прогрев не закончен.
+     * Экран «План» читает это свойство и не запускает тяжёлый расчёт на главном потоке: иначе
+     * на медленном устройстве первое нажатие вкладки замораживало интерфейс до ANR.
+     */
+    val financePlanReady: FinanceSnapshot?
+        get() {
+            planReadyEpoch
+            val p = profile ?: return null
+            val kept = planSnapshotCache
+            return if (kept != null && kept.first === p) kept.second else null
+        }
+
+    /**
+     * Готовое сравнение досрочки для текущего профиля или null, пока его не посчитал фоновый
+     * прогрев: «План» не запускает второй тяжёлый расчёт на главном потоке.
+     */
+    val prepayCompareReady: FinancePrepayCompare?
+        get() {
+            planReadyEpoch
+            val p = profile ?: return null
+            val kept = prepayCompareCache
+            return if (kept != null && kept.first === p) kept.second else null
+        }
+
+    /** Отмечает, что фоновый прогрев положил свежий план и сравнение; вызывается на главном потоке. */
+    fun markPlanReady() {
+        planReadyEpoch++
+    }
+
+    /**
+     * Сравнение досрочки для листа «Досрочка»: один расчёт на профиль, как и [financeSnapshot].
+     * Числа даёт чистый FinanceEngine на горизонте двадцать лет; при заблокированном снимке,
+     * без кредитов и при несходящемся варианте возвращается null, а не подставные числа.
+     * Считается лениво и запоминается, поэтому повторные чтения при перерисовке не запускают
+     * второй расчёт. После правки профиля (новый объект) сравнение считается заново.
+     */
+    val prepayCompare: FinancePrepayCompare?
+        get() {
+            val p = profile ?: return null
+            val kept = prepayCompareCache
+            if (kept != null && kept.first === p) return kept.second
+            val base = snapshotFor(p)
+            val fresh = if (base.blocked || p.loans.isEmpty()) null else financePrepayCompare(p, asOf)
+            prepayCompareCache = p to fresh
+            return fresh
+        }
 
     /** Последний выданный номер наблюдения: сверка готовит строки до записи и не должна повторять номер. */
     private var observationSeq: Int = 0
@@ -267,46 +411,162 @@ class AppState(
     /** Профиль, который был до примера: возвращаем его при выходе. */
     private var beforeDemo: Profile? = null
 
-    /** Единственный расчёт приложения: считается по профилю и больше ни от чего не зависит. */
-    val engine: Engine?
-        get() = profile?.let { p -> cached ?: Engine(p, asOf = asOf).also { cached = it } }
-    val plan: List<MonthBudget> get() = engine?.plan.orEmpty()
+    /** Устойчивые ключи вариантов диспетчера, уже выбранных человеком в этом сеансе. */
+    var financeDispatchChosen: Set<String> by mutableStateOf(emptySet())
+        private set
 
-    /** Месяц, внутри которого находится «сегодня»: его и показывает экран «Деньги». */
-    val currentMonth: MonthBudget? get() = plan.firstOrNull { asOf in it.ym.first..it.ym.last } ?: plan.firstOrNull()
+    /** Платежи карты, на списание которых человек согласился в этом сеансе (B-761). */
+    var cardMinApproved: Set<String> by mutableStateOf(emptySet())
+        private set
 
-    /** Сколько месяцев назад или вперёд можно листать: за пределами плана смотреть нечего. */
-    val canPrevMonth: Boolean
-        get() {
-            val first = plan.firstOrNull()?.ym ?: return false
-            return shiftedMonth()?.let { it > first } ?: false
-        }
-
-    val canNextMonth: Boolean
-        get() {
-            val last = plan.lastOrNull()?.ym ?: return false
-            return shiftedMonth()?.let { it < last } ?: false
-        }
-
-    /** Месяц, который сейчас смотрит человек, с учётом сдвига. */
-    fun shiftedMonth(): YearMonth? {
-        val base = currentMonth?.ym ?: return null
-        var ym = base
-        val n = monthShift
-        repeat(kotlin.math.abs(n)) { ym = if (n > 0) ym.next() else ym.prev() }
-        return ym
+    fun approveCardMin(ref: String) {
+        cardMinApproved = cardMinApproved + ref
     }
 
     /**
-     * Месяц глазами экрана «Деньги»: один расчёт на карточку, ленту и объяснение (требование 43).
-     * Живёт в состоянии, а не в композиции: экран не создаёт второй движок.
+     * ID напоминаний, закрытых человеком. Это только память экрана: закрытие ничего не платит
+     * и не пишется в профиль, как и [FinanceDispatcher.dismissReminder].
      */
-    fun money(): MoneyView? {
-        val shift = shiftedMonth()
-        val engine = engine ?: return null
-        // Месяц 0.9: предел, доли и сверки из книги 0.9. Старые месяцы и дальний горизонт
-        // (за 12 месяцев) остаются на прежнем расчёте до перевода плана.
-        return engine.v09Money(shift, asOf) ?: engine.money(shift, asOf)
+    var financeDispatchDismissedReminders: Set<String> by mutableStateOf(emptySet())
+        private set
+
+    /**
+     * Диспетчер переводов 0.9 на текущий день (`B-755`): вход моста и его результат.
+     *
+     * Считается из того же [engine], что и весь экран, и пересчитывается после каждой правки
+     * профиля: записанный перевод возвращается в план мостом как `planned:<OpId>` и убирает
+     * закрытую им нужду. null значит, что мост недоступен (нет проверяемых счетов или
+     * отрицательный остаток): экран тогда остаётся на старых карточках нехватки.
+     */
+    private val financeDispatchSnapshot: FinanceDispatchSnapshot? by derivedStateOf {
+        val p = profile ?: return@derivedStateOf null
+        val snapshot = snapshotFor(p)
+        val base = com.wolfpaw.consigliere.core.finance.financeDispatchPlanFromSnapshot(p, snapshot, asOf)
+            ?: return@derivedStateOf null
+        if (base.accounts.any { it.opening.v < 0L }) return@derivedStateOf null
+        val plan = base.copy(
+            dismissedReminders = base.dismissedReminders + financeDispatchDismissedReminders,
+        )
+        val result = try {
+            FinanceDispatcher.evaluate(plan)
+        } catch (error: IllegalArgumentException) {
+            return@derivedStateOf null
+        }
+        FinanceDispatchSnapshot(plan, result)
+    }
+
+    /** План диспетчера на сегодня. null значит, что мост недоступен. */
+    val financeDispatchPlan: FinanceDispatchPlan? get() = financeDispatchSnapshot?.plan
+
+    /** Результат диспетчера на сегодня. null значит, что мост недоступен. */
+    val financeDispatchResult: FinanceDispatchResult? get() = financeDispatchSnapshot?.result
+
+    /**
+     * «Запланировать перевод» по варианту диспетчера 0.9.
+     *
+     * Вариант обязан быть из текущего результата. Сначала [FinanceDispatcher.schedule] проверяет
+     * перенос и сроки, потом в профиль пишется один будущий перевод ([OpKind.TRANSFER]).
+     * Это только местный план: оплата не проводится и факт платежа не меняется. После записи
+     * план и результат диспетчера пересчитываются из нового расчёта. При ошибке или отказе
+     * записи профиль, план и результат остаются прежними.
+     */
+    fun financeSchedule(option: FinanceTransferOption): SaveOutcome {
+        val today = financeDispatchSnapshot
+            ?: return SaveOutcome.Failed("Диспетчер не рассчитан: нет проверяемых счетов")
+        if (option.status != FinanceOptionStatus.SCHEDULE || option !in today.result.options) {
+            return SaveOutcome.Failed("Вариант не из текущего расчёта: обновите план")
+        }
+        val key = financeDispatchOptionKey(option)
+        if (key in financeDispatchChosen) return SaveOutcome.Failed("Этот перевод уже запланирован")
+        val transferId = option.transferId
+            ?: return SaveOutcome.Failed("У варианта нет идентификатора перевода")
+        try {
+            FinanceDispatcher.schedule(today.plan, option)
+        } catch (error: IllegalArgumentException) {
+            return SaveOutcome.Failed(error.message ?: "Перевод не проходит проверку")
+        }
+        val p = profile ?: return SaveOutcome.Failed("профиля нет")
+        if (p.ops.any { it.id.v == transferId.value }) {
+            return SaveOutcome.Failed("Перевод с этим идентификатором уже записан")
+        }
+        val donor = option.donorId ?: return SaveOutcome.Failed("У варианта нет счёта-донора")
+        val outcome = editAs("перевод по плану") { current ->
+            if (current.ops.any { it.id.v == transferId.value }) {
+                current
+            } else {
+                current.copy(
+                    ops = current.ops + Op(
+                        id = OpId(transferId.value),
+                        date = option.date,
+                        amount = Kop(-option.amountNow.v),
+                        account = AccountId(donor.value),
+                        to = AccountId(option.recipientId.value),
+                        kind = OpKind.TRANSFER,
+                        recordedAt = asOf,
+                        source = OpSource.USER,
+                        note = "Перевод по плану",
+                    ),
+                )
+            }
+        }
+        if (outcome !is SaveOutcome.Failed) financeDispatchChosen = financeDispatchChosen + key
+        return outcome
+    }
+
+    /**
+     * «Перенести перевод» раньше срока по варианту [FinanceOptionStatus.MOVE_EARLIER].
+     *
+     * Меняется дата той же записи [OpKind.TRANSFER] с ID `planned:<OpId>`: второй экземпляр
+     * не создаётся. Переводы, рассчитанные движком без записи профиля (серии, остаток),
+     * не переносятся: у них нет OpId, а менять только память и терять перенос при пересчёте
+     * нельзя. Ошибка проверки или записи оставляет профиль прежним.
+     */
+    fun financeMoveEarlier(option: FinanceTransferOption): SaveOutcome {
+        val today = financeDispatchSnapshot
+            ?: return SaveOutcome.Failed("Диспетчер не рассчитан: нет проверяемых счетов")
+        if (option.status != FinanceOptionStatus.MOVE_EARLIER || option !in today.result.options) {
+            return SaveOutcome.Failed("Вариант не из текущего расчёта: обновите план")
+        }
+        val key = financeDispatchOptionKey(option)
+        if (key in financeDispatchChosen) return SaveOutcome.Failed("Этот перенос уже выполнен")
+        val transferId = option.transferId
+            ?: return SaveOutcome.Failed("У переноса нет идентификатора перевода")
+        val raw = transferId.value
+        val opId = if (raw.startsWith("planned:")) raw.removePrefix("planned:") else ""
+        if (opId.isBlank()) {
+            return SaveOutcome.Failed("Перевод задан расчётом, а не записью: перенести его здесь нельзя")
+        }
+        val p = profile ?: return SaveOutcome.Failed("профиля нет")
+        if (p.ops.none { it.id.v == opId && it.kind == OpKind.TRANSFER }) {
+            return SaveOutcome.Failed("Запись перевода не найдена: обновите план")
+        }
+        try {
+            FinanceDispatcher.moveEarlier(today.plan, transferId, option.date)
+        } catch (error: IllegalArgumentException) {
+            return SaveOutcome.Failed(error.message ?: "Перенос не проходит проверку")
+        }
+        val outcome = editAs("перенос перевода") { current ->
+            current.copy(
+                ops = current.ops.map { if (it.id.v == opId) it.copy(date = option.date) else it },
+            )
+        }
+        if (outcome !is SaveOutcome.Failed) financeDispatchChosen = financeDispatchChosen + key
+        return outcome
+    }
+
+    /**
+     * Закрыть напоминание диспетчера. Меняется только список закрытых ID в памяти:
+     * оплата не проводится и профиль не пишется, как и [FinanceDispatcher.dismissReminder].
+     */
+    fun financeDismissReminder(reminderId: String): SaveOutcome {
+        val today = financeDispatchSnapshot
+            ?: return SaveOutcome.Failed("Диспетчер не рассчитан: нет проверяемых счетов")
+        if (today.result.reminders.none { it.id == reminderId }) {
+            return SaveOutcome.Failed("Напоминание уже неактуально")
+        }
+        val plan = FinanceDispatcher.dismissReminder(today.plan, reminderId)
+        financeDispatchDismissedReminders = plan.dismissedReminders
+        return SaveOutcome.Saved
     }
 
     /**
@@ -386,7 +646,6 @@ class AppState(
     fun update(p: Profile): SaveOutcome {
         if (demoMode) {
             profile = p
-            cached = null
             saveError = null
             return SaveOutcome.Saved
         }
@@ -396,7 +655,6 @@ class AppState(
             return outcome
         }
         profile = p
-        cached = null
         applySaveMessage(outcome)
         return outcome
     }
@@ -413,6 +671,8 @@ class AppState(
         moneyPart = null
         moneyPastOpen = false
         moneyUndo = null
+        financeDispatchChosen = emptySet()
+        financeDispatchDismissedReminders = emptySet()
     }
 
     /** Открыть учебный пример: выдуманные данные, настоящий профиль остаётся на диске. */
@@ -422,8 +682,9 @@ class AppState(
         // а не только те, что остались после сегодняшнего дня.
         // Подсказки могли быть прочитаны в прошлый раз: отметка живёт и в настоящем профиле.
         val seen = demoTipsSeen || beforeDemo?.tipsSeen == true
-        profile = com.wolfpaw.consigliere.core.demo.trainingProfile(asOf.ym.first).copy(tipsSeen = seen)
-        cached = null
+        // Пример для 1.0: те же условия, но счёт работы и цели привязаны к карте, иначе доход
+        // остаётся общей суммой и счета уходят в минус. Числа плана те же.
+        profile = com.wolfpaw.consigliere.core.demo.trainingProfileBound(asOf.ym.first).copy(tipsSeen = seen)
         demoMode = true
         // Обзор начинается сразу и только один раз: после отметки «прочитано» его нет.
         tourStep = if (seen) -1 else 0
@@ -442,7 +703,6 @@ class AppState(
     /** Выйти из примера: вернуть настоящий профиль и открыть мастер, если его ещё нет. */
     fun exitDemo() {
         profile = beforeDemo
-        cached = null
         demoMode = false
         tourStep = -1
         wizardOpen = beforeDemo == null
@@ -462,7 +722,6 @@ class AppState(
         val seen = p.copy(tipsSeen = true)
         if (demoMode) {
             profile = seen
-            cached = null
             demoTipsSeen = true
             val real = beforeDemo
             if (real != null && !real.tipsSeen) {
@@ -475,7 +734,6 @@ class AppState(
             val outcome = persist(seen)
             if (outcome !is SaveOutcome.Failed) {
                 profile = seen
-                cached = null
             }
             applySaveMessage(outcome)
         }
@@ -494,16 +752,16 @@ class AppState(
         return update(recordMainChange(p, next, reason))
     }
 
-    /** Главное число месяца: свободные траты за месяц (жизнь минус потраченное). */
-    private fun mainNumber(p: Profile): com.wolfpaw.consigliere.core.Kop {
-        val e = Engine(p, asOf = asOf)
-        return (e.v09Money(asOf.ym, asOf) ?: e.money(asOf.ym, asOf)).monthLeft
-    }
+    /**
+     * Главное число месяца: остаток бюджета чистого снимка ([FinanceSnapshot.remaining], это
+     * cap минус уже занятое). У заблокированного снимка его нет: null, а не ноль и не старый расчёт.
+     */
+    private fun mainNumber(p: Profile): com.wolfpaw.consigliere.core.Kop? = snapshotFor(p).remaining
 
     private fun recordMainChange(old: Profile, next: Profile, reason: String): Profile {
         if (old == next) return next
-        val was = mainNumber(old)
-        val became = mainNumber(next)
+        val was = mainNumber(old) ?: return next
+        val became = mainNumber(next) ?: return next
         if (was == became) return next
         val change = com.wolfpaw.consigliere.core.model.MainChange(asOf, was, became, reason)
         return next.copy(mainChanges = (next.mainChanges + change).takeLast(20))
@@ -542,18 +800,27 @@ class AppState(
      */
     fun pendingClosedPartsNow(): List<com.wolfpaw.consigliere.core.model.ClosedPart> {
         val p = profile ?: return emptyList()
-        val e = engine ?: return emptyList()
-        return com.wolfpaw.consigliere.core.engine.pendingClosedParts(p, e.plan, asOf)
+        val snapshot = snapshotFor(p)
+        return com.wolfpaw.consigliere.core.finance.financePendingClosedParts(p, snapshot, asOf)
     }
 
     /**
      * Записывает снимки закрытых частей. Снимок держит лимит закрытой части; переноса экономии
      * и перерасхода между частями нет (B-603), но план пересчитывается, чтобы снимок увидели экраны.
+     *
+     * [computedFor] это профиль, по которому снимки посчитали в фоне. Если с тех пор профиль
+     * изменили (U04: человек поменял сумму, пока шёл расчёт),
+     * устаревший ответ не пишется: снимки считаются заново по текущему профилю.
+     * Без [computedFor] снимки принимаются как есть, как и раньше.
      */
-    fun applyClosedParts(parts: List<com.wolfpaw.consigliere.core.model.ClosedPart>) {
-        if (parts.isEmpty()) return
+    fun applyClosedParts(
+        parts: List<com.wolfpaw.consigliere.core.model.ClosedPart>,
+        computedFor: Profile? = null,
+    ) {
         val p = profile ?: return
-        update(p.copy(closedParts = p.closedParts + parts))
+        val fresh = if (computedFor != null && computedFor != p) pendingClosedPartsNow() else parts
+        if (fresh.isEmpty()) return
+        update(p.copy(closedParts = p.closedParts + fresh))
     }
 
     /** Перечитать профиль с диска: нужно после импорта файла. */
@@ -572,7 +839,9 @@ class AppState(
                 // переименование и открытие идут по старому имени и задевают одноимённый чужой файл.
                 profileName = r.profileName.ifBlank { MAIN_PROFILE }
                 profileId = r.profileId.ifBlank { store.currentProfileId() }
-                cached = null
+                // Профиль перечитан (импорт, переключение, успешный перенос): старый план миграции
+                // к нему уже не относится, а сообщения прошлого запуска больше не про этот файл.
+                clearFinanceMigrationMark()
                 saveError = null
                 loadError = null
                 loadNewerVersion = null
@@ -591,6 +860,102 @@ class AppState(
     fun retrySave() {
         val p = profile ?: return
         applySaveMessage(persist(p))
+    }
+
+    /**
+     * Прочитать план явной миграции 0.9 для открытого каталога. Только чтение: файлы не меняются,
+     * запись не идёт. Вызывается кнопкой в настройках, сам из load не запускается.
+     */
+    fun readFinanceMigrationPlan(): FinanceMigration.Plan? {
+        val host = store as? FinanceMigrationStore ?: return null
+        val plan = try {
+            host.financeMigrationPlan()
+        } catch (e: Exception) {
+            financeMigrationPlan = null
+            financeMigrationError = "План переноса на 0.9 не прочитан: ${e.message ?: "ошибка чтения"}"
+            return null
+        }
+        financeMigrationPlan = plan
+        financeMigrationMessage = null
+        return plan
+    }
+
+    /**
+     * Явное действие владельца: перенести профиль на 0.9. Снимок, запись и откат делает
+     * [FinanceMigrationStore.migrateFinance]. Успех перечитывает профиль с диска и обновляет план;
+     * ошибка показывается в [financeMigrationError], а профиль в памяти остаётся прежним.
+     * Возвращает итог миграции или null, если запуск не состоялся.
+     */
+    fun migrateFinance(): FinanceMigration.Outcome? {
+        val host = store as? FinanceMigrationStore
+        if (host == null) {
+            financeMigrationError = "Это хранилище не умеет переносить профиль на 0.9"
+            return null
+        }
+        if (financeMigrationBusy) return null
+        if (demoMode) {
+            financeMigrationError = "Учебный пример на 0.9 не переносится: открой свой профиль"
+            return null
+        }
+        if (backupSource != null) {
+            financeMigrationError = "Открыта копия профиля: перенос доступен только основному профилю"
+            return null
+        }
+        if (profile == null) {
+            financeMigrationError = "Профиль ещё не открыт"
+            return null
+        }
+        financeMigrationError = null
+        financeMigrationMessage = null
+        financeMigrationBusy = true
+        var outcome: FinanceMigration.Outcome? = null
+        var thrown: String? = null
+        try {
+            outcome = host.migrateFinance()
+        } catch (e: Exception) {
+            thrown = e.message ?: "ошибка"
+        } finally {
+            financeMigrationBusy = false
+        }
+        val result = outcome
+        if (result == null) {
+            financeMigrationError = "Перенос профиля на 0.9 не выполнен: $thrown"
+            return null
+        }
+        if (result.error != null) {
+            // Файлы вернул снимок (или миграция не начиналась), а память не трогаем: она прежняя.
+            financeMigrationError = result.error
+            financeMigrationPlan = try {
+                host.financeMigrationPlan()
+            } catch (e: Exception) {
+                financeMigrationPlan
+            }
+            return result
+        }
+        if (result.written) {
+            reload()
+            onSaved()
+        }
+        financeMigrationPlan = result.finalPlan ?: try {
+            host.financeMigrationPlan()
+        } catch (e: Exception) {
+            null
+        }
+        financeMigrationMessage = if (result.written) {
+            "Профиль перенесён на схему ${result.finalPlan?.sourceSchema ?: FinanceMigration.TARGET_SCHEMA}"
+        } else {
+            "Перенос не нужен: профиль уже на схеме " +
+                "${result.finalPlan?.sourceSchema ?: result.plan.sourceSchema ?: FinanceMigration.TARGET_SCHEMA}"
+        }
+        result.warning?.let { notice = it }
+        return result
+    }
+
+    /** Сменился профиль на диске: старый план миграции к нему уже не относится. */
+    private fun clearFinanceMigrationMark() {
+        financeMigrationPlan = null
+        financeMigrationError = null
+        financeMigrationMessage = null
     }
 
     /** Резервные копии для экрана ошибки и раздела «Данные»: имя и время. */
@@ -733,7 +1098,7 @@ class AppState(
                 // двойником под текущим именем (`B-729`).
                 profileName = r.profileName.ifBlank { profileName }
                 profileId = r.profileId.ifBlank { store.currentProfileId().ifBlank { profileId } }
-                cached = null
+                clearFinanceMigrationMark()
                 // Замечание после записи (дневная копия) это не отказ: профиль уже восстановлен,
                 // но человеку сказать надо, иначе он не узнает, что копии дня нет (`B-467`).
                 saveError = r.notice
@@ -771,7 +1136,6 @@ class AppState(
             return outcome.message
         }
         profile = p
-        cached = null
         applySaveMessage(outcome)
         // Имя выбрано до записи: в файле оно уже лежит вместе с данными.
         profileName = name
@@ -822,7 +1186,6 @@ class AppState(
         // Новый профиль это новый основной файл, а не запись в копию, из которой он начат (`B-728`).
         backupSource = null
         profile = null
-        cached = null
         loadError = null
         loadNewerVersion = null
         saveError = null
@@ -970,6 +1333,12 @@ class AppState(
         }
     }
 }
+
+/** Снимок диспетчера 0.9 на сегодня: вход и его результат для одного расчёта [Engine]. */
+private data class FinanceDispatchSnapshot(
+    val plan: FinanceDispatchPlan,
+    val result: FinanceDispatchResult,
+)
 
 /** Вкладки нижней панели: четыре равные кнопки, «Данные» такая же, как остальные. */
 enum class Tab(val title: String) {

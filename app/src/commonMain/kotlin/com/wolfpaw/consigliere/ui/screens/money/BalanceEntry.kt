@@ -46,9 +46,7 @@ import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.MonthPart
-import com.wolfpaw.consigliere.core.engine.Spendable
-import com.wolfpaw.consigliere.core.engine.spendableOn
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.fmtMinor
 import com.wolfpaw.consigliere.core.fmtPpm
 import com.wolfpaw.consigliere.core.minorDigitsOf
@@ -62,7 +60,6 @@ import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.Rate
 import com.wolfpaw.consigliere.core.parsePpm
 import com.wolfpaw.consigliere.core.rateFor
-import com.wolfpaw.consigliere.core.reconcile.ReconcileEntry
 import com.wolfpaw.consigliere.core.signOf
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -85,7 +82,7 @@ import com.wolfpaw.consigliere.ui.kit.fontStepOf
  * Ввод ничего не требует и ничего не блокирует: пустое поле это «счёт не проверен», объяснять
  * расхождение не нужно, у каждого вопроса уже выбран ответ по умолчанию, кнопка работает всегда.
  *
- * Считает только движок: разницу, поправки по частям и вопросы экран берёт из [AppState.engine],
+ * Считает только движок: разницу, поправки по частям и вопросы экран берёт из один снимок FinanceSnapshot,
  * наблюдения пишет через [AppState.applyObservations]. Второго расчёта здесь нет.
  */
 // ---------- ввод остатков (2.23) ----------
@@ -131,7 +128,7 @@ internal fun groupOf(acc: Account): String = when {
 internal fun balanceRows(
     profile: Profile,
     on: Date,
-    estimates: Map<AccountId, com.wolfpaw.consigliere.core.engine.AccountEstimate>,
+    estimates: Map<AccountId, AccountEstimate>,
 ): List<BalanceRow> = profile.accountsInDisplayOrder().map { acc ->
     val seen = lastObservation(profile, acc.id, on)
     val card = acc.kind == Account.Kind.CREDIT_CARD
@@ -169,7 +166,7 @@ internal fun balanceRows(
  */
 internal fun rowExtra(
     acc: Account,
-    est: com.wolfpaw.consigliere.core.engine.AccountEstimate?,
+    est: AccountEstimate?,
     limit: Kop,
 ): String {
     val rouble = com.wolfpaw.consigliere.core.Currencies.code(acc.currency) ==
@@ -738,11 +735,14 @@ internal data class Reconciled(val date: Date, val accounts: List<AccountId>)
 @Composable
 internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val result = state.engine?.reconciliation
-    val now = state.money()
+    val snapshot = state.financeSnapshot
+    val result = reconcileViewOf(snapshot, profile, saved.date, saved.accounts)
+    val now = moneyViewOf(snapshot, profile, state.asOf)
     // То же число, что на главном: при текущем месяце итог сверки берёт Spendable, а не лимит по плану.
-    val spendable = remember(state.plan, state.asOf, state.engine) {
-        if (now != null && now.ym == state.asOf.ym) state.engine?.spendableOn(state.asOf) else null
+    fun spendableOn(day: Date): Spendable? =
+        com.wolfpaw.consigliere.ui.screens.money.spendableOn(snapshot, profile, day)
+    val spendable = remember(snapshot, profile, state.asOf, now?.ym) {
+        if (now != null && now.ym == state.asOf.ym) spendableOn(state.asOf) else null
     }
     val names = profile.accounts.associate { it.id to it.name }
     val entries = result?.entries.orEmpty().filter { it.date == saved.date && it.account in saved.accounts }
@@ -774,7 +774,7 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
             .distinctBy { it.first }
             .forEach { (start, correction) ->
                 UnknownCard(
-                    part = partOf(state, start),
+                    part = snapshotPartOf(snapshot, start),
                     amount = Kop(-correction.v),
                     date = saved.date,
                 )
@@ -969,7 +969,7 @@ private fun UncheckedCard(profile: Profile, on: Date) {
 
 /** Сколько денег стало и что это значит для суммы на жизнь: те же числа, что на главном. */
 @Composable
-private fun TotalCard(now: com.wolfpaw.consigliere.core.engine.MoneyView?, ownMoney: Kop, spendable: Spendable?) {
+private fun TotalCard(now: MoneyView?, ownMoney: Kop, spendable: Spendable?) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -1293,8 +1293,26 @@ private fun HistoryRow(
 // ---------- мелочи ----------
 
 /** Часть месяца по её первому дню: в этой части движок держит поправку. */
-private fun partOf(state: AppState, start: Date): MonthPart? =
-    state.plan.firstNotNullOfOrNull { month -> month.parts.firstOrNull { it.start == start } }
+private fun snapshotPartOf(snapshot: FinanceSnapshot?, start: Date): MonthPart? {
+    if (snapshot == null || snapshot.blocked) return null
+    for (month in snapshot.months) {
+        for (part in month.parts) {
+            if (part.start == start) {
+                return MonthPart(
+                    start = part.start,
+                    end = part.end,
+                    allotted = part.allotted,
+                    openedBy = when (part.opener) {
+                        com.wolfpaw.consigliere.core.finance.FinancePartOpener.SALARY -> PartOpener.SALARY
+                        com.wolfpaw.consigliere.core.finance.FinancePartOpener.ADVANCE -> PartOpener.ADVANCE
+                        null -> null
+                    },
+                )
+            }
+        }
+    }
+    return null
+}
 
 private fun signedRub(k: Kop): String = if (k.v > 0L) "+" + rubText(k) + "\u00A0₽" else rubText(k) + "\u00A0₽"
 

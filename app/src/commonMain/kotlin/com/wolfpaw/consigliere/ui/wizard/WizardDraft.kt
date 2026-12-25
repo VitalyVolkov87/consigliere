@@ -7,9 +7,9 @@ import androidx.compose.runtime.setValue
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.debt.annuityPayment
-import com.wolfpaw.consigliere.core.debt.runAlone
-import com.wolfpaw.consigliere.core.debt.settled
+import com.wolfpaw.consigliere.core.finance.FinanceCalendarDebt
+import com.wolfpaw.consigliere.core.finance.financeLoanPayments
+import com.wolfpaw.consigliere.core.finance.financeLoanSettled
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bill
@@ -1015,8 +1015,8 @@ internal fun DraftLoan.diffPayments(planStart: YearMonth): Pair<Kop, Kop>? {
     if (kind != PaymentKind.DIFFERENTIATED) return null
     val loan = toLoan(0, planStart.day(1)) ?: return null
     if (loan.balance.v <= 0L || loan.termMonths < 1) return null
-    val run = runAlone(loan, planStart)
-    return run.first to run.last
+    val pays = financeLoanPayments(loan, planStart, 600).filter { it.v > 0L }
+    return (pays.firstOrNull() ?: loan.payment) to (pays.lastOrNull() ?: loan.payment)
 }
 
 private fun DraftLoan.toLoan(index: Int, start: Date, today: Date = start): Loan? {
@@ -1059,14 +1059,14 @@ private fun DraftLoan.toLoan(index: Int, start: Date, today: Date = start): Loan
             // У аннуитета платёж один и выводится из суммы, ставки и срока. У дифференцированного
             // одной суммы нет: тело и проценты считает график по остатку, поэтому платёж ноль.
             val paymentKop = if (kind == PaymentKind.ANNUITY) {
-                annuityPayment(amountKop, rateBp, term)
+                FinanceCalendarDebt.annuityPayment(amountKop, rateBp.v, term)
             } else {
                 Kop(0)
             }
             // Вид платежа ставится до расчёта остатка: иначе дифференцированный кредит гасился бы
             // графиком аннуитета с нулевым платежом, проценты шли бы в долг, и остаток на начало
             // плана вырос бы выше суммы выдачи (600 000 под 12 процентов давали 664 734,36).
-            val asIssued = Loan(
+            val asIssued = financeLoanSettled(Loan(
                 id = id,
                 name = title,
                 balance = amountKop,
@@ -1077,7 +1077,7 @@ private fun DraftLoan.toLoan(index: Int, start: Date, today: Date = start): Loan
                 termMonths = if (kind == PaymentKind.DIFFERENTIATED) term else 0,
                 amount = amountKop,
                 issuedOn = issued,
-            ).settled(issued, start.ym)
+            ), issued, start.ym)
             // Если кредит выдан раньше начала плана, срок к началу плана уже короче.
             // Остаток пересчитан графиком от выдачи, поэтому дифференцированному нужен остаток срока.
             val elapsed = (start.y * 12 + start.m) - (issued.y * 12 + issued.m)

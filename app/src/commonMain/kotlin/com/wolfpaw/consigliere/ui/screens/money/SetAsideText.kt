@@ -2,9 +2,6 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.SetAsideMonth
-import com.wolfpaw.consigliere.core.engine.setAside
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 /**

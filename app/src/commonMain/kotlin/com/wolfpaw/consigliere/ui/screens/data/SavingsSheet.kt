@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.finance.financeSavingsSaved
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.SavingsMode
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
@@ -24,7 +25,6 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.KitRow
-import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 import com.wolfpaw.consigliere.ui.kit.rubRoundText
 import com.wolfpaw.consigliere.ui.kit.KitTitle
@@ -172,7 +172,11 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
 @Composable
 private fun SavingsGoalBlock(state: AppState) {
     val profile = state.profile ?: return
-    val step = state.engine?.goalRoad?.step("savings")
+    val snapshot = state.financeSnapshot
+    val step = snapshot?.goalRoad?.step("savings")
+    val saved = snapshot?.takeIf { !it.blocked }?.let { s ->
+        step?.saved ?: financeSavingsSaved(profile, s.accounts)
+    }
     var target by remember { mutableStateOf(profile.savingsTarget?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "") }
     var until by remember { mutableStateOf(profile.savingsUntil?.let { it.m.toString().padStart(2, '0') + "." + it.y } ?: "") }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -187,7 +191,10 @@ private fun SavingsGoalBlock(state: AppState) {
                 state.edit { p -> p.copy(savingsMode = SavingsMode.DATE) }
             }
         }
-        KitRow("уже на копилке", value = rubRoundText(step?.saved ?: Kop(0)) + " ₽")
+        KitRow(
+            "уже на копилке",
+            value = if (saved == null) "не рассчитано" else rubRoundText(saved) + " ₽",
+        )
         if (profile.savingsMode == SavingsMode.SUM) {
             KitField(
                 "Сколько нужно",

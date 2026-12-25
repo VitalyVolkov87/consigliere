@@ -25,7 +25,8 @@ import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.Engine
+import com.wolfpaw.consigliere.core.finance.FinanceEngine
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.IncomeId
 import com.wolfpaw.consigliere.core.model.IncomeKind
@@ -52,8 +53,9 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.title
 import com.wolfpaw.consigliere.ui.screens.money.PayslipPayKind
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
-import com.wolfpaw.consigliere.ui.screens.money.payDayText
+import com.wolfpaw.consigliere.ui.screens.money.payslipOf
 import com.wolfpaw.consigliere.ui.screens.money.payslipPaysOf
+import com.wolfpaw.consigliere.ui.screens.money.title as payslipPayTitle
 
 /**
  * Шаги мастера по веткам (слова владельца 12.12, `B-516`).
@@ -779,7 +781,9 @@ internal fun PaydaysStep(draft: WizardDraft, index: Int) {
 /**
  * Шаг «Расчётный листок»: строки листка этой работы по введённым условиям и удержания.
  *
- * Листок считает тот же [Engine], что и экран «Деньги», поэтому числа на шаге и после «Открыть» совпадают.
+ * Листок берётся из того же FinanceSnapshot, что и экран «Листок»: черновик превращается в профиль,
+ * чистый FinanceEngine считает снимок, payslipOf достаёт из него листок месяца. Второго расчёта нет,
+ * поэтому числа на шаге и после «Открыть» совпадают.
  * Удержания стоят здесь потому, что это строки того же листка: зарплата, из которой удержали.
  * Удержания общие для всех работ профиля, поэтому список одинаков в ветке любой работы.
  */
@@ -794,15 +798,15 @@ internal fun PayslipStep(draft: WizardDraft, asOf: Date, index: Int) {
     if (inProfile == null) {
         WizardNote("Листка пока нет: впишите оклад или ставку в час на прошлых шагах ветки.")
     } else {
-        val engine = remember(profile, asOf) { Engine(profile, asOf = asOf) }
+        val snapshot = remember(profile, asOf) { FinanceEngine().calculate(profile, asOf) }
         // Листок можно посмотреть за любой месяц условий оклада (слова владельца 05.12, `B-317`).
         // По умолчанию открыт текущий месяц: ответ владельца 05.12.
         var month by remember(jobId, asOf.y, asOf.m) { mutableStateOf(asOf.ym) }
         val months = remember(jobId, asOf.y, asOf.m) { payslipMonths(inProfile, asOf) }
         PayslipMonthPick(months, month, index) { month = it }
-        PayslipPreview(engine, inProfile.name, inProfile.id, month)
+        PayslipPreview(snapshot, inProfile.name, inProfile.id, month)
         // Личный календарь работы: здесь же, потому что отпуск и больничный меняют именно листок.
-        WizardCalendarCard(draft, asOf, engine)
+        WizardCalendarCard(draft, asOf)
     }
     KitLabel("УДЕРЖАНИЯ ИЗ ЗАРАБОТКА И ПЕНСИИ")
     // С волны 292 база удержания определена владельцем (`B-538`): заработок и пенсия.
@@ -850,15 +854,21 @@ private fun PayslipMonthPick(months: List<YearMonth>, selected: YearMonth, jobIn
 }
 
 @Composable
-private fun PayslipPreview(engine: Engine, jobTitle: String, jobId: JobId, ym: YearMonth) {
-    val slip = remember(engine, jobId, ym) { engine.payslip(jobId, ym) }
+private fun PayslipPreview(snapshot: FinanceSnapshot, jobTitle: String, jobId: JobId, ym: YearMonth) {
+    val slip = remember(snapshot, jobId, ym) { payslipOf(snapshot, jobId, ym) }
     Column(
         Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         KitLabel(jobTitle + " · " + monthTitle(ym.m) + " " + ym.y)
         if (slip == null) {
-            WizardNote("Листка за этот месяц нет: считать нечего.")
+            WizardNote(
+                if (snapshot.blocked) {
+                    "Расчёт неполный: листок пока не рассчитан."
+                } else {
+                    "Листка за этот месяц нет: считать нечего."
+                },
+            )
             return@Column
         }
         PayLine("Отработано", slip.workedDays.toString() + " из " + slip.normDays + " дней")
@@ -872,7 +882,7 @@ private fun PayslipPreview(engine: Engine, jobTitle: String, jobId: JobId, ym: Y
         payslipPaysOf(slip).forEach { pay ->
             val salary = pay.kind == PayslipPayKind.SALARY
             PayLine(
-                (if (salary) "Зарплата " else "Аванс ") + payDayText(pay.date),
+                pay.payslipPayTitle(),
                 rubText(pay.amount) + "\u00A0₽",
                 strong = salary,
             )

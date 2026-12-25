@@ -32,9 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.Engine
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.goalEndForecast
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.finance.financeCushionFree
+import com.wolfpaw.consigliere.core.finance.financeGoalForecast
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
@@ -105,30 +105,15 @@ fun GoalsSheet(
     GoalForm(state = state, goal = openGoal, onClose = onClose)
 }
 
-/**
- * Подушка на три месяца жизни (3.23): деньги на случай потери дохода.
- *
- * В каждом месяце только постоянные платежи: счета, кредиты и карты, плюс жизнь. Разовые траты,
- * досрочка, цели и налоги не входят (`B-152`). Сумма складывается по трём ближайшим месяцам плана,
- * а не умножается с одного. Своё число жизни заменяет план во всех трёх месяцах.
- */
-internal fun cushionFreeMoney(month: MonthBudget?): Kop {
-    if (month == null) return Kop(0)
-    // Плановая покупка входит и в обязательства, и в лимит жизни. Возвращаем только покрытую
-    // лимитом часть, иначе «свободно в месяц» уменьшается на покупку дважды.
-    val covered = minOf(month.plannedSpendSum.v, month.level.v)
-    return Kop(month.incomeSum.v - month.obligationSum.v - month.level.v + covered)
-}
-
 @Composable
 internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
     val profile = state.profile ?: return
-    val month = state.currentMonth
-    val cushion = state.engine?.cushion
+    val snapshot = state.financeSnapshot
+    val cushion = snapshot?.cushion
     val months = cushion?.months.orEmpty()
     val need = cushion?.need ?: Kop(0)
     val own = cushion?.ownLife
-    val free = cushionFreeMoney(month)
+    val free = snapshot?.let { financeCushionFree(it, state.asOf.ym) } ?: Kop(0)
     // Копилка в чужой валюте входит в рубли только по курсу на дату экрана.
     val savings = Kop(
         profile.accounts.filter { it.savings }.sumOf {
@@ -194,7 +179,10 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
             }
         }
         if (months.isEmpty()) {
-            KitLabel("Плана ещё нет: подушку считать не из чего.")
+            KitLabel(
+                if (snapshot?.blocked == true) "Расчёт неполный: подушку считать не из чего."
+                else "Плана ещё нет: подушку считать не из чего.",
+            )
             return@KitCard
         }
         months.forEachIndexed { index, m ->
@@ -205,7 +193,7 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
                 caption = "платежи " + rubText(m.mustPay) + "\u00A0₽ · жизнь " + rubText(m.life) + "\u00A0₽",
             )
         }
-        MoneyRow("итого за " + months.size + " " + com.wolfpaw.consigliere.core.goal.monthsWord(months.size), rubText(need) + "\u00A0₽", tag = "cushion-total")
+        MoneyRow("итого за " + months.size + " " + monthsWord(months.size), rubText(need) + "\u00A0₽", tag = "cushion-total")
         KitLabel(
             if (own == null) {
                 "Жизнь берётся из плана каждого месяца. Разовые траты, досрочка, цели и налоги в подушку не входят."
@@ -291,7 +279,7 @@ private fun GoalForm(
     onClose: () -> Unit,
 ) {
     val profile = state.profile ?: return
-    val engine = state.engine ?: return
+    val snapshot = state.financeSnapshot
     val isNew = goal == null
     val now = state.asOf.ym
     val key = goal?.id?.v
@@ -367,12 +355,15 @@ private fun GoalForm(
             error = "На накопления цель не привязать: с защищённого счёта платить нельзя, выберите свободный счёт."
             return null
         }
-        // Срок по дороге считает движок: новая цель получает остаток суммы на цели после верхних ступеней.
-        val finish = month ?: engine.goalEndForecast(
-            need = target, saved = alreadyHave, from = now,
-        ).finish
+        // Срок по дороге считает снимок: новая цель получает остаток суммы на цели после верхних ступеней.
+        val forecast = snapshot?.let { financeGoalForecast(it, need = target, saved = alreadyHave, from = now) }
+        val finish = month ?: forecast?.finish
         if (finish == null) {
-            error = "По текущему порядку ленты сумма не наберётся: впишите месяц окончания или поднимите сумму на цели."
+            error = if (forecast == null) {
+                "Расчёт неполный: срок по дороге не посчитать, впишите месяц окончания."
+            } else {
+                "По текущему порядку ленты сумма не наберётся: впишите месяц окончания или поднимите сумму на цели."
+            }
             return null
         }
 
@@ -477,7 +468,7 @@ private fun GoalForm(
                 GoalOpsHistory(state, goal, profile.accounts)
             }
 
-            GoalPreview(engine = engine, need = need, saved = saved, until = until, now = now)
+            GoalPreview(snapshot = snapshot, need = need, saved = saved, until = until, now = now)
 
             error?.let { text ->
                 Text(
@@ -540,7 +531,7 @@ private fun GoalForm(
  */
 @Composable
 private fun GoalPreview(
-    engine: Engine,
+    snapshot: FinanceSnapshot?,
     need: Kop,
     saved: Kop,
     until: YearMonth?,
@@ -559,8 +550,15 @@ private fun GoalPreview(
             EditNote("Сумма уже набрана.")
             return@Column
         }
-        // Прогноз берётся у движка по дороге: новая цель встаёт в конец ленты и получает остаток.
-        val forecast = engine.goalEndForecast(need = need, saved = saved, until = until, from = now)
+        // Прогноз берётся у дороги снимка: новая цель встаёт в конец ленты и получает остаток.
+        val forecast = snapshot?.let { financeGoalForecast(it, need = need, saved = saved, until = until, from = now) }
+        if (forecast == null) {
+            EditNote("Расчёт неполный: прогноз по дороге не посчитать.")
+            if (until != null && monthsUntil(now, until) <= 0) {
+                EditHint("Срок уже прошёл: месяц окончания не может быть раньше текущего.")
+            }
+            return@Column
+        }
         val finish = forecast.finish
         if (finish == null) {
             EditNote("По текущему порядку ленты сумма не наберётся: поднимите сумму на цели в карточке «Деньги месяца».")

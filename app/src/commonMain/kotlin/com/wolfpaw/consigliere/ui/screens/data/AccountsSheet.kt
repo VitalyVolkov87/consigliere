@@ -35,9 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.core.cashback.cashbackMonth
-import com.wolfpaw.consigliere.core.engine.unboundOf
+import com.wolfpaw.consigliere.core.finance.financeUnboundOf
 import com.wolfpaw.consigliere.core.fmtMoney
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -105,6 +104,9 @@ fun AccountsSheet(
     // Отказ удаления показывается прямо в форме: список в этот момент закрыт.
     var reuseProblem by remember { mutableStateOf<String?>(null) }
     val profile = state.profile ?: return
+    // Долг карт берётся из того же снимка, что и главный: в профиле лежит число с прошлой сверки.
+    val snapshot = state.financeSnapshot
+    val sheetModel = remember(snapshot) { snapshot?.let(::accountsSheetModel) }
 
     if (editing != null || adding) {
         val current = profile.accounts.firstOrNull { it.id.v == editing }
@@ -141,7 +143,7 @@ fun AccountsSheet(
             }
             val kinds = if (onlyKind != null) listOf(onlyKind) else accountKinds
             kinds.forEach { kind ->
-                group(state, kind, accounts.filter { it.kind == kind }) { editing = it }
+                group(kind, accounts.filter { it.kind == kind }, sheetModel) { editing = it }
             }
 
             message?.let {
@@ -154,7 +156,7 @@ fun AccountsSheet(
             ) { adding = true }
             if (onlyKind == null) {
                 // Сводка «Без счёта» (решение владельца 29.11, `B-115`): что ещё не привязано и что с этим делать.
-                val unbound = unboundOf(profile, state.asOf.ym)
+                val unbound = financeUnboundOf(profile, state.asOf.ym)
                 if (!unbound.empty) {
                     KitCard {
                         KitTitle(UNBOUND_TITLE)
@@ -180,17 +182,13 @@ internal fun amountInCurrency(minor: Kop, currency: String): String =
     if (Currencies.code(currency) == Currencies.rub.code) rubText(minor) + "\u00A0₽"
     else fmtMoney(minor.v, currency)
 
-/**
- * Долг счёта на сегодня (`B-475`): у карты его считает движок, у остальных он и есть остаток.
- *
- * В профиле у карты лежит долг с прошлой сверки, а покупки и платежи с тех пор его меняют.
- * Список «На счетах» показывал 94 529 там, где карточка карты и главный уже видели 0.
- */
-internal fun accountDebtOn(engine: Engine?, acc: Account, asOf: com.wolfpaw.consigliere.core.Date): Kop =
-    if (acc.kind == Account.Kind.CREDIT_CARD) engine?.cardDebtOn(acc, asOf) ?: acc.debt else acc.debt
-
 @Composable
-private fun ColumnScope.group(state: AppState, kind: Account.Kind, list: List<Account>, open: (String) -> Unit) {
+private fun ColumnScope.group(
+    kind: Account.Kind,
+    list: List<Account>,
+    model: AccountsSheetModel?,
+    open: (String) -> Unit,
+) {
     if (list.isEmpty()) return
     KitCard {
         Row(
@@ -203,14 +201,9 @@ private fun ColumnScope.group(state: AppState, kind: Account.Kind, list: List<Ac
         }
         list.forEach { acc ->
             // Сумма в валюте счёта: у долларового счёта рядом знак доллара, а не рубля.
-            val money = if (acc.kind == Account.Kind.CREDIT_CARD) {
-                // Долг на сегодня считает движок: в профиле лежит число с прошлой сверки,
-                // и список показывал 94 529 там, где карточка карты уже видела 0 (`B-475`).
-                val debt = accountDebtOn(state.engine, acc, state.asOf)
-                amountInCurrency(acc.balance, acc.currency) + " · долг " + amountInCurrency(debt, acc.currency)
-            } else {
-                amountInCurrency(acc.balance, acc.currency)
-            }
+            // Долг карты на сегодня берётся из снимка: в профиле лежит число с прошлой сверки
+            // (`B-475`). У заблокированного снимка долг назван словами, а не старым числом.
+            val money = accountRowMoney(acc, model?.card(acc.id))
             // Ставка видна списком: человек ищет, почему по счёту капают проценты (`B-35`).
             val right = if (acc.rateBp.v > 0) money + " · " + bpText(acc.rateBp) + "%" else money
             KitRow(
@@ -282,6 +275,10 @@ internal fun AccountForm(
 ) {
     val isNew = account == null
     val profile = state.profile ?: return
+    // Числа карты на сегодня берутся из того же снимка, что у листа карты и главного.
+    val cardSnapshot = state.financeSnapshot
+    val cardModel = remember(cardSnapshot) { cardSnapshot?.let(::accountsSheetModel) }
+    val cardNumbers = if (isNew) null else account?.let { cardModel?.card(it.id) }
     val startKind = account?.kind ?: initialKind
     var name by remember { mutableStateOf(account?.name ?: "") }
     var bank by remember { mutableStateOf(account?.bank ?: "") }
@@ -476,23 +473,30 @@ internal fun AccountForm(
 
             if (kind == Account.Kind.CREDIT_CARD) {
                 // Переплата это свои деньги карты: излишек погашения не сгорает и не становится долгом.
-                val onCard = (if (isNew) null else account)?.let { card ->
-                    state.engine?.cardMoneyOn(card, state.asOf)?.let { card to it }
-                }
-                if (onCard != null) {
-                    val (card, money) = onCard
-                    KitLabel(cardLimitLabel(money, card.currency))
+                val existing = if (isNew) null else account
+                // Долг и доступный лимит приходят из снимка на дату расчёта, а не считаются здесь.
+                if (existing != null && cardNumbers != null) {
+                    KitLabel(cardLimitLabel(cardNumbers.available, existing.currency))
                 }
                 Field("Долг по карте", debt, "account-debt") { debt = it }
                 // Поле хранит то, что записано, а карточка и главный показывают долг по плану на сегодня.
                 // Когда числа разные, человек видит оба и не думает, что одно из них ошибка (`B-475`).
-                onCard?.let { (card, _) ->
-                    val plan = accountDebtOn(state.engine, card, state.asOf)
-                    if (plan.v != card.debt.v) {
+                if (existing != null && cardNumbers != null) {
+                    val plan = cardNumbers.debt
+                    if (plan.v != existing.debt.v) {
                         KitLabel(
-                            "На сегодня по плану " + rubText(plan) + " ₽: покупки и платежи уже учтены.",
+                            "На сегодня по плану " + rubText(plan) + "\u00A0₽: покупки и платежи уже учтены.",
                             Modifier.testTag("account-debt-plan"),
                         )
+                    }
+                }
+                if (existing != null && cardNumbers == null) {
+                    KitLabel(
+                        "Расчёт неполный: долг и доступный лимит карты на сегодня не показаны.",
+                        Modifier.testTag("account-card-unknown"),
+                    )
+                    cardSnapshot?.gaps?.forEach { gap ->
+                        KitLabel(if (gap.detail.isNotBlank()) gap.detail else gap.code.name)
                     }
                 }
                 Field("Лимит карты", limit, "account-limit") { limit = it }

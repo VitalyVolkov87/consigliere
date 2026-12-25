@@ -4,10 +4,10 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Bp
-import com.wolfpaw.consigliere.core.payroll.fmtBp
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.monthName
 import com.wolfpaw.consigliere.ui.screens.money.monthTitleGenitive
+import com.wolfpaw.consigliere.core.finance.fmtBp
 
 /*
  * Слова второго способа повышения оклада (`B-60`, решение владельца 28.11: повышение суммой с даты

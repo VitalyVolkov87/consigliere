@@ -31,8 +31,10 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.CalendarEdit
+import com.wolfpaw.consigliere.core.model.Job
 import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.jobsInDisplayOrder
+import com.wolfpaw.consigliere.core.time.ProductionCalendar
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -50,7 +52,8 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 @Composable
 fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val engine = state.engine ?: return
+    // Календарь с правками человека: тот же производственный календарь, по которому считает ядро.
+    val calendar = remember(profile.calendarEdits) { profileWorkCalendar(profile) }
     // Работу выбирает человек, а не первая из списка: календарь у каждой работы свой.
     var picked by remember { mutableStateOf(jobId ?: profile.jobs.firstOrNull()?.id) }
     val job = profile.jobs.firstOrNull { it.id == picked } ?: profile.jobs.firstOrNull()
@@ -96,7 +99,7 @@ fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
             slots.chunked(7).forEach { week ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     week.forEach { d ->
-                        if (d == null) Box(Modifier.weight(1f).heightIn(min = 48.dp)) else DayCell(state, engine, job, d)
+                        if (d == null) Box(Modifier.weight(1f).heightIn(min = 48.dp)) else DayCell(state, calendar, job, d)
                     }
                 }
             }
@@ -136,16 +139,16 @@ fun CalendarSheet(state: AppState, jobId: JobId?, onClose: () -> Unit) {
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.DayCell(
     state: AppState,
-    engine: com.wolfpaw.consigliere.core.engine.Engine,
-    job: com.wolfpaw.consigliere.core.model.Job?,
+    calendar: ProductionCalendar,
+    job: Job?,
     d: Date,
 ) {
     val profile = state.profile ?: return
     val edit = profile.calendarEdits.firstOrNull { it.date == d }
-    val worked = engine.calendar.isWorkday(d)
+    val worked = calendar.isWorkday(d)
     val vacation = job?.vacations?.any { d >= it.start && d <= it.end } == true
     val sick = job?.sick?.any { d >= it.start && d <= it.end } == true
-    val holiday = engine.calendar.isHoliday(d)
+    val holiday = calendar.isHoliday(d)
     val bg = when {
         edit != null -> Kit.Selected
         worked -> Kit.Surface

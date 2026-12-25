@@ -4,7 +4,7 @@ import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.plan.ShortagePolicy
+import com.wolfpaw.consigliere.core.model.ShortagePolicy
 import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.inflated
 import com.wolfpaw.consigliere.core.rub

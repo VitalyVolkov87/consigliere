@@ -56,10 +56,6 @@ import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.SickLeave
 import com.wolfpaw.consigliere.core.model.Vacation
 import com.wolfpaw.consigliere.core.model.WorkMode
-import com.wolfpaw.consigliere.core.payroll.canIndexFrom
-import com.wolfpaw.consigliere.core.payroll.currentSchedule
-import com.wolfpaw.consigliere.core.payroll.indexedFromMonth
-import com.wolfpaw.consigliere.core.payroll.scheduleFrom
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -82,6 +78,10 @@ import com.wolfpaw.consigliere.ui.screens.money.monthName
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 import com.wolfpaw.consigliere.ui.screens.money.parseDateText
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
+import com.wolfpaw.consigliere.core.finance.currentSchedule
+import com.wolfpaw.consigliere.core.finance.scheduleFrom
+import com.wolfpaw.consigliere.core.finance.indexedFromMonth
+import com.wolfpaw.consigliere.core.finance.canIndexFrom
 
 /**
  * Работы (4.02, 4.04, 4.05, 4.06, 4.07): список, условия, премии, отпуска, больничные и история условий.
@@ -565,7 +565,7 @@ private fun JobForm(
     /** Удаление: сначала объяснение, если работа занята, и только потом вопрос. */
     fun requestDelete() {
         val target = job ?: return
-        val usage = jobDeleteBlocker(profile, target, hasFuturePayout(state.engine, target, asOf))
+        val usage = jobDeleteBlocker(profile, target, hasFuturePayout(state.financeSnapshot, target))
         if (usage != null) {
             blocked = usage
         } else {

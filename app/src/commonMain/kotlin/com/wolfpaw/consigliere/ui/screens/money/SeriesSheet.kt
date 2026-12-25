@@ -25,6 +25,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.SeriesId
 import com.wolfpaw.consigliere.core.series.SeriesDeletePreview
@@ -47,6 +48,13 @@ import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 /**
+ * Горизонт вхождений серии для листа: последний день окна FinanceSnapshot. У заблокированного снимка
+ * окна нет, тогда остаётся только дата расчёта: старый расчёт за горизонт не спрашивается.
+ */
+internal fun seriesHorizon(snapshot: FinanceSnapshot?, asOf: Date): Date =
+    snapshot?.takeIf { !it.blocked }?.months?.lastOrNull()?.ym?.last ?: asOf
+
+/**
  * Серия повтора: условия, ближайшие вхождения и правка одного дня.
  *
  * Три действия, и все три не переписывают прошлое: «только эта» оставляет исключение на исходной дате,
@@ -57,7 +65,7 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 @Composable
 fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val horizon = state.engine?.months?.last()?.last ?: state.asOf
+    val horizon = seriesHorizon(state.financeSnapshot, state.asOf)
     val entries = profile.seriesEntries(seriesId, state.asOf, horizon)
     val versions = versionsOf(profile.seriesVersions, seriesId)
     var selected by remember(seriesId) { mutableStateOf(entries.firstOrNull()?.originalDate) }

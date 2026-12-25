@@ -120,9 +120,16 @@ val verifyDebugApk by tasks.registering {
 val verifyReleaseApk by tasks.registering {
     group = "verification"
     description = "Проверяет, что в выпускном APK объявлен MainActivity"
-    val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
-    inputs.file(apk)
-    doLast { checkApkHasMainClass(apk.get().asFile) }
+    // В CI с ключом WolfPaw получается подписанный app-release.apk; локально без ключа
+    // Gradle кладёт неподписанный app-release-unsigned.apk, проверяем тот, что есть.
+    val signed = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    val unsigned = layout.buildDirectory.file("outputs/apk/release/app-release-unsigned.apk")
+    inputs.files(signed, unsigned)
+    doLast {
+        val apk = listOf(signed.get().asFile, unsigned.get().asFile).firstOrNull { it.isFile }
+            ?: error("release APK не найден: ${signed.get().asFile.path} или ${unsigned.get().asFile.path}")
+        checkApkHasMainClass(apk)
+    }
 }
 
 android {
@@ -134,7 +141,7 @@ android {
         targetSdk = 35
         // Ставится рядом с прежней версией: можно сравнить обе на одних данных.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "0.9.1"
+        versionName = System.getenv("VERSION_NAME") ?: "1.0.0"
     }
     // Ключ WolfPaw приходит из секретов GitHub: тем же ключом подписан прошлый выпуск,
     // поэтому телефон не считает приложение чужим. Без ключа сборка остаётся неподписанной.

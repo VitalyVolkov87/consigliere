@@ -15,9 +15,10 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
  */
 object ReportCsv {
     fun text(state: AppState, year: Int): String {
-        val engine = state.engine ?: return ""
+        val snapshot = state.financePlanSnapshot ?: return ""
         val profile = state.profile ?: return ""
-        val months = engine.plan.filter { it.ym.y == year }
+        if (snapshot.blocked) return ""
+        val months = snapshot.months.filter { it.ym.y == year }
         val out = StringBuilder()
         out.append("Отчёт за ").append(year).append('\n')
         out.append("Месяц;Вид;Доход;Обязательства;Крупные;Жизнь;Остаток\n")
@@ -30,27 +31,27 @@ object ReportCsv {
         var planBig = 0L
         var planLife = 0L
         months.forEach { m ->
-            val monthBig = bigOf(engine, m.ym)
+            val monthBig = bigOf(snapshot, m.ym)
             // Вид месяца тот же, что на экране: до сегодняшнего дня записанное, после прогноз.
             val fact = m.ym <= state.asOf.ym
             if (fact) {
-                factIncome += m.incomeSum.v
-                factObligations += m.obligationSum.v
+                factIncome += m.row.income.v
+                factObligations += m.row.payments.v
                 factBig += monthBig
-                factLife += m.level.v
+                factLife += m.row.cap.v
             } else {
-                planIncome += m.incomeSum.v
-                planObligations += m.obligationSum.v
+                planIncome += m.row.income.v
+                planObligations += m.row.payments.v
                 planBig += monthBig
-                planLife += m.level.v
+                planLife += m.row.cap.v
             }
             out.append(monthTitle(m.ym.m)).append(';')
                 .append(if (fact) "факт" else "план").append(';')
-                .append(money(Kop(m.incomeSum.v))).append(';')
-                .append(money(Kop(m.obligationSum.v))).append(';')
+                .append(money(m.row.income)).append(';')
+                .append(money(m.row.payments)).append(';')
                 .append(money(Kop(monthBig))).append(';')
-                .append(money(Kop(m.level.v))).append(';')
-                .append(money(Kop(m.moneyEnd.v))).append('\n')
+                .append(money(m.row.cap)).append(';')
+                .append(money(m.row.closing)).append('\n')
         }
         out.append("Итого факт;факт;").append(money(Kop(factIncome))).append(';')
             .append(money(Kop(factObligations))).append(';')

@@ -3,8 +3,6 @@ package com.wolfpaw.consigliere.ui.screens.money
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.AccountShort
-import com.wolfpaw.consigliere.core.engine.ShortStep
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 /**

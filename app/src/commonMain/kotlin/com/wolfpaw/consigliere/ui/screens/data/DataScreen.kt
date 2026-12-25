@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.wolfpaw.consigliere.core.debt.monthlyPaymentAt
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.DisplayList
 import com.wolfpaw.consigliere.core.model.Profile
@@ -38,7 +37,6 @@ import com.wolfpaw.consigliere.core.model.pensionsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.portfoliosInDisplayOrder
 import com.wolfpaw.consigliere.core.model.toolsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.withholdingsInDisplayOrder
-import com.wolfpaw.consigliere.core.payroll.currentSchedule
 import com.wolfpaw.consigliere.core.series.activeVersion
 import com.wolfpaw.consigliere.core.series.seriesEntries
 import com.wolfpaw.consigliere.core.series.seriesFirstVersion
@@ -64,8 +62,9 @@ import com.wolfpaw.consigliere.ui.screens.settings.SettingsSheet
  *
  * Пять главных частей открываются своим экраном, а не прокруткой к месту в общем списке
  * (решение владельца 30.11, `B-198`). На корне остаётся то, что человек ищет без раздела:
- * настройки, уведомления банка и учебный пример. Второго расчёта здесь нет: числа берутся
- * из того же профиля и движка.
+ * настройки, уведомления банка и учебный пример. Второго расчёта здесь нет: остатки кредитов,
+ * долг и доступный лимит карт, свои деньги счетов, удержания и горизонт серий берутся из
+ * одного `FinanceSnapshot` (см. [dataScreenModel]).
  *
  * Открытый раздел это один уровень навигации: «Назад» возвращает к списку, а не закрывает приложение.
  */
@@ -111,7 +110,7 @@ private fun DataSettingsScreen(
                 onProfiles = onProfiles,
                 onLevel = { onOpen(Section.LEVEL) },
                 onRemainder = { onOpen(Section.REMAINDER) },
-                onV09 = { onOpen(Section.V09) },
+                onFinance = { onOpen(Section.Finance) },
                 showHeader = false,
             )
         }
@@ -152,7 +151,7 @@ private fun SectionView(
         Section.MONTH_REPORT -> SpendReportSheet(state, close)
         Section.CURRENCIES -> CurrenciesSheet(state, close)
         Section.INVEST -> InvestSheet(state, close)
-        Section.V09 -> V09Screen(state, close)
+        Section.Finance -> FinanceScreen(state, close)
         is Section.Part -> DataPartScreen(
             state = state,
             jump = opened.jump,
@@ -259,9 +258,9 @@ private fun IncomeCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                     // Условия на сегодня, а не последняя редакция: будущая индексация не должна
                     // показывать зарплату, которой ещё нет.
                     val terms = j.termsAt(state.asOf)
-                    val schedule = j.currentSchedule
+                    val hourly = jobHourlyOn(j, state.asOf)
                     // Почасовая работа называет ставку в час: ноль рублей оклада ничего не говорит человеку.
-                    val paid = if (schedule.hourly && terms.hourlyRate.v > 0L) {
+                    val paid = if (hourly && terms.hourlyRate.v > 0L) {
                         rubText(terms.hourlyRate) + "\u00A0₽ в час · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
                     } else {
                         rubText(terms.salary) + "\u00A0₽ · " + terms.advanceDay + " и " + terms.salaryDay + " числа"
@@ -336,8 +335,14 @@ private fun WithholdsCard(state: AppState, p: Profile, open: (Section) -> Unit) 
         if (p.withholdings.isEmpty()) {
             KitLabel("нет · алименты, исполнительные листы, взносы")
         } else {
-            // Строки месяца считаются движком один раз: из них видно, что удержали и что не влезло в предел.
-            val lines = state.engine?.withholdingLines(state.asOf.ym).orEmpty()
+            // Строки месяца берутся из того же снимка, что и весь экран: из них видно,
+            // что удержали и что не влезло в предел выплаты.
+            val snapshot = state.financeSnapshot
+            val model = remember(snapshot) { snapshot?.let(::dataScreenModel) }
+            val lines = model?.withholdings.orEmpty()
+            if (model == null) {
+                KitLabel("Расчёт неполный: суммы удержаний не показаны", color = Kit.Warn)
+            }
             val withholdings = p.withholdingsInDisplayOrder()
             val withholdingIds = withholdings.map { it.id.v }
             withholdings.forEachIndexed { index, w ->
@@ -366,16 +371,26 @@ private fun LoansCard(state: AppState, p: Profile, open: (Section) -> Unit) {
         CardHead("Кредиты") { open(Section.LOANS) }
         val loans = p.loansInDisplayOrder()
         if (loans.isEmpty()) KitLabel("нет")
+        // Остаток кредита на дату снимка, а не поле профиля: одно число с графиком и «Деньгами».
+        val snapshot = state.financeSnapshot
+        val model = remember(snapshot) { snapshot?.let(::dataScreenModel) }
         val loanIds = loans.map { it.id.v }
         loans.forEachIndexed { index, l ->
             key(l.id.v) {
                 DragRow(l.name, index, "display-handle-loans-" + index, onMove = { delta ->
                     reorderDisplayList(state, DisplayList.LOANS, loanIds, index, delta)
                 }) {
-                    val left = state.engine?.loanBalanceOn(l.id, state.asOf) ?: l.balance
+                    val left = model?.loanBalance(l.id)
+                    val payment = model?.loanPayment(l.id)
+                    val leftWords = if (left != null) " · остаток ${rubText(left)}\u00A0₽" else ""
                     KitRow(
                         l.name,
-                        value = "${rubText(l.monthlyPaymentAt(state.asOf))}\u00A0₽ в месяц · остаток ${rubText(left)}\u00A0₽",
+                        // Платёж из снимка: у дифференцированного это строка графика, а не поле профиля.
+                        value = if (payment != null) {
+                            rubText(payment) + "\u00A0₽ в месяц" + leftWords
+                        } else {
+                            "сумма не рассчитана"
+                        },
                         onClick = { open(Section.Loan(l.id.v)) },
                         wide = true,
                     )
@@ -395,18 +410,23 @@ private fun CardsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
         val allIds = all.map { it.id.v }
         val cards = all.filter { it.kind == Account.Kind.CREDIT_CARD }
         if (cards.isEmpty()) KitLabel("нет")
+        val snapshot = state.financeSnapshot
+        val model = remember(snapshot) { snapshot?.let(::dataScreenModel) }
         val cardIds = cards.map { it.id.v }
         cards.forEachIndexed { index, c ->
             key(c.id.v) {
                 DragRow(c.name, index, "display-handle-cards-" + index, onMove = { delta ->
                     reorderDisplayList(state, DisplayList.ACCOUNTS, allIds, index, delta, subsetIds = cardIds)
                 }) {
-                    val money = state.engine?.cardMoneyOn(c, state.asOf)
+                    val money = model?.cardNumbers(c.id)
                     KitRow(
                         c.name,
                         // То же число, что в карточке карты и на главном, названное коротко тем же словом.
-                        value = "долг " + rubText(money?.debt ?: c.debt) + "\u00A0₽, доступно " +
-                            rubText(money?.freeLimit ?: com.wolfpaw.consigliere.core.Kop(c.limit.v - c.debt.v)) + "\u00A0₽",
+                        value = if (money != null) {
+                            "долг " + rubText(money.debt) + "\u00A0₽, доступно " + rubText(money.available) + "\u00A0₽"
+                        } else {
+                            "сумма не рассчитана"
+                        },
                         onClick = { open(Section.Card(c.id.v)) },
                         wide = true,
                     )
@@ -424,6 +444,9 @@ private fun AccountsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
         if (accounts.isEmpty()) {
             KitLabel("нет")
         } else {
+            // Свои деньги счетов и долг карт на дату снимка: один результат на всех экранах.
+            val snapshot = state.financeSnapshot
+            val model = remember(snapshot) { snapshot?.let(::dataScreenModel) }
             val accountIds = accounts.map { it.id.v }
             accounts.forEachIndexed { index, a ->
                 val card = a.kind == Account.Kind.CREDIT_CARD
@@ -431,21 +454,20 @@ private fun AccountsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                     DragRow(a.name, index, "display-handle-accounts-" + index, onMove = { delta ->
                         reorderDisplayList(state, DisplayList.ACCOUNTS, accountIds, index, delta)
                     }) {
-                        val money = if (card) state.engine?.cardMoneyOn(a, state.asOf) else null
+                        val money = if (card) model?.cardNumbers(a.id) else null
+                        val own = if (card) null else model?.accountOwn(a.id)
                         // Дата сверки у каждого счёта своя: по ней видно, какому остатку верить.
                         val seen = p.observationsOf(a.id).lastOrNull()?.date
                         // Валюта на экране знаком, а не кодом (`B-528`): «100 000 ₽», как в листе счетов.
                         val sign = com.wolfpaw.consigliere.core.signOf(a.currency)
                         val amount = when {
                             money != null -> "долг " + rubText(money.debt) + "\u00A0" + sign
-                            else -> rubText(a.balance) + "\u00A0" + sign
+                            own != null -> rubText(own) + "\u00A0" + sign
+                            else -> "сумма не рассчитана"
                         }
-                        // Сколько из денег счёта вложено: вложение это часть остатка (B-406).
-                        val invested = state.engine?.investedOn(a.id)?.invested ?: com.wolfpaw.consigliere.core.Kop(0)
-                        val investedWords = if (invested.v > 0L) " · из них вложено " + rubText(invested) else ""
                         KitRow(
                             a.name,
-                            value = amount + investedWords + " · " +
+                            value = amount + " · " +
                                 (seen?.let { "сверен " + com.wolfpaw.consigliere.ui.screens.money.dateText(it) }
                                     ?: "не сверялся"),
                             onClick = { open(if (card) Section.Card(a.id.v) else Section.Account(a.id.v)) },
@@ -499,7 +521,10 @@ private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
         if (ids.isEmpty()) {
             KitLabel("нет · траты и доходы по расписанию")
         } else {
-            val horizon = state.engine?.months?.last()?.last ?: state.asOf
+            // Горизонт тот же, что у снимка: серии ищутся только в посчитанных месяцах.
+            val snapshot = state.financeSnapshot
+            val model = remember(snapshot) { snapshot?.let(::dataScreenModel) }
+            val horizon = model?.horizon ?: state.asOf
             val shown = ids.mapNotNull { id ->
                 (activeVersion(p.seriesVersions, id, state.asOf) ?: p.seriesFirstVersion(id))?.let { id to it }
             }
@@ -728,7 +753,7 @@ internal sealed interface Section {
     data object MONTH_REPORT : Section
     data object CURRENCIES : Section
     data object INVEST : Section
-    data object V09 : Section
+    data object Finance : Section
     data object PROFILES : Section
 
     /** Одна из пяти главных частей: свой экран со своими карточками. */

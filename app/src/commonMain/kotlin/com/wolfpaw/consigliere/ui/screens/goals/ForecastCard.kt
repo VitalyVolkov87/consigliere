@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.CapitalMonth
+import com.wolfpaw.consigliere.core.finance.FinanceCapitalMonth
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
@@ -46,7 +46,7 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 /**
  * Прогноз капитала линией (решение владельца 03.12, `B-285`): линия вместо строк 5/10/20 лет.
  *
- * Своего расчёта здесь нет: точки приходят из серии капитала `Engine.capital`, той же, что стоит
+ * Своего расчёта здесь нет: точки приходят из серии капитала `FinanceSnapshot.capital`, той же, что стоит
  * на карточке «Капитал». Горизонт выбирает только длину линии и число на ней; ничего не пересчитывается.
  *
  * `[СЛОВА]` ««Цели»: прогноз линией с горизонтами 5/10/20.»
@@ -64,24 +64,24 @@ internal const val FORECAST_DEFAULT_YEARS: Int = 5
  * План может быть короче горизонта: тогда возвращается весь план, а не выдуманные месяцы.
  * Пустая серия даёт пустую линию, и карточка не рисует ложный ноль.
  */
-internal fun forecastLine(capital: List<CapitalMonth>, years: Int): List<CapitalMonth> {
+internal fun forecastLine(capital: List<FinanceCapitalMonth>, years: Int): List<FinanceCapitalMonth> {
     if (capital.isEmpty() || years <= 0) return emptyList()
     val last = minOf(years * 12, capital.lastIndex)
     return capital.subList(0, last + 1)
 }
 
 /** План короче выбранного горизонта: линия кончается раньше срока. */
-internal fun forecastEnded(line: List<CapitalMonth>, years: Int): Boolean =
+internal fun forecastEnded(line: List<FinanceCapitalMonth>, years: Int): Boolean =
     line.isNotEmpty() && line.size < years * 12 + 1
 
 /** Сумма на конце линии: рубли без копеек, как на карточке «Капитал». */
-internal fun forecastValue(end: CapitalMonth): String = rubRoundText(end.capital) + "\u00A0₽"
+internal fun forecastValue(end: FinanceCapitalMonth): String = rubRoundText(end.capital) + "\u00A0₽"
 
 /**
  * Подпись под числом: «на конец декабря 2031 года», а когда план короче срока,
  * «план кончается на октябрь 2046»: обещать месяц, которого в плане нет, нельзя.
  */
-internal fun forecastCaption(end: CapitalMonth, ended: Boolean): String =
+internal fun forecastCaption(end: FinanceCapitalMonth, ended: Boolean): String =
     if (ended) {
         "план кончается на " + monthTitle(end.ym.m) + " " + end.ym.y
     } else {
@@ -90,7 +90,7 @@ internal fun forecastCaption(end: CapitalMonth, ended: Boolean): String =
 
 /** Карточка прогноза: число, линия капитала до выбранного срока и три кнопки горизонта. */
 @Composable
-internal fun ForecastCard(capital: List<CapitalMonth>) {
+internal fun ForecastCard(capital: List<FinanceCapitalMonth>) {
     if (capital.isEmpty()) return
     var years by remember { mutableStateOf(FORECAST_DEFAULT_YEARS) }
     val line = remember(capital, years) { forecastLine(capital, years) }

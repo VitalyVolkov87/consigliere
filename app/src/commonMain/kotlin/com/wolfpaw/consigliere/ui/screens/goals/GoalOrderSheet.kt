@@ -20,11 +20,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.Engine
-import com.wolfpaw.consigliere.core.goal.GoalRoad
-import com.wolfpaw.consigliere.core.goal.monthsWord
+import com.wolfpaw.consigliere.core.finance.FinanceGoalRoad
+import com.wolfpaw.consigliere.core.finance.FinanceGoalStatus
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.LoanQueue
@@ -107,12 +106,13 @@ fun GoalOrderSheet(
                     KitTitle("Вне целей досрочного погашения")
                     KitLabel("Кредит вне цели в ленту не входит: его платёж идёт по графику в обязательных.")
                     unqueued.forEach { loan ->
-                        // Остаток берётся у движка на сегодня и до копейки: в профиле лежит число
+                        // Остаток берётся у снимка на сегодня и до копейки: в профиле лежит число
                         // с прошлой сверки, а округление до рублей расходилось с карточкой кредита (`B-474`).
-                        val left = loanLeftOn(state.engine, loan, state.asOf)
+                        // У заблокированного снимка число не подставляется: оно неизвестно.
+                        val left = loanLeftOn(state.financeSnapshot, loan)
                         MoneyRow(
                             label = loan.name,
-                            value = rubText(left) + " ₽",
+                            value = if (left == null) "сумма не рассчитана" else rubText(left) + " ₽",
                             tag = "order-unqueued-" + loan.id.v,
                         )
                     }
@@ -180,7 +180,7 @@ internal fun move(state: AppState, order: List<String>, index: Int, delta: Int) 
 internal fun stepTitleOf(state: AppState, key: String): String {
     val profile = state.profile ?: return key
     return when {
-        key == "cushion" -> "Подушка на " + profile.cushionMonths + " " + monthsWord(profile.cushionMonths)
+        key == "cushion" -> "Подушка на " + profile.cushionMonths + " " + goalMonthsWord(profile.cushionMonths)
         key == "savings" -> "Накопления"
         key.startsWith("queue:") ->
             profile.loanQueues.firstOrNull { "queue:" + it.id == key }?.name ?: "Досрочное погашение"
@@ -195,10 +195,10 @@ internal fun stepTitleOf(state: AppState, key: String): String {
 }
 
 /** Подпись строки порядка числами: остаток на сегодня и дата закрытия по дороге. */
-internal fun orderStepWords(road: GoalRoad?, key: String): String {
+internal fun orderStepWords(road: FinanceGoalRoad?, key: String): String {
     val step = road?.step(key)
     if (step == null) return "пока не получает · дата не считается"
-    if (step.status == com.wolfpaw.consigliere.core.goal.GoalStatus.DONE) return "набрано"
+    if (step.status == FinanceGoalStatus.DONE) return "набрано"
     val date = step.closedAt
         ?.let { "закроется в " + monthTitlePrepositional(it.m) + " " + it.y }
         ?: "дата не считается"
@@ -234,7 +234,7 @@ internal fun OrderStepCard(
             DragHandle(title, index, stepPx) { delta -> move(state, order, index, delta) }
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                 KitTitle(title)
-                KitLabel(orderStepWords(state.engine?.goalRoad, key))
+                KitLabel(orderStepWords(state.financeSnapshot?.goalRoad, key))
             }
             Box(
                 Modifier
@@ -266,7 +266,7 @@ internal fun StepActionsSheet(
     ExplainSheet("Действия", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitTitle(stepTitleOf(state, key))
-            KitLabel(orderStepWords(state.engine?.goalRoad, key))
+            KitLabel(orderStepWords(state.financeSnapshot?.goalRoad, key))
             if (index > 0) {
                 KitRow("Выше", Modifier.testTag("order-action-up"), onClick = { move(state, order, index, -1) })
             }
@@ -289,14 +289,14 @@ internal fun StepActionsSheet(
 }
 
 /**
- * Остаток кредита на сегодня для листов цели (`B-474`): считает движок, и до копейки.
+ * Остаток кредита на сегодня для листов цели (`B-474`): считает снимок, и до копейки.
  *
  * В профиле лежит остаток с прошлой сверки, а не на сегодня, и раньше он ещё округлялся до рублей:
- * карточка кредита показывала 840 121,91, а «Порядок целей» 887 807. Движка нет (профиль ещё
- * не посчитан) - остаётся число из профиля, чтобы экран не был пустым.
+ * карточка кредита показывала 840 121,91, а «Порядок целей» 887 807. У заблокированного снимка
+ * или без кредита число неизвестно и не подменяется числом из профиля: экран пишет слова.
  */
-internal fun loanLeftOn(engine: Engine?, loan: Loan, asOf: Date): Kop =
-    engine?.loanBalanceOn(loan.id, asOf) ?: loan.balance
+internal fun loanLeftOn(snapshot: FinanceSnapshot?, loan: Loan): Kop? =
+    snapshot?.takeUnless { it.blocked }?.loans?.firstOrNull { it.id == loan.id }?.balanceOn
 
 /**
  * Форма цели «Досрочное погашение»: имя, список кредитов и порядок внутри (схема 59, `B-555`).
@@ -352,8 +352,8 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
                     }
                     Column(Modifier.weight(1f)) {
                         KitLabel(loan.name, color = Kit.Text)
-                        val left = loanLeftOn(state.engine, loan, state.asOf)
-                        KitLabel(rubText(left) + " ₽ остаток")
+                        val left = loanLeftOn(state.financeSnapshot, loan)
+                        KitLabel(if (left == null) "остаток не рассчитан" else rubText(left) + " ₽ остаток")
                         if (other != null && loan.id !in picked) {
                             KitLabel("сейчас в цели «" + other.name + "»: при выборе перейдёт сюда")
                         }

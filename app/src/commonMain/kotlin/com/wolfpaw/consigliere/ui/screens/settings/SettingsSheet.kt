@@ -23,7 +23,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.DeductionRule
+import com.wolfpaw.consigliere.core.finance.FinanceDeductionRule
+import com.wolfpaw.consigliere.core.finance.financeRemainderReason
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.MortgageDeduction
@@ -80,7 +81,7 @@ fun SettingsSheet(
     onProfiles: () -> Unit = {},
     onLevel: () -> Unit = {},
     onRemainder: () -> Unit = {},
-    onV09: () -> Unit = {},
+    onFinance: () -> Unit = {},
     /**
      * Заголовок с кнопкой назад. У вкладки «Настройки» его нет: вкладки это верхний уровень,
      * полоса разделов уже показывает, где человек, а назад ведут нижние вкладки и системная кнопка.
@@ -102,6 +103,8 @@ fun SettingsSheet(
     var rateCalendar by remember { mutableStateOf(false) }
     // Подтверждение раннего «Начала расчёта» живёт на уровне листа: KitConfirm рисуется поверх содержимого.
     var startAsk by remember { mutableStateOf<YearMonth?>(null) }
+    // Подтверждение явного переноса профиля на 0.9 тоже рисуется поверх листа (B-757).
+    var financeConfirm by remember { mutableStateOf(false) }
 
     ExplainSheet("Настройки", onClose, compact = !showHeader) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
@@ -122,8 +125,11 @@ fun SettingsSheet(
             LevelCard(state, onLevel, onRemainder)
             StartDateCard(state, onConfirmEarlier = { startAsk = it })
             KitCard {
-                KitRow("Расчёт 0.9", Modifier.testTag("v09-open"), onClick = onV09)
-                KitLabel("Расчёт 0.9 по ТЗ 2.0: предел месяца, сверка и доли. Его числа теперь на экранах «Деньги» и «План». Прошлые месяцы пока прежние.")
+                KitRow("Расчёт месяца", Modifier.testTag("finance-open"), onClick = onFinance)
+                KitLabel("Расчёт по ТЗ 2.0: предел месяца, сверка, доли и конец месяца из одного снимка профиля. Экран ничего не пересчитывает.")
+            }
+            if (state.financeMigrationAllowed) {
+                FinanceMigrationCard(state, onAsk = { financeConfirm = true })
             }
             KitCard {
                 KitTitle("Тема")
@@ -350,7 +356,7 @@ fun SettingsSheet(
                         onPick = { id -> state.edit { p -> p.copy(deduction = p.deduction.copy(account = id)) } },
                     )
                     KitLabel("Деньги приходят на выбранный счёт. По умолчанию это «Наличные».")
-                    val years = state.engine?.deductionYears.orEmpty()
+                    val years = state.financeSnapshot?.deductionYears.orEmpty()
                     val next = years.firstOrNull { it.refund.v > 0L }
                     if (next != null) {
                         KitRow(
@@ -381,10 +387,10 @@ fun SettingsSheet(
                         "Осталось предела: " +
                             rubText(
                                 com.wolfpaw.consigliere.core.Kop(
-                                    (DeductionRule.RETURN_CAP.v - d.used.v).coerceAtLeast(0L),
+                                    (FinanceDeductionRule.RETURN_CAP.v - d.used.v).coerceAtLeast(0L),
                                 ),
                             ) +
-                            "\u00A0₽ из " + rubText(DeductionRule.RETURN_CAP) + "\u00A0₽.",
+                            "\u00A0₽ из " + rubText(FinanceDeductionRule.RETURN_CAP) + "\u00A0₽.",
                     )
                     usedProblem?.let {
                         Text(
@@ -565,6 +571,22 @@ fun SettingsSheet(
         )
     }
 
+    if (financeConfirm) {
+        KitConfirm(
+            tag = "finance-migrate-confirm",
+            title = "Перенести профиль на 0.9?",
+            sub = "Файл профиля и журнал записей будут переписаны на схеме 0.9. Перед записью старые файлы сохранятся в отдельном снимке. При сбое файлы вернутся из снимка, профиль останется прежним.",
+            confirmTag = "finance-migrate-confirm-ok",
+            cancelTag = "finance-migrate-confirm-cancel",
+            confirmText = "Перенести",
+            onCancel = { financeConfirm = false },
+            onConfirm = {
+                financeConfirm = false
+                state.migrateFinance()
+            },
+        )
+    }
+
 }
 
 /**
@@ -695,7 +717,7 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
                     "сверки 31 января на счетах 30 000 ₽, на февраль выйдет 2 727,27 ₽ в месяц, а не 30 000 ₽ сразу."
             },
         )
-        val month = state.engine?.plan?.firstOrNull { it.ym == state.asOf.ym }
+        val month = state.financeSnapshot?.months?.firstOrNull { it.ym == state.asOf.ym }
         if (month != null) {
             KitRow(
                 "Минимальный остаток на жизнь",
@@ -710,7 +732,7 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
             value = remainderPolicyLabel(p.remainderPolicy),
             onClick = onRemainder,
         )
-        KitLabel(remainderHint(p.remainderPolicy, state.engine?.remainder?.reason, p.prepayDay))
+        KitLabel(remainderHint(p.remainderPolicy, financeRemainderReason(p), p.prepayDay))
         KitLabel("Что закреплено, свободные траты или сумма на цели, решает карточка «Деньги месяца» в «Целях».")
     }
 }

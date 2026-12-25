@@ -58,19 +58,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.AccountEstimate
-import com.wolfpaw.consigliere.core.engine.CashLine
-import com.wolfpaw.consigliere.core.engine.Flow
-import com.wolfpaw.consigliere.core.engine.FlowKind
-import com.wolfpaw.consigliere.core.engine.MonthPart
-import com.wolfpaw.consigliere.core.engine.MoneyView
-import com.wolfpaw.consigliere.core.engine.Spendable
-import com.wolfpaw.consigliere.core.engine.TransferMove
-import com.wolfpaw.consigliere.core.engine.cardGraceDue
-import com.wolfpaw.consigliere.core.engine.spendableOn
+import com.wolfpaw.consigliere.core.finance.FinanceOptionStatus
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
-import com.wolfpaw.consigliere.core.engine.cashHint
-import com.wolfpaw.consigliere.core.engine.unboundOf
+import com.wolfpaw.consigliere.core.finance.financePeriodSpend
+import com.wolfpaw.consigliere.core.finance.financeUnboundOf
 import com.wolfpaw.consigliere.core.rubEquivalent
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Op
@@ -80,6 +71,7 @@ import com.wolfpaw.consigliere.core.model.OneOffId
 import com.wolfpaw.consigliere.core.model.OneOffKind
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Tab
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.categories.categoryColor
 import com.wolfpaw.consigliere.ui.categories.categoryGlyph
 import com.wolfpaw.consigliere.ui.kit.CategoryIcon
@@ -127,17 +119,20 @@ import com.wolfpaw.consigliere.ui.screens.data.Section
  */
 @Composable
 fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
-    val now = state.money()
+    val snapshot = state.financeSnapshot
+    val ym = shiftedMonthOf(snapshot, state.asOf, state.monthShift)
+    val now = remember(snapshot, state.profile, state.asOf, ym) {
+        moneyViewOf(snapshot, state.profile, state.asOf, ym)
+    }
     if (now == null) {
-        EmptyMoney(state)
+        EmptyMoney(state, snapshot, ym)
         return
     }
+    val snapshotMonths = remember(snapshot, state.profile) { monthBudgetsOf(snapshot, state.profile) }
     // Главное число: сколько действительно можно потратить до ближайшего прихода.
-    // Считает движок; экран только печатает его и показывает состав.
-    val spendable = remember(state.plan, state.asOf, state.engine, now.v09) {
-        // Месяц 0.9: сколько можно потратить, говорят его предел и доли. Старый перехват
-        // с кредитки и его ограничение деньгами к новому расчёту ещё не переведены.
-        if (now.v09) null else state.engine?.spendableOn(state.asOf)
+    // Его считает чистый снимок, экран только печатает число и показывает состав.
+    val spendable = remember(snapshot, state.profile, state.asOf, now.ym) {
+        if (now.ym == state.asOf.ym) spendableOn(snapshot, state.profile, state.asOf) else null
     }
     // Выбор периода, раскрытые дни, прокрутка и отмена живут в состоянии: правка профиля
     // пересчитывает план, экран на миг уходит с композиции, и место человека не должно теряться.
@@ -173,7 +168,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     var warnCard by remember { mutableStateOf<WarnCard?>(null) }
     // Экран привязки записей к счёту: одна дверь для «дохода не привязан» и «записей без счёта».
     var attachOpen by remember { mutableStateOf(false) }
-    var shortTransfer by remember { mutableStateOf<com.wolfpaw.consigliere.core.engine.AccountShort?>(null) }
+    var shortTransfer by remember { mutableStateOf<AccountShort?>(null) }
+    // Новый перевод из диспетчера 0.9: донор, получатель, сумма и дата уже выбраны.
+    var dispatchTransfer by remember { mutableStateOf<FinanceDispatchTransferDraft?>(null) }
     var restMove by remember { mutableStateOf<RestTransfer?>(null) }
     // Настроек в шапке больше нет: лист живёт в разделе «Данные» (решение владельца 29.11, B-119).
     var searchOpen by remember { mutableStateOf(false) }
@@ -199,13 +196,71 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // Записи без счёта (решение владельца 30.11, `B-156`): сводка считается один раз на профиль,
     // а не на каждый кадр: в большом профиле это 10 000 разовых операций.
     val unbound = remember(state.profile, state.asOf.ym) {
-        state.profile?.let { unboundOf(it, state.asOf.ym) } ?: com.wolfpaw.consigliere.core.engine.Unbound(emptyList())
+        state.profile?.let { financeUnboundOf(it, state.asOf.ym) } ?: com.wolfpaw.consigliere.core.finance.FinanceUnbound(emptyList())
+    }
+    // Блок «Что сделать» 0.9: карточки пополнения строятся из уже посчитанной нехватки на счетах.
+    // Прошлый месяц не советуем: он уже прожит. Деньги, дату и донора экран не пересчитывает.
+    // Диспетчер отвечает из плана на сегодня; его карточки показываем в текущем месяце.
+    // Если мост недоступен, остаётся прежний источник нехватки, чтобы блок не исчезал молча.
+    val financeDispatch = state.financeDispatchResult
+    val financeAccounts = remember(state.profile) {
+        state.profile?.accounts.orEmpty().associate { it.id.v to it.name }
+    }
+    val financeCards = remember(now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
+        if (!now.finance || now.isPast) {
+            emptyList()
+        } else if (financeDispatch != null && now.ym == now.today.ym) {
+            FinanceDispatchActions.cards(financeDispatch, financeAccounts)
+        } else {
+            financeShortActionCards(now.shorts)
+        }
+    }
+    // Карточка диспетчера открывает только свой источник. Старые карточки нехватки
+    // по-прежнему находят свой AccountShort по financeTopUpId.
+    fun openDispatchTopUp(card: FinanceActionCard) {
+        val action = financeDispatch?.let { FinanceDispatchActions.find(it, card, financeAccounts) }
+        val draft = action?.topUpDraft()
+        if (draft != null) {
+            dispatchTransfer = draft
+        } else {
+            now.shorts.firstOrNull { financeTopUpId(it) == card.id }?.let { shortTransfer = it }
+        }
+    }
+    fun openDispatchFlow(card: FinanceActionCard) {
+        val action = financeDispatch?.let { FinanceDispatchActions.find(it, card, financeAccounts) }
+        action?.paymentFlow()?.let { flowInfo = it }
+    }
+    // «Скрыть напоминание»: закрывается только своё напоминание в памяти экрана.
+    // Это не оплата и не запись профиля; чужой или устаревший ID ничего не меняет.
+    fun dismissDispatchReminder(card: FinanceActionCard) {
+        val action = financeDispatch?.let { FinanceDispatchActions.find(it, card, financeAccounts) }
+        val reminderId = action?.dismissReminderId() ?: return
+        state.financeDismissReminder(reminderId)
+    }
+    // «Запланировать перевод»: SCHEDULE-вариант пишется в AppState (schedule + будущий перевод).
+    // Если вариант уже неактуален или запись не прошла, остаётся существующий лист перевода.
+    fun scheduleDispatchTransfer(card: FinanceActionCard) {
+        val option = financeDispatch?.let { financeDispatchOptionFor(it, card) }
+        if (option != null && state.financeSchedule(option) !is SaveOutcome.Failed) return
+        openDispatchTopUp(card)
+    }
+    fun openDispatchMove(card: FinanceActionCard) {
+        val action = financeDispatch?.let { FinanceDispatchActions.find(it, card, financeAccounts) }
+        // «Перенести перевод»: меняется дата той же записи профиля (moveEarlier).
+        // Если вариант не подошёл или не записался, остаётся существующий лист правки записи.
+        val option = financeDispatch?.options?.firstOrNull {
+            it.status == FinanceOptionStatus.MOVE_EARLIER && action?.transferId != null &&
+                it.transferId == action.transferId
+        }
+        if (option != null && state.financeMoveEarlier(option) !is SaveOutcome.Failed) return
+        val opId = action?.plannedOpId()
+        editOp = opId?.let { id -> state.profile?.ops?.firstOrNull { it.id.v == id } }
     }
     // Любой открытый лист закрывает главное: под ним ни дерева доступности, ни клавиатурного
     // фокуса (`B-171`, `B-189`). Окна подтверждения сюда не входят: они живут поверх листа
     // и закрывают его только на время вопроса.
     val sheetOpen = opOpen || accountsOpen || attachOpen || restMove != null ||
-        setAsideOpen || warnCard != null || shortTransfer != null || searchOpen ||
+        setAsideOpen || warnCard != null || shortTransfer != null || dispatchTransfer != null || searchOpen ||
         editOp != null || flowInfo != null || slipOf != null ||
         seriesEdit != null || explain != null || repayOpen
     // Фокус снимается с кнопки закрытого слоя: лист это новый уровень, и человек с клавиатурой
@@ -227,12 +282,12 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             },
             onDragEnd = {
                 when (monthSwipeShift(dragX, threshold)) {
-                    1 -> if (state.canNextMonth) {
+                    1 -> if (hasNextMonth(snapshot, now.ym)) {
                         state.monthShift += 1
                         pickPart(null)
                         state.moneyPastOpen = false
                     }
-                    -1 -> if (state.canPrevMonth) {
+                    -1 -> if (hasPrevMonth(snapshot, now.ym)) {
                         state.monthShift -= 1
                         pickPart(null)
                         state.moneyPastOpen = false
@@ -253,6 +308,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             MoneyHeader(
                 state,
                 now,
+                canPrev = hasPrevMonth(snapshot, now.ym),
+                canNext = hasNextMonth(snapshot, now.ym),
                 onBack = { pickPart(null); state.moneyPastOpen = false },
                 onToday = {
                     state.monthShift = 0
@@ -267,34 +324,55 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         val feed = moneyFeed(now, pastOpen)
         val showBlank = state.profile?.let { isBlankProfile(it) } == true
         // Отчёт по тратам периода считается здесь один раз: он же решает, стоять ли карточке.
-        val engine = state.engine
         val spendPart = sel?.let { now.parts.getOrNull(it) }
         val spendFrom = spendPart?.start ?: now.ym.first
         val spendTo = spendPart?.end ?: now.ym.last
-        val spendReport = remember(engine, spendFrom, spendTo) { engine?.periodSpend(spendFrom, spendTo) }
+        val spendProfile = state.profile
+        val spendReport = remember(spendProfile, spendFrom, spendTo, state.asOf) {
+            spendProfile?.let { financePeriodSpend(it, spendFrom, spendTo, state.asOf) }
+        }
         val spend = spendReport?.takeIf { it.rows.isNotEmpty() }?.let { SpendCardData(spendFrom, spendTo, it) }
         // В прошедшем месяце советовать бессмысленно: человек уже жил этот месяц.
+        val errors = snapshot?.gaps.orEmpty().filter { it.blocking }.map { gap ->
+            gap.detail.ifBlank { gap.code.name }
+        }
         val tips = if (now.isPast) emptyList() else tipTexts(
             over = if (now.containsToday(now.partIndex)) -now.left(now.partIndex) else Kop(0),
-            errors = engine?.reconciliation?.errors.orEmpty(),
+            errors = errors,
             short = now.month.short,
             levelAbove = now.levelAboveCapacity,
             levelGap = now.levelGap,
         )
-        // Отложенное месяца и платежи по счетам: числа для ленты предупреждений. Считает движок,
+        // Отложенное месяца и платежи по счетам: числа для ленты предупреждений. Всё из снимка,
         // экран только показывает: второго расчёта нет.
-        val setAsideForWarn = setAsideView(state.plan, now.ym)?.month?.setAside ?: Kop(0)
+        val setAsideForWarn = setAsideView(snapshotMonths, now.ym)?.month?.setAside ?: Kop(0)
         // Месячный платёж счёта берётся из месяца его нехватки: нехватка в следующем месяце
         // не должна показывать ноль только потому, что в текущем месяце платежей нет.
-        val payByAccount = remember(state.plan, now.ym) {
+        val payByAccount = remember(snapshot, state.profile, now.ym) {
             val out = HashMap<com.wolfpaw.consigliere.core.model.AccountId, Kop>()
             now.shorts.forEach { s ->
-                val m = state.plan.firstOrNull { it.ym == s.date.ym }
-                out[s.account] = Kop(
-                    m?.obligations.orEmpty().filter { it.account == s.account }.sumOf { it.amount.v },
-                )
+                val m = monthPaymentsByAccount(snapshot, state.profile, s.date.ym)
+                out[s.account] = m[s.account] ?: Kop(0)
             }
             out
+        }
+        val fundedAccounts = remember(snapshot, state.profile, state.asOf) {
+            fundedAccountsOf(snapshot, state.profile, state.asOf)
+        }
+        val cardConsents = remember(snapshot, state.profile, now.ym, now.today.ym) {
+            if (snapshot == null || snapshot.blocked || now.ym != now.today.ym) {
+                emptyList()
+            } else {
+                snapshot.cardPayments
+                    .filter { it.automatic && it.needsConsent && it.date >= state.asOf && it.ref !in state.cardMinApproved }
+                    .map { payment ->
+                    CardMinConsent(
+                        payment = payment,
+                        cardName = state.profile?.accounts?.firstOrNull { it.id == payment.cardId }?.name
+                            ?: payment.cardId.v,
+                    )
+                }
+            }
         }
         // Слова владельца 09.12: «Категории трат» стоят прямо над лентой «Декабрь по дням».
         // Порядок блоков задаёт одна функция: экран его не переставляет (`B-505`).
@@ -376,6 +454,23 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     onPlanRepay = { repayOpen = true },
                 )
             }
+            if (financeCards.isNotEmpty()) {
+                item {
+                    FinanceActionsBlock(
+                        state = FinanceActionsState.Ready(FinanceActionsContent(cards = financeCards)),
+                        callbacks = FinanceActionsCallbacks(
+                            onTopUp = { card -> openDispatchTopUp(card) },
+                            onScheduleTopUp = { card -> openDispatchTopUp(card) },
+                            onScheduleTransfer = { card -> scheduleDispatchTransfer(card) },
+                            onPayManual = { card -> openDispatchFlow(card) },
+                            onCheckPayment = { card -> openDispatchFlow(card) },
+                            onMoveEarlier = { card -> openDispatchMove(card) },
+                            onDismiss = { card -> dismissDispatchReminder(card) },
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             // Единственная запись стоит сразу под бюджетом: её видно на первом кадре, не листая ленту.
             item {
                 KitButton(
@@ -407,13 +502,14 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                             shorts = monthShorts,
                             // Обеспеченность считает движок: доход ИЛИ перевод, в том числе
                             // по расписанию (слова владельца 05.12, `B-313`).
-                            fundedAccounts = engine?.fundedAccounts.orEmpty(),
+                            fundedAccounts = fundedAccounts,
                             payByAccount = payByAccount,
                             unbound = unbound,
-                            belowMin = engine?.belowMinFree().orEmpty().filter { it.ym >= now.ym },
-                            grace = if (graceShownFor(now.ym, now.today.ym)) engine?.cardGraceDue().orEmpty() else emptyList(),
+                            belowMin = belowMinFreeOf(snapshot, state.profile).filter { it.ym >= now.ym },
+                            grace = if (graceShownFor(now.ym, now.today.ym)) cardGraceDueOf(snapshot) else emptyList(),
+                            cardConsents = cardConsents,
                         ),
-                        plan = state.plan,
+                        plan = snapshotMonths,
                         ym = now.ym,
                         onCard = { warnCard = it },
                         onSetAside = { setAsideOpen = true },
@@ -485,6 +581,19 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             onTyping = onTyping,
         ) { restMove = null }
     }
+    dispatchTransfer?.let { draft ->
+        OpSheet(
+            state,
+            state.asOf,
+            startType = OpType.TRANSFER,
+            startFrom = draft.from,
+            startTo = draft.to,
+            startAmount = draft.amount,
+            startDay = draft.date,
+            onSaved = { state.moneyUndo = it },
+            onTyping = onTyping,
+        ) { dispatchTransfer = null }
+    }
     if (accountsOpen) AccountsListSheet(
         state = state,
         now = now,
@@ -494,12 +603,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         onTransferTo = { id ->
             accountsOpen = false
             val acc = state.profile?.accounts?.firstOrNull { it.id == id }
-            val monthly = com.wolfpaw.consigliere.core.Kop(
-                state.plan.firstOrNull { it.ym == now.ym }?.obligations.orEmpty()
-                    .filter { it.account == id }
-                    .sumOf { it.amount.v },
-            )
-            shortTransfer = com.wolfpaw.consigliere.core.engine.AccountShort(
+            val monthly = monthPaymentsByAccount(snapshot, state.profile, now.ym)[id]
+                ?: com.wolfpaw.consigliere.core.Kop(0)
+            shortTransfer = AccountShort(
                 account = id,
                 name = acc?.name.orEmpty(),
                 date = state.asOf,
@@ -521,11 +627,11 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             startDay = repayDate,
         ) { repayOpen = false }
     }
-    if (setAsideOpen) SetAsideSheet(state.plan, now.ym) { setAsideOpen = false }
+    if (setAsideOpen) SetAsideSheet(snapshotMonths, now.ym) { setAsideOpen = false }
     warnCard?.let { card ->
         WarnPage(
             card = card,
-            plan = state.plan,
+            plan = snapshotMonths,
             ym = now.ym,
             onTransfer = { short ->
                 warnCard = null
@@ -539,6 +645,10 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             onAttach = {
                 warnCard = null
                 attachOpen = true
+            },
+            onCardMinApprove = { ref ->
+                state.approveCardMin(ref)
+                warnCard = null
             },
             onClose = { warnCard = null },
         )
@@ -701,6 +811,8 @@ internal fun monthSwipeShift(dragX: Float, threshold: Float): Int = when {
 private fun MoneyHeader(
     state: AppState,
     now: MoneyView,
+    canPrev: Boolean,
+    canNext: Boolean,
     onBack: () -> Unit,
     onToday: () -> Unit,
 ) {
@@ -711,8 +823,8 @@ private fun MoneyHeader(
     ) {
         moneyHeaderSlots().forEach { slot ->
             when (slot) {
-                MoneyHeaderSlot.PREV -> KitIconButton(KitIcon.LEFT, "Прошлый месяц", enabled = state.canPrevMonth) {
-                    if (state.canPrevMonth) {
+                MoneyHeaderSlot.PREV -> KitIconButton(KitIcon.LEFT, "Прошлый месяц", enabled = canPrev) {
+                    if (canPrev) {
                         state.monthShift -= 1
                         onBack()
                     }
@@ -739,8 +851,8 @@ private fun MoneyHeader(
                     // лучше, чем «Сентябрь 20…» без года.
                     maxLines = 2,
                 )
-                MoneyHeaderSlot.NEXT -> KitIconButton(KitIcon.RIGHT, "Следующий месяц", enabled = state.canNextMonth) {
-                    if (state.canNextMonth) {
+                MoneyHeaderSlot.NEXT -> KitIconButton(KitIcon.RIGHT, "Следующий месяц", enabled = canNext) {
+                    if (canNext) {
                         state.monthShift += 1
                         onBack()
                     }
@@ -791,6 +903,42 @@ private fun LifeCard(
         }
         LifeColumns(now, shownPart, showPart, spendable, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
         MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
+        if (now.finance && currentMonth) {
+            if (now.financeOnAccounts.v > 0L) {
+                Text(
+                    "Останется на счетах: " + rubAmount(now.financeOnAccounts),
+                    modifier = Modifier.testTag("now-finance-on-accounts"),
+                    color = Kit.Text,
+                    fontSize = KitType.Label.sp,
+                )
+            }
+            if (now.financeMinShortfall.v > 0L) {
+                Text(
+                    "Не хватает до минимума на жизнь: " + rubAmount(now.financeMinShortfall),
+                    modifier = Modifier.testTag("now-finance-min-shortfall"),
+                    color = Kit.Warn,
+                    fontSize = KitType.Label.sp,
+                )
+            }
+            if (now.financeFirstGap.v > 0L) {
+                Text(
+                    "До ближайшего поступления не хватает: " + rubAmount(now.financeFirstGap),
+                    modifier = Modifier.testTag("now-finance-first-gap"),
+                    color = Kit.Warn,
+                    fontSize = KitType.Label.sp,
+                )
+            }
+            // Календарная доступность 0.9 (ТЗ 2.0, 7.4 п.5): число и дата уже в MoneyView.
+            val availability = financeAvailabilityText(now)
+            if (availability != null) {
+                Text(
+                    availability,
+                    modifier = Modifier.testTag("now-finance-availability"),
+                    color = if (now.financeGuideShortfall.v > 0L) Kit.Warn else Kit.Text,
+                    fontSize = KitType.Label.sp,
+                )
+            }
+        }
         // Исключение владельца 20.12: кредитка не свободные траты. Предупреждаем только когда
         // своих после обязательных платежей не осталось и приходится перехватить до зарплаты.
         if (currentMonth && spendable != null) SpendableWarning(spendable, onPlanRepay)
@@ -855,7 +1003,7 @@ private fun LifeColumns(
             onClick = onPickMonth,
             onAmountClick = { onExplain(ExplainTarget.MONTH) },
             tag = "now-month-column",
-            v09 = now.v09,
+            finance = now.finance,
         )
     }
     val partCell: @Composable (Modifier) -> Unit = { m ->
@@ -881,7 +1029,7 @@ private fun LifeColumns(
             onAmountClick = { onExplain(ExplainTarget.PART) },
             tag = "now-part-column",
             showSpent = !(current && selectedToday && spendable != null && spendable.isBorrowing),
-            v09 = now.v09,
+            finance = now.finance,
         )
     }
     val hint: @Composable (Modifier) -> Unit = { m ->
@@ -944,7 +1092,7 @@ private fun MoneyColumn(
     current: Boolean = false,
     onAmountClick: (() -> Unit)? = null,
     showSpent: Boolean = true,
-    v09: Boolean = false,
+    finance: Boolean = false,
 ) {
     val shape = RoundedCornerShape(Kit.RadiusSmall)
     val onPanel = selected && current
@@ -966,7 +1114,7 @@ private fun MoneyColumn(
         onPanel -> Kit.OnPeriodGood
         else -> Kit.Green
     }
-    val overrun = v09 && state == ColumnState.CURRENT && left.v < 0L
+    val overrun = finance && state == ColumnState.CURRENT && left.v < 0L
     val shownValue = if (overrun) Kop(-left.v) else left
     val shownLabel = label ?: if (overrun) "Превышение" else leftLabel(left, state)
     val talk = title + ". " + shownLabel + " " + rubAmountRound(shownValue) + ". " + spentText(spent, budget)
@@ -1019,7 +1167,7 @@ private fun MoneyColumn(
         // заполнение от потраченного к бюджету, зелёная в норме и красная при перерасходе.
         if (showSpent) {
             KitBar(
-                permille = limitPermille(spent, budget),
+                permille = moneyLimitPermille(spent, budget),
                 modifier = Modifier.padding(top = 6.dp).testTag(tag + "-limit"),
                 color = barColor,
                 track = if (onPanel) Kit.PeriodLine else Kit.Line,
@@ -1036,7 +1184,7 @@ private fun MoneyColumn(
  * для показа полосы. Перерасход упирается в 1000, отрицательное тратой не считается, а нулевой
  * бюджет полосы не имеет: делить не на что, и ноль не говорит «ничего не потрачено».
  */
-internal fun limitPermille(spent: Kop, budget: Kop): Int {
+internal fun moneyLimitPermille(spent: Kop, budget: Kop): Int {
     if (budget.v <= 0L || spent.v <= 0L) return 0
     val part = spent.v * 1_000L / budget.v
     return part.coerceIn(0L, 1_000L).toInt()
@@ -1075,7 +1223,7 @@ private fun MonthBar(now: MoneyView, onPick: (Int) -> Unit, selected: Int?) {
                 val w = maxWidth
                 Box(
                     Modifier
-                        .offset(x = (w * f - 2.dp).coerceIn(0.dp, w - 4.dp))
+                        .offset(x = (w * f - 2.dp).coerceIn(0.dp, (w - 4.dp).coerceAtLeast(0.dp)))
                         .align(Alignment.CenterStart)
                         .size(4.dp)
                         .background(Kit.Text, RoundedCornerShape(2.dp)),
@@ -1102,7 +1250,7 @@ private fun MonthBar(now: MoneyView, onPick: (Int) -> Unit, selected: Int?) {
             // в «3031» (`B-232`). Идём с конца, чтобы последний день месяца остался виден.
             val placed = mutableListOf<Float>()
             marks.asReversed().forEach { (day, f) ->
-                val x = (w * f - 8.dp).coerceIn(0.dp, w - 18.dp)
+                val x = (w * f - 8.dp).coerceIn(0.dp, (w - 18.dp).coerceAtLeast(0.dp))
                 if (placed.any { kotlin.math.abs(it - x.value) < 18f }) return@forEach
                 placed += x.value
                 Text(
@@ -1222,6 +1370,21 @@ private fun MetricsRow(now: MoneyView, onReconcile: () -> Unit) {
                 VerticalDivider()
                 Metric(Modifier.weight(1f), KitIcon.TARGET, "Накопления", now.savings)
             }
+        }
+        // Кредитка по снимку FinanceCredit: сумма только когда движок её доказал, иначе
+        // предупреждение вместо нуля. Старая оценка «лимит минус долг» остаётся строкой выше.
+        val creditLine = financeCreditText(now)
+        if (creditLine != null) {
+            Text(
+                creditLine,
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp)
+                    .testTag("now-finance-credit"),
+                color = if (now.financeCreditAvailable?.calculated == true) Kit.Text else Kit.Warn,
+                fontSize = KitType.Caption.sp,
+                lineHeight = 15.sp,
+            )
         }
         // Дата последней сверки стоит внизу блока сумм, а не отдельной строкой ниже (решение
         // владельца 30.11, `B-204`): числа и дата, которой им можно верить, читаются вместе.
@@ -1434,12 +1597,11 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
                 ) {
                     // Сумму подбирает расчёт: урезание досрочки поднимает жизнь не на свою
                     // величину, часть освободившихся денег уходит в проценты банку.
-                    val engine = state.engine
-                    if (engine == null) return@KitButton
+                    val profileForCut = state.profile ?: return@KitButton
                     busy = true
                     scope.launch {
                         val cut = withContext(Dispatchers.Default) {
-                            engine.goalCutToClose(now.ym, now.month.level)
+                            goalCutToClose(now.ym, now.month.level, profileForCut, state.asOf)
                         }
                         if (cut.v > 0L) state.edit { p -> p.withGoalCut(now.ym, cut) }
                         busy = false
@@ -1937,10 +2099,18 @@ private fun PlanBoundaryLine() {
 
 
 @Composable
-private fun EmptyMoney(state: AppState) {
+private fun EmptyMoney(state: AppState, snapshot: com.wolfpaw.consigliere.core.finance.FinanceSnapshot?, ym: com.wolfpaw.consigliere.core.YearMonth) {
+    val blocked = snapshot?.gaps?.firstOrNull { it.blocking }
+    val reason = blocked?.detail?.takeIf { it.isNotBlank() } ?: blocked?.code?.name
     Column(Modifier.fillMaxSize().padding(Kit.ScreenPad), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
         KitTitle("Пока нечего считать")
-        KitLabel("Задайте точку отсчёта и сколько денег сейчас: остальное приложение посчитает само.")
+        if (reason != null) {
+            KitLabel("Расчёт недоступен: " + reason)
+        } else if (snapshot != null && snapshot.months.none { it.ym == ym }) {
+            KitLabel("В расчётном окне " + monthTitle(ym.m) + " " + ym.y + " нет данных.")
+        } else {
+            KitLabel("Задайте точку отсчёта и сколько денег сейчас: остальное приложение посчитает само.")
+        }
         KitButton("Настроить") { state.openWizard() }
     }
 }
@@ -2129,8 +2299,8 @@ internal fun dayRange(a: Date, b: Date): String =
  * периодов в «Данных», выплаты нет и подпись остаётся по дате: выдумывать зарплату нельзя.
  */
 internal fun partTitle(
-    part: com.wolfpaw.consigliere.core.engine.MonthPart,
-    next: com.wolfpaw.consigliere.core.engine.MonthPart?,
+    part: MonthPart,
+    next: MonthPart?,
     closed: Boolean,
 ): String = when {
     closed -> "Итог " + dayRange(part.start, part.end)
@@ -2138,15 +2308,15 @@ internal fun partTitle(
     // «До зарплаты» и под ним «с 1 по 9 декабря». Так заголовок читается в два приёма.
     // Владелец 19.12: длинные «Можно потратить до …» ломали высоту строк блоков.
     next == null -> "До конца месяца\n" + partRange(part)
-    next.openedBy == com.wolfpaw.consigliere.core.engine.PartOpener.SALARY ->
+    next.openedBy == PartOpener.SALARY ->
         "До зарплаты\n" + partRange(part)
-    next.openedBy == com.wolfpaw.consigliere.core.engine.PartOpener.ADVANCE ->
+    next.openedBy == PartOpener.ADVANCE ->
         "До аванса\n" + partRange(part)
     else -> "До " + dayMonth(part.end)
 }
 
 /** Дни периода словами для второй строки заголовка: «с 1 по 9 декабря». */
-private fun partRange(part: com.wolfpaw.consigliere.core.engine.MonthPart): String =
+private fun partRange(part: MonthPart): String =
     if (part.start.m == part.end.m) {
         "с " + part.start.d + " по " + part.end.d + " " + monthName(part.end.m)
     } else {

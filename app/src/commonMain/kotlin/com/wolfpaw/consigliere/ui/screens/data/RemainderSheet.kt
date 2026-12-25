@@ -33,9 +33,8 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 @Composable
 fun RemainderSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val outcome = state.engine?.remainder
-    var choice by remember { mutableStateOf(outcome?.policy ?: profile.remainderPolicy) }
-    val reason = if (choice == profile.remainderPolicy) outcome?.reason else null
+    var choice by remember { mutableStateOf(profile.remainderPolicy) }
+    val reason = remainderSheetReason(profile, choice)
 
     ExplainSheet("Остаток месяца", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {

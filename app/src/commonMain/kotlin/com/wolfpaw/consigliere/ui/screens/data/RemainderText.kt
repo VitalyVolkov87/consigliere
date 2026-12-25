@@ -1,8 +1,10 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.RemainderReason
+import com.wolfpaw.consigliere.core.finance.FinanceRemainderReason
+import com.wolfpaw.consigliere.core.finance.financeRemainderReason
 import com.wolfpaw.consigliere.core.model.FixedSide
+import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.RemainderPolicy
 import com.wolfpaw.consigliere.ui.kit.rubText
 
@@ -67,16 +69,24 @@ internal fun remainderOutcomeHint(policy: RemainderPolicy, side: FixedSide, prep
     }
 
 /** Почему политика не работает. Причина называется словами, а не молчанием. */
-internal fun remainderReasonText(reason: RemainderReason): String = when (reason) {
-    RemainderReason.NO_LEVEL -> "Сначала задайте сумму на жизнь: от неё считается остаток."
-    RemainderReason.NO_SAVINGS_ACCOUNT ->
+internal fun remainderReasonText(reason: FinanceRemainderReason): String = when (reason) {
+    FinanceRemainderReason.NO_LEVEL -> "Сначала задайте сумму на жизнь: от неё считается остаток."
+    FinanceRemainderReason.NO_SAVINGS_ACCOUNT ->
         "Остатку нужно, куда идти: отметьте счёт накоплений в рублях."
-    RemainderReason.NO_SOURCE_ACCOUNT -> "Отметьте свободный счёт в рублях: с него пойдёт перевод."
-    RemainderReason.NO_DEBT -> "Долгов нет: досрочить нечего."
+    FinanceRemainderReason.NO_SOURCE_ACCOUNT -> "Отметьте свободный счёт в рублях: с него пойдёт перевод."
+    FinanceRemainderReason.NO_DEBT -> "Долгов нет: досрочить нечего."
 }
 
+/**
+ * Причина, которую лист остатка показывает для выбранного варианта: она относится только к
+ * сохранённой политике профиля, а не к ещё не сохранённому выбору в листе. Правило то же,
+ * что у чистого ядра, второй расчёт здесь не появляется.
+ */
+internal fun remainderSheetReason(profile: Profile, choice: RemainderPolicy): FinanceRemainderReason? =
+    if (choice == profile.remainderPolicy) financeRemainderReason(profile) else null
+
 /** Подпись под настройкой: причина, если политика не работает, иначе что она сделает. */
-internal fun remainderHint(policy: RemainderPolicy, reason: RemainderReason?, prepayDay: Int = 20): String =
+internal fun remainderHint(policy: RemainderPolicy, reason: FinanceRemainderReason?, prepayDay: Int = 20): String =
     if (reason != null) remainderReasonText(reason) else remainderPolicyHint(policy, prepayDay)
 
 /**

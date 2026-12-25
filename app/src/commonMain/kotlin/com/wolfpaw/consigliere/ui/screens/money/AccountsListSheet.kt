@@ -19,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -78,24 +77,24 @@ fun AccountsListSheet(
     var on by remember { mutableStateOf(state.asOf) }
     var dateValue by remember { mutableStateOf(dateText(on)) }
     var calendarOpen by remember { mutableStateOf(false) }
-    // «По расчёту» это число движка на дату сверки, а не остаток из профиля: иначе человек
+    // «По расчёту» это число снимка на дату сверки, а не остаток из профиля: иначе человек
     // подставляет начальную сумму и получает расхождение на всю норму месяца.
-    val estimates = remember(state.engine, on) {
-        // Движения плана входят, но подгонки под свободные деньги нет: строка показывает остаток
-        // на дату, а не долю прогноза.
-        state.engine?.accountEstimatesOn(on, allocateToPlan = false, factOnly = false)?.associateBy { it.account }.orEmpty()
+    val snapshot = state.financeSnapshot
+    val estimates = remember(snapshot, profile, on) {
+        accountEstimatesOn(snapshot, profile, on).associateBy { it.account }
     }
     val rows = remember(profile.accounts, profile.observations, on, estimates) {
         balanceRows(profile, on, estimates)
     }
     // Счёт с платежами без дохода и переводов: под оценкой стоит причина и кнопка перевода
-    // (ответ владельца 05.12, пункт 5Б). Обеспеченность считает движок.
-    val monthlyWithoutIncome = remember(state.plan, state.engine, now.ym) {
-        val funded = state.engine?.fundedAccounts.orEmpty()
-        state.plan.firstOrNull { it.ym == now.ym }?.obligations.orEmpty()
+    // (ответ владельца 05.12, пункт 5Б). Обеспеченность берётся из снимка.
+    val months = remember(snapshot, profile) { monthBudgetsOf(snapshot, profile) }
+    val monthlyWithoutIncome = remember(months, snapshot, profile, now.ym, state.asOf) {
+        val funded = fundedAccountsOf(snapshot, profile, state.asOf)
+        months.firstOrNull { it.ym == now.ym }?.obligations.orEmpty()
             .filter { it.account != null && it.account !in funded }
             .groupBy { it.account!! }
-            .mapValues { (_, objs) -> com.wolfpaw.consigliere.core.Kop(objs.sumOf { it.amount.v }) }
+            .mapValues { (_, objs) -> Kop(objs.sumOf { it.amount.v }) }
     }
     // Черновик живёт в листе: правки не попадают в профиль, пока человек не нажал «Сохранить остатки».
     val draft = remember(profile.accounts, on) { draftOf(rows) }

@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.finance.FinanceMonth
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.imports.OpsCsv
 import com.wolfpaw.consigliere.core.rubEquivalent
 import com.wolfpaw.consigliere.core.model.Op
@@ -49,13 +52,17 @@ state: AppState, onClose: () -> Unit) {
         onDispose { com.wolfpaw.consigliere.ui.FileTransfer.message = null }
     }
 
-    val engine = state.engine ?: return
     val profile = state.profile ?: return
+    val snapshot = state.financePlanSnapshot ?: return
     var year by remember { mutableStateOf(state.asOf.y) }
     var statement by remember { mutableStateOf(false) }
 
     ExplainSheet("Отчёт за год", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            if (snapshot.blocked) {
+                KitLabel("Отчёт недоступен: " + blockedReason(snapshot))
+                return@ExplainSheet
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 com.wolfpaw.consigliere.ui.kit.KitIconButton(
                     com.wolfpaw.consigliere.ui.kit.KitIcon.LEFT,
@@ -70,7 +77,7 @@ state: AppState, onClose: () -> Unit) {
                 ) { year += 1 }
             }
 
-            val months = engine.plan.filter { it.ym.y == year }
+            val months = snapshot.months.filter { it.ym.y == year }
             if (months.isEmpty()) {
                 KitLabel("За этот год плана нет")
                 return@ExplainSheet
@@ -78,17 +85,17 @@ state: AppState, onClose: () -> Unit) {
 
             // Факт и план разведены: до сегодняшнего месяца это записанное и прожитое,
             // после него прогноз. Сумма двух частей равна прежнему итогу года.
-            fun totals(list: List<com.wolfpaw.consigliere.core.engine.MonthBudget>): List<Kop> {
+            fun totals(list: List<FinanceMonth>): List<Kop> {
                 var income = 0L
                 var obligations = 0L
                 var life = 0L
                 var big = 0L
                 list.forEach { m ->
-                    income += m.incomeSum.v
-                    obligations += m.obligationSum.v
-                    life += m.level.v
+                    income += m.row.income.v
+                    obligations += m.row.payments.v
+                    life += m.row.cap.v
                     // Крупные траты и досрочки уже входят в обязательства месяца: отдельно только показываем.
-                    big += bigOf(engine, m.ym)
+                    big += bigOf(snapshot, m.ym)
                 }
                 return listOf(Kop(income), Kop(obligations), Kop(big), Kop(life))
             }
@@ -134,8 +141,8 @@ state: AppState, onClose: () -> Unit) {
                             fontSize = KitType.Small.sp,
                         )
                         Text(
-                            "пришло " + rubText(m.incomeSum) + ", ушло " + rubText(Kop(m.obligationSum.v + m.level.v)) +
-                                ", остаток " + rubText(m.moneyEnd),
+                            "пришло " + rubText(m.row.income) + ", ушло " + rubText(Kop(m.row.payments.v + m.row.cap.v)) +
+                                ", остаток " + rubText(m.row.closing),
                             color = Kit.Text,
                             fontSize = KitType.Label.sp,
                         )
@@ -143,7 +150,7 @@ state: AppState, onClose: () -> Unit) {
                 }
             }
 
-            val ops = state.profile?.ops.orEmpty().filter { it.date.y == year && it.kind == OpKind.SPEND }
+            val ops = profile.ops.filter { it.date.y == year && it.kind == OpKind.SPEND }
             if (ops.isNotEmpty()) {
                 KitCard {
                     KitTitle("Записи по категориям")
@@ -198,7 +205,7 @@ state: AppState, onClose: () -> Unit) {
                         com.wolfpaw.consigliere.ui.FileTransfer.message = "Печать недоступна на этом экране"
                     } else {
                         exportHtml(
-                            annualReportHtml(profile, engine.plan, year, state.asOf),
+                            annualReportHtml(profile, snapshot, year, state.asOf),
                             "consigliere-report-" + year + ".html",
                         )
                     }
@@ -240,8 +247,18 @@ private fun Line(label: String, value: String, tag: String) {
 
 private fun money(k: Kop): String = rubText(k) + " руб"
 
-/** Крупные траты и досрочки месяца: строки `oneoff:` и `prepay:`. В сумму месяца они уже входят. */
-internal fun bigOf(engine: com.wolfpaw.consigliere.core.engine.Engine, ym: com.wolfpaw.consigliere.core.YearMonth): Long =
-    engine.obligations(ym)
-        .filter { it.ref.startsWith("oneoff:") || it.ref.startsWith("prepay:") }
-        .sumOf { it.amount.v }
+/** Причина, по которой снимок заблокирован: словами из его gap, а не пустая строка. */
+internal fun blockedReason(snapshot: FinanceSnapshot): String =
+    snapshot.gaps.firstOrNull { it.blocking }?.let { gap -> gap.detail.ifBlank { gap.code.name } }
+        ?: "причина не названа"
+
+/** Крупные траты и досрочки месяца: строки `oneoff:`, `financebuy:` и досрочки. В сумму месяца они уже входят. */
+internal fun bigOf(snapshot: FinanceSnapshot, ym: YearMonth): Long =
+    snapshot.calendar.ofMonth(ym)
+        .filter { entry ->
+            entry.amount.v < 0L && (
+                entry.ref.startsWith("oneoff:") || entry.ref.startsWith("financebuy:") ||
+                    entry.ref.startsWith("prepay:") || entry.ref.startsWith("loanprepay:")
+                )
+        }
+        .sumOf { -it.amount.v }

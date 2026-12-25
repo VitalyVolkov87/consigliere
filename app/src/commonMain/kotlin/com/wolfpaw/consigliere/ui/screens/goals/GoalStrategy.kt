@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.finance.FinanceGoalStatus
 import com.wolfpaw.consigliere.core.model.GoalGrowth
 import com.wolfpaw.consigliere.core.model.LoanQueue
 import com.wolfpaw.consigliere.core.model.PrepayEffect
@@ -164,30 +165,24 @@ internal fun parseMonthOf(text: String): YearMonth? {
 @Composable
 internal fun StepStatusLine(state: AppState, key: String?) {
     if (key == null) return
-    val step = state.engine?.goalRoad?.step(key) ?: return
+    val step = state.financeSnapshot?.goalRoad?.step(key) ?: return
     val status = when (step.status) {
-        com.wolfpaw.consigliere.core.goal.GoalStatus.NOW -> "сейчас"
-        com.wolfpaw.consigliere.core.goal.GoalStatus.QUEUED -> "в очереди"
-        com.wolfpaw.consigliere.core.goal.GoalStatus.DONE -> "набрано"
+        FinanceGoalStatus.NOW -> "сейчас"
+        FinanceGoalStatus.QUEUED -> "в очереди"
+        FinanceGoalStatus.DONE -> "набрано"
     }
-    val atDate = step.atDate
-    val left = when {
-        step.status == com.wolfpaw.consigliere.core.goal.GoalStatus.DONE -> ""
-        // Накопления «знаю дату»: показываем, сколько накопится к сроку по платежам дороги.
-        atDate != null -> " · к сроку " + rubText(atDate) + " ₽"
-        else -> " · осталось " + rubText(step.left) + " ₽"
-    }
+    val left = if (step.status == FinanceGoalStatus.DONE) "" else " · осталось " + rubText(step.left) + " ₽"
     val head = if (key.startsWith("queue:")) "Цель «" + step.title + "»: " else ""
     KitLabel(
         head + status + left,
         Modifier.testTag("goals-step-status").semantics { contentDescription = "Статус " + status },
-        color = if (step.status == com.wolfpaw.consigliere.core.goal.GoalStatus.NOW) Kit.Accent else Kit.Muted,
+        color = if (step.status == FinanceGoalStatus.NOW) Kit.Accent else Kit.Muted,
     )
 }
 
 /** Месяц закрытия ступени по дороге: его показывает колонка дат. */
 internal fun stepDate(state: AppState, key: String): YearMonth? =
-    state.engine?.goalRoad?.step(key)?.closedAt
+    state.financeSnapshot?.goalRoad?.step(key)?.closedAt
 
 /** Кнопка «Добавить цель»: стоит всегда, когда цели уже есть (требование владельца). */
 @Composable

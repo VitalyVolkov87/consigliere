@@ -1,7 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.savingsTarget
+import com.wolfpaw.consigliere.core.finance.financeSavingsTarget
 import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.ui.kit.rubText
@@ -46,7 +46,7 @@ internal fun prepayRegularText(monthly: Kop, day: Int, effect: PrepayEffect): St
  * Если счёта нет, деньги останутся свободными, и молчать об этом нельзя.
  */
 internal fun prepaySavingsNote(profile: Profile): String =
-    if (savingsTarget(profile) == null) {
+    if (financeSavingsTarget(profile) == null) {
         "Счёта накоплений нет: освободившиеся платежи останутся свободными на счёте."
     } else {
         "Перевод идёт на счёт накоплений в последний день месяца."

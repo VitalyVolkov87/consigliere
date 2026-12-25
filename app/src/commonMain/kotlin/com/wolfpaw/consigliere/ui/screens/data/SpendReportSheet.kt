@@ -15,9 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.wolfpaw.consigliere.core.report.SpendCategoryRow
-import com.wolfpaw.consigliere.core.report.SpendDiff
-import com.wolfpaw.consigliere.core.report.limitPermille
+import com.wolfpaw.consigliere.core.finance.FinanceSpendCategoryRow
+import com.wolfpaw.consigliere.core.finance.FinanceSpendDiff
+import com.wolfpaw.consigliere.core.finance.financeLimitPermille
+import com.wolfpaw.consigliere.core.finance.financeSpendCompare
 import com.wolfpaw.consigliere.core.rubEquivalent
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.categories.limitRestText
@@ -45,23 +46,22 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
  *
  * Под итогом стоит сравнение с прошлым месяцем или с тем же месяцем год назад (`B-57`, решение
  * владельца 28.11): разница по итогу с процентом и разница по категориям. Считает то же место в ядре,
- * что и отчёт (`SpendCompare`), лист только печатает.
+ * что и отчёт (`FinanceSpendCompare`), лист только печатает.
  */
 @Composable
 fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
-    val engine = state.engine
     val profile = state.profile
-    if (engine == null || profile == null) {
+    if (profile == null) {
         ExplainSheet("Записано расходов", onClose) { KitLabel("Профиль ещё не создан.") }
         return
     }
     var ym by remember { mutableStateOf(state.asOf.ym) }
-    var openRow by remember { mutableStateOf<SpendCategoryRow?>(null) }
+    var openRow by remember { mutableStateOf<FinanceSpendCategoryRow?>(null) }
     var mode by remember { mutableStateOf(SpendCompareMode.PREV) }
     // Сравнение считает отчётный месяц, прошлый и тот же год назад одним вызовом. Отчёт это его же
     // `now`: второго прохода по записям нет. Помнится до смены месяца, поэтому чип «Год назад»
     // не пересчитывает записи заново, а на десяти тысячах записей это заметно.
-    val compare = remember(engine, ym) { engine.spendCompare(ym) }
+    val compare = remember(profile, ym, state.asOf) { financeSpendCompare(profile, ym, state.asOf) }
     val report = compare.now
     // Что стоит против отчётного месяца: прошлый месяц или тот же год назад (решение владельца
     // 28.11, `B-57`). Выбор переключается чипом и в профиль не пишется.
@@ -156,7 +156,7 @@ fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
                             // сравнивается с месячным лимитом, а не с долей периода.
                             if (category.limit.v > 0L) {
                                 KitBar(
-                                    permille = limitPermille(category),
+                                    permille = financeLimitPermille(category),
                                     color = if (category.limitOver.v > 0L) Kit.Danger else Kit.Accent,
                                     description = category.name + ": " + limitRestText(category.amount, category.limit),
                                 )
@@ -181,7 +181,7 @@ fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
                     if (row.limit.v > 0L) {
                         KitRow("Лимит", value = rubText(row.limit) + "\u00A0₽", valueColor = Kit.Text)
                         KitBar(
-                            permille = limitPermille(row),
+                            permille = financeLimitPermille(row),
                             color = if (row.limitOver.v > 0L) Kit.Danger else Kit.Accent,
                             description = row.name + ": " + limitRestText(row.amount, row.limit),
                         )
@@ -213,7 +213,7 @@ fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
 }
 
 /** Рост трат вредный и красный, снижение зелёное, без изменений обычный цвет. */
-private fun changeColor(change: SpendDiff) = when {
+private fun changeColor(change: FinanceSpendDiff) = when {
     change.diff.v > 0L -> Kit.Danger
     change.diff.v < 0L -> Kit.Green
     else -> Kit.Text

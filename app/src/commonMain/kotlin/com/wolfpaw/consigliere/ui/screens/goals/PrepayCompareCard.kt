@@ -15,8 +15,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.debt.PrepayCompare
-import com.wolfpaw.consigliere.core.debt.PrepayStrategy
+import com.wolfpaw.consigliere.core.finance.FinancePrepayCompare
+import com.wolfpaw.consigliere.core.finance.FinancePrepayOrder
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
 import com.wolfpaw.consigliere.ui.kit.KitLabel
@@ -31,12 +31,13 @@ import kotlin.math.abs
 /**
  * Сравнение досрочки (B-50): сколько процентов она экономит и что было бы без неё.
  *
- * Числа считает движок (`Engine.prepayCompare`) тем же графиком, что строит дорогу и историю платежей,
- * экран их только печатает. Переплата печатается целыми рублями, как все крупные суммы на «Целях»:
- * копейки остаются в расчёте и в истории платежей.
+ * Числа даёт чистый FinanceEngine тем же графиком, что строит дорогу и историю платежей: сравнение
+ * приходит в [com.wolfpaw.consigliere.ui.AppState.prepayCompare] готовым, экран их только печатает.
+ * Переплата печатается целыми рублями, как все крупные суммы на «Целях»: копейки остаются в расчёте
+ * и в истории платежей.
  */
 @Composable
-internal fun PrepayCompareCard(compare: PrepayCompare, monthly: Kop) {
+internal fun PrepayCompareCard(compare: FinancePrepayCompare, monthly: Kop) {
     KitCard(Modifier.testTag("goals-prepay-compare")) {
         KitTitle("С досрочкой и без")
         KitLabel(compareCaption(monthly))
@@ -102,7 +103,7 @@ internal fun compareCaption(prepay: Kop): String = if (prepay.v > 0L) {
 }
 
 /** Итог сравнения одной строкой: экономия и на сколько раньше закроются кредиты. */
-internal fun compareSavingText(compare: PrepayCompare): String {
+internal fun compareSavingText(compare: FinancePrepayCompare): String {
     val saving = compare.saving.v
     if (saving <= 0L) return "досрочка переплату не уменьшает"
     val earlier = compare.monthsEarlier
@@ -115,9 +116,9 @@ internal fun compareSavingText(compare: PrepayCompare): String {
  * Разница печатается только когда она видна в рублях: сорок копеек это не повод для «дешевле на 0 ₽».
  */
 internal fun compareCaseText(
-    compare: PrepayCompare,
-    strategy: PrepayStrategy,
-    chosen: PrepayStrategy,
+    compare: FinancePrepayCompare,
+    strategy: FinancePrepayOrder,
+    chosen: FinancePrepayOrder,
 ): String {
     val line = compare.caseOf(strategy) ?: return ""
     val base = "переплата " + rubAmountRound(line.outcome.interest) +

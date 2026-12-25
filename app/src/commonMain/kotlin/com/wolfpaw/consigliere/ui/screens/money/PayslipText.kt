@@ -2,7 +2,8 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.payroll.Payslip
+import com.wolfpaw.consigliere.core.finance.FinancePayslip
+import com.wolfpaw.consigliere.core.finance.FinanceSalaryPaymentKind
 
 /** Какая выплата листка: вторая (зарплата) или первая (аванс). */
 internal enum class PayslipPayKind { SALARY, ADVANCE }
@@ -17,11 +18,14 @@ internal data class PayslipPay(val kind: PayslipPayKind, val date: Date, val amo
  * это как «листок сформирован на 25 декабря». Порядок строк это порядок денег: сначала то, что
  * приходит раньше. Аванс 5-го и зарплата 10-го стоят наоборот, и это тоже верно: сортировка по дате,
  * а не по названию выплаты.
+ *
+ * Выплаты приходят из того же [FinancePayslip], который ядро собрало из расчётного листка:
+ * даты, начисления и суммы на руки не пересчитываются на экране.
  */
-internal fun payslipPaysOf(slip: Payslip): List<PayslipPay> = listOf(
-    PayslipPay(PayslipPayKind.SALARY, slip.salaryDate, slip.salaryNet),
-    PayslipPay(PayslipPayKind.ADVANCE, slip.advanceDate, slip.advanceNet),
-).sortedBy { it.date }
+internal fun payslipPaysOf(slip: FinancePayslip): List<PayslipPay> = slip.pays.map { pay ->
+    val kind = if (pay.kind == FinanceSalaryPaymentKind.SALARY) PayslipPayKind.SALARY else PayslipPayKind.ADVANCE
+    PayslipPay(kind, pay.date, pay.amount)
+}.sortedBy { it.date }
 
 /** Подпись выплаты для экрана: «Зарплата 10.12» или «Аванс 25.12». */
 internal fun PayslipPay.title(salaryWord: String = "Зарплата"): String =

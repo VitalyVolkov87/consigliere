@@ -12,9 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.debt.CardMoney
 import com.wolfpaw.consigliere.core.model.CardTerms
-import com.wolfpaw.consigliere.core.model.OneOffKind
 import com.wolfpaw.consigliere.core.model.cardOwnSuspects
 import com.wolfpaw.consigliere.core.model.withCardOwnZero
 import com.wolfpaw.consigliere.ui.AppState
@@ -30,6 +28,7 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.OpSheet
 import com.wolfpaw.consigliere.ui.screens.money.OpType
 import com.wolfpaw.consigliere.ui.screens.money.dateText
+import com.wolfpaw.consigliere.ui.screens.money.financeCreditUnknownText
 
 /**
  * Минимальный платёж не задан: на дату нет ни процента, ни суммы, а долг больше нуля.
@@ -46,9 +45,10 @@ internal const val CARD_NO_MINIMUM_NOTE =
  * Карточка кредитки по одному номеру счёта: из «Долгов» и из «Счетов» человек попадает
  * в одну и ту же запись, а не в список обычных кредитов.
  *
- * Числа берутся у движка на одну дату: долг, доступно по картам и свои деньги считает один расчёт
- * ([com.wolfpaw.consigliere.core.engine.Engine.cardMoneyOn]). Ближайший обязательный платёж это
- * строка обязательств месяца, то есть тот же платёж, что видит план.
+ * Числа берутся из единственного снимка AppState через [cardSheetModel]: долг, доступный лимит,
+ * свои деньги, ближайший платёж календаря и срок льготы. Старого движка и второго расчёта здесь
+ * нет. Минимум по выписке чистый Finance пока не знает (нет долга выписки), поэтому вместо нуля
+ * лист называет причину словами. Заблокированный снимок показывает причину без чисел.
  */
 @Composable
 fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
@@ -58,9 +58,8 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
         onClose()
         return
     }
-    val money = state.engine?.cardMoneyOn(card, state.asOf)
-        ?: CardMoney(debt = card.debt, own = card.balance, limit = card.limit)
-    val noMinimum = cardMinimumMissing(card.card, money.debt, state.asOf)
+    val snapshot = state.financeSnapshot
+    val model = remember(snapshot) { snapshot?.let { cardSheetModel(it, profile, card.id) } }
     var paying by remember { mutableStateOf(false) }
     var configuring by remember { mutableStateOf(false) }
     if (configuring) {
@@ -77,55 +76,59 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
         )
         return
     }
-    // Ближайший платёж: первая карточная строка обязательств не раньше сегодняшнего дня.
-    val payment = state.engine?.months.orEmpty()
-        .asSequence()
-        .filter { it >= state.asOf.ym }
-        .mapNotNull { ym -> state.engine?.obligations(ym)?.firstOrNull { it.ref == "card:" + card.id.v } }
-        .firstOrNull()
-    // Ближайшее разовое погашение карты: у книги владельца карта закрывается им, а не минимумом.
-    val payoff = profile.oneOffs
-        .filter { it.kind == OneOffKind.CARD_PAY && it.card == card.id && it.date >= state.asOf }
-        .minByOrNull { it.date }
-
     ExplainSheet(card.name, onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
                 KitTitle(card.name)
-                KitRow(
-                    "Долг на " + dateText(state.asOf),
-                    Modifier.testTag("card-debt"),
-                    value = rubText(money.debt) + "\u00A0₽",
-                )
-                KitRow(
-                    CARD_AVAILABLE_LABEL,
-                    Modifier.testTag("card-free-limit"),
-                    value = rubText(money.freeLimit) + "\u00A0₽",
-                )
-                KitRow(
-                    "Свои деньги (переплата)",
-                    Modifier.testTag("card-own"),
-                    value = rubText(money.own) + "\u00A0₽",
-                )
-                KitRow(
-                    "Ближайший платёж",
-                    Modifier.testTag("card-next-payment"),
-                    value = when {
-                        payoff != null -> dateText(payoff.date) + " · " +
-                            (if (payoff.full) "весь долг" else rubText(payoff.amount) + "\u00A0₽")
-                        payment != null -> dateText(payment.date) + " · " + rubText(payment.amount) + "\u00A0₽"
-                        else -> "нет"
-                    },
-                )
-                // Срок льготы по покупкам: платёж к сроку в обязательства месяца не входит,
-                // потому что трата была в день покупки, и без этой строки его нигде не видно (`B-535`).
-                graceDeadlineLine(state.engine?.cardPayments(card.id).orEmpty(), state.asOf)?.let { line ->
-                    KitRow("Погасить к сроку льготы", Modifier.testTag("card-grace-deadline"), value = line)
+                if (model == null) {
+                    KitLabel(
+                        "Расчёт неполный: числа карты не показаны, пока причина не устранена.",
+                        Modifier.testTag("card-blocked"),
+                    )
+                    snapshot?.gaps?.forEach { gap ->
+                        KitLabel(if (gap.detail.isNotBlank()) gap.detail else gap.code.name)
+                    }
+                } else {
+                    KitRow(
+                        "Долг на " + dateText(model.asOf),
+                        Modifier.testTag("card-debt"),
+                        value = rubText(model.debt) + "\u00A0₽",
+                    )
+                    KitRow(
+                        CARD_AVAILABLE_LABEL,
+                        Modifier.testTag("card-free-limit"),
+                        value = rubText(model.available) + "\u00A0₽",
+                    )
+                    KitRow(
+                        "Свои деньги (переплата)",
+                        Modifier.testTag("card-own"),
+                        value = rubText(model.own) + "\u00A0₽",
+                    )
+                    val next = model.nextPayment
+                    KitRow(
+                        "Ближайший платёж",
+                        Modifier.testTag("card-next-payment"),
+                        value = when {
+                            next != null -> dateText(next.date) + " · " +
+                                (if (next.full) "весь долг" else rubText(next.amount) + "\u00A0₽")
+                            model.minimumUnknown != null -> financeCreditUnknownText(model.minimumUnknown)
+                            else -> "нет"
+                        },
+                    )
+                    // Срок льготы по покупкам: платёж к сроку в обязательства месяца не входит,
+                    // потому что трата была в день покупки, и без этой строки его нигде не видно (`B-535`).
+                    model.graceDeadline?.let { due ->
+                        KitRow(
+                            "Погасить к сроку льготы",
+                            Modifier.testTag("card-grace-deadline"),
+                            value = graceDeadlineLine(listOf(due)),
+                        )
+                    }
+                    KitLabel("Лимит карты " + rubText(model.limit) + "\u00A0₽. " + CARD_AVAILABLE_LABEL + " это лимит минус долг.")
+                    KitLabel("Свои деньги это переплата сверх долга. Она не уменьшает долг и не входит в лимит.")
                 }
-                KitLabel("Лимит карты " + rubText(card.limit) + "\u00A0₽. " + CARD_AVAILABLE_LABEL + " это лимит минус долг.")
-                KitLabel("Свои деньги это переплата сверх долга. Она не уменьшает долг и не входит в лимит.")
             }
-            if (noMinimum) {
+            if (model?.minimumMissing == true) {
                 KitCard(Modifier.testTag("card-no-minimum")) {
                     KitLabel(CARD_NO_MINIMUM_NOTE, color = Kit.Warn)
                 }

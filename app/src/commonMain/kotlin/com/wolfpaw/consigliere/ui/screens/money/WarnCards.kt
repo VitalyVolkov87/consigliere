@@ -2,10 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.AccountShort
-import com.wolfpaw.consigliere.core.engine.BelowMinFree
-import com.wolfpaw.consigliere.core.engine.CardGraceDue
-import com.wolfpaw.consigliere.core.engine.Unbound as EngineUnbound
+import com.wolfpaw.consigliere.core.finance.FinanceUnbound
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.data.UNBOUND_TITLE
@@ -74,6 +71,15 @@ internal sealed interface WarnCard {
         override val talk: String get() = title + ". " + value + ". Открыть"
     }
 
+    /** Автоматический минимальный платёж карты ждёт согласия человека перед списанием. */
+    data class CardMin(val item: CardMinConsent) : WarnCard {
+        override val title: String get() = "Минимальный платёж «" + item.cardName + "»"
+        override val value: String
+            get() = "спишется автоматически " + rubText(item.payment.amount) + "\u00A0₽ " +
+                dayMonth(item.payment.date) + ". Нужно согласие"
+        override val talk: String get() = title + ". " + value + ". Открыть"
+    }
+
     /** Кредитка: льготный период кончается, нужно внести долг к дате (B-610). */
     data class Grace(val due: CardGraceDue) : WarnCard {
         override val title: String get() = "Льготный период «" + due.name + "» кончается"
@@ -84,7 +90,7 @@ internal sealed interface WarnCard {
     }
 
     /** Записи без счёта: они не входят в остатки счетов. */
-    data class Unbound(val info: EngineUnbound) : WarnCard {
+    data class Unbound(val info: FinanceUnbound) : WarnCard {
         override val title: String get() = UNBOUND_TITLE
         override val value: String get() = unboundCountLine(info.count)
         override val talk: String get() = UNBOUND_TITLE + ". " + value + ". Привязать"
@@ -107,9 +113,10 @@ internal fun warnCards(
     shorts: List<AccountShort>,
     fundedAccounts: Set<AccountId>,
     payByAccount: Map<AccountId, Kop>,
-    unbound: EngineUnbound,
+    unbound: FinanceUnbound,
     belowMin: List<BelowMinFree> = emptyList(),
     grace: List<CardGraceDue> = emptyList(),
+    cardConsents: List<CardMinConsent> = emptyList(),
 ): List<WarnCard> = buildList {
     shorts.filter { it.account in fundedAccounts }
         .sortedBy { it.date.y * 10000 + it.date.m * 100 + it.date.d }
@@ -117,6 +124,8 @@ internal fun warnCards(
     belowMin.firstOrNull()?.let { add(WarnCard.BelowMin(it)) }
     // Каждая кредитка с кончающейся льготой получает свою карточку, а не только первая (B-641).
     grace.forEach { add(WarnCard.Grace(it)) }
+    // Согласие на автоматический минимальный платёж: карточка стоит в том же блоке предупреждений.
+    cardConsents.forEach { add(WarnCard.CardMin(it)) }
     if (setAsideWarns(setAside, ownMoney)) add(WarnCard.SetAside(setAside))
     if (!unbound.empty) add(WarnCard.Unbound(unbound))
     // Ответ владельца 05.12, пункт 6В: платежи без прихода стоят в ленте предупреждений последними,

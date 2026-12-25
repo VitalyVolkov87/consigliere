@@ -13,10 +13,10 @@ import androidx.core.app.NotificationManagerCompat
 import com.wolfpaw.consigliere.MainActivity
 import com.wolfpaw.consigliere.R
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.engine.Engine
-import com.wolfpaw.consigliere.core.remind.ReminderLine
-import com.wolfpaw.consigliere.core.remind.daysSinceReconcile
-import com.wolfpaw.consigliere.core.remind.reminderLines
+import com.wolfpaw.consigliere.core.finance.FinanceEngine
+import com.wolfpaw.consigliere.core.finance.FinanceNotifyLine
+import com.wolfpaw.consigliere.core.finance.daysSinceReconcile
+import com.wolfpaw.consigliere.core.finance.financeNotifyLines
 import com.wolfpaw.consigliere.data.FileProfileStore
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.ui.ReminderSettings
@@ -28,14 +28,15 @@ import kotlin.concurrent.thread
 /**
  * Напоминания: местные уведомления, без сервера и без сети (решение владельца 28.11, `B-46`).
  *
- * Что напоминается, решает [reminderLines] в ядре: платёж завтра, поступление сегодня, остатки
+ * Что напоминается, решает [financeNotifyLines] в чистом ядре по [FinanceSnapshot]: платёж завтра,
+ * поступление сегодня, остатки
  * в конце периода, а если сверки не было дольше порога, то и она. Здесь только будильник,
  * разрешение на уведомления и показ.
  *
  * Время выбирает человек в настройках, одно на все напоминания. Пока напоминания выключены,
  * будильника нет совсем. Суммы в тексте с копейками: это точность приложения, а не пересказ плана.
  * Если человек выключил «Показывать суммы» (`B-129`), суммы в текст не попадают: расчёт тот же,
- * убирает их [reminderLines] по флагу, а не этот файл.
+ * убирает их [financeNotifyLines] по флагу, а не этот файл.
  */
 object Reminders {
     private const val CHANNEL = "reminders"
@@ -88,12 +89,12 @@ object Reminders {
         }
         val now = LocalDate.now()
         val today = Date(now.year, now.monthValue, now.dayOfMonth)
-        val engine = Engine(profile, asOf = today)
-        val next = today.plusDays(1)
+        val snapshot = FinanceEngine().calculate(profile, asOf = today)
+        if (snapshot.blocked) return 0
         val prefs = prefs(context)
-        val lines = reminderLines(
-            today = engine.money(today.ym, today),
-            tomorrow = engine.money(next.ym, today),
+        val lines = financeNotifyLines(
+            snapshot = snapshot,
+            today = today,
             daysSinceReconcile = daysSinceReconcile(
                 profile.startDate,
                 profile.observations.maxOfOrNull { it.date },
@@ -128,7 +129,7 @@ object Reminders {
         thread(name = "consigliere-reminders", isDaemon = true) { notifyIfDue(app) }
     }
 
-    private fun show(context: Context, line: ReminderLine, open: PendingIntent): Boolean {
+    private fun show(context: Context, line: FinanceNotifyLine, open: PendingIntent): Boolean {
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_consigliere)
             .setContentTitle(line.title)

@@ -13,10 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.bindAccount
-import com.wolfpaw.consigliere.core.engine.linkedAccount
-import com.wolfpaw.consigliere.core.engine.unboundIncomes
-import com.wolfpaw.consigliere.core.engine.unboundOneOffs
+import com.wolfpaw.consigliere.core.finance.bindAccount
+import com.wolfpaw.consigliere.core.finance.linkedAccount
+import com.wolfpaw.consigliere.core.finance.financeUnboundIncomes
+import com.wolfpaw.consigliere.core.finance.financeUnboundOneOffs
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.OneOffKind
@@ -53,7 +53,7 @@ internal class UnboundItem(
 /**
  * Что в профиле не привязано к счёту, по порядку разделов «Данных».
  *
- * Правило сводки то же, что у `unboundOf`: работа, доходы, пенсии, платежи, кредиты, цели,
+ * Правило сводки то же, что у `financeUnboundOf`: работа, доходы, пенсии, платежи, кредиты, цели,
  * разовые и включённый вычет. Выключенный вычет ничего не приносит, и привязывать его нечего.
  */
 internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym): List<UnboundItem> = buildList {
@@ -68,7 +68,7 @@ internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym
             ),
         )
     }
-    unboundIncomes(profile, ym).forEach { income ->
+    financeUnboundIncomes(profile, ym).forEach { income ->
         add(
             UnboundItem(
                 title = income.name.ifBlank { "Доход" },
@@ -123,7 +123,7 @@ internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym
             ),
         )
     }
-    unboundOneOffs(profile).forEach { one ->
+    financeUnboundOneOffs(profile).forEach { one ->
         add(
             UnboundItem(
                 title = one.title.ifBlank {

@@ -3,9 +3,9 @@ package com.wolfpaw.consigliere.ui.screens.data
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.MonthBudget
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.Profile
-import com.wolfpaw.consigliere.core.report.spendReport
+import com.wolfpaw.consigliere.core.finance.financeSpendReport
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 
@@ -16,8 +16,8 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
  * «Записано расходов». HTML собирается здесь, без Android: это чистая строка, её держит тест.
  * Чужие названия категорий экранируются, чтобы угловая скобка в имени не сломала страницу.
  */
-internal fun annualReportHtml(profile: Profile, plan: List<MonthBudget>, year: Int, asOf: Date): String {
-    val months = plan.filter { it.ym.y == year }
+internal fun annualReportHtml(profile: Profile, snapshot: FinanceSnapshot, year: Int, asOf: Date): String {
+    val months = snapshot.months.filter { it.ym.y == year }
     val html = StringBuilder()
     html.append("<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">")
     html.append("<title>Консильери, отчёт за ").append(year).append("</title>")
@@ -34,7 +34,10 @@ internal fun annualReportHtml(profile: Profile, plan: List<MonthBudget>, year: I
     html.append("<p>Старт: ").append(dateText(profile.startDate)).append("</p>")
     html.append("<p>Составлен ").append(dateText(asOf)).append(". Месяцы до этой даты это факт, после неё прогноз.</p>")
 
-    if (months.isEmpty()) {
+    if (snapshot.blocked) {
+        html.append("<p>Расчёт недоступен: ").append(escape(blockedReason(snapshot))).append(".</p>")
+        html.append("<p>За этот год плана нет.</p>")
+    } else if (months.isEmpty()) {
         html.append("<p>За этот год плана нет.</p>")
     } else {
         html.append("<h2>Месяцы</h2><table><tr><th>Месяц</th><th>Вид</th><th>Начало</th><th>Доходы</th>")
@@ -53,22 +56,22 @@ internal fun annualReportHtml(profile: Profile, plan: List<MonthBudget>, year: I
         var planEnd = 0L
         months.forEach { m ->
             if (m.ym <= asOf.ym) {
-                factStart += m.moneyStart.v
-                factIncome += m.incomeSum.v
-                factObligations += m.obligationSum.v
-                factLife += m.level.v
-                factEnd += m.moneyEnd.v
+                factStart += m.row.opening.v
+                factIncome += m.row.income.v
+                factObligations += m.row.payments.v
+                factLife += m.row.cap.v
+                factEnd += m.row.closing.v
             } else {
-                planStart += m.moneyStart.v
-                planIncome += m.incomeSum.v
-                planObligations += m.obligationSum.v
-                planLife += m.level.v
-                planEnd += m.moneyEnd.v
+                planStart += m.row.opening.v
+                planIncome += m.row.income.v
+                planObligations += m.row.payments.v
+                planLife += m.row.cap.v
+                planEnd += m.row.closing.v
             }
             html.append("<tr><td>").append(cap(monthTitle(m.ym.m))).append(" ").append(m.ym.y).append("</td>")
             html.append("<td>").append(if (m.ym <= asOf.ym) "факт" else "план").append("</td>")
-            html.append(moneyCell(m.moneyStart)).append(moneyCell(m.incomeSum))
-            html.append(moneyCell(m.obligationSum)).append(moneyCell(m.level)).append(moneyCell(m.moneyEnd))
+            html.append(moneyCell(m.row.opening)).append(moneyCell(m.row.income))
+            html.append(moneyCell(m.row.payments)).append(moneyCell(m.row.cap)).append(moneyCell(m.row.closing))
             html.append("</tr>")
         }
         html.append("<tr class=\"total\"><td>Итого факт</td>")
@@ -108,7 +111,7 @@ internal fun categoryTotals(profile: Profile, year: Int, asOf: Date): List<HtmlC
     val counts = LinkedHashMap<String, Int>()
     val names = LinkedHashMap<String, String>()
     (1..12).forEach { m ->
-        val report = spendReport(profile, com.wolfpaw.consigliere.core.YearMonth(year, m), asOf)
+        val report = financeSpendReport(profile, com.wolfpaw.consigliere.core.YearMonth(year, m), asOf)
         report.rows.forEach { row ->
             sums[row.categoryId] = (sums[row.categoryId] ?: 0L) + row.amount.v
             counts[row.categoryId] = (counts[row.categoryId] ?: 0) + row.count

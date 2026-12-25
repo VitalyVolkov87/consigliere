@@ -56,7 +56,7 @@ fun PortfolioScreen(state: AppState, id: String, onClose: () -> Unit) {
 
     val outcomes = portfolioOutcomes(portfolio, profile.tools)
     val risk = lossChance(portfolio, profile.tools)
-    val money = state.engine?.portfolioMoney(portfolio)
+    val money = portfolioMoneyFromSnapshot(profile, state.financeSnapshot, portfolio)
 
     ExplainSheet(portfolio.name, onClose) {
         KitLabel("Сумма и доли на " + dateText(portfolio.from) + ". Исходы это год, а не обещание.")
@@ -149,7 +149,7 @@ private fun OutcomeBig(label: String, value: String, tag: String, color: Color =
  * Где лежат деньги портфеля: строка «Деньги на счёте» и подсказка, если на счёте меньше.
  *
  * Счёта нет это не ошибка, а решение: портфель тогда только расчёт, и на экране так и написано.
- * Сумма берётся из расчёта приложения ([com.wolfpaw.consigliere.core.engine.Engine.portfolioMoney]),
+ * Сумма берётся из счетов чистого снимка ([portfolioMoneyFromSnapshot]),
  * поэтому перевод на брокерский счёт виден здесь сразу, без второго расчёта на экране.
  */
 @Composable

@@ -48,7 +48,7 @@ import kotlinx.serialization.json.encodeToStream
 class FileProfileStore(
     private val dir: File,
     private val appVersion: String = "0.1.0",
-) : ProfileStore {
+) : ProfileStore, FinanceMigrationStore {
 
     private val main: File get() = File(dir, MAIN_NAME)
     private val bak: File get() = File(dir, BAK_NAME)
@@ -251,7 +251,19 @@ class FileProfileStore(
      * Запись с тремя исходами: отказ до подмены файла или предупреждение после неё (дневная копия).
      * Старый `save` остаётся строкой для импорта и тестов: он возвращает текст и отказа, и замечания.
      */
-    override fun saveOutcome(profile: Profile, savedAt: String): SaveOutcome {
+    override fun saveOutcome(profile: Profile, savedAt: String): SaveOutcome =
+        saveOutcomeWithFault(profile, savedAt, fault = null)
+
+    /**
+     * Та же запись, что [saveOutcome], но с точками управляемого сбоя для явной миграции 0.9.
+     * Обычное сохранение передаёт null и работает как прежде. Точки [FinanceMigrationDirectory.Stage]
+     * стоят внутри записи: после проверки временного файла, перед заменой основного и сразу после неё.
+     */
+    private fun saveOutcomeWithFault(
+        profile: Profile,
+        savedAt: String,
+        fault: ((FinanceMigrationDirectory.Stage, File) -> Unit)?,
+    ): SaveOutcome {
         val stamp = savedAt.ifBlank { now() }
         // Имя и номер, отложенные через adopt, применяются этой записью и только при успехе (B-469).
         val idForWrite = (pendingId ?: identityId).ifBlank { newId() }
@@ -313,15 +325,18 @@ class FileProfileStore(
             rollbackJournal(before)
             return SaveOutcome.Failed("временный файл не читается: $it")
         }
+        fault?.invoke(FinanceMigrationDirectory.Stage.AFTER_TEMP_WRITE, tmp)
         savePreviousAsBak(before, profile)?.let {
             tmp.delete()
             rollbackJournal(before)
             return SaveOutcome.Failed(it)
         }
+        fault?.invoke(FinanceMigrationDirectory.Stage.BEFORE_REPLACE, tmp)
         moveAtomically(tmp, main)?.let {
             rollbackJournal(before)
             return SaveOutcome.Failed(it)
         }
+        fault?.invoke(FinanceMigrationDirectory.Stage.AFTER_REPLACE, main)
         // Профиль заменён: только теперь журнал и имя с номером считаются записанными.
         journalOps = profile.ops
         identityId = idForWrite
@@ -329,6 +344,167 @@ class FileProfileStore(
         // Копия дня: ошибка копии не отменяет сохранение, но и не молчит. Это замечание, а не отказ.
         val warning = writeDailyCopy(profile, stamp)
         return if (warning == null) SaveOutcome.Saved else SaveOutcome.SavedWithWarning(warning)
+    }
+
+    /**
+     * План явной миграции 0.9 для этого боевого каталога (`profile.json` + `ops.jsonl`).
+     * Только чтение: ни байты файлов, ни хвост журнала не меняются. Из [load] не вызывается.
+     */
+    override fun financeMigrationPlan(): FinanceMigration.Plan = FinanceMigrationFiles.planDirectory(dir)
+
+    /** Явный запуск без стендового сбоя: то же, что `migrateFinance(fault)` с пустой точкой сбоя. */
+    override fun migrateFinance(): FinanceMigration.Outcome = migrateFinance { _, _ -> }
+
+    /**
+     * Явно перенести боевой каталог на текущую схему (B-757). Из [load] не вызывается:
+     * старые схемы по-прежнему читаются без записи и получают номер профиля только при сохранении.
+     *
+     * До записи снимаются сырые байты `profile.json`, `ops.jsonl`, `ops.jsonl.owner` и прежнего
+     * `.bak` в отдельную папку [FinanceMigrationDirectory.SNAPSHOT_ROOT] (не в дневные/месячные копии).
+     * Затем профиль читается штатным [load], а пишется штатным [saveOutcome] на ту же схему.
+     * Ошибка до замены основного файла откатывает снимок, сбой после замены возвращает все файлы
+     * из снимка байт в байт и сбрасывает кеши хранилища. [fault] нужен тестам для стенда сбоя;
+     * [Error] не перехватывается, как при убийстве процесса. Повтор после успеха ничего не пишет.
+     *
+     * Счётчики сверяются с планом ДО записи: метка сохранения остаётся прежней, потому что от неё
+     * зависит штатная чистка снимков частей.
+     */
+    fun migrateFinance(
+        fault: (FinanceMigrationDirectory.Stage, File) -> Unit,
+    ): FinanceMigration.Outcome {
+        val plan = financeMigrationPlan()
+        plan.problem?.let { return FinanceMigration.Outcome(plan, error = it) }
+        if (plan.duplicates.isNotEmpty()) {
+            return FinanceMigration.Outcome(plan, error = "есть дубли: " + plan.duplicates.joinToString("; "))
+        }
+        if (!plan.needsWrite) return FinanceMigration.Outcome(plan)
+        if (!plan.canWrite && !plan.requiresStoreWrite) {
+            return FinanceMigration.Outcome(plan, error = "план не разрешает запись")
+        }
+        if (!plan.requiresStoreWrite && plan.migratedText == null) {
+            return FinanceMigration.Outcome(plan, error = "в плане нет текста для записи")
+        }
+        val oldFile = try {
+            ProfileCodec.decode(main.readText(StandardCharsets.UTF_8))
+        } catch (e: Exception) {
+            return FinanceMigration.Outcome(plan, error = "profile.json не читается перед миграцией: ${e.message ?: "ошибка разбора"}")
+        }
+        val stamp = oldFile.savedAt
+        if (stamp.isBlank()) {
+            return FinanceMigration.Outcome(
+                plan,
+                error = "в profile.json нет времени сохранения: миграция остановлена, чтобы не разойтись со счётчиками плана",
+            )
+        }
+        val snapshot = try {
+            FinanceMigrationDirectory.snapshot(dir)
+        } catch (e: Exception) {
+            return FinanceMigration.Outcome(plan, error = "резервная копия не сделана: ${e.message ?: "ошибка"}")
+        }
+        val backup = snapshot.directory.path
+        var writing = false
+        try {
+            fault(FinanceMigrationDirectory.Stage.AFTER_SNAPSHOT, snapshot.directory)
+            val loaded = load()
+            if (loaded !is LoadResult.Ok) {
+                val why = if (loaded is LoadResult.Failed) loaded.reason else "профиль не найден"
+                return FinanceMigration.Outcome(plan, backup = backup, error = "профиль не прочитан перед миграцией: $why")
+            }
+            fault(FinanceMigrationDirectory.Stage.AFTER_LOAD, main)
+            writing = true
+            val saved = saveOutcomeWithFault(loaded.profile, stamp, fault)
+            val warning: String? = when (saved) {
+                is SaveOutcome.Failed -> throw IOException("миграция не записана: ${saved.message}")
+                is SaveOutcome.Saved -> null
+                is SaveOutcome.SavedWithWarning -> saved.message
+            }
+            fault(FinanceMigrationDirectory.Stage.AFTER_SAVE, main)
+            val check = FileProfileStore(dir, appVersion)
+            val reopened = check.load()
+            if (reopened !is LoadResult.Ok) {
+                val why = if (reopened is LoadResult.Failed) reopened.reason else "профиль не найден"
+                throw IOException("после записи профиль не открывается: $why")
+            }
+            val finalPlan = financeMigrationPlan()
+            finalPlan.problem?.let { throw IOException("после записи план не чист: $it") }
+            if (finalPlan.sourceSchema != FinanceMigration.TARGET_SCHEMA) {
+                throw IOException("после записи схема ${finalPlan.sourceSchema}, ожидалась ${FinanceMigration.TARGET_SCHEMA}")
+            }
+            if (finalPlan.needsWrite) throw IOException("после записи план всё ещё требует миграции")
+            if (finalPlan.source == null || finalPlan.source != finalPlan.target) {
+                throw IOException("после записи счётчики профиля до и после не совпали")
+            }
+            if (plan.target != null && finalPlan.source != plan.target) {
+                throw IOException("после записи счётчики профиля не совпали с планом")
+            }
+            return FinanceMigration.Outcome(
+                plan,
+                written = true,
+                backup = backup,
+                warning = warning,
+                finalPlan = finalPlan,
+            )
+        } catch (e: Exception) {
+            val cause = e.message ?: "ошибка"
+            if (!writing) {
+                return FinanceMigration.Outcome(plan, backup = backup, error = "миграция не записана: $cause")
+            }
+            val restoreError = FinanceMigrationDirectory.restore(dir, snapshot)
+            if (restoreError != null) {
+                resetInMemoryState()
+                return FinanceMigration.Outcome(
+                    plan,
+                    backup = backup,
+                    error = "миграция не записана: $cause; откат не удался: $restoreError",
+                )
+            }
+            deleteMigrationTemps()
+            resetInMemoryState()
+            val reloaded = load()
+            val note = if (reloaded is LoadResult.Ok) {
+                "; откат: файлы возвращены из снимка"
+            } else {
+                val why = if (reloaded is LoadResult.Failed) reloaded.reason else "профиль не найден"
+                "; откат: файлы возвращены из снимка, но профиль не читается: $why"
+            }
+            return FinanceMigration.Outcome(
+                plan,
+                backup = backup,
+                restored = true,
+                error = "миграция не записана: $cause$note",
+                finalPlan = financeMigrationPlan(),
+            )
+        }
+    }
+
+    /** Сброс всего, что хранилище помнит о диске: после отката память не должна расходиться с файлами. */
+    private fun resetInMemoryState() {
+        journalOps = null
+        journalNeedsRewrite = false
+        bakSelfContained = null
+        bakNeedsRefresh = false
+        identityId = ""
+        identityName = MAIN_PROFILE
+        pendingId = null
+        pendingName = null
+    }
+
+    /** Временные файлы, которые мог оставить сбой внутри штатного сохранения. */
+    private fun deleteMigrationTemps() {
+        val names = listOf(
+            TMP_NAME,
+            TMP_NAME + TMP_SUFFIX,
+            BAK_TMP_NAME,
+            BAK_TMP_NAME + TMP_SUFFIX,
+            OPS_NAME + TMP_SUFFIX,
+            OPS_NAME + TMP_SUFFIX + TMP_SUFFIX,
+            OPS_OWNER_NAME + TMP_SUFFIX,
+            OPS_OWNER_NAME + TMP_SUFFIX + TMP_SUFFIX,
+        )
+        for (name in names) {
+            val file = File(dir, name)
+            if (file.isFile) file.delete()
+        }
     }
 
     /**

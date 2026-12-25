@@ -73,10 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.CapitalMonth
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.isBillLike
-import com.wolfpaw.consigliere.core.engine.MonthPart
+import com.wolfpaw.consigliere.core.finance.FinanceCapitalMonth
 import com.wolfpaw.consigliere.core.fmtRub
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitEmpty
@@ -584,8 +581,8 @@ internal fun chartReadout(series: List<Series>, selected: YearMonth, total: Stri
 @Composable
 fun PlanChart(
     kind: PlanChartKind,
-    plan: List<MonthBudget>,
-    capital: Map<YearMonth, CapitalMonth>,
+    plan: List<PlanMonthData>,
+    capital: Map<YearMonth, FinanceCapitalMonth>,
     selected: YearMonth,
     selectedPart: Int?,
     open: Boolean,
@@ -693,7 +690,7 @@ private fun ChartActions(onToggle: () -> Unit) {
     )
 }
 
-internal fun chartTitle(kind: PlanChartKind, selected: YearMonth, part: MonthPart? = null): String = when (kind) {
+internal fun chartTitle(kind: PlanChartKind, selected: YearMonth, part: PlanPart? = null): String = when (kind) {
     PlanChartKind.LIFE -> "На жизнь в месяц"
     // Период месяца называется словами (B-192): раньше заголовок говорил «Деньги декабря 2026»,
     // и человек не видел, что поле, столбики и конец относятся к 10 - 24 декабря, а не к целому месяцу.
@@ -717,18 +714,18 @@ internal fun periodWords(start: Date, end: Date): String = if (start.m == end.m)
 /** Короткая строка свёрнутой карточки: что видно, если развернуть. */
 private fun summaryOf(
     kind: PlanChartKind,
-    plan: List<MonthBudget>,
-    capital: Map<YearMonth, CapitalMonth>,
+    plan: List<PlanMonthData>,
+    capital: Map<YearMonth, FinanceCapitalMonth>,
     selected: YearMonth,
 ): String {
     val m = plan.firstOrNull { it.ym == selected } ?: plan.first()
     val row = capital[m.ym]
     return when (kind) {
-        PlanChartKind.LIFE -> "сейчас " + rub(m.level.v) + " по месяцам"
-        PlanChartKind.WATERFALL -> "доход " + rub(m.incomeSum.v) + " · жизнь " + rub(m.lifeLimit.v)
+        PlanChartKind.LIFE -> "сейчас " + rub(m.life.v) + " по месяцам"
+        PlanChartKind.WATERFALL -> "доход " + rub(m.income.v) + " · жизнь " + rub(m.life.v)
         PlanChartKind.DEBT -> row?.let { "долг " + rub(it.debt.v) } ?: "нет данных о долге"
         PlanChartKind.CAPITAL -> row?.let { "капитал " + rub(it.capital.v) } ?: "нет данных о капитале"
-        PlanChartKind.INCOME -> "за месяц " + rub(m.incomeSum.v)
+        PlanChartKind.INCOME -> "за месяц " + rub(m.income.v)
     }
 }
 
@@ -763,8 +760,8 @@ private fun monthValue(v: Long?): String = if (v == null) NO_DATA else money(v)
 /** Данные набора за выбранный месяц или период. */
 internal fun chartContent(
     kind: PlanChartKind,
-    plan: List<MonthBudget>,
-    capital: Map<YearMonth, CapitalMonth>,
+    plan: List<PlanMonthData>,
+    capital: Map<YearMonth, FinanceCapitalMonth>,
     selected: YearMonth,
     selectedPart: Int?,
     debtWithout: List<Kop> = emptyList(),
@@ -773,7 +770,7 @@ internal fun chartContent(
     return when (kind) {
         // Столбик это уровень своего месяца: между датами значение не тянется линией и не сглаживается.
         PlanChartKind.LIFE -> ChartContent(
-            series = listOf(Series(plan.map { it.lifeLimit.v }, Kit.Green, "Жизнь", money(plan[at].lifeLimit.v))),
+            series = listOf(Series(plan.map { it.life.v }, Kit.Green, "Жизнь", money(plan[at].life.v))),
             bars = true,
         )
         PlanChartKind.WATERFALL -> {
@@ -813,7 +810,7 @@ internal fun chartContent(
         }
         PlanChartKind.CAPITAL -> {
             // Накопления это деньги на счетах с галочкой, а не накопленный итог взносов в цели.
-            // Своей второй формулы капитала здесь нет: значения берутся из расчёта движка.
+            // Своей второй формулы капитала здесь нет: значения берутся из снимка.
             val savings = plan.map { capital[it.ym]?.savings?.v }
             val debtValues = plan.map { capital[it.ym]?.debt?.v }
             val capitalValues = plan.map { capital[it.ym]?.capital?.v }
@@ -828,19 +825,15 @@ internal fun chartContent(
             )
         }
         PlanChartKind.INCOME -> {
-            fun salary(m: MonthBudget) =
-                m.income.filter { it.ref.startsWith("salary:") || it.ref.startsWith("vacation:") }.sumOf { it.amount.v }
-            fun advance(m: MonthBudget) = m.income.filter { it.ref.startsWith("advance:") }.sumOf { it.amount.v }
-            fun other(m: MonthBudget) = m.incomeSum.v - salary(m) - advance(m)
             ChartContent(
                 series = listOf(
-                    Series(plan.map { salary(it) }, Kit.Green, "Зарплата", money(salary(plan[at]))),
-                    Series(plan.map { advance(it) }, Kit.Accent, "Аванс", money(advance(plan[at]))),
-                    Series(plan.map { other(it) }, Kit.Green.copy(alpha = 0.5f), "Прочее", money(other(plan[at]))),
+                    Series(plan.map { it.salaryIncome.v }, Kit.Green, "Зарплата", money(plan[at].salaryIncome.v)),
+                    Series(plan.map { it.advanceIncome.v }, Kit.Accent, "Аванс", money(plan[at].advanceIncome.v)),
+                    Series(plan.map { it.otherIncome.v }, Kit.Green.copy(alpha = 0.5f), "Прочее", money(plan[at].otherIncome.v)),
                 ),
                 bars = true,
                 // Верх столбика это доход месяца, он и стоит над полем: три числа подряд там не читаются.
-                total = "доход " + money(plan[at].incomeSum.v),
+                total = "доход " + money(plan[at].income.v),
             )
         }
     }
@@ -854,87 +847,65 @@ internal fun chartContent(
  * своими счетами и поправки сверки, и в водопаде у них свои столбики. Поправка берётся из самого
  * месяца ([MonthBudget.remainder] минус доходы плюс обязательства), а не из текста.
  */
-internal fun waterfallOf(plan: List<MonthBudget>, selected: YearMonth, partIndex: Int?): Waterfall? {
+internal fun waterfallOf(plan: List<PlanMonthData>, selected: YearMonth, partIndex: Int?): Waterfall? {
     val month = plan.firstOrNull { it.ym == selected } ?: return null
     val part = partIndex?.let { month.parts.getOrNull(it) }
+    // Строки сверки живут в checks: в календаре есть только положительная разница, и она
+    // не доход, а поправка к плану.
+    val flowEntries = month.entries.filterNot { it.ref.startsWith("financecheck:") }
+    val checksTotal = month.checks.sumOf { it.diff.v }
+    val allottedTotal = month.parts.sumOf { it.allotted.v }
+    val totalCorrection = month.closing.v - month.opening.v - flowEntries.sumOf { it.amount.v } +
+        if (month.parts.isEmpty()) month.life.v else allottedTotal
     val before = if (part == null) emptyList() else month.parts.takeWhile { it.start < part.start }
-    // Свои деньги карты (`B-01`) имеют свою дату: до погашения их нет, после есть. Поправка месяца
-    // без даты раньше прибавлялась к каждой части, и в четырёх частях декабря появлялись
-    // одни и те же 5 471 ₽, а сумма частей не сходилась с месяцем.
-    val gainsBefore = month.ownGains.filter { part != null && it.date < part.start }.sumOf { it.amount.v }
-    val gainsIn = if (part == null) {
-        month.ownGains.sumOf { it.amount.v }
-    } else {
-        month.ownGains.filter { part.contains(it.date) }.sumOf { it.amount.v }
+    val entriesBefore = if (part == null) 0L else flowEntries.filter { it.date < part.start }.sumOf { it.amount.v }
+    val checksBefore = if (part == null) 0L else month.checks.filter { it.date < part.start }.sumOf { it.diff.v }
+    val allottedBefore = if (part == null) 0L else before.sumOf { it.allotted.v }
+    // Деньги к началу периода: все, что было в месяце до него, включая сверки своим днем.
+    val moneyBefore = month.opening.v + entriesBefore - allottedBefore + checksBefore
+    val entriesIn = if (part == null) flowEntries else flowEntries.filter { part.contains(it.date) }
+    val incomes = entriesIn.filter { it.amount.v > 0L && !it.ref.startsWith("remainder:") }
+    val negatives = entriesIn.filter { it.amount.v < 0L && !it.ref.startsWith("remainder:") }
+    val life = if (part == null) month.life.v else part.allotted.v
+    val incomeTotal = incomes.sumOf { it.amount.v }
+    var loans = 0L
+    var bills = 0L
+    var prepay = 0L
+    var goals = 0L
+    val transfer = entriesIn.filter { it.ref.startsWith("remainder:") }.sumOf { it.amount.v }
+    var other = 0L
+    negatives.forEach { entry ->
+        val amount = entry.amount.v
+        when {
+            entry.ref.startsWith("loan:") -> loans += amount
+            entry.ref.startsWith("bill:") || entry.ref.startsWith("series:") -> bills += amount
+            entry.ref.startsWith("prepay:") || entry.ref.startsWith("loanprepay:") -> prepay += amount
+            entry.ref.startsWith("goal:") -> goals += amount
+            else -> other += amount
+        }
     }
-    // Деньги к началу периода: всё, что было в месяце до него.
-    val moneyBefore = month.moneyStart.v +
-        month.income.filter { i -> before.any { it.contains(i.date) } }.sumOf { it.amount.v } -
-        month.obligations.filter { o -> before.any { it.contains(o.date) } }.sumOf { it.amount.v } +
-        month.transfers.filter { t -> before.any { it.contains(t.date) } }.sumOf { it.free.v } -
-        before.sumOf { it.allotted.v } +
-        gainsBefore +
-        // Поправка сверки прошлой части уже изменила деньги: без неё вторая часть начиналась бы
-        // с прогноза, а не с того, что человек сверил (`B-274`).
-        month.correctionByPart.filterKeys { d -> before.any { it.contains(d) } }.values.sumOf { it.v }
-    val incomes = if (part == null) month.income else month.income.filter { part.contains(it.date) }
-    val obligations = if (part == null) month.obligations else month.obligations.filter { part.contains(it.date) }
-    val life = if (part == null) month.lifeLimit.v else part.allotted.v
-    val transferMove = if (part == null) {
-        month.transferDelta.v
-    } else {
-        month.transfers.filter { part.contains(it.date) }.sumOf { it.free.v }
-    }
-    // Поправки сверки: месяц меняет деньги на эту величину сверх доходов, обязательств и переводов.
-    // Свои деньги карты уже входят в неё, но у них есть своя дата, поэтому в части месяца идёт
-    // только то, что случилось в этой части, а остаток поправки сверки стоит один раз в конце месяца.
-    val adjustments = month.remainder.v - month.incomeSum.v + month.obligationSum.v - month.transferDelta.v
-    val monthCorrection = adjustments - month.ownGains.sumOf { it.amount.v }
-    // Поправки сверки стоят в тех частях, где случились (`B-274`). Раньше остаток месяца
-    // прибавлялся целиком к последней части, и две сверки в разных частях давали одну кучу.
-    val explained = if (part == null) 0L else month.correctionByPart
-        .filterKeys { part.contains(it) }
-        .values.sumOf { it.v }
-    val unexplained = monthCorrection - month.correctionByPart.values.sumOf { it.v }
     val corrections = if (part == null) {
-        adjustments
+        totalCorrection
     } else {
-        // В последней части остаётся только то, что план не разложил по частям: доход сверки.
-        gainsIn + explained + if (part === month.parts.last()) unexplained else 0L
-    }
-    fun sum(prefix: String) = obligations.filter { it.ref.startsWith(prefix) }.sumOf { it.amount.v }
-    // Платежи это счёт и повторяющаяся трата: коммуналка серией не прячется в «Прочее».
-    val bills = obligations.filter { it.isBillLike() }.sumOf { it.amount.v }
-    val named = sum("loan:") + bills + sum("prepay:") + sum("goal:")
-    // Покупка внутри свободного лимита месяца (B-613): в обязательствах она есть, но лимит
-    // тратит, а не вычитается сверх него. Из «Прочего» её покрытая лимитом часть убирается.
-    val plannedCovered = if (part == null) {
-        if (month.plannedSpendSum.v <= month.lifeLimit.v) month.plannedSpendSum.v else month.lifeLimit.v
-    } else if (month.plannedSpendSum.v <= month.lifeLimit.v) {
-        month.plannedSpendIn(part).v
-    } else if (month.plannedSpends.firstOrNull()?.let { part.contains(it.date) } == true) {
-        month.lifeLimit.v
-    } else {
-        0L
+        val inPart = month.checks.filter { part.contains(it.date) }.sumOf { it.diff.v }
+        val residual = totalCorrection - checksTotal
+        inPart + if (part === month.parts.last()) residual else 0L
     }
     val steps = listOfNotNull(
-        step("Кредиты", -sum("loan:"), Kit.Danger),
-        step("Платежи", -bills, Kit.Muted),
-        step("Досроч.", -sum("prepay:"), Kit.Accent),
-        step("Цели", -sum("goal:"), Kit.Violet),
-        step("Прочее", -(obligations.sumOf { it.amount.v } - named - plannedCovered), Kit.Warn),
+        step("Кредиты", loans, Kit.Danger),
+        step("Платежи", bills, Kit.Muted),
+        step("Досроч.", prepay, Kit.Accent),
+        step("Цели", goals, Kit.Violet),
+        step("Прочее", other, Kit.Warn),
         // Перевод между своими счетами и поправка сверки идут со своим знаком: минус у ухода
         // в накопления и у списания, плюс у возврата и у поправки в сторону денег.
-        step("Переводы", transferMove, Kit.Muted),
+        step("Переводы", transfer, Kit.Muted),
         step("Сверка", corrections, Kit.Accent),
     )
-    val start = moneyBefore + incomes.sumOf { it.amount.v }
-    // Резерв это отложенное месяца: остаток минус ровная жизнь, то есть деньги, которые сглаживание
-    // переносит с жирного месяца на тонкий (та же величина, что в колонке «Отложено ±» таблицы).
-    // Раньше сюда шли обязательные платежи следующего месяца, и с таблицей это расходилось.
-    // Отрицательное отложенное не рисуется: это не резерв, а заём из будущих месяцев.
-    val monthPlannedCovered = if (month.plannedSpendSum.v <= month.lifeLimit.v) month.plannedSpendSum.v else month.lifeLimit.v
-    val reserve = if (part == null) (month.remainder.v + monthPlannedCovered - month.level.v).coerceAtLeast(0L) else 0L
+    val start = moneyBefore + incomeTotal
+    // Резерв это отложенное месяца: конец минус начало месяца, то есть деньги, которые
+    // сглаживание переносит с жирного месяца на тонкий. Отрицательное не рисуется.
+    val reserve = if (part == null) (month.closing.v - month.opening.v).coerceAtLeast(0L) else 0L
     return Waterfall(
         start, steps, life, reserve,
         endName = if (part == null) WATERFALL_END else WATERFALL_PERIOD_END,
@@ -947,7 +918,7 @@ private fun step(name: String, delta: Long, color: Color): WaterfallStep? =
 /** Чтение выбранного месяца над полем: период и точные суммы. */
 @Composable
 private fun TimeView(
-    plan: List<MonthBudget>,
+    plan: List<PlanMonthData>,
     content: ChartContent,
     selected: YearMonth,
     onPickMonth: (YearMonth) -> Unit,
@@ -1032,7 +1003,7 @@ private fun DrawScope.drawGrid(scale: PlotScale, fieldH: Float) {
  */
 @Composable
 private fun TimePlot(
-    plan: List<MonthBudget>,
+    plan: List<PlanMonthData>,
     series: List<Series>,
     bars: Boolean,
     selected: YearMonth,

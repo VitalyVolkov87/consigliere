@@ -3,7 +3,6 @@ package com.wolfpaw.consigliere.ui.screens.data
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.debt.PauseKind
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 
@@ -65,10 +64,13 @@ internal fun skipMonthProblem(
     return null
 }
 
+/** Чем месяц без платежа объясняется: отсрочка одного месяца или льготный период. */
+enum class LoanPauseKind { SKIP, GRACE }
+
 /** Что стоит в строке истории платежей: при отсрочке и льготе платежа нет, и ноль вместо суммы не годится. */
-internal fun payLineMoney(pause: PauseKind?, payment: Kop): String = when (pause) {
-    PauseKind.SKIP -> "отсрочка"
-    PauseKind.GRACE -> "льготный период"
+internal fun payLineMoney(pause: LoanPauseKind?, payment: Kop): String = when (pause) {
+    LoanPauseKind.SKIP -> "отсрочка"
+    LoanPauseKind.GRACE -> "льготный период"
     null -> rubText(payment) + "\u00A0₽"
 }
 
@@ -76,7 +78,7 @@ internal fun payLineMoney(pause: PauseKind?, payment: Kop): String = when (pause
  * Подпись строки истории платежей. Обычный месяц печатается как раньше: проценты, досрочка, остаток.
  * В месяце отсрочки проценты не уплачены, а ушли в долг, поэтому так и написано.
  */
-internal fun payLineCaption(pause: PauseKind?, interest: Kop, prepay: Kop, balance: Kop): String {
+internal fun payLineCaption(pause: LoanPauseKind?, interest: Kop, prepay: Kop, balance: Kop): String {
     val prepayWords = when {
         prepay.v > 0L -> " · досрочно " + rubText(prepay) + "\u00A0₽"
         pause != null -> ""

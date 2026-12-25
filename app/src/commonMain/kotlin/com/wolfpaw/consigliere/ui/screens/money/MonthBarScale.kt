@@ -1,7 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.engine.MonthPart
 
 /**
  * Шкала полосы месяца. Всегда календарный месяц целиком: с 1-го по последнее число.

@@ -27,9 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.AccountShort
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.Unbound
+import com.wolfpaw.consigliere.core.finance.FinanceUnbound
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitIcon
@@ -75,11 +73,11 @@ internal fun setAsideWarns(setAside: Kop, ownMoney: Kop): Boolean =
  * Сколько предупреждений: минус отложенного, не покрытый своими деньгами, одно; каждый счёт
  * с нехваткой своё; записи без счёта ещё одно на все (решение владельца 30.11, `B-156`).
  */
-internal fun warnCount(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: Unbound): Int =
+internal fun warnCount(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: FinanceUnbound): Int =
     (if (setAsideWarns(setAside, ownMoney)) 1 else 0) + shorts.size + (if (unbound.empty) 0 else 1)
 
 /** Есть ли о чём предупреждать. */
-internal fun warnsExist(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: Unbound): Boolean =
+internal fun warnsExist(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: FinanceUnbound): Boolean =
     warnCount(setAside, ownMoney, shorts, unbound) > 0
 
 /** Название блока: число стоит справа числом, а не словом в названии (решение 01.12, `B-213`). */
@@ -188,6 +186,7 @@ internal fun WarnPage(
     onTransfer: (AccountShort) -> Unit,
     onSetAside: () -> Unit,
     onAttach: () -> Unit,
+    onCardMinApprove: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
     when (card) {
@@ -254,6 +253,23 @@ internal fun WarnPage(
                     rubText(Kop(card.item.min.v - card.item.life.v)) + " ₽. План не перекраивается: " +
                     "уменьшите траты этого месяца, оформите покупку целью или перенесите её.",
             )
+        }
+        is WarnCard.CardMin -> ExplainSheet(card.title, onClose) {
+            KitLabel(
+                card.value + ". Банк спишет минимальный платёж сам в свой день. " +
+                    "Перед списанием приложение спрашивает согласие, чтобы платёж не прошёл без ведома человека.",
+            )
+            card.item.payment.source?.let { source ->
+                KitLabel("Счёт списания: " + source.v)
+            }
+            KitButton(
+                "Согласен",
+                Modifier.fillMaxWidth().testTag("warn-cardmin-approve"),
+                fullWidth = true,
+            ) {
+                onCardMinApprove(card.item.payment.ref)
+                onClose()
+            }
         }
         is WarnCard.Grace -> ExplainSheet(card.title, onClose) {
             KitLabel(card.value + ". После этой даты на долг начнут начисляться проценты по ставке карты.")

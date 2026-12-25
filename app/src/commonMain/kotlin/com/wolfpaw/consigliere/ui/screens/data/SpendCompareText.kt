@@ -2,8 +2,8 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Bp
-import com.wolfpaw.consigliere.core.report.SpendDiff
-import com.wolfpaw.consigliere.core.report.SpendReport
+import com.wolfpaw.consigliere.core.finance.FinanceSpendDiff
+import com.wolfpaw.consigliere.core.finance.FinanceSpendReport
 import com.wolfpaw.consigliere.ui.kit.rateText
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
@@ -33,7 +33,7 @@ internal fun compareMonthTitle(ym: YearMonth): String = titleCase(compareMonthTe
  * профиля тогда ещё не было, записей не было вовсе, записи были и их сумма названа.
  * Молчаливый ноль человек прочитал бы как «потратил ноль», а это разные вещи.
  */
-internal fun compareBeforeText(before: SpendReport, beforeStart: Boolean): String {
+internal fun compareBeforeText(before: FinanceSpendReport, beforeStart: Boolean): String {
     val month = compareMonthTitle(before.ym)
     return when {
         beforeStart -> month + ": профиля ещё не было, сравнивать не с чем."
@@ -43,14 +43,14 @@ internal fun compareBeforeText(before: SpendReport, beforeStart: Boolean): Strin
 }
 
 /** Разница со знаком: «+12 000 ₽», «−9,85 ₽», «0 ₽» без знака. Копейки на месте. */
-internal fun compareDiffText(change: SpendDiff): String =
+internal fun compareDiffText(change: FinanceSpendDiff): String =
     (if (change.diff.v > 0L) "+" else "") + rubText(change.diff) + "\u00A0₽"
 
 /**
  * Изменение в процентах словами: «на 150% больше», «на 12,31% меньше», «столько же».
  * null значит процента нет: прошлая сумма ноль или минус, и процент от неё был бы враньём.
  */
-internal fun comparePercentText(change: SpendDiff): String? {
+internal fun comparePercentText(change: FinanceSpendDiff): String? {
     if (change.diff.v == 0L) return "столько же"
     val bp = change.changeBp ?: return null
     val word = if (bp > 0) "больше" else "меньше"
@@ -58,5 +58,5 @@ internal fun comparePercentText(change: SpendDiff): String? {
 }
 
 /** Было и стало в строке категории: «было 0 ₽, стало 7 985 ₽». */
-internal fun compareWasNowText(change: SpendDiff): String =
+internal fun compareWasNowText(change: FinanceSpendDiff): String =
     "было " + rubText(change.before) + "\u00A0₽, стало " + rubText(change.now) + "\u00A0₽"

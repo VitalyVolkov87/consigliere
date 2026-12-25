@@ -1,7 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.FlowKind
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 /**

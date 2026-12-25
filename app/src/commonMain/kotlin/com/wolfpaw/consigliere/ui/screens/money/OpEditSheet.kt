@@ -47,7 +47,6 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.signOf
-import com.wolfpaw.consigliere.core.engine.CASH_RECEIVER_HINT
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder

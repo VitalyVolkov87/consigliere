@@ -2,14 +2,14 @@ package com.wolfpaw.consigliere.ui.categories
 
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.ProfileCategory
-import com.wolfpaw.consigliere.core.report.SpendCategoryRow
+import com.wolfpaw.consigliere.core.finance.FinanceSpendCategoryRow
 import com.wolfpaw.consigliere.ui.kit.rubText
 
 // ---------------------------------------------------------------------------------------------
 // Лимит категории на календарный месяц (решение владельца 28.11, B-43, ответ Б)
 //
 // Здесь только слова и правка списка категорий. Вычитание остатка живёт в ядре, в строке отчёта
-// (`SpendCategoryRow.limitLeft` и `limitOver`), поэтому экран и лист не могут посчитать по-разному.
+// (`FinanceSpendCategoryRow.limitLeft` и `limitOver`), поэтому экран и лист не могут посчитать по-разному.
 // ---------------------------------------------------------------------------------------------
 
 /** Подпись под названием категории: «Лимит 30 000 ₽ в месяц» или «Без лимита». */
@@ -22,7 +22,7 @@ fun categoryLimitText(limit: Kop): String =
  */
 fun limitRestText(amount: Kop, limit: Kop): String {
     if (limit.v <= 0L) return ""
-    val row = SpendCategoryRow(
+    val row = FinanceSpendCategoryRow(
         categoryId = "",
         name = "",
         amount = amount,

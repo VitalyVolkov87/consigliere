@@ -26,7 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.Engine
 import com.wolfpaw.consigliere.data.draft.DraftAbsence
 import com.wolfpaw.consigliere.data.draft.DraftCalendarEdit
 import com.wolfpaw.consigliere.data.draft.DraftDayKind
@@ -41,6 +40,7 @@ import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
+import com.wolfpaw.consigliere.ui.screens.data.profileWorkCalendar
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 
 /**
@@ -56,10 +56,11 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
  * и меняет норму дней месяца, поэтому оклад за месяц не падает от лишнего праздника.
  *
  * Отметки живут в черновике и в профиль попадают только по «Открыть». Числа листка пересчитывает
- * тот же [Engine], что и экран «Деньги».
+ * чистый FinanceSnapshot, а сетка дней идёт по тому же календарю профиля, что и лист «Календарь»
+ * ([profileWorkCalendar]): поставленный календарь России плюс правки черновика.
  */
 @Composable
-internal fun WizardCalendarCard(draft: WizardDraft, asOf: Date, engine: Engine) {
+internal fun WizardCalendarCard(draft: WizardDraft, asOf: Date) {
     var open by remember { mutableStateOf(false) }
     val count = draft.absences.size + draft.calendarEdits.size
     Column(
@@ -81,12 +82,14 @@ internal fun WizardCalendarCard(draft: WizardDraft, asOf: Date, engine: Engine) 
             ) { open = !open }
         }
         if (!open) return@Column
-        WizardCalendarBody(draft, asOf, engine)
+        WizardCalendarBody(draft, asOf)
     }
 }
 
 @Composable
-private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
+private fun WizardCalendarBody(draft: WizardDraft, asOf: Date) {
+    // Календарь профиля черновика: тот же, что у листа «Календарь» и у чистого расчёта.
+    val calendar = remember(draft, asOf) { profileWorkCalendar(draft.toProfile(asOf)) }
     var jobAt by remember { mutableStateOf(0) }
     var production by remember { mutableStateOf(false) }
     // Отметки календаря касаются работы с табелем: у доходов и пенсии его нет (слова владельца 12.12, `B-523`).
@@ -206,7 +209,7 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
                     val edit = calendarEditOn(draft.calendarEdits, day)
                     CalendarCell(
                         day = day,
-                        workday = if (production) (edit?.working ?: engine.calendar.isWorkday(day)) else engine.calendar.isWorkday(day),
+                        workday = if (production) (edit?.working ?: calendar.isWorkday(day)) else calendar.isWorkday(day),
                         marks = if (production) emptyList() else marksOn(draft.absences, jobAt, day),
                         pending = !production && pending == day,
                         edited = production && edit != null,
@@ -217,7 +220,7 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date, engine: Engine) {
                                     val rest = d.calendarEdits.filterNot { parseDateOrNull(it.date) == day }
                                     d.copy(
                                         calendarEdits = if (edit == null) {
-                                            rest + DraftCalendarEdit(dateText(day), !engine.calendar.isWorkday(day))
+                                            rest + DraftCalendarEdit(dateText(day), !calendar.isWorkday(day))
                                         } else {
                                             rest
                                         },

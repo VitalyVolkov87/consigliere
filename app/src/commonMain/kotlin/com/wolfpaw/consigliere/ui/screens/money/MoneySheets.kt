@@ -70,16 +70,7 @@ import com.wolfpaw.consigliere.core.rateFor
 import com.wolfpaw.consigliere.core.rateSnapshot
 import com.wolfpaw.consigliere.core.signOf
 import com.wolfpaw.consigliere.core.transferBreakdown
-import com.wolfpaw.consigliere.core.engine.MoneyView
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.MonthPart
-import com.wolfpaw.consigliere.core.engine.PeriodResult
-import com.wolfpaw.consigliere.core.engine.CASH_RECEIVER_HINT
-import com.wolfpaw.consigliere.core.engine.spendableOn
-import com.wolfpaw.consigliere.core.debt.cardDebtInCurrency
-import com.wolfpaw.consigliere.core.debt.cardPayLimit
 import com.wolfpaw.consigliere.core.model.cashWithdrawal
-import com.wolfpaw.consigliere.core.engine.levelChange
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
@@ -96,7 +87,6 @@ import com.wolfpaw.consigliere.core.model.OpSource
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.SeriesVersion
 import com.wolfpaw.consigliere.core.series.newSeriesId
-import com.wolfpaw.consigliere.core.plan.LevelChange
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.BackLevel
 import com.wolfpaw.consigliere.ui.LocalSheetLevel
@@ -200,6 +190,7 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     val unknown = now.unknown(index)
     val planned = now.plannedSpend(index)
     val left = now.left(index)
+    val closedResult = now.partResult(index)
     MoneyRow("какие дни", partLabel(part), tag = "explain-part-date")
     MoneyRow("можно потратить на период", rubText(part.allotted) + " ₽", tag = "explain-part-allotted")
     MoneyRow("записано трат", rubText(itemized) + " ₽", tag = "explain-part-itemized")
@@ -210,10 +201,10 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
         MoneyRow("не разложено по категориям", rubText(unknown) + " ₽", tag = "explain-part-unknown")
     }
     when (now.result(index)) {
-        PeriodResult.ECONOMY -> MoneyRow("экономия", rubText(left) + " ₽", tag = "explain-part-economy", valueColor = Kit.Green)
+        PeriodResult.ECONOMY -> MoneyRow("экономия", rubText(closedResult) + " ₽", tag = "explain-part-economy", valueColor = Kit.Green)
         PeriodResult.OVERSHED -> MoneyRow(
             "перерасход",
-            rubText(Kop(-left.v)) + " ₽",
+            rubText(Kop(-closedResult.v)) + " ₽",
             tag = "explain-part-over",
             valueColor = Kit.Danger,
         )
@@ -340,6 +331,7 @@ fun OpSheet(
     onClose: () -> Unit,
 ) {
     val profile = state.profile ?: return
+    val snapshot = state.financeSnapshot
     val accounts = profile.accountsInDisplayOrder().filter { !it.savings }
     var type by remember { mutableStateOf(startType) }
     var amountText by remember { mutableStateOf(startAmount?.let { rubText(it) } ?: "") }
@@ -435,17 +427,18 @@ fun OpSheet(
             account = accounts.firstOrNull { it.id != card }?.id ?: account
         }
     }
-    // Сумма закрытия кредита на выбранную дату: её считает движок, лист только показывает число (`B-477`).
+    // Сумма закрытия кредита на выбранную дату по снимку: лист только показывает число (`B-477`).
     val closeSum = if (type == OpType.PREPAY && loan != null) {
         val id = loan!!
-        val engine = state.engine
-        remember(id, day, engine) { engine?.closeSumOn(id, day) }
+        remember(id, day, snapshot) { closeSumOn(snapshot, id, day) }
     } else {
         null
     }
+    fun cardFullPayOn(card: Account, d: Date): Kop? =
+        com.wolfpaw.consigliere.ui.screens.money.cardFullPayOn(snapshot, profile, card, d)
     val payDebt = if (payCard != null) {
-        state.engine?.let { e ->
-            cardDebtInCurrency(e.cardDebtOn(payCard, day), payCard.currency, currency, profile.rates, day)
+        cardDebtOn(snapshot, profile, payCard, day)?.let { debt ->
+            cardDebtInCurrency(debt, payCard.currency, currency, profile.rates, day)
         }
     } else {
         null
@@ -454,8 +447,8 @@ fun OpSheet(
     val payOver = payLimit?.let { cardPayHint(it) }
     // Сколько стоит закрыть карту на выбранную дату: для режима «Погасить весь долг» (B-675).
     val fullCardAmount = if (fullCardPay && payCard != null) {
-        state.engine?.let { e ->
-            cardDebtInCurrency(e.cardFullPayOn(payCard, day), payCard.currency, currency, profile.rates, day)
+        cardFullPayOn(payCard, day)?.let { debt ->
+            cardDebtInCurrency(debt, payCard.currency, currency, profile.rates, day)
         }
     } else {
         null
@@ -478,7 +471,7 @@ fun OpSheet(
     } else {
         null
     }
-    val spendMoney = spendCard?.let { card -> state.engine?.cardMoneyOn(card, day)?.let { card to it } }
+    val spendMoney = spendCard?.let { card -> cardMoneyOn(snapshot, profile, card, day)?.let { card to it } }
     // Снятие наличных: столько на руки, столько комиссия и на столько вырастет долг (FIN-CARD-CASH).
     val cashTerms = if (type == OpType.CASH) cardTarget?.card else null
     val cashTake = if (cashTerms != null && parsed != null) cashWithdrawal(cashTerms, Kop(parsed)) else null
@@ -521,8 +514,8 @@ fun OpSheet(
                     if (type == OpType.SPEND && parsed != null) {
                         // Прогноз считается на выбранный день: после зарплаты лимит уже другой,
                         // и помнить старую оценку по asOf нельзя (ревью 20.12, B-688).
-                        val safe = remember(state.plan, state.asOf, state.engine, day) {
-                            state.engine?.spendableOn(day)
+                        val safe = remember(snapshot, state.profile, state.asOf, day) {
+                            spendableOn(snapshot, state.profile, day)
                         }
                         // Сумма в валюте счёта переводится в рубли по курсу на день записи, как сама
                         // запись: доллар не вычитается из рублей один к одному (B-628).
@@ -988,7 +981,7 @@ fun OpSheet(
                                 lineHeight = 18.sp,
                             )
                         }
-                        val onCard = payCard?.let { card -> state.engine?.cardMoneyOn(card, day)?.let { card to it } }
+                        val onCard = payCard?.let { card -> cardMoneyOn(snapshot, profile, card, day)?.let { card to it } }
                         if (onCard != null) {
                             val (card, money) = onCard
                             cardOwnLabel(money, card.currency)?.let { OpInfo(it) }

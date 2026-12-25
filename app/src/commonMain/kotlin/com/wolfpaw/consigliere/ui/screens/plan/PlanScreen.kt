@@ -35,7 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.v09Plan
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.PLAN_HORIZON_DEFAULT_MONTHS
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Tab
@@ -79,12 +79,19 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
  */
 @Composable
 fun PlanScreen(state: AppState) {
-    val engine = state.engine
+    val snapshot = state.financePlanReady
     val profile = state.profile
-    // Месяцы от сегодняшнего считает книга 0.9; прошлое и последние месяцы горизонта пока прежние.
-    val all = remember(engine, state.asOf) { engine?.v09Plan(state.asOf) ?: state.plan }
-    if (engine == null || profile == null || all.isEmpty()) {
-        PlanEmpty(state)
+    if (snapshot == null) {
+        // Полный план ещё считается в фоне: не запускаем 240 месяцев на главном потоке.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            KitLabel("Считаю план")
+        }
+        return
+    }
+    // Полный план на горизонт профиля считает один чистый снимок; у blocked-снимка месяцев нет.
+    val all = remember(snapshot) { snapshot?.let(::planMonthsOf).orEmpty() }
+    if (snapshot == null || profile == null || all.isEmpty()) {
+        PlanEmpty(state, snapshot)
         return
     }
     val horizon = profile.planHorizonMonths
@@ -98,14 +105,14 @@ fun PlanScreen(state: AppState) {
     // Сравнение двух сценариев: отдельный слой поверх плана.
     var full by remember { mutableStateOf(false) }
     var openKey by remember { mutableStateOf<String?>(null) }
-    val capital = remember(engine) { engine.capital.associateBy { it.ym } }
-    // Долг без регулярной досрочки и строка экономии: пунктир как на вкладке «Долги» в «Деньгах».
-    val debtWithout = remember(engine) { engine.debtWithoutPrepay }
-    val debtNote = remember(engine) {
-        if (profile.loans.isEmpty()) "" else {
-            val compare = engine.prepayCompare
-            debtSavingText(compare.saving, compare.monthsEarlier).orEmpty()
-        }
+    val capital = remember(snapshot) { planCapitalOf(snapshot) }
+    // Долга без досрочки по месяцам в снимке нет: пунктир не выдумывается.
+    val debtWithout = remember(snapshot) { emptyList<Kop>() }
+    // Строка экономии досрочки: то же чистое сравнение, что в листе «Досрочка». У blocked-снимка
+    // и без кредитов сравнения нет, и подпись пустая: число не выдумывается.
+    val debtNote = remember(state.prepayCompareReady) {
+        val compare = state.prepayCompareReady
+        if (compare == null) "" else debtSavingText(compare.saving, compare.monthsEarlier).orEmpty()
     }
     val set = order.firstOrNull { it.id == currentId } ?: order.first()
     // Выбор месяца и периода общий для таблицы и диаграммы: нажали месяц, диаграмма перерисовалась.
@@ -113,7 +120,7 @@ fun PlanScreen(state: AppState) {
     var selected by remember { mutableStateOf(current) }
     var selectedPart by remember { mutableStateOf<Int?>(null) }
     // Три состояния месяца словами: сверено, оценка по движениям, план (решение владельца 03.12, 4А).
-    val observedMonths = remember(engine) { engine.reconciliation.entries.map { it.date.ym }.toSet() }
+    val observedMonths = remember(snapshot) { snapshot.checks.map { it.date.ym }.toSet() }
     val selectedState = remember(selected, observedMonths, state.asOf.ym) {
         monthState(selected, state.asOf.ym, observedMonths)
     }
@@ -371,13 +378,19 @@ internal fun planTurnsLandscape(full: Boolean, setId: String): Boolean = full &&
 
 /** Переключатель строки настройки: дорожка 40 на 22 dp и бегунок 18 dp, состояние видно по цвету. */
 @Composable
-private fun PlanEmpty(state: AppState) {
+private fun PlanEmpty(state: AppState, snapshot: FinanceSnapshot?) {
+    val blocked = snapshot?.gaps?.firstOrNull { it.blocking }
+    val reason = blocked?.let { gap -> gap.detail.ifBlank { gap.code.name } }
     Column(
         Modifier.fillMaxSize().padding(Kit.ScreenPad),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
         KitTitle("Пока нечего считать")
-        KitLabel("План появится, когда будет точка отсчёта и деньги на начало.")
+        if (reason != null) {
+            KitLabel("Расчёт недоступен: " + reason)
+        } else {
+            KitLabel("План появится, когда будет точка отсчёта и деньги на начало.")
+        }
         KitButton("Настроить", Modifier.testTag("plan-setup")) { state.openWizard() }
     }
 }

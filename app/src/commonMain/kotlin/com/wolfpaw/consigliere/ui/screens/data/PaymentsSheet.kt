@@ -3,7 +3,6 @@ package com.wolfpaw.consigliere.ui.screens.data
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.screens.money.shortDateText
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.jobsInDisplayOrder
@@ -35,13 +33,15 @@ import com.wolfpaw.consigliere.ui.screens.money.PayslipSheet
 /**
  * История выплат (4.14): что и когда пришло за последние месяцы, и листок по нажатию.
  *
- * Считает тот же движок: строки это доходы месяца, поэтому суммы совпадают с лентой «Денег».
- * Отпускные показываются отдельной карточкой: у них своя дата и свой средний заработок (4.13).
+ * Числа берутся из одного [com.wolfpaw.consigliere.core.finance.FinanceSnapshot]: строки это
+ * поступления снимка, поэтому суммы совпадают с календарём и лентой «Денег». Отпускные
+ * показываются отдельной карточкой: у них своя дата, оплачиваемые дни и средний заработок (4.13).
  */
 @Composable
 fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val engine = state.engine ?: return
+    val snapshot = state.financeSnapshot ?: return
+    val model = paymentsSheetModel(snapshot)
     var slip by remember { mutableStateOf<Pair<JobId, YearMonth>?>(null) }
     var open by remember { mutableStateOf<String?>(null) }
 
@@ -51,15 +51,17 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
     }
 
     ExplainSheet("История выплат", onClose) {
-        val months = engine.months.filter { it <= state.asOf.ym }.takeLast(12).reversed()
+        if (model == null) {
+            KitEmpty("Расчёт неполный: история выплат не показана. Проверьте данные профиля.")
+            return@ExplainSheet
+        }
+        val months = model.months
         if (months.isEmpty()) {
             KitEmpty("Выплат пока нет. Запишите доходы и работу, тогда здесь появятся месяцы.")
             return@ExplainSheet
         }
-        months.forEach { ym ->
-            val incomes = engine.incomes(ym)
-            if (incomes.isEmpty()) return@forEach
-            val sum = Kop(incomes.sumOf { it.amount.v })
+        months.forEach { month ->
+            val ym = month.ym
             val key = ym.y * 12 + ym.m
             val expanded = open == key.toString()
             KitCard {
@@ -71,19 +73,20 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                 ) {
                     KitTitle(monthTitle(ym.m) + " " + ym.y)
                     Text(
-                        rubText(sum) + "\u00A0₽ · " + incomes.size + " " + paymentsWord(incomes.size),
+                        rubText(month.total) + "\u00A0₽ · " + month.rows.size + " " + paymentsWord(month.rows.size),
                         color = Kit.Muted,
                         fontSize = KitType.Label.sp,
                     )
                     if (expanded) {
-                        incomes.forEach { i ->
+                        month.rows.forEach { row ->
+                            val jobId = row.jobId
                             Text(
-                                shortDateText(i.date) + " · " + i.title + " · " + rubText(i.amount) + "\u00A0₽",
+                                shortDateText(row.date) + " · " + row.title + " · " + rubText(row.amount) + "\u00A0₽",
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(top = 4.dp)
-                                    .clickable { slip = jobOf(i.ref)?.let { it to i.date.ym } }
-                                    .testTag("payments-row-" + i.ref),
+                                    .clickable { if (jobId != null) slip = JobId(jobId) to row.ym }
+                                    .testTag("payments-row-" + row.ref),
                                 color = Kit.Text,
                                 fontSize = KitType.Label.sp,
                             )
@@ -93,34 +96,27 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
             }
         }
 
-        profile.jobsInDisplayOrder().forEach { job ->
-            val pays = engine.vacationPays(job.id)
-            if (pays.isEmpty()) return@forEach
-            KitCard {
-                KitTitle("Отпускные · " + job.name)
-                pays.forEach { p ->
-                    KitLabel(
-                        shortDateText(p.vacation.start) + " · " + p.days + " дней · средний " + rubText(p.avgDaily) + "\u00A0₽",
-                    )
-                    Text(
-                        "начислено " + rubText(p.gross) + "\u00A0₽, НДФЛ " + rubText(p.ndfl) +
-                            "\u00A0₽, придёт " + shortDateText(p.date),
-                        color = Kit.Muted,
-                        fontSize = KitType.Small.sp,
-                    )
+        val order = profile.jobsInDisplayOrder().map { it.id.v }
+        model.vacations.groupBy { it.jobId }.toList()
+            .sortedBy { (id, _) -> order.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it } }
+            .forEach { (_, pays) ->
+                if (pays.isEmpty()) return@forEach
+                KitCard {
+                    KitTitle("Отпускные · " + pays.first().jobName)
+                    pays.forEach { p ->
+                        KitLabel(
+                            shortDateText(p.start) + " · " + p.days + " дней · средний " +
+                                rubText(p.averageDaily) + "\u00A0₽",
+                        )
+                        Text(
+                            "начислено " + rubText(p.gross) + "\u00A0₽, НДФЛ " + rubText(p.ndfl) +
+                                "\u00A0₽, придёт " + shortDateText(p.date),
+                            color = Kit.Muted,
+                            fontSize = KitType.Small.sp,
+                        )
+                    }
                 }
             }
-        }
-    }
-}
-
-/** Работа из ссылки выплаты: `salary:<работа>:...`, `advance:<работа>:...`, `vac:<работа>:...` или `sick:`. */
-private fun jobOf(ref: String): JobId? {
-    val parts = ref.split(":")
-    if (parts.size < 2) return null
-    return when (parts[0]) {
-        "salary", "advance", "vac", "sick" -> JobId(parts[1])
-        else -> null
     }
 }
 

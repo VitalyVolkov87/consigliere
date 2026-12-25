@@ -2,7 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.settings
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.ui.kit.Months
-import com.wolfpaw.consigliere.core.engine.interestAllowance
+import com.wolfpaw.consigliere.core.finance.interestAllowance
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.KeyRateTerm
 import com.wolfpaw.consigliere.ui.kit.rubText

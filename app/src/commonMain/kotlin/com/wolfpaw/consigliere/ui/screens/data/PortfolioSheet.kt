@@ -199,7 +199,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
 
             if (transferOpen && !existing?.accounts.isNullOrEmpty()) {
                 // Сумма на счёте нужна только в открытом переводе: без него лишний расчёт не делается.
-                val brokerMoney = state.engine?.portfolioMoney(existing)
+                val brokerMoney = portfolioMoneyFromSnapshot(profile, state.financeSnapshot, existing)
                 KitCard {
                     KitTitle("Перевод на брокерский счёт")
                     EditLabel("С какого счёта")

@@ -1,7 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
-import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.engine.Engine
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.Job
 import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.Profile
@@ -11,14 +10,16 @@ import com.wolfpaw.consigliere.core.model.Profile
  * её закрывают датой. Отсутствие даты окончания само по себе не запрет: если работа уже ничего не платит,
  * удалить её можно.
  *
- * Здесь нет своей арифметики: будущие выплаты берутся из того же расчёта, что лента «Денег»,
+ * Здесь нет своей арифметики: будущие выплаты берутся из того же снимка, что лента «Денег»,
  * и проверяются только строки с деньгами. Нулевая выплата деньгами не считается.
  */
-internal fun hasFuturePayout(engine: Engine?, job: Job, asOf: Date): Boolean {
+internal fun hasFuturePayout(snapshot: FinanceSnapshot?, job: Job): Boolean {
     // Без расчёта удаление не разрешаем: молча потерять будущие выплаты хуже, чем попросить подождать.
-    if (engine == null) return true
-    return engine.months.any { ym ->
-        engine.incomes(ym).any { i -> i.date > asOf && i.amount.v > 0L && refOfJob(i.ref, job.id) }
+    if (snapshot == null) return true
+    // Неполный снимок не доказывает, что выплат нет: тоже просим подождать.
+    if (snapshot.blocked) return true
+    return snapshot.salaryPayments.any {
+        it.jobId == job.id.v && it.date > snapshot.asOf && it.amount.v > 0L
     }
 }
 

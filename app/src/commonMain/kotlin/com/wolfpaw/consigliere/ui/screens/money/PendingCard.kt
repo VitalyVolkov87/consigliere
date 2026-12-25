@@ -16,10 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.wolfpaw.consigliere.core.engine.Flow
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.engine.FlowKind
-import com.wolfpaw.consigliere.core.engine.MoneyView
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Fact
 import com.wolfpaw.consigliere.ui.kit.Kit

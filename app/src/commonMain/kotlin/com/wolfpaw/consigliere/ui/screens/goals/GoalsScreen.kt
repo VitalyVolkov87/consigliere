@@ -54,31 +54,21 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.debt.DebtRef
-import com.wolfpaw.consigliere.core.debt.LoanMonth
-import com.wolfpaw.consigliere.core.debt.PauseKind
-import com.wolfpaw.consigliere.core.debt.PrepayPlan
-import com.wolfpaw.consigliere.core.debt.PrepayStrategy
-import com.wolfpaw.consigliere.core.debt.loanEndMonth
-import com.wolfpaw.consigliere.core.debt.monthlyPaymentAt
-import com.wolfpaw.consigliere.core.debt.queueOrder
-import com.wolfpaw.consigliere.core.debt.monthsBetween
-import com.wolfpaw.consigliere.core.debt.plusMonths
-import com.wolfpaw.consigliere.core.debt.prepayOrder
-import com.wolfpaw.consigliere.core.engine.CapitalMonth
-import com.wolfpaw.consigliere.core.engine.CushionMonth
-import com.wolfpaw.consigliere.core.engine.Engine
-import com.wolfpaw.consigliere.core.goal.GoalStepResult
-import com.wolfpaw.consigliere.core.goal.monthsWord
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.finance.FinanceCalendarLoanKind
+import com.wolfpaw.consigliere.core.finance.FinanceCapitalMonth
+import com.wolfpaw.consigliere.core.finance.FinanceCushionMonth
+import com.wolfpaw.consigliere.core.finance.FinanceGoalStepResult
+import com.wolfpaw.consigliere.core.finance.FinanceLoanScheduleRow
+import com.wolfpaw.consigliere.core.finance.FinanceLoanSummary
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.finance.financeSavingsSaved
 import com.wolfpaw.consigliere.core.model.goalOrderOn
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Goal
+import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.LoanQueue
 import com.wolfpaw.consigliere.core.model.Profile
-import com.wolfpaw.consigliere.core.model.RemainderPolicy
 import com.wolfpaw.consigliere.core.model.SavingsMode
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -112,9 +102,9 @@ import com.wolfpaw.consigliere.ui.screens.data.payLineMoney
  * Цели: дорога 3.12. Сверху капитал, то есть все деньги минус долги, дальше блоки по порядку дат:
  * цели профиля, погашение кредитов и подушка. Внизу стратегия погашения и то, что ещё не настроено.
  *
- * Второго расчёта на экране нет (требование 43): деньги месяца и остатки кредитов приходят из [Engine],
- * месяцы закрытия долгов считает график, место в очереди досрочки: `prepayOrder`. Экран складывает
- * готовые числа в подписи. Если данных не хватает, на месте числа стоит прочерк и слова, чего не хватает.
+ * Второго расчёта на экране нет (требование 43): капитал, дорога целей, подушка, долги и месяцы
+ * приходят из [FinanceSnapshot]. Экран складывает готовые числа в подписи. Если снимок заблокирован
+ * или данных не хватает, экран честно говорит об этом и не подставляет старый расчёт.
  *
  * Правка живёт в одном месте: нажатие на цель открывает [GoalsSheet] из раздела «Данные», там же взнос,
  * срок и счёт. Вложения теперь живут в «Данных»: пункт «Вложения» стоит здесь только пока их нет,
@@ -133,25 +123,23 @@ fun GoalsScreen(state: AppState) {
         RefinanceSheet(state, refinance) { refinance = null }
         return
     }
-    val engine = state.engine
     val profile = state.profile
-    val plan = engine?.plan.orEmpty()
-    if (engine == null || profile == null || plan.isEmpty()) {
-        GoalsEmpty(state)
+    val snapshot = state.financePlanReady?.takeIf { !it.blocked }
+        ?: state.financeSnapshot?.takeIf { !it.blocked }
+    if (profile == null || snapshot == null || snapshot.months.isEmpty()) {
+        GoalsEmpty(state, state.financeSnapshot ?: state.financePlanSnapshot)
         return
     }
 
-    // «Сейчас» внутри плана: за концом горизонта смотреть нечего, но и пустым экран не становится.
-    val nowYm = plan.lastOrNull { it.ym <= state.asOf.ym }?.ym ?: plan.first().ym
+    // «Сейчас» внутри снимка: за концом горизонта смотреть нечего, но пустым экран не становится.
+    val nowYm = snapshot.months.lastOrNull { it.ym <= state.asOf.ym }?.ym ?: snapshot.months.first().ym
     val today = state.asOf.ym
     var pickedMonth by remember(nowYm) { mutableStateOf(nowYm) }
-    val viewYm = plan.firstOrNull { it.ym == pickedMonth }?.ym ?: nowYm
-    val prepayMonth = remember(engine, viewYm) { prepayByLoan(engine, viewYm) }
-    val capital = remember(engine) { engine.capital }
-    val debts = remember(engine, state.asOf) { debtLines(engine, state.asOf) }
-    val month = plan.firstOrNull { it.ym == nowYm }
-    val lastClose = remember(debts) { closureOf(debts) }
-    val cushion = remember(engine, debts, lastClose) { cushionOf(engine, profile, debts, lastClose, nowYm) }
+    val viewYm = snapshot.months.firstOrNull { it.ym == pickedMonth }?.ym ?: nowYm
+    val prepayMonth = remember(snapshot, viewYm) { prepayByLoan(snapshot, viewYm) }
+    val capital = remember(snapshot) { snapshot.capital }
+    val debts = remember(snapshot, profile, state.asOf) { debtLines(snapshot, profile, state.asOf) }
+    val cushion = remember(snapshot, profile) { cushionOf(snapshot, profile) }
     val cushionGoal = remember(profile.goals) { profile.goals.any { it.name.startsWith(CUSHION_NAME, ignoreCase = true) } }
     // В ленте только активные цели из goalOrder (схема 59), в порядке распределения денег.
     val road = remember(profile, debts, cushionGoal) { roadItems(profile, debts, cushionGoal) }
@@ -240,27 +228,32 @@ fun GoalsScreen(state: AppState) {
                         prepayDay = profile.prepayDay,
                         prepayMonth = prepayMonth,
                         on = state.asOf,
-                        schedule = engine.schedule,
-                        engine = engine,
+                        schedule = snapshot.loanSchedule,
                         onRefinance = { refinance = it },
                         onOpen = { queueSheet = item.queue },
                     )
                 }
-                RoadItem.Cushion -> RoadRow(stepDate(state, "cushion"), "goals-road-cushion") {
+                RoadItem.Cushion -> RoadRow(
+                    snapshot.goalRoad.step("cushion")?.closedAt ?: stepDate(state, "cushion"),
+                    "goals-road-cushion",
+                ) {
                     CushionLine(
                         cushion = cushion,
                         today = today,
-                        close = stepDate(state, "cushion"),
-                        left = engine.goalRoad.step("cushion")?.left ?: Kop(0),
+                        close = snapshot.goalRoad.step("cushion")?.closedAt ?: stepDate(state, "cushion"),
+                        left = cushion.left,
                         onOpen = { cushionSheet = true },
                     )
                 }
-                RoadItem.Savings -> RoadRow(stepDate(state, "savings"), "goals-road-savings") {
+                RoadItem.Savings -> RoadRow(
+                    snapshot.goalRoad.step("savings")?.closedAt ?: stepDate(state, "savings"),
+                    "goals-road-savings",
+                ) {
                     SavingsCard(
                         profile = profile,
                         capital = capital,
                         nowYm = nowYm,
-                        step = engine.goalRoad.step("savings"),
+                        step = snapshot.goalRoad.step("savings"),
                         onOpen = { savingsSheet = true },
                     )
                 }
@@ -274,7 +267,7 @@ fun GoalsScreen(state: AppState) {
             SectionLabel("Не в ленте")
             if (cushionInactive) {
                 InactiveRow(
-                    title = "Подушка на " + profile.cushionMonths + " " + monthsWord(profile.cushionMonths),
+                    title = "Подушка на " + profile.cushionMonths + " " + goalMonthsWord(profile.cushionMonths),
                     subtitle = "обязательные и жизнь за срок, открыть и добавить в ленту",
                     tag = "inactive-cushion",
                 ) { cushionSheet = true }
@@ -367,8 +360,7 @@ fun GoalsScreen(state: AppState) {
             on = state.asOf,
             viewYm = viewYm,
             prepayMonth = prepayMonth,
-            schedule = engine.schedule,
-            engine = engine,
+            schedule = snapshot.loanSchedule,
             onOpen = { debtsSheet = false; prepay = true },
             onRefinance = { debtsSheet = false; refinance = it },
             title = "Кредиты вне целей",
@@ -442,13 +434,18 @@ private fun AddGoalSheet(
 
 /** Профиля нет или плана нет: говорим об этом словами и даём один путь дальше. */
 @Composable
-private fun GoalsEmpty(state: AppState) {
+private fun GoalsEmpty(state: AppState, snapshot: FinanceSnapshot? = null) {
     Column(
         Modifier.fillMaxSize().padding(Kit.ScreenPad),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
         KitTitle("Пока нечего считать")
-        KitLabel("Дорога целей появится, когда будет точка отсчёта и деньги на начало.")
+        val reason = snapshot?.gaps?.firstOrNull()?.detail
+            ?.takeIf { it.isNotBlank() }?.replace('\u2014', '-')
+        KitLabel(
+            if (reason != null) "Снимок не посчитан: " + reason
+            else "Дорога целей появится, когда будет точка отсчёта и деньги на начало.",
+        )
         KitButton("Настроить", Modifier.testTag("goals-setup")) { state.openWizard() }
     }
 }
@@ -460,12 +457,12 @@ private fun GoalsEmpty(state: AppState) {
 /**
  * «Капитал» 3.12: все деньги минус долги и подпись, с какого месяца план выходит в плюс.
  *
- * Число берёт движок ([com.wolfpaw.consigliere.core.engine.CapitalMonth]): свободные деньги месяца
+ * Число берёт снимок ([FinanceCapitalMonth]): свободные деньги месяца
  * плюс накопления минус остатки кредитов и долг карт (п. 11.3). Знак и месяц выхода в плюс
  * считаются по всему горизонту, а не пишутся словами.
  */
 @Composable
-private fun CapitalCard(series: List<CapitalMonth>, nowYm: YearMonth) {
+private fun CapitalCard(series: List<FinanceCapitalMonth>, nowYm: YearMonth) {
     val point = series.firstOrNull { it.ym == nowYm }
     val plusFrom = series.firstOrNull { it.capital.v >= 0L }?.ym
     val lastYm = series.lastOrNull()?.ym
@@ -501,7 +498,7 @@ private fun CapitalCard(series: List<CapitalMonth>, nowYm: YearMonth) {
  * Вложения это деньги на брокерских счетах, и они уже внутри свободных денег: строка называет их,
  * а не прибавляет второй раз. Поэтому капитал от появления портфеля не меняется.
  */
-internal fun capitalComposition(point: CapitalMonth): String {
+internal fun capitalComposition(point: FinanceCapitalMonth): String {
     val p = capitalParts(point)
     return "накопления " + rublesText(p.savings) + "\u00A0₽ · свои деньги " + rublesText(p.free) +
         "\u00A0₽ · долги " + rublesText(p.debt) + "\u00A0₽"
@@ -516,7 +513,7 @@ internal data class CapitalParts(val savings: Long, val free: Long, val debt: Lo
  * не сходится на рубль, и человек видит ошибку там, где её нет. Поэтому разницу забирает
  * самая крупная часть: правило подгонки то же, что у ячеек частей месяца.
  */
-internal fun capitalParts(point: CapitalMonth): CapitalParts {
+internal fun capitalParts(point: FinanceCapitalMonth): CapitalParts {
     val s = rubRoundValue(point.savings)
     val f = rubRoundValue(point.free)
     var d = rubRoundValue(point.debt)
@@ -533,7 +530,7 @@ internal fun capitalParts(point: CapitalMonth): CapitalParts {
 }
 
 /** Тот же состав словами для диктора: вложения уже внутри свободных денег, месяц назван. */
-internal fun capitalTalk(point: CapitalMonth, nowYm: YearMonth): String {
+internal fun capitalTalk(point: FinanceCapitalMonth, nowYm: YearMonth): String {
     val savings = if (point.savings.v > 0L) ", в том числе накопления " + rubRoundText(point.savings) + "\u00A0₽" else ""
     val investments = if (point.investments.v > 0L) ", в том числе вложения " + rubRoundText(point.investments) + "\u00A0₽" else ""
     return "Свободные деньги " + rubRoundText(point.free) + "\u00A0₽" + savings + investments + " минус долги " +
@@ -664,8 +661,7 @@ private fun QueueBlock(
     /** Досрочка каждого кредита за выбранный месяц: «в этом месяце» значит выбранный (`B-484`). */
     prepayMonth: Map<LoanId, Kop>,
     on: Date,
-    schedule: List<LoanMonth>,
-    engine: Engine,
+    schedule: List<FinanceLoanScheduleRow>,
     onRefinance: (LoanId) -> Unit,
     onOpen: () -> Unit,
 ) {
@@ -708,7 +704,7 @@ private fun QueueBlock(
                 onClick = { openKey = if (open) null else line.key },
             )
             if (open) {
-                DebtDetail(line, on, schedule, engine, onRefinance = onRefinance)
+                DebtDetail(line, on, schedule, onRefinance = onRefinance)
             }
         }
         MoneyRow(
@@ -742,8 +738,7 @@ private fun DebtsBlock(
     viewYm: YearMonth,
     /** Досрочка каждого кредита за [viewYm]: её считает график движка. */
     prepayMonth: Map<LoanId, Kop>,
-    schedule: List<LoanMonth>,
-    engine: Engine,
+    schedule: List<FinanceLoanScheduleRow>,
     onOpen: () -> Unit,
     onRefinance: (LoanId) -> Unit,
     /** Заголовок и подпись меняются, когда карточка показывает только кредиты вне групп (`B-403`). */
@@ -811,8 +806,9 @@ private fun DebtsBlock(
         if (gantt != null) DebtGanttChart(gantt)
         // Две задачи разведены: очередь отвечает «кому и сколько», прогноз «когда закроется».
         KitLabel("Очередь досрочки: кому и сколько уйдёт в этом месяце.")
-        // Регулярная досрочка ниже минимума банка не платится и копится: это тоже «перенесено» (`B-478`).
-        val carriedMonth = schedule.firstOrNull { it.ym == on.ym }?.carryOver ?: Kop(0)
+        // Деньги очереди ниже минимума банка не списаны и ждут следующий месяц: это «перенесено» (`B-478`).
+        val carriedMonth = schedule.firstOrNull { it.ym == on.ym }
+            ?.queueLeft?.values?.sumOf { it.v }?.let { Kop(it) } ?: Kop(0)
         if (carriedMonth.v > 0L) {
             KitRow(
                 "Перенесено на следующий месяц",
@@ -832,7 +828,7 @@ private fun DebtsBlock(
                 onClick = { openKey = if (open) null else line.key },
             )
             if (open) {
-                DebtDetail(line, on, schedule, engine, onRefinance = onRefinance)
+                DebtDetail(line, on, schedule, onRefinance = onRefinance)
             }
         }
         if (lines.size > 1) {
@@ -1016,8 +1012,7 @@ private fun DebtGanttChart(gantt: DebtGantt) {
 private fun DebtDetail(
     line: DebtLine,
     on: Date,
-    schedule: List<LoanMonth>,
-    engine: Engine,
+    schedule: List<FinanceLoanScheduleRow>,
     onRefinance: (LoanId) -> Unit,
 ) {
     Column(
@@ -1035,13 +1030,8 @@ private fun DebtDetail(
         )
         KitRow("остаток на " + dayMonth(on), value = rubText(line.debt) + "\u00A0₽")
         // Банк не принял часть суммы: деньги ждут этот кредит, а не уходят другому (`B-478`).
-        // Это и деньги очереди, и разовая досрочка ниже своего минимума: слово у обоих одно.
-        val monthNow = schedule.firstOrNull { it.ym == on.ym }
-        val waiting = line.loan?.let { id ->
-            val queue = monthNow?.queueLeft?.get(id) ?: Kop(0)
-            val once = monthNow?.onceLeft?.get(id) ?: Kop(0)
-            Kop(queue.v + once.v)
-        } ?: Kop(0)
+        val monthNow = schedule.firstOrNull { it.ym == on.ym && it.loanId == line.loan }
+        val waiting = monthNow?.queueLeft?.get(line.loan?.v) ?: Kop(0)
         if (waiting.v > 0L) {
             KitRow(
                 "Перенесено",
@@ -1087,9 +1077,9 @@ private fun PaymentHistory(key: String, payments: LoanPayments) {
         payments.lines.forEach { line ->
             MoneyRow(
                 label = monthTitle(line.ym.m) + " " + line.ym.y,
-                value = payLineMoney(line.pause, line.payment),
+                value = payLineMoney(null, line.payment),
                 tag = "goals-pay-" + key + "-" + line.ym.y + "-" + line.ym.m,
-                caption = payLineCaption(line.pause, line.interest, line.prepay, line.balance),
+                caption = payLineCaption(null, line.interest, line.prepay, line.balance),
             )
         }
     }
@@ -1117,8 +1107,7 @@ private fun CushionLine(
     // Размер подушки считает движок по плану, но человек может его поправить: карточка открывает
     // лист с расчётом и полем своего минимума жизни (слова владельца 04.12).
     val count = cushion.months.size
-    val monthsWord = com.wolfpaw.consigliere.core.goal.monthsWord(count)
-    val title = "Подушка на " + count + " " + monthsWord + " жизни"
+    val title = "Подушка на " + count + " " + goalMonthsWord(count) + " жизни"
     KitCard(
         Modifier.testTag("goals-cushion"),
         onClick = onOpen,
@@ -1157,7 +1146,7 @@ private fun CushionLine(
 }
 
 /** «ноябрь 2026: 184 285 ₽ · декабрь 2026: 184 285 ₽ · январь 2027: 184 285 ₽»: из чего сложилась подушка. */
-internal fun cushionMonthsLine(months: List<CushionMonth>): String =
+internal fun cushionMonthsLine(months: List<FinanceCushionMonth>): String =
     months.joinToString(" · ") { m ->
         // Пробел перед рублём неразрывный: иначе знак рубля уезжает на новую строку один.
         monthTitle(m.ym.m) + " " + m.ym.y + ": " + rubText(m.total) + "\u00A0₽"
@@ -1262,8 +1251,18 @@ private fun ProgressLine(part: Long, whole: Long, color: Color, tag: String, des
 }
 
 // ---------------------------------------------------------------------------------------------
-// Числа: считает движок, экран только складывает готовое
+// Числа: считает снимок, экран только складывает готовое
 // ---------------------------------------------------------------------------------------------
+
+/** Год-месяц через [n] месяцев: арифметика без старого пакета долгов. */
+private fun YearMonth.plusMonths(n: Int): YearMonth {
+    val z = y * 12 + (m - 1) + n
+    return YearMonth(z / 12, z % 12 + 1)
+}
+
+/** Сколько месяцев от [from] до [to]. */
+private fun monthsBetween(from: YearMonth, to: YearMonth): Int =
+    (to.y - from.y) * 12 + (to.m - from.m)
 
 /** Один долг в дороге: имя, остаток сейчас, остаток на начало плана, месяц закрытия и место в очереди. */
 internal data class DebtLine(
@@ -1285,60 +1284,103 @@ internal data class DebtLine(
 )
 
 /**
- * Долги профиля на выбранную дату [on]: только кредиты из графика движка. Кредитная карта
+ * Порядок кредитов внутри группы (решение владельца 09.12, `B-403`): та же стратегия, что у
+ * чистой дороги целей. null и незнакомое значение значат порядок состава.
+ */
+internal fun queueOrder(queue: LoanQueue, loans: List<Loan>): List<LoanId> {
+    val own = loans.filter { it.id in queue.loans }
+    return when (queue.strategy) {
+        "rate" -> own.sortedByDescending { it.rateBp.v }.map { it.id }
+        "small" -> own.sortedBy { it.balance.v }.map { it.id }
+        "free" -> own.sortedBy { l ->
+            val p = l.payment.v
+            if (p > 0L) l.balance.v * 1000L / p else Long.MAX_VALUE
+        }.map { it.id }
+        else -> queue.loans.filter { id -> own.any { it.id == id } }
+    }
+}
+
+/** Место каждого кредита в очереди досрочки по стратегии профиля и остаткам снимка. */
+private fun debtRanks(profile: Profile?, loans: List<FinanceLoanSummary>): Map<LoanId, Int> {
+    val ids = loans.map { it.id }
+    val order = when (profile?.strategy ?: "custom") {
+        "rate" -> loans.sortedByDescending { it.rateBp }.map { it.id }
+        "small" -> loans.sortedBy { it.balanceOn.v }.map { it.id }
+        "free" -> loans.sortedBy { l ->
+            val p = l.payment.v
+            if (p > 0L) l.balanceOn.v * 1000L / p else Long.MAX_VALUE
+        }.map { it.id }
+        else -> {
+            val named = profile?.prepayOrder.orEmpty().map { it }.filter { it in ids }.distinct()
+            named + ids.filter { it !in named }
+        }
+    }
+    return order.withIndex().associate { it.value to it.index }
+}
+
+/** Остаток тела кредита на день [on]: до платежа месяца остаток прошлого месяца, после платежа новый. */
+private fun loanBalanceOn(
+    summary: FinanceLoanSummary,
+    rows: List<FinanceLoanScheduleRow>,
+    on: Date,
+): Kop {
+    if (rows.isEmpty()) return summary.balanceOn
+    val last = rows.lastOrNull { it.date <= on }
+    return last?.closing ?: rows.first().opening
+}
+
+/**
+ * Долги профиля на выбранную дату [on]: только кредиты из снимка. Кредитная карта
  * не ступень порядка: её минимальный платёж стоит в обязательствах месяца, а долг виден в «Данных»
  * и в строке кредитного лимита на «Деньгах» (решение владельца 07.12).
- * `loanEndMonth` и график карт, место в очереди: `prepayOrder`, чтобы номера строк совпадали со стратегией.
  *
- * Остаток берётся на саму дату, а не на конец месяца ([Engine.loanBalanceOn] и [Engine.cardDebtOn]):
- * 5-го числа после платежа 12-го долг еще старый, 20-го уже новый. Строки идут по месяцу закрытия;
- * при одном месяце порядок решает очередь досрочки. Кредит, открытый позже (рефинансирование),
- * показывает свой остаток, а не ноль.
+ * Остаток берётся на саму дату, а не на конец месяца: 5-го числа после платежа 12-го долг ещё
+ * старый, 20-го уже новый. Строки идут по очереди досрочки: задачи «кому деньги» и «когда закроется»
+ * разведены, дата живёт в отдельном прогнозе.
  */
-internal fun debtLines(engine: Engine, on: Date): List<DebtLine> {
-    val profile = engine.profile
+internal fun debtLines(snapshot: FinanceSnapshot, profile: Profile?, on: Date): List<DebtLine> {
+    if (snapshot.blocked) return emptyList()
     val now = on.ym
-    val first = engine.plan.firstOrNull()?.ym ?: now
-    val schedule = engine.schedule
-    // Тот же порядок и те же назначения, что у графика: своего порядка экран не считает.
-    val queue = engine.prepayQueue
-    val rank = HashMap<LoanId, Int>()
-    queue.forEachIndexed { index, ref -> if (ref is DebtRef.OfLoan) rank[ref.id] = index }
-
-    val loans = profile.loans.map { loan ->
-        val starts = loan.startsOn
-        val openedLater = starts != null && on < starts
-        val debtNow = if (openedLater) loan.balance else engine.loanBalanceOn(loan.id, on)
-        val debtFrom = schedule.firstOrNull { it.ym == first }?.balanceOf(loan.id) ?: loan.balance
-        val close = loanEndMonth(schedule, loan)
+    val rank = debtRanks(profile, snapshot.loans)
+    val rowsByLoan = snapshot.loanSchedule.groupBy { it.loanId }
+    val loans = snapshot.loans.map { summary ->
+        val rows = rowsByLoan[summary.id].orEmpty().sortedBy { it.ym }
+        val payment = if (summary.kind == FinanceCalendarLoanKind.DIFFERENTIATED) {
+            rows.firstOrNull()?.payment ?: Kop(0)
+        } else {
+            summary.payment
+        }
         DebtLine(
-            key = "loan-" + loan.id.v,
-            name = loan.name,
-            debt = debtNow,
-            from = debtFrom,
-            closeAt = close,
-            rank = rank[loan.id] ?: profile.loans.size,
-            note = rateText(loan.rateBp) + " · платёж " + rubText(loan.monthlyPaymentAt(on)) + "\u00A0₽",
-            rate = loan.rateBp,
-            payment = loan.monthlyPaymentAt(on),
-            loan = loan.id,
-            monthly = engine.prepayOf(now, loan.id),
+            key = "loan-" + summary.id.v,
+            name = summary.name,
+            debt = loanBalanceOn(summary, rows, on),
+            from = if (rows.isEmpty()) summary.totals.opening else rows.first().opening,
+            closeAt = summary.closedOn,
+            rank = rank[summary.id] ?: snapshot.loans.size,
+            note = rateText(Bp(summary.rateBp)) + " · платёж " + rubText(payment) + "\u00A0₽",
+            rate = Bp(summary.rateBp),
+            payment = payment,
+            loan = summary.id,
+            monthly = prepayOf(snapshot, now, summary.id),
         )
     }
 
     // Кредитная карта в порядок долгов не входит: это возобновляемый лимит, а не кредит с датой
     // закрытия. Её минимальный платёж уже стоит в обязательствах месяца, а долг виден в «Данных»
     // и в строке кредитного лимита на «Деньгах» (решение владельца 07.12).
-    // Порядок строк это очередь досрочки, а не дата закрытия: задачи «кому деньги» и «когда закроется»
-    // разведены, дата живёт в отдельном прогнозе.
     return loans
         .filter { it.debt.v > 0L || (it.from.v > 0L && it.closeAt != null && it.closeAt >= now) }
         .sortedBy { it.rank }
 }
 
-/** Досрочка каждого кредита за месяц [ym]: числа из графика движка, второго расчёта нет. */
-internal fun prepayByLoan(engine: Engine, ym: YearMonth): Map<LoanId, Kop> =
-    engine.profile.loans.associate { it.id to engine.prepayOf(ym, it.id) }
+/** Досрочка кредита [id] за месяц [ym] из графика снимка: второго расчёта нет. */
+internal fun prepayOf(snapshot: FinanceSnapshot, ym: YearMonth, id: LoanId?): Kop =
+    if (id == null) Kop(0)
+    else snapshot.loanSchedule.firstOrNull { it.ym == ym && it.loanId == id }?.prepaid ?: Kop(0)
+
+/** Досрочка каждого кредита за месяц [ym]: числа из графика снимка, второго расчёта нет. */
+internal fun prepayByLoan(snapshot: FinanceSnapshot, ym: YearMonth): Map<LoanId, Kop> =
+    snapshot.loans.associate { it.id to prepayOf(snapshot, ym, it.id) }
 
 /** Сколько кредит получает за выбранный месяц: без своего числа строка не остаётся. */
 private fun monthPrepayOf(line: DebtLine, prepayMonth: Map<LoanId, Kop>): Kop =
@@ -1376,8 +1418,6 @@ internal data class PayLine(
     val interest: Kop,
     val prepay: Kop,
     val balance: Kop,
-    /** Месяц без платежа: отсрочка (`B-36`) или льготный период (`B-38`). */
-    val pause: PauseKind? = null,
 )
 
 /**
@@ -1395,16 +1435,15 @@ internal data class LoanPayments(
 }
 
 /**
- * История платежей по кредиту [id] из графика движка. Месяцы без платежа, процентов, досрочки и остатка
+ * История платежей по кредиту [id] из графика снимка. Месяцы без платежа, процентов, досрочки и остатка
  * в историю не попадают: это месяцы до открытия кредита и после его закрытия.
  */
-internal fun loanPayments(schedule: List<LoanMonth>, id: LoanId): LoanPayments {
-    val lines = schedule.mapNotNull { month ->
-        val row = month.row(id) ?: return@mapNotNull null
-        if (row.pay.v == 0L && row.interest.v == 0L && row.prepay.v == 0L && row.balance.v == 0L) {
+internal fun loanPayments(schedule: List<FinanceLoanScheduleRow>, id: LoanId): LoanPayments {
+    val lines = schedule.filter { it.loanId == id }.sortedBy { it.ym }.mapNotNull { row ->
+        if (row.payment.v == 0L && row.interest.v == 0L && row.prepaid.v == 0L && row.closing.v == 0L) {
             return@mapNotNull null
         }
-        PayLine(month.ym, row.pay, row.interest, row.prepay, row.balance, row.pause)
+        PayLine(row.ym, row.payment, row.interest, row.prepaid, row.closing)
     }
     return LoanPayments(
         lines = lines,
@@ -1429,14 +1468,16 @@ internal data class DebtGantt(val first: YearMonth, val months: Int, val today: 
  * Номер полосы это номер строки в дороге, поэтому карта между кредитами чужой номер не съедает.
  * null значит «рисовать нечего»: кредитов в горизонте нет.
  */
-internal fun debtGantt(schedule: List<LoanMonth>, lines: List<DebtLine>, today: YearMonth): DebtGantt? {
-    val first = schedule.firstOrNull()?.ym ?: return null
+internal fun debtGantt(schedule: List<FinanceLoanScheduleRow>, lines: List<DebtLine>, today: YearMonth): DebtGantt? {
+    val monthsList = schedule.map { it.ym }.distinct().sorted()
+    val first = monthsList.firstOrNull() ?: return null
+    val byLoan = schedule.groupBy { it.loanId }
     val bars = ArrayList<DebtBar>()
     lines.forEachIndexed { index, line ->
         val id = line.loan ?: return@forEachIndexed
-        val alive = schedule.withIndex().filter { (_, month) ->
-            val row = month.row(id)
-            row != null && (row.balance.v > 0L || row.pay.v > 0L || row.prepay.v > 0L)
+        val rows = byLoan[id].orEmpty()
+        val alive = monthsList.withIndex().filter { (_, ym) ->
+            rows.any { it.ym == ym && (it.closing.v > 0L || it.payment.v > 0L || it.prepaid.v > 0L) }
         }
         val from = alive.firstOrNull()?.index ?: return@forEachIndexed
         val months = alive.last().index - from + 1
@@ -1457,41 +1498,32 @@ private fun closureOf(lines: List<DebtLine>): YearMonth? {
     return lines.mapNotNull { it.closeAt }.maxOrNull()
 }
 
-/** Подушка на три месяца жизни: сколько нужно, сколько есть и с какого месяца копить. */
+/** Подушка на три месяца жизни: сколько нужно и сколько есть на накопительных счетах. */
 private data class Cushion(
-    val months: List<CushionMonth>,
+    val months: List<FinanceCushionMonth>,
     val need: Kop,
     val have: Kop,
     val hasSavings: Boolean,
-    val startAt: YearMonth?,
-)
+) {
+    /** Сколько ещё нужно собрать: нужда минус отложенное, не ниже нуля. */
+    val left: Kop get() = Kop((need.v - minOf(have.v, need.v)).coerceAtLeast(0L))
+}
 
 /**
- * Подушка по п. 11.7 и решению владельца 29.11 (`B-152`): три ближайших месяца плана, в каждом
- * постоянные платежи ([MonthBudget.mustPay]: счета, кредиты, карты) и жизнь. Сама сумма и разбивка
- * берутся из единственного расчёта ([Engine.cushion]), своего умножения на экране нет.
- * «Есть» это остатки накопительных счетов, копить начинаем после закрытия долгов.
+ * Подушка по п. 11.7 и решению владельца 29.11 (`B-152`): месяцы, обязательные платежи и жизнь
+ * приходят из [FinanceSnapshot.cushion], своего умножения на экране нет. «Есть» это свои деньги
+ * на счетах с галочкой накоплений из того же снимка.
  */
-private fun cushionOf(
-    engine: Engine,
-    profile: Profile,
-    debts: List<DebtLine>,
-    lastClose: YearMonth?,
-    now: YearMonth,
-): Cushion {
-    val months = engine.cushion.months
-    val need = engine.cushion.need
+private fun cushionOf(snapshot: FinanceSnapshot, profile: Profile): Cushion {
+    val cushion = snapshot.cushion
     val savings = profile.accounts.filter { it.savings }
-    // Накопления в чужой валюте складываются в рубли по курсу на сегодня: иначе суммы разных валют смешаются.
-    val have = Kop(
-        savings.sumOf { com.wolfpaw.consigliere.core.rateFor(profile.rates, it.currency, now.first).rub(it.balance.v).v },
+    val have = financeSavingsSaved(profile, snapshot.accounts)
+    return Cushion(
+        months = cushion?.months.orEmpty(),
+        need = cushion?.need ?: Kop(0),
+        have = have,
+        hasSavings = savings.isNotEmpty(),
     )
-    val start = when {
-        need.v <= 0L -> null
-        debts.isEmpty() -> now
-        else -> lastClose?.next()
-    }
-    return Cushion(months, need, have, savings.isNotEmpty(), start)
 }
 
 /** Блок дороги: цель профиля, погашение кредитов или подушка. Сортируется по дате закрытия. */
@@ -1588,9 +1620,9 @@ internal fun BlockHead(
 @Composable
 internal fun SavingsCard(
     profile: Profile,
-    capital: List<CapitalMonth>,
+    capital: List<FinanceCapitalMonth>,
     nowYm: YearMonth,
-    step: GoalStepResult?,
+    step: FinanceGoalStepResult?,
     onOpen: () -> Unit,
 ) {
     val point = capital.firstOrNull { it.ym == nowYm }

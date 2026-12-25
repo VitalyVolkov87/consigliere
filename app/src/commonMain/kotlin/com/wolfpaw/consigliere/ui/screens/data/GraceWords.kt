@@ -2,9 +2,18 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.debt.monthsBetween
-import com.wolfpaw.consigliere.core.debt.plusMonths
 import com.wolfpaw.consigliere.ui.screens.money.monthTitleGenitive
+
+/** Месяц через [n] месяцев: 2026-12 плюс 2 это 2027-02. */
+private fun graceShiftMonths(ym: YearMonth, n: Int): YearMonth {
+    val z = ym.y * 12 + (ym.m - 1) + n
+    val y = if (z >= 0) z / 12 else -((-z + 11) / 12)
+    return YearMonth(y, z - y * 12 + 1)
+}
+
+/** Сколько месяцев от [a] до [b]: от 2026-12 до 2027-02 это 2. */
+private fun graceMonthsBetween(a: YearMonth, b: YearMonth): Int =
+    (b.y - a.y) * 12 + (b.m - a.m)
 
 // ---------------------------------------------------------------------------------------------
 // Льготный период кредита, он же кредитные каникулы (решение владельца 28.11, B-38)
@@ -43,7 +52,7 @@ internal fun parseGraceMonths(text: String): Int? {
 }
 
 /** Последний месяц периода, записанного с [from] на [months] месяцев. */
-internal fun graceLastOf(from: YearMonth, months: Int): YearMonth = from.plusMonths(months - 1)
+internal fun graceLastOf(from: YearMonth, months: Int): YearMonth = graceShiftMonths(from, months - 1)
 
 /**
  * Почему период не берётся, или null, если берётся.
@@ -73,7 +82,7 @@ internal fun graceProblem(
     if (graceLastOf(from, months) < today.ym) {
         return "Этот льготный период уже прошёл. Прошлые месяцы не пересчитываются."
     }
-    val busy = (0 until months).map { from.plusMonths(it) }.firstOrNull { it in skipMonths }
+    val busy = (0 until months).map { graceShiftMonths(from, it) }.firstOrNull { it in skipMonths }
     if (busy != null) {
         return "Месяц " + skipMonthTitle(busy) + " уже в отсрочке: один месяц не может быть и отсрочкой, и льготой."
     }
@@ -84,7 +93,7 @@ internal fun graceProblem(
  * Сколько месяцев останется, если закончить период текущим месяцем. Меньше одного значит,
  * что период ещё не начался: тогда человек его просто снимает.
  */
-internal fun graceMonthsThroughToday(from: YearMonth, today: Date): Int = monthsBetween(from, today.ym) + 1
+internal fun graceMonthsThroughToday(from: YearMonth, today: Date): Int = graceMonthsBetween(from, today.ym) + 1
 
 /** Период записан: что человек прочитает. */
 internal fun graceSetMessage(from: YearMonth, months: Int): String =

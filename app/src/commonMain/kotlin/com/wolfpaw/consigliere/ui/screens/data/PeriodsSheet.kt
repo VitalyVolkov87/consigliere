@@ -29,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.periodDaysOf
@@ -56,7 +55,7 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 @Composable
 fun PeriodsSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
-    val engine = state.engine ?: return
+    val snapshot = state.financeSnapshot
     var month by remember { mutableStateOf(state.asOf.ym) }
 
     /** Начать новый период с этого дня или убрать его: дни хранятся без повторов и по возрастанию. */
@@ -73,15 +72,24 @@ fun PeriodsSheet(state: AppState, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MonthSwitch(month = month, onPrev = { month = month.prev() }, onNext = { month = month.next() })
 
-            // Показываем те же периоды, что на главном экране: лимиты частей без переноса (B-603).
-            val planMonth = engine.plan.firstOrNull { it.ym == month }
-            val parts = planMonth?.parts
-                ?: engine.parts(month, Kop(0))
-            parts.forEachIndexed { i, part ->
-                KitRow(
-                    "Период " + (i + 1) + " · " + dayRangeText(part.start, part.end),
-                    value = rubText(part.limit) + "\u00A0₽",
+            // Показываем те же части месяца, что в едином снимке: их границы и назначенные суммы.
+            val model = snapshot?.let { periodsSheetModel(it, month) }
+            if (model == null) {
+                KitLabel(
+                    when {
+                        snapshot == null -> "Расчёт ещё не готов."
+                        snapshot.blocked -> "Расчёт неполный: части месяца не показаны."
+                        else -> "Этот месяц вне расчётного горизонта: части месяца не показаны."
+                    },
+                    Modifier.testTag("periods-empty"),
                 )
+            } else {
+                model.parts.forEachIndexed { i, part ->
+                    KitRow(
+                        "Период " + (i + 1) + " · " + dayRangeText(part.start, part.end),
+                        value = rubText(part.allotted) + "\u00A0₽",
+                    )
+                }
             }
 
             if (profile.periodStarts.isEmpty()) {
@@ -96,7 +104,7 @@ fun PeriodsSheet(state: AppState, onClose: () -> Unit) {
             KitCard {
                 KitTitle("Дни границ")
                 KitLabel("Нажмите день, чтобы начать с него новый период. Повторное нажатие убирает день.")
-                val paydays = engine.paydays(month).mapTo(HashSet()) { it.d }
+                val paydays = model?.paydays.orEmpty()
                 // Дни идут неделями по семь: так сетка не расползается на узком экране.
                 (Profile.FIRST_PERIOD_DAY..Profile.LAST_PERIOD_DAY).chunked(7).forEach { week ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {

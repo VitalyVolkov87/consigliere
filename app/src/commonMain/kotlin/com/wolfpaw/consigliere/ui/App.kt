@@ -130,14 +130,28 @@ private fun MainTabs(state: AppState) {
     var firstReady by remember { mutableStateOf(state.profile == null) }
     LaunchedEffect(Unit) {
         if (state.profile != null) {
+            // Профиль, для которого считаются снимки: если за время фонового расчёта его
+            // изменили (U04), устаревший ответ не записывается.
+            val warmProfile = state.profile
+            // Первый кадр греет короткий снимок 13 месяцев; длинный план на 20 лет греется
+            // следом в фоне, чтобы холодный старт не ждал расчёта всего горизонта.
             val pending = withContext(Dispatchers.Default) {
-                state.engine?.plan
+                state.financeSnapshot
                 state.pendingClosedPartsNow()
             }
             // Закрытые части фиксируются один раз за запуск и только если их ещё нет в профиле.
-            state.applyClosedParts(pending)
+            state.applyClosedParts(pending, warmProfile)
         }
         firstReady = true
+    }
+    LaunchedEffect(firstReady, state.profile) {
+        if (firstReady && state.profile != null) {
+            withContext(Dispatchers.Default) {
+                state.financePlanSnapshot
+                state.prepayCompare
+            }
+            state.markPlanReady()
+        }
     }
     // Сумма набирается с открытой клавиатурой: вкладки внизу на это время уступают место листу.
     // На 320 при шрифте 2,0 и в альбоме 900 на 411 вместе с ними поле и «Записать» не помещаются (`B-186`).

@@ -3,10 +3,6 @@ package com.wolfpaw.consigliere.ui.screens.money
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.Currencies
-import com.wolfpaw.consigliere.core.debt.CARD_PAY_SURPLUS_HINT
-import com.wolfpaw.consigliere.core.debt.CardMoney
-import com.wolfpaw.consigliere.core.debt.CardPayLimit
-import com.wolfpaw.consigliere.core.engine.MonthPart
 import com.wolfpaw.consigliere.core.fmtMoney
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.rub
@@ -154,6 +150,13 @@ internal fun cardLimitLabel(money: CardMoney, currency: String): String =
     CARD_AVAILABLE_LABEL + " " + moneyText(money.freeLimit.v, currency)
 
 /**
+ * Та же подпись для доступного лимита из снимка: лимит минус долг уже посчитаны ядром.
+ * Второго расчёта здесь нет, а старый `CardMoney` в листе счетов не нужен.
+ */
+internal fun cardLimitLabel(available: Kop, currency: String): String =
+    CARD_AVAILABLE_LABEL + " " + moneyText(available.v, currency)
+
+/**
  * «Можно потратить с карты 105 471 ₽, из них кредит 100 000 ₽»: свои деньги кредитом не считаются.
  * Это не лимит карты (`B-529`, ответ владельца 13.12, вариант Б): лимит называется «Доступно по картам».
  */
@@ -188,7 +191,7 @@ internal fun cardSpendLabel(money: CardMoney, amount: Kop, currency: String): St
  * Строка ленты снятия одним текстом: «Снятие 10 000 ₽» и «Комиссия 390 ₽».
  * Так её читает озвучивание экрана, и так же она собирается из подписи и суммы на экране.
  */
-internal fun cashLineText(line: com.wolfpaw.consigliere.core.engine.CashLine, currency: String): String =
+internal fun cashLineText(line: CashLine, currency: String): String =
     line.title + " " + moneyText(line.amount.v, currency)
 
 /** Часть месяца словами: «с 21 по 30 ноября, 10 дн.». */

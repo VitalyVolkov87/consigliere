@@ -56,9 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.CapitalMonth
-import com.wolfpaw.consigliere.core.engine.MonthBudget
-import com.wolfpaw.consigliere.core.engine.isBillLike
+import com.wolfpaw.consigliere.core.finance.FinanceCapitalMonth
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
 import com.wolfpaw.consigliere.ui.kit.rubRoundText
@@ -98,23 +96,24 @@ private const val NoData = "\u2013"
  * Год одной строкой: суммы месяцев, остатки и долг на конец года (3.11).
  * Части месяца к году не относятся, поэтому раскрывать её незачем.
  */
-private fun yearRows(rows: List<PlanRow>): List<PlanRow> = rows.groupBy { it.month.ym.y }.toSortedMap().map { (year, months) ->
+internal fun yearTableRows(rows: List<PlanRow>): List<PlanRow> = rows.groupBy { it.month.ym.y }.toSortedMap().map { (year, months) ->
     val first = months.first().month
     val last = months.last()
     val income = Kop(months.sumOf { it.income.v })
-    val budget = MonthBudget(
+    val payments = Kop(months.sumOf { it.month.payments.v })
+    val life = Kop(months.sumOf { it.month.life.v })
+    val yearMonth = PlanMonthData(
         ym = YearMonth(year, 1),
-        income = listOf(com.wolfpaw.consigliere.core.payroll.Income(YearMonth(year, 12).last, "За год", income, "year")),
-        obligations = emptyList(),
-        plan = com.wolfpaw.consigliere.core.plan.PlanMonth(
-            moneyStart = first.moneyStart,
-            remainder = Kop(months.sumOf { it.month.remainder.v }),
-            life = Kop(months.sumOf { it.life.v }),
-        ),
-        parts = emptyList(),
+        opening = first.opening,
+        income = income,
+        payments = payments,
+        cap = life,
+        ordinary = life,
+        closing = last.month.closing,
+        used = life,
     )
     PlanRow(
-        month = budget,
+        month = yearMonth,
         loans = Kop(months.sumOf { it.loans.v }),
         bills = Kop(months.sumOf { it.bills.v }),
         prepay = Kop(months.sumOf { it.prepay.v }),
@@ -127,16 +126,16 @@ private fun yearRows(rows: List<PlanRow>): List<PlanRow> = rows.groupBy { it.mon
 }
 
 /**
- * Строка таблицы: всё, что нужно колонкам, посчитано один раз из [MonthBudget] и строки капитала.
+ * Строка таблицы: всё, что нужно колонкам, посчитано один раз из [PlanMonthData] и строки капитала.
  *
  * Формулы п. 11.2 в копейках: Резерв± остаток месяца, Резерв деньги на конец, Долг остатки кредитов и карт,
  * Накопления деньги на счетах с галочкой, Капитал это свободные деньги плюс накопления минус долг (п. 11.3).
  * «Обязат.» это только кредиты и обязательные платежи по счетам, а «Всего» все обязательства месяца вместе
  * с досрочкой и целями: так решил владелец 29.11 (`B-121`).
- * Второго расчёта в интерфейсе нет: долг, накопления и капитал считает движок ([CapitalMonth]).
+ * Второго расчёта в интерфейсе нет: долг, накопления и капитал приходят из снимка ([FinanceCapitalMonth]).
  */
 internal class PlanRow(
-    val month: MonthBudget,
+    val month: PlanMonthData,
     val loans: Kop,
     val bills: Kop,
     val prepay: Kop,
@@ -148,10 +147,10 @@ internal class PlanRow(
     /** Капитал месяца: свободные деньги плюс накопления минус долг. */
     val capital: Kop,
 ) {
-    val income: Kop get() = month.incomeSum
+    val income: Kop get() = month.income
 
     /** Жизнь месяца это сумма лимитов частей (`B-498`), а без частей уровень месяца. */
-    val life: Kop get() = month.lifeLimit
+    val life: Kop get() = month.life
 
     /** Обязательные платежи: кредиты и платежи по счетам. Досрочка и цели сюда не входят (`B-121`). */
     val setAside: Kop get() = Kop(loans.v + bills.v)
@@ -163,8 +162,8 @@ internal class PlanRow(
      * Резерв±: на столько месяц меняет резерв, то есть остаток минус жизнь (п. 11.2 спеки).
      * Именно так сходится Резерв(m) = Резерв(m−1) + Резерв±(m): остаток месяца жизнь ещё не вычитает.
      */
-    val delta: Kop get() = Kop(month.remainder.v - month.level.v)
-    val reserve: Kop get() = month.moneyEnd
+    val delta: Kop get() = month.delta
+    val reserve: Kop get() = month.closing
 
     /** Значение колонки; null значит «данных нет», и в ячейке стоит прочерк. */
     fun value(column: PlanColumn): Kop? = when (column) {
@@ -261,8 +260,8 @@ private class PlanLayout(
  */
 @Composable
 fun PlanTable(
-    plan: List<MonthBudget>,
-    capital: Map<YearMonth, CapitalMonth>,
+    plan: List<PlanMonthData>,
+    capital: Map<YearMonth, FinanceCapitalMonth>,
     setId: String,
     hidden: List<String>,
     /**
@@ -284,7 +283,7 @@ fun PlanTable(
     pastInSheet: Boolean = false,
 ) {
     if (plan.isEmpty()) return
-    val rows = remember(plan, capital) { planRows(plan, capital) }
+    val rows = remember(plan, capital) { planTableRows(plan, capital) }
     // Масштаб «Месяцы / Годы» (3.11): год это сумма месяцев, остатки на конец года.
     var byYears by remember { mutableStateOf(false) }
     // Прошлые месяцы по умолчанию скрыты: переключатель стоит в полоске над таблицей,
@@ -292,7 +291,7 @@ fun PlanTable(
     val set = PlanSets.firstOrNull { it.id == setId } ?: PlanSets.first()
     val columns = remember(set, hidden, fields) { fieldsFor(set, fields, hidden) }
     val shown = remember(rows, byYears, showPast, today) {
-        val all = if (byYears) yearRows(rows) else rows
+        val all = if (byYears) yearTableRows(rows) else rows
         all.filter { planRowVisible(it.month.ym, byYears, showPast, today) }
     }
     BoxWithConstraints(
@@ -715,41 +714,34 @@ internal class PartSums(
  * Считается один раз и для таблицы, и для проверки: конец последней части обязан совпасть
  * с деньгами на конец месяца (`B-499`).
  */
-internal fun partSums(month: MonthBudget): List<PartSums> {
+internal fun partSums(month: PlanMonthData): List<PartSums> {
     if (month.parts.isEmpty()) return emptyList()
-    var balance = month.moneyStart.v
-    // Доход сверки сверх возврата недостач: он меняет деньги месяца, но не расход части.
-    // Стоит в последней части, как и в водопаде, иначе конец последней части не сойдётся с месяцем.
-    val correctionSum = month.correctionByPart.values.sumOf { it.v }
-    val surplus = month.moneyDelta.v - correctionSum
-    val lastStart = month.parts.last().start
+    var balance = month.opening.v
+    val entriesTotal = month.entries.sumOf { it.amount.v }
+    val negChecks = month.checks.filter { it.diff.v < 0L }
+    val checksTotal = negChecks.sumOf { it.diff.v }
+    val allottedTotal = month.parts.sumOf { it.allotted.v }
+    // Остаток поправок, не привязанных к дате сверки, стоит в последней части: иначе конец
+    // последней части не сойдётся с концом месяца из строки снимка.
+    val residual = month.closing.v - month.opening.v - entriesTotal - checksTotal + allottedTotal
+    val last = month.parts.last()
     return month.parts.map { part ->
-        val income = month.income.filter { part.contains(it.date) }.sumOf { it.amount.v }
-        val obligations = month.obligations.filter { part.contains(it.date) }
-        fun sum(prefix: String) = obligations.filter { it.ref.startsWith(prefix) }.sumOf { it.amount.v }
-        val loans = sum("loan:")
-        val bills = obligations.filter { it.isBillLike() }.sumOf { it.amount.v }
-        val prepay = sum("prepay:")
-        val goals = sum("goal:")
-        val life = part.allotted.v
-        // Те же три статьи, что у месяца (`B-501`): переводы, свои деньги карты и поправка сверки.
-        // Без них конец части не сходился с месяцем: 14 000 и 24 000 при месяце 15 000 (`B-499`).
-        val transfers = month.transfers.filter { part.contains(it.date) }.sumOf { it.free.v }
-        val own = month.ownGains.filter { part.contains(it.date) }.sumOf { it.amount.v }
-        val correction = (month.correctionByPart[part.start]?.v ?: 0L) +
-            if (part.start == lastStart) surplus else 0L
-        // Покупка лежит в обязательствах своей части, но тратит общий лимит месяца (B-613):
-        // в части, где она есть, возвращаем в лимит её долю, иначе конец части не сойдётся с месяцем.
-        val plannedCovered = if (month.plannedSpendSum.v <= month.lifeLimit.v) {
-            month.plannedSpendIn(part).v
-        } else if (month.plannedSpends.firstOrNull()?.let { part.contains(it.date) } == true) {
-            month.lifeLimit.v
-        } else {
-            0L
-        }
-        val delta = income - obligations.sumOf { it.amount.v } - life + transfers + own + correction + plannedCovered
+        val entries = month.entries.filter { part.contains(it.date) }
+        val positive = entries.filter { it.amount.v > 0L }
+        val negative = entries.filter { it.amount.v < 0L }
+        fun absSum(vararg prefixes: String) = negative.filter { e ->
+            prefixes.any { prefix -> e.ref.startsWith(prefix) }
+        }.sumOf { -it.amount.v }
+        val income = positive.sumOf { it.amount.v }
+        val loans = absSum("loan:")
+        val bills = absSum("bill:", "series:")
+        val prepay = absSum("prepay:", "loanprepay:")
+        val goals = absSum("goal:")
+        val checksIn = negChecks.filter { part.contains(it.date) }.sumOf { it.diff.v }
+        val correction = checksIn + if (part === last) residual else 0L
+        val delta = entries.sumOf { it.amount.v } + correction - part.allotted.v
         balance += delta
-        PartSums(income, loans, bills, prepay, goals, life, delta, balance)
+        PartSums(income, loans, bills, prepay, goals, part.allotted.v, delta, balance)
     }
 }
 
@@ -1048,27 +1040,22 @@ private fun cellColor(row: PlanRow, column: PlanColumn): Color = when (column) {
  * Накопления это остатки счетов с галочкой на конец месяца, а не накопленный итог взносов в цели:
  * взносы остаются в колонке «Цели». Счетов с галочкой нет: в колонке честный ноль, а не прочерк.
  */
-internal fun planRows(plan: List<MonthBudget>, capital: Map<YearMonth, CapitalMonth>): List<PlanRow> = plan.map { month ->
+internal fun planTableRows(
+    plan: List<PlanMonthData>,
+    capital: Map<YearMonth, FinanceCapitalMonth>,
+): List<PlanRow> = plan.map { month ->
     val row = capital[month.ym]
     PlanRow(
         month = month,
-        loans = sumByRef(month, "loan:"),
-        bills = sumByRef(month, "bill:", "series:"),
-        prepay = sumByRef(month, "prepay:"),
-        goals = sumByRef(month, "goal:"),
+        loans = month.loansSum(),
+        bills = month.billsSum(),
+        prepay = month.prepaySum(),
+        goals = month.goalsSum(),
         debt = row?.debt ?: Kop(0),
         savings = row?.savings ?: Kop(0),
-        capital = row?.capital ?: month.moneyEnd,
+        capital = row?.capital ?: month.closing,
     )
 }
-
-/**
- * Сумма обязательств месяца по видам ссылок: `loan:`, `bill:`, `prepay:`, `goal:`.
- * У «Платежей» два вида: счёт (`bill:`) и повторяющаяся трата (`series:`), иначе коммуналка
- * серией пропадает из столбца (слова владельца 17.12).
- */
-private fun sumByRef(month: MonthBudget, vararg prefixes: String): Kop =
-    Kop(month.obligations.filter { o -> prefixes.any { o.ref.startsWith(it) } }.sumOf { it.amount.v })
 
 /** Ключ месяца для раскрытия и для testTag: «2026-11». */
 internal fun monthKey(ym: YearMonth): String = "plan-month-" + ym.y + "-" + ym.m

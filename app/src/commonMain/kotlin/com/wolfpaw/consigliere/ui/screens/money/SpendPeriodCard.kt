@@ -19,9 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.engine.MoneyView
-import com.wolfpaw.consigliere.core.report.PeriodSpend
-import com.wolfpaw.consigliere.core.report.SpendCategoryRow
+import com.wolfpaw.consigliere.core.finance.FinancePeriodSpend
+import com.wolfpaw.consigliere.core.finance.FinanceSpendCategoryRow
 import com.wolfpaw.consigliere.ui.categories.limitRestText
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCard
@@ -35,13 +34,13 @@ import com.wolfpaw.consigliere.ui.kit.rubText
  * Что карточка показывает сразу: дорогие категории и свёрнутый остаток.
  * [shown] это первые строки отчёта, [rest] сумма остальных: вместе они дают целое карточки.
  */
-internal data class SpendCardPart(val shown: List<SpendCategoryRow>, val rest: Kop, val more: Int)
+internal data class SpendCardPart(val shown: List<FinanceSpendCategoryRow>, val rest: Kop, val more: Int)
 
 /**
  * Делит строки отчёта на видимые и свёрнутые. Складывать обратно не нужно: [rest] это сумма тех же
  * строк, поэтому части всегда дают итог отчёта (так же, как части месяца дают уровень).
  */
-internal fun spendCardPart(report: PeriodSpend, limit: Int = 3): SpendCardPart {
+internal fun spendCardPart(report: FinancePeriodSpend, limit: Int = 3): SpendCardPart {
     val rows = report.rows
     if (rows.size <= limit) return SpendCardPart(rows, Kop(0), 0)
     val shown = rows.take(limit)
@@ -66,7 +65,7 @@ internal fun spendCardMoreText(more: Int): String =
  * Отчёт считается один раз до списка блоков: он же решает, стоять ли карточке в списке
  * (решение владельца 02.12, пункт 2). Второго расчёта на ту же карточку нет.
  */
-internal data class SpendCardData(val from: Date, val to: Date, val report: PeriodSpend)
+internal data class SpendCardData(val from: Date, val to: Date, val report: FinancePeriodSpend)
 
 @Composable
 internal fun SpendPeriodCard(data: SpendCardData, now: MoneyView) {
@@ -131,7 +130,7 @@ internal fun SpendPeriodCard(data: SpendCardData, now: MoneyView) {
  * а без лимита - долю категории во всём периоде. Доля это показ, в расчёт она не входит.
  */
 @Composable
-private fun SpendBar(row: SpendCategoryRow, withLimit: Boolean, tag: String) {
+private fun SpendBar(row: FinanceSpendCategoryRow, withLimit: Boolean, tag: String) {
     val limited = withLimit && row.limit.v > 0L
     val over = limited && row.limitOver.v > 0L
     Column(Modifier.fillMaxWidth().testTag(tag)) {

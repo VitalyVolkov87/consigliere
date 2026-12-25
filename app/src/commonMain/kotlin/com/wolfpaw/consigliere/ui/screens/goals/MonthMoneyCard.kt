@@ -13,7 +13,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.engine.MonthBudget
+import com.wolfpaw.consigliere.core.finance.FinanceMonthMoney
+import com.wolfpaw.consigliere.core.finance.financeMonthMoney
 import com.wolfpaw.consigliere.core.model.AllocSide
 import com.wolfpaw.consigliere.core.model.FixedSide
 import com.wolfpaw.consigliere.core.model.Profile
@@ -79,6 +80,14 @@ internal fun pinnedValueOf(
 /** Месяц начала суммы на цели, если он позже выбранного: тогда в выбранном месяце на цели ноль. */
 internal fun goalStartLater(profile: Profile, ym: YearMonth): YearMonth? =
     profile.goalsFrom?.takeIf { it > ym && profile.goalsBudget?.v != 0L }
+
+/**
+ * Сумма на цели «по расчёту» для карточки «Деньги месяца»: её даёт дорога целей снимка.
+ *
+ * До месяца начала стратегии и без дороги null: тогда поле целей показывает 0, а не
+ * выдуманную сумму. Урезание цели и прирост уже учтены в бюджете месяца дороги.
+ */
+internal fun plannedForPin(money: FinanceMonthMoney): Kop? = money.planned
 
 /**
  * Слова после нажатия «Закрепить сумму»: снятая своя сумма говорит «по расчёту»,
@@ -194,8 +203,9 @@ internal fun leftRowTitle(side: PinnedSide): String =
 /**
  * Карточка «Деньги месяца»: доходы, обязательные, свободно и два поля из этих свободных денег.
  *
- * Числа приходят из плана месяцев ([MonthBudget]): доходы, обязательные платежи и свободные деньги
- * (`MonthBudget.free`). Экран ничего не пересчитывает, он складывает готовые числа в подписи.
+ * Числа приходят из одного чистого снимка: `financeMonthMoney` собирает доходы, обязательные
+ * и свободные деньги месяца по календарю, жизнь месяца берёт из `row.cap`, а сумму на цели из
+ * дороги целей. Экран ничего не пересчитывает, он складывает готовые числа в подписи.
  * Закреплённое поле пишет в профиль, второе это остаток и потому не поле ввода.
  */
 @Composable
@@ -208,15 +218,19 @@ internal fun MonthMoneyCard(
     onStrategy: () -> Unit,
     onRemainder: () -> Unit,
 ) {
-    val engine = state.engine ?: return
+    val snapshot = state.financeSnapshot?.takeIf { !it.blocked } ?: return
     val profile = state.profile ?: return
-    val plan = engine.plan
-    if (plan.isEmpty()) return
+    val months = snapshot.months
+    if (months.isEmpty()) return
 
-    val month = plan.firstOrNull { it.ym == selected } ?: plan.first { it.ym == nowYm }
+    val month = months.firstOrNull { it.ym == selected }
+        ?: months.firstOrNull { it.ym == nowYm }
+        ?: return
+    val money = financeMonthMoney(snapshot, month.ym) ?: return
+    val plan = months.map { it.ym }
     var side by remember(profile.fixedSideNow) { mutableStateOf(pinnedSideOf(profile)) }
-    val planned = engine.goalRoad.month(month.ym)?.budget
-    val pinned = pinnedValueOf(profile, side, month.ym, month.level, planned)
+    val planned = plannedForPin(money)
+    val pinned = pinnedValueOf(profile, side, month.ym, money.level, planned)
     // Месяц раньше начала стратегии: сумма на цели ещё не действует, показываем это словами.
     val startsLater = if (side == PinnedSide.GOALS) goalStartLater(profile, month.ym) else null
     var typed by remember(side, month.ym, pinned.v) { mutableStateOf(rubText(pinned)) }
@@ -226,10 +240,10 @@ internal fun MonthMoneyCard(
     // висело бы «Закреплено: цели 0 ₽» с числом уже другого месяца.
     var problem by remember(side, month.ym) { mutableStateOf<String?>(null) }
     var saved by remember(side, month.ym) { mutableStateOf(false) }
-    val left = floatingLeft(month.free, pinned)
+    val left = floatingLeft(money.free, pinned)
     val words = monthWords(month.ym)
-    val first = plan.first { it.ym >= nowYm }.ym
-    val last = plan.last().ym
+    val first = plan.firstOrNull { it >= nowYm } ?: plan.first()
+    val last = plan.last()
 
     KitCard(Modifier.testTag("goals-month-money")) {
         BlockHead("Деньги месяца", KitIcon.CASH)
@@ -241,7 +255,7 @@ internal fun MonthMoneyCard(
                 "Прошлый месяц",
                 Modifier.testTag("goals-month-prev"),
                 enabled = month.ym > first,
-            ) { onMonth(stepMonth(plan.map { it.ym }, nowYm, month.ym, -1)) }
+            ) { onMonth(stepMonth(plan, nowYm, month.ym, -1)) }
             KitText(
                 words,
                 Modifier.weight(1f).testTag("goals-month-title"),
@@ -253,12 +267,12 @@ internal fun MonthMoneyCard(
                 "Следующий месяц",
                 Modifier.testTag("goals-month-next"),
                 enabled = month.ym < last,
-            ) { onMonth(stepMonth(plan.map { it.ym }, nowYm, month.ym, 1)) }
+            ) { onMonth(stepMonth(plan, nowYm, month.ym, 1)) }
         }
 
-        KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(month.incomeSum) + "\u00A0₽")
-        KitRow("Обязательные", Modifier.testTag("goals-month-must"), value = rubText(month.mustPay) + "\u00A0₽")
-        KitRow("Свободно", Modifier.testTag("goals-month-free"), value = rubText(month.free) + "\u00A0₽")
+        KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + "\u00A0₽")
+        KitRow("Обязательные", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + "\u00A0₽")
+        KitRow("Свободно", Modifier.testTag("goals-month-free"), value = rubText(money.free) + "\u00A0₽")
         KitLabel("Свободно это доходы минус обязательные. Взносы в цели сюда не входят: это и есть распределение.")
 
         KitLabel("Закреплено одно число, второе меняется по месяцам.", color = Kit.Text)
@@ -319,7 +333,7 @@ internal fun MonthMoneyCard(
                 field is GoalBudgetField.Empty && side != PinnedSide.GOALS ->
                     "Сумма не разобрана: пишите 30 000 или 30000,50."
                 field is GoalBudgetField.Set ->
-                    autoZeroRefusal(startsLater != null, edited) ?: pinRefusal(field.amount, month.free)
+                    autoZeroRefusal(startsLater != null, edited) ?: pinRefusal(field.amount, money.free)
                 else -> null
             }
             if (refuse != null) {
