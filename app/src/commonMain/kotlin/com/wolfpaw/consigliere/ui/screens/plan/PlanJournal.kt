@@ -36,7 +36,7 @@ internal data class JournalCell(
     val edited get() = item != null || fact != null
 }
 
-private fun editable(ref: String) = listOf("salary:", "advance:", "bill:", "income:").any { ref.startsWith(it) }
+private fun editable(ref: String) = listOf("salary:", "advance:", "bill:", "income:", "series:").any { ref.startsWith(it) }
 
 internal fun journalCells(p: Profile, s: FinanceSnapshot, ym: YearMonth): List<JournalCell> = buildList {
     val start = maxOf(ym.first, s.asOf)
@@ -60,7 +60,15 @@ internal fun journalCells(p: Profile, s: FinanceSnapshot, ym: YearMonth): List<J
         add(JournalCell(e.date.d.toString() + " · " + title, Kop(kotlin.math.abs(e.amount.v)), e.date, e.ref, fact))
     }
     for (f in facts.filter { it !in matched && it.amount.v == 0L && (it.movedTo ?: it.date) >= start }) {
-        add(JournalCell("Пропуск " + (f.movedTo ?: f.date).d + " числа · " + f.ref.substringBefore(":"),
+        val title = when (f.ref.substringBefore(":")) {
+            "advance" -> "Аванс"
+            "salary" -> "Зарплата"
+            "income" -> "Доход"
+            "series" -> p.seriesVersions.lastOrNull { f.ref.startsWith("series:" + it.seriesId.v + ":") }
+                ?.note?.takeIf { it.isNotBlank() } ?: "По расписанию"
+            else -> "Платёж"
+        }
+        add(JournalCell("Пропуск " + (f.movedTo ?: f.date).d + " числа · " + title,
             f.amount, f.movedTo ?: f.date, f.ref, f))
     }
     if (p.accounts.any { it.holdsFreeMoney && it.currency == "RUB" }) {
@@ -126,7 +134,7 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 KitButton("‹", enabled = index > 0 && cell == null, description = "Предыдущий месяц") { onSelect(ym.prev()) }
-                KitTitle(monthTitle(ym.m) + " " + ym.y)
+                KitTitle(monthTitle(ym.m).replaceFirstChar { it.uppercase() } + " " + ym.y)
                 KitButton("›", enabled = index < base.months.lastIndex && cell == null, description = "Следующий месяц") { onSelect(ym.next()) }
             }
             key(ym, cell) {

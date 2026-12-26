@@ -1083,7 +1083,7 @@ internal fun moneyViewOf(
             append(", платежи " + rubAmount(row.payments) + ", на жизнь " + rubAmount(row.ordinary))
             append(". На конец месяца " + rubAmount(row.closing) + ".")
             snapshot.months.getOrNull(1)?.let { next ->
-                append(" " + monthTitle(next.ym.m) + " начнётся с " + rubAmount(next.row.opening) + ".")
+                append(" " + monthTitle(next.ym.m).replaceFirstChar { it.uppercase() } + " начнётся с " + rubAmount(next.row.opening) + ".")
             }
         } else null,
         financeCreditChecked = current,
