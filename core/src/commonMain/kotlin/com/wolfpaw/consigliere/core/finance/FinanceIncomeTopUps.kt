@@ -34,6 +34,10 @@ data class FinanceIncomeTopUp(
     val amount: Kop,
     val payments: List<FinanceIncomeTopUpLine>,
     val periodEnd: Date,
+    /** Остаток, для которого нет свободного источника. По нему нельзя создавать перевод. */
+    val unfunded: Boolean = false,
+    val sourceName: String = "",
+    val immediate: Boolean = false,
 ) {
     /** Сумма платежей периода до вычета остатка на счёте получателя. */
     val paymentsTotal: Kop get() = Kop(payments.sumOf { it.amount.v })
@@ -45,8 +49,7 @@ data class FinanceIncomeTopUp(
  * Считаются только свои рублёвые счета без накоплений и кредиток. Приходы это положительные строки
  * календаря после [FinanceSnapshot.asOf] (зарплата, аванс, прочие доходы) на проверяемые счета.
  * Период прихода длится до следующего прихода; на границе периода остатки всех счетов
- * обновляются событиями календаря, а нехватка на счёте получателя закрывается одним предложением
- * с донора [incomeAccount] и обнуляет его остаток (перевод считается выполненным). Второго
+ * обновляются событиями календаря. Для нехватки проверяется минимум каждого источника. Второго
  * расчёта денег нет: суммы идут из того же календаря [snapshot].
  */
 fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<FinanceIncomeTopUp> {
@@ -106,6 +109,7 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
             transferEvents += Event(op.date, amount, title, "op:" + op.id.v + ":to", to)
         }
     }
+    val incomingTransfers = transferEvents.filter { it.amount > 0L }.mapTo(HashSet()) { it.ref }
     val allEvents = (events + transferEvents).sortedWith(compareBy({ it.date }, { -it.amount }))
     val anchors = snapshot.calendar.entries
         .filter { it.amount.v > 0L && it.date >= on }
@@ -115,49 +119,89 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
             Event(e.date, e.amount.v, e.title, e.ref, acc)
         }
         .sortedWith(compareBy({ it.date }, { it.account }, { it.ref }))
-    if (anchors.isEmpty()) return emptyList()
-    val lastDate = snapshot.calendar.entries.maxOfOrNull { it.date } ?: on
-    val anchorDates = anchors.map { it.date }.distinct().sorted()
-    // События до первого прихода попадают в остаток на начало его периода.
-    val firstAnchor = anchorDates.first()
-    for (e in allEvents) {
-        if (e.date < firstAnchor) balances[e.account] = (balances[e.account] ?: 0L) + e.amount
-    }
     val out = ArrayList<FinanceIncomeTopUp>()
-    for (i in anchorDates.indices) {
-        val d = anchorDates[i]
-        val next = if (i + 1 < anchorDates.size) anchorDates[i + 1] else lastDate.plusDays(1)
-        val periodStart = maxOf(d, on.plusDays(1))
-        val periodEnd = next.plusDays(-1)
-        val periodEvents = allEvents.filter { it.date >= periodStart && it.date <= periodEnd }
-        val anchorsAt = anchors.filter { it.date == d }
-        val byAccount = periodEvents.groupBy { it.account }
-        for (a in checked) {
-            val id = a.id.v
-            val delta = byAccount[id].orEmpty().sumOf { it.amount }
-            balances[id] = (balances[id] ?: 0L) + delta
+    val through = snapshot.months.lastOrNull()?.ym?.last ?: on.ym.last
+    val paidDates = anchors.map { it.date }.filter { it <= through }
+    // После последнего поступления (в том числе в плане без доходов) не пропускаем
+    // дальнейшие месяцы и не требуем переводить деньги сразу за весь горизонт.
+    val lastIncomeMonth = (paidDates.maxOrNull() ?: on).ym
+    val following = snapshot.months.map { it.ym }.filter { it > lastIncomeMonth }.map { it.day(1) }
+    val dates = (listOf(on) + paidDates + following).distinct().sorted()
+    val incomes = anchors.groupBy { it.date }
+    val names = checked.associate { it.id.v to it.name }
+    // События текущего дня уже в остатках. Списание утром следующей зарплаты относится
+    // к предыдущему интервалу. Назначенный внутренний перевод приходит до списания.
+    fun external(e: Event) = e.amount > 0L && e.ref !in incomingTransfers
+    val buckets = allEvents.filter { it.date <= through }.groupBy { event ->
+        val index = dates.binarySearch(event.date)
+        when {
+            index < 0 -> -index - 2
+            external(event) -> index
+            else -> maxOf(0, index - 1)
         }
-        val incomeAccounts = anchorsAt.mapTo(HashSet()) { it.account }
-        val donor = anchorsAt.first()
+    }
+    for ((i, d) in dates.withIndex()) {
+        val next = dates.getOrNull(i + 1)
+        val periodEnd = next?.plusDays(-1) ?: minOf(through, d.ym.last)
+        val eventsByAccount = buckets[i].orEmpty()
+            .filter { it.date <= (next ?: periodEnd) }
+            .groupBy { it.account }
+        val todayIncome = incomes[d].orEmpty()
+        val lows = HashMap<String, Long>()
+        val needs = ArrayList<Triple<String, Date, Long>>()
         for (a in checked) {
             val id = a.id.v
-            if (id in incomeAccounts) continue
-            val balance = balances[id] ?: 0L
-            if (balance >= 0L) continue
-            val pays = byAccount[id].orEmpty().filter { it.amount < 0L }.sortedBy { it.date }
-            if (pays.isEmpty()) continue
-            out += FinanceIncomeTopUp(
-                incomeDate = d,
-                incomeTitle = donor.title,
-                incomeRef = donor.ref,
-                incomeAccount = AccountId(donor.account),
-                recipient = a.id,
-                recipientName = a.name,
-                amount = Kop(-balance),
-                payments = pays.map { FinanceIncomeTopUpLine(it.date, it.title, Kop(-it.amount)) },
-                periodEnd = periodEnd,
-            )
-            balances[id] = 0L
+            var balance = balances.getValue(id)
+            var low = balance
+            // Уже показанный минус остаётся реальным долгом. Ближайшие поступления
+            // сначала закрывают его, а свободным источником становится только остаток.
+            var carried = if (i == 0) 0L else (-balance).coerceAtLeast(0L)
+            var need = (-balance - carried).coerceAtLeast(0L)
+            var first = if (need > 0L) d else null
+            for (event in eventsByAccount[id].orEmpty()) {
+                balance += event.amount
+                if (event.date == d && external(event)) low = balance
+                else low = minOf(low, balance)
+                if (event.amount > 0L) carried = (carried - event.amount).coerceAtLeast(0L)
+                if (-balance - carried > need) {
+                    need = -balance - carried
+                    if (first == null) first = event.date
+                }
+            }
+            balances[id] = balance
+            lows[id] = low
+            if (need > 0L) needs += Triple(id, first ?: d, need)
+        }
+        // Резервируем деньги источника только один раз. Платёж с более ранней датой важнее.
+        for ((id, first, need) in needs.sortedWith(compareBy({ it.second }, { it.first }))) {
+            val lines = eventsByAccount[id].orEmpty().filter { it.amount < 0L }
+                .map { FinanceIncomeTopUpLine(it.date, it.title, Kop(-it.amount)) }
+            var missing = need
+            val donors = checked.map { it.id.v }.filter { it != id && lows.getValue(it) > 0L }
+                .sortedWith(compareByDescending<String> { source -> todayIncome.any { it.account == source } }
+                    .thenByDescending { lows.getValue(it) })
+            fun propose(source: String, amount: Long, unfunded: Boolean) {
+                val income = todayIncome.firstOrNull { it.account == source }
+                out += FinanceIncomeTopUp(
+                    incomeDate = d, incomeTitle = income?.title ?: "Остаток на счёте",
+                    incomeRef = if (unfunded) "short:" + id else income?.ref ?: "balance:" + source,
+                    incomeAccount = AccountId(source), recipient = AccountId(id),
+                    recipientName = names.getValue(id), amount = Kop(amount),
+                    payments = lines.ifEmpty { listOf(FinanceIncomeTopUpLine(first, "Нехватка на счёте", Kop(need))) },
+                    periodEnd = periodEnd, unfunded = unfunded, sourceName = names.getValue(source), immediate = d == on,
+                )
+            }
+            for (source in donors) {
+                val amount = minOf(missing, lows.getValue(source))
+                if (amount <= 0L) continue
+                propose(source, amount, false)
+                lows[source] = lows.getValue(source) - amount
+                balances[source] = balances.getValue(source) - amount
+                balances[id] = balances.getValue(id) + amount
+                missing -= amount
+                if (missing == 0L) break
+            }
+            if (missing > 0L) propose(id, missing, true)
         }
     }
     return out

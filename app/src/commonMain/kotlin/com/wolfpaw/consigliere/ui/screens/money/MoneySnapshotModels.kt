@@ -425,6 +425,7 @@ class MoneyView(
     val financeGuideShortfall: Kop = Kop(0),
     val financeAvailabilityKnown: Boolean = false,
     val journalSummary: String? = null,
+    val journalClose: Kop? = null,
     val financeCreditChecked: Boolean = false,
     val financeCreditAvailable: com.wolfpaw.consigliere.core.finance.FinanceCreditAmount? = null,
     val financeCreditCards: List<FinanceCreditCardView> = emptyList(),
@@ -1074,13 +1075,15 @@ internal fun moneyViewOf(
         financeFirstAvailableAfterIncome = if (current) avail?.firstAvailableAfterIncome ?: false else false,
         financeGuideShortfall = if (current) avail?.guideShortfall ?: Kop(0) else Kop(0),
         financeAvailabilityKnown = current && avail != null,
+        journalClose = month.row.closing,
         journalSummary = if (current) buildString {
             val row = month.row
             if (snapshot.priorEstimate.v > 0L) {
                 append("До сверки учтены расчётные траты прошлых месяцев " + rubAmount(snapshot.priorEstimate) + ". ")
             }
             append("На начало " + rubAmount(row.opening) + ", доход " + rubAmount(row.income))
-            append(", платежи " + rubAmount(row.payments) + ", на жизнь " + rubAmount(row.ordinary))
+            append(", платежи " + rubAmount(row.payments) + ", со своих на жизнь " + rubAmount(row.cashForLife))
+            if (row.financed.v > 0L) append(". В бюджет уже входят покупки в долг на " + rubAmount(row.financed))
             append(". На конец месяца " + rubAmount(row.closing) + ".")
             snapshot.months.getOrNull(1)?.let { next ->
                 append(" " + monthTitle(next.ym.m).replaceFirstChar { it.uppercase() } + " начнётся с " + rubAmount(next.row.opening) + ".")

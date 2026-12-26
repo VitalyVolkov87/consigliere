@@ -110,20 +110,21 @@ fun SettingsSheet(
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
                 KitRow("Профили", onClick = onProfiles)
-                KitLabel("Рабочая база, второй профиль с нуля и переключение между ними.")
-            }
-            if (!state.demoMode) {
-                KitCard {
-                    KitRow("Учебный пример", onClick = { state.openDemo() })
-                    KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")
-                    KitRow("Повторить обучение", onClick = { state.replayTour() })
-                }
+                KitLabel("Создать профиль или переключиться между профилями.")
             }
             // Свободные траты живут в настройках: в «Обязательствах» им не место, а второе место
             // у одного числа заводить нельзя (слова владельца 09.12, `B-415`). Закрепление решает
             // карточка «Деньги месяца» на «Целях».
-            LevelCard(state, onLevel, onRemainder)
-            StartDateCard(state, onConfirmEarlier = { startAsk = it })
+            var calculationOpen by remember { mutableStateOf(false) }
+            KitCard {
+                KitRow("Правила бюджета", expanded = calculationOpen,
+                    modifier = Modifier.testTag("settings-budget"), onClick = { calculationOpen = !calculationOpen })
+                KitLabel("Выравнивание, минимум на жизнь, остаток и начало расчёта")
+            }
+            if (calculationOpen) {
+                LevelCard(state, onLevel, onRemainder)
+                StartDateCard(state, onConfirmEarlier = { startAsk = it })
+            }
             KitCard {
                 KitRow("Расчёт месяца", Modifier.testTag("finance-open"), onClick = onFinance)
                 KitLabel("Обычные траты можно не записывать. Сверьте остатки, когда удобно. Для разовой правки откройте «План» и выберите «Журнал».")
@@ -147,276 +148,284 @@ fun SettingsSheet(
                 )
             }
 
+            var economicsOpen by remember { mutableStateOf(false) }
             KitCard {
-                KitTitle("Налог с процентов")
-                val saved = state.profile?.keyRate ?: Profile.KEY_RATE_BP
-                val own = state.profile?.keyRateBp != null
-                val terms = state.profile?.keyRateHistory.orEmpty()
-                val year = state.asOf.y
-                val ofYear = state.profile?.keyRateOfYear(year) ?: Profile.KEY_RATE_BP
-                var typed by remember(saved, own) { mutableStateOf(bpText(saved)) }
-                var problem by remember { mutableStateOf<String?>(null) }
-                KitLabel(
-                    "Проценты на остаток счёта приходят доходом последнего дня месяца. Налог берётся " +
-                        "с суммы сверх необлагаемой: 1 000 000\u00A0₽ × ключевая ставка за год, 13 процентов с превышения.",
-                )
-                KitField(
-                    "Ключевая ставка",
-                    typed,
-                    { text -> typed = text; problem = null },
-                    unit = "% годовых",
-                    numeric = true,
-                    tag = "key-rate",
-                )
-                KitLabel(keyRateLine(saved, own))
-                problem?.let {
-                    Text(
-                        it,
-                        Modifier.fillMaxWidth().testTag("key-rate-error"),
-                        color = Kit.Danger,
-                        fontSize = KitType.Label.sp,
-                        lineHeight = 18.sp,
-                    )
-                }
-                KitButton("Применить", Modifier.fillMaxWidth().testTag("key-rate-save"), secondary = true, fullWidth = true) {
-                    val bp = parseBpText(typed)
-                    if (bp == null) {
-                        problem = "Нужно число процентов, например 16 или 16,5"
-                    } else {
-                        state.edit { p -> p.copy(keyRateBp = bp) }
-                        note = "Ключевая ставка сохранена"
-                    }
-                }
-                if (own) {
-                    KitButton(
-                        "Сбросить",
-                        Modifier.fillMaxWidth().testTag("key-rate-reset"),
-                        secondary = true,
-                        fullWidth = true,
-                        description = "Вернуть ставку версии",
-                    ) {
-                        state.edit { p -> p.copy(keyRateBp = null) }
-                        note = "Работает ставка версии"
-                    }
-                }
-
-                // Год берёт максимум по первым числам месяцев, поэтому сумма года может быть больше
-                // последней записи истории. Сначала число года, потом сами записи (`B-94`).
-                KitLabel(keyRateYearLine(ofYear, year), Modifier.testTag("key-rate-year"))
-                KitLabel(keyRateHistoryLine(terms), Modifier.testTag("key-rate-history"))
-                terms.reversed().forEach { term ->
-                    KitRow(
-                        keyRateValueWords(term.rateBp),
-                        Modifier.testTag("key-rate-term-" + term.from),
-                        value = "с " + keyRateDateWords(term.from),
-                    )
-                }
-                KitButton(
-                    "Добавить изменение",
-                    Modifier.fillMaxWidth().testTag("key-rate-add"), fullWidth = true,
-                    secondary = true,
-                ) {
-                    rateProblem = null
-                    addingRate = !addingRate
-                }
-                if (addingRate) {
-                    KitTitle("Ставка с даты")
-                    Text(
-                        "с " + keyRateDateWords(rateFrom),
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable { rateCalendar = true }
-                            .padding(vertical = 8.dp)
-                            .testTag("key-rate-from"),
-                        color = Kit.Accent,
-                        fontSize = KitType.Emphasis.sp,
+                KitRow("Налоги и инфляция", expanded = economicsOpen, onClick = { economicsOpen = !economicsOpen },
+                    modifier = Modifier.testTag("settings-economics"))
+                KitLabel("Ставка для процентов, инфляция и ипотечный вычет")
+            }
+            if (economicsOpen) {
+                KitCard {
+                    KitTitle("Налог с процентов")
+                    val saved = state.profile?.keyRate ?: Profile.KEY_RATE_BP
+                    val own = state.profile?.keyRateBp != null
+                    val terms = state.profile?.keyRateHistory.orEmpty()
+                    val year = state.asOf.y
+                    val ofYear = state.profile?.keyRateOfYear(year) ?: Profile.KEY_RATE_BP
+                    var typed by remember(saved, own) { mutableStateOf(bpText(saved)) }
+                    var problem by remember { mutableStateOf<String?>(null) }
+                    KitLabel(
+                        "Проценты на остаток счёта приходят доходом последнего дня месяца. Налог берётся " +
+                            "с суммы сверх необлагаемой: 1 000 000\u00A0₽ × ключевая ставка за год, 13 процентов с превышения.",
                     )
                     KitField(
-                        "Новая ставка",
-                        rateTyped,
-                        { text -> rateTyped = text; rateProblem = null },
+                        "Ключевая ставка",
+                        typed,
+                        { text -> typed = text; problem = null },
                         unit = "% годовых",
                         numeric = true,
-                        tag = "key-rate-new",
+                        tag = "key-rate",
                     )
-                    rateProblem?.let {
+                    KitLabel(keyRateLine(saved, own))
+                    problem?.let {
                         Text(
                             it,
-                            Modifier.fillMaxWidth().testTag("key-rate-new-error"),
+                            Modifier.fillMaxWidth().testTag("key-rate-error"),
                             color = Kit.Danger,
                             fontSize = KitType.Label.sp,
                             lineHeight = 18.sp,
                         )
                     }
-                    KitButton("Сохранить", Modifier.fillMaxWidth().testTag("key-rate-new-save"), secondary = true, fullWidth = true) {
-                        val bp = parseBpText(rateTyped)
+                    KitButton("Применить", Modifier.fillMaxWidth().testTag("key-rate-save"), secondary = true, fullWidth = true) {
+                        val bp = parseBpText(typed)
                         if (bp == null) {
-                            rateProblem = "Нужно число процентов, например 16 или 16,5"
+                            problem = "Нужно число процентов, например 16 или 16,5"
                         } else {
-                            state.edit { p -> p.withKeyRate(rateFrom, bp) }
-                            note = "Ставка с " + keyRateDateWords(rateFrom) + " сохранена"
-                            rateTyped = ""
-                            addingRate = false
+                            state.edit { p -> p.copy(keyRateBp = bp) }
+                            note = "Ключевая ставка сохранена"
+                        }
+                    }
+                    if (own) {
+                        KitButton(
+                            "Сбросить",
+                            Modifier.fillMaxWidth().testTag("key-rate-reset"),
+                            secondary = true,
+                            fullWidth = true,
+                            description = "Вернуть ставку версии",
+                        ) {
+                            state.edit { p -> p.copy(keyRateBp = null) }
+                            note = "Работает ставка версии"
+                        }
+                    }
+
+                    // Год берёт максимум по первым числам месяцев, поэтому сумма года может быть больше
+                    // последней записи истории. Сначала число года, потом сами записи (`B-94`).
+                    KitLabel(keyRateYearLine(ofYear, year), Modifier.testTag("key-rate-year"))
+                    KitLabel(keyRateHistoryLine(terms), Modifier.testTag("key-rate-history"))
+                    terms.reversed().forEach { term ->
+                        KitRow(
+                            keyRateValueWords(term.rateBp),
+                            Modifier.testTag("key-rate-term-" + term.from),
+                            value = "с " + keyRateDateWords(term.from),
+                        )
+                    }
+                    KitButton(
+                        "Добавить изменение",
+                        Modifier.fillMaxWidth().testTag("key-rate-add"), fullWidth = true,
+                        secondary = true,
+                    ) {
+                        rateProblem = null
+                        addingRate = !addingRate
+                    }
+                    if (addingRate) {
+                        KitTitle("Ставка с даты")
+                        Text(
+                            "с " + keyRateDateWords(rateFrom),
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { rateCalendar = true }
+                                .padding(vertical = 8.dp)
+                                .testTag("key-rate-from"),
+                            color = Kit.Accent,
+                            fontSize = KitType.Emphasis.sp,
+                        )
+                        KitField(
+                            "Новая ставка",
+                            rateTyped,
+                            { text -> rateTyped = text; rateProblem = null },
+                            unit = "% годовых",
+                            numeric = true,
+                            tag = "key-rate-new",
+                        )
+                        rateProblem?.let {
+                            Text(
+                                it,
+                                Modifier.fillMaxWidth().testTag("key-rate-new-error"),
+                                color = Kit.Danger,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                        KitButton("Сохранить", Modifier.fillMaxWidth().testTag("key-rate-new-save"), secondary = true, fullWidth = true) {
+                            val bp = parseBpText(rateTyped)
+                            if (bp == null) {
+                                rateProblem = "Нужно число процентов, например 16 или 16,5"
+                            } else {
+                                state.edit { p -> p.withKeyRate(rateFrom, bp) }
+                                note = "Ставка с " + keyRateDateWords(rateFrom) + " сохранена"
+                                rateTyped = ""
+                                addingRate = false
+                            }
                         }
                     }
                 }
-            }
 
-            KitCard {
-                KitTitle("Инфляция")
-                val saved = state.profile?.inflation ?: Profile.INFLATION_BP
-                val own = state.profile?.inflationBp != null
-                val on = state.profile?.inflationOn == true
-                var typed by remember(saved, own) { mutableStateOf(bpText(saved)) }
-                var problem by remember { mutableStateOf<String?>(null) }
-                KitLabel(
-                    "Сумма цели вписана в сегодняшних деньгах. При включённой инфляции приложение " +
-                        "называет, сколько цель будет стоить к своему месяцу. Взносы и план не меняются: " +
-                        "откладывается та сумма, которую вы вписали.",
-                )
-                ChoiceChips(
-                    options = listOf(false, true),
-                    selected = on,
-                    label = { if (it) "Считать" else "Не считать" },
-                    tag = { "inflation-on-" + it },
-                    onPick = { value -> state.edit { p -> p.copy(inflationOn = value) } },
-                )
-                KitField(
-                    "Инфляция",
-                    typed,
-                    { text -> typed = text; problem = null },
-                    unit = "% в год",
-                    numeric = true,
-                    tag = "inflation-rate",
-                )
-                KitLabel(inflationSourceLine(saved, own), Modifier.testTag("inflation-source"))
-                problem?.let {
-                    Text(
-                        it,
-                        Modifier.fillMaxWidth().testTag("inflation-error"),
-                        color = Kit.Danger,
-                        fontSize = KitType.Label.sp,
-                        lineHeight = 18.sp,
-                    )
-                }
-                KitButton("Применить", Modifier.fillMaxWidth().testTag("inflation-save"), secondary = true, fullWidth = true) {
-                    val bp = parseBpText(typed)
-                    if (bp == null) {
-                        problem = "Нужно число процентов, например 4 или 4,5"
-                    } else {
-                        state.edit { p -> p.copy(inflationBp = bp) }
-                        note = "Инфляция сохранена"
-                    }
-                }
-                if (own) {
-                    KitButton(
-                        "Сбросить",
-                        Modifier.fillMaxWidth().testTag("inflation-reset"),
-                        secondary = true,
-                        fullWidth = true,
-                        description = "Вернуть число версии",
-                    ) {
-                        state.edit { p -> p.copy(inflationBp = null) }
-                        note = "Работает инфляция версии"
-                    }
-                }
-            }
-
-            KitCard {
-                KitTitle("Вычет по ипотеке")
-                val d = state.profile?.deduction ?: MortgageDeduction()
-                KitLabel(deductionHint())
-                ChoiceChips(
-                    options = listOf(false, true),
-                    selected = d.enabled,
-                    label = { if (it) "Считать" else "Не считать" },
-                    tag = { "deduction-enabled-" + it },
-                    onPick = { on -> state.edit { p -> p.copy(deduction = p.deduction.copy(enabled = on)) } },
-                )
-                if (d.enabled) {
-                    KitLabel("Месяц, в который приходят деньги")
-                    ChoiceChips(
-                        options = (1..12).toList(),
-                        selected = d.month,
-                        label = { deductionMonthLabel(it) },
-                        tag = { "deduction-month-" + it },
-                        onPick = { m -> state.edit { p -> p.copy(deduction = p.deduction.copy(month = m)) } },
-                    )
-                    // Счёт возврата (решение владельца 29.11, `B-103`): деньги приходят на свой счёт.
-                    // Варианта «Без счёта» больше нет (решение 05.12, `B-314`): доход без привязки
-                    // падает на «Наличные», и выбор показывает этот счёт сразу.
-                    KitLabel("Счёт, на который приходит возврат")
-                    val accounts = state.profile?.accountsInDisplayOrder().orEmpty()
-                    val cashId = state.profile?.cashAccountId()
-                    ChoiceChips<AccountId?>(
-                        options = accounts.map { it.id },
-                        selected = d.account ?: cashId,
-                        label = { id -> id?.let { accountName(accounts, it) }.orEmpty() },
-                        tag = { id -> "deduction-account-" + (id?.v ?: "cash") },
-                        onPick = { id -> state.edit { p -> p.copy(deduction = p.deduction.copy(account = id)) } },
-                    )
-                    KitLabel("Деньги приходят на выбранный счёт. По умолчанию это «Наличные».")
-                    val years = state.financeSnapshot?.deductionYears.orEmpty()
-                    val next = years.firstOrNull { it.refund.v > 0L }
-                    if (next != null) {
-                        KitRow(
-                            "Ближайший возврат",
-                            Modifier.testTag("deduction-next"),
-                            value = rubText(next.refund) + "\u00A0₽",
-                        )
-                        KitLabel(deductionForecastLine(next, d.month))
-                        KitLabel(deductionBasisLine(next))
-                    } else {
-                        KitLabel(deductionEmptyLine(), Modifier.testTag("deduction-empty"))
-                    }
-
-                    // Сколько человек уже вернул: предел 390 000 ₽ общий за всё время, а не годовой.
-                    var usedText by remember(d.used) {
-                        mutableStateOf(if (d.used.v == 0L) "" else rubText(d.used))
-                    }
-                    var usedProblem by remember { mutableStateOf<String?>(null) }
-                    KitField(
-                        "Уже вернули по этой ипотеке",
-                        usedText,
-                        { text -> usedText = text; usedProblem = null },
-                        unit = "₽",
-                        numeric = true,
-                        tag = "deduction-used",
-                    )
+                KitCard {
+                    KitTitle("Инфляция")
+                    val saved = state.profile?.inflation ?: Profile.INFLATION_BP
+                    val own = state.profile?.inflationBp != null
+                    val on = state.profile?.inflationOn == true
+                    var typed by remember(saved, own) { mutableStateOf(bpText(saved)) }
+                    var problem by remember { mutableStateOf<String?>(null) }
                     KitLabel(
-                        "Осталось предела: " +
-                            rubText(
-                                com.wolfpaw.consigliere.core.Kop(
-                                    (FinanceDeductionRule.RETURN_CAP.v - d.used.v).coerceAtLeast(0L),
-                                ),
-                            ) +
-                            "\u00A0₽ из " + rubText(FinanceDeductionRule.RETURN_CAP) + "\u00A0₽.",
+                        "Сумма цели вписана в сегодняшних деньгах. При включённой инфляции приложение " +
+                            "называет, сколько цель будет стоить к своему месяцу. Взносы и план не меняются: " +
+                            "откладывается та сумма, которую вы вписали.",
                     )
-                    usedProblem?.let {
+                    ChoiceChips(
+                        options = listOf(false, true),
+                        selected = on,
+                        label = { if (it) "Считать" else "Не считать" },
+                        tag = { "inflation-on-" + it },
+                        onPick = { value -> state.edit { p -> p.copy(inflationOn = value) } },
+                    )
+                    KitField(
+                        "Инфляция",
+                        typed,
+                        { text -> typed = text; problem = null },
+                        unit = "% в год",
+                        numeric = true,
+                        tag = "inflation-rate",
+                    )
+                    KitLabel(inflationSourceLine(saved, own), Modifier.testTag("inflation-source"))
+                    problem?.let {
                         Text(
                             it,
-                            Modifier.fillMaxWidth().testTag("deduction-used-error"),
+                            Modifier.fillMaxWidth().testTag("inflation-error"),
                             color = Kit.Danger,
                             fontSize = KitType.Label.sp,
                             lineHeight = 18.sp,
                         )
                     }
-                    KitButton("Сохранить", Modifier.fillMaxWidth().testTag("deduction-used-save"), secondary = true, fullWidth = true) {
-                        val sum = if (usedText.isBlank()) {
-                            com.wolfpaw.consigliere.core.Kop(0)
+                    KitButton("Применить", Modifier.fillMaxWidth().testTag("inflation-save"), secondary = true, fullWidth = true) {
+                        val bp = parseBpText(typed)
+                        if (bp == null) {
+                            problem = "Нужно число процентов, например 4 или 4,5"
                         } else {
-                            parseRubText(usedText)
+                            state.edit { p -> p.copy(inflationBp = bp) }
+                            note = "Инфляция сохранена"
                         }
-                        if (sum == null || usedText.contains('-')) {
-                            usedProblem = "Нужна сумма в рублях, например 120 000"
-                        } else {
-                            state.edit { p -> p.copy(deduction = p.deduction.copy(used = sum)) }
-                            usedProblem = null
+                    }
+                    if (own) {
+                        KitButton(
+                            "Сбросить",
+                            Modifier.fillMaxWidth().testTag("inflation-reset"),
+                            secondary = true,
+                            fullWidth = true,
+                            description = "Вернуть число версии",
+                        ) {
+                            state.edit { p -> p.copy(inflationBp = null) }
+                            note = "Работает инфляция версии"
                         }
                     }
                 }
-            }
 
+                KitCard {
+                    KitTitle("Вычет по ипотеке")
+                    val d = state.profile?.deduction ?: MortgageDeduction()
+                    KitLabel(deductionHint())
+                    ChoiceChips(
+                        options = listOf(false, true),
+                        selected = d.enabled,
+                        label = { if (it) "Считать" else "Не считать" },
+                        tag = { "deduction-enabled-" + it },
+                        onPick = { on -> state.edit { p -> p.copy(deduction = p.deduction.copy(enabled = on)) } },
+                    )
+                    if (d.enabled) {
+                        KitLabel("Месяц, в который приходят деньги")
+                        ChoiceChips(
+                            options = (1..12).toList(),
+                            selected = d.month,
+                            label = { deductionMonthLabel(it) },
+                            tag = { "deduction-month-" + it },
+                            onPick = { m -> state.edit { p -> p.copy(deduction = p.deduction.copy(month = m)) } },
+                        )
+                        // Счёт возврата (решение владельца 29.11, `B-103`): деньги приходят на свой счёт.
+                        // Варианта «Без счёта» больше нет (решение 05.12, `B-314`): доход без привязки
+                        // падает на «Наличные», и выбор показывает этот счёт сразу.
+                        KitLabel("Счёт, на который приходит возврат")
+                        val accounts = state.profile?.accountsInDisplayOrder().orEmpty()
+                        val cashId = state.profile?.cashAccountId()
+                        ChoiceChips<AccountId?>(
+                            options = accounts.map { it.id },
+                            selected = d.account ?: cashId,
+                            label = { id -> id?.let { accountName(accounts, it) }.orEmpty() },
+                            tag = { id -> "deduction-account-" + (id?.v ?: "cash") },
+                            onPick = { id -> state.edit { p -> p.copy(deduction = p.deduction.copy(account = id)) } },
+                        )
+                        KitLabel("Деньги приходят на выбранный счёт. По умолчанию это «Наличные».")
+                        val years = state.financeSnapshot?.deductionYears.orEmpty()
+                        val next = years.firstOrNull { it.refund.v > 0L }
+                        if (next != null) {
+                            KitRow(
+                                "Ближайший возврат",
+                                Modifier.testTag("deduction-next"),
+                                value = rubText(next.refund) + "\u00A0₽",
+                            )
+                            KitLabel(deductionForecastLine(next, d.month))
+                            KitLabel(deductionBasisLine(next))
+                        } else {
+                            KitLabel(deductionEmptyLine(), Modifier.testTag("deduction-empty"))
+                        }
+
+                        // Сколько человек уже вернул: предел 390 000 ₽ общий за всё время, а не годовой.
+                        var usedText by remember(d.used) {
+                            mutableStateOf(if (d.used.v == 0L) "" else rubText(d.used))
+                        }
+                        var usedProblem by remember { mutableStateOf<String?>(null) }
+                        KitField(
+                            "Уже вернули по этой ипотеке",
+                            usedText,
+                            { text -> usedText = text; usedProblem = null },
+                            unit = "₽",
+                            numeric = true,
+                            tag = "deduction-used",
+                        )
+                        KitLabel(
+                            "Осталось предела: " +
+                                rubText(
+                                    com.wolfpaw.consigliere.core.Kop(
+                                        (FinanceDeductionRule.RETURN_CAP.v - d.used.v).coerceAtLeast(0L),
+                                    ),
+                                ) +
+                                "\u00A0₽ из " + rubText(FinanceDeductionRule.RETURN_CAP) + "\u00A0₽.",
+                        )
+                        usedProblem?.let {
+                            Text(
+                                it,
+                                Modifier.fillMaxWidth().testTag("deduction-used-error"),
+                                color = Kit.Danger,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                        KitButton("Сохранить", Modifier.fillMaxWidth().testTag("deduction-used-save"), secondary = true, fullWidth = true) {
+                            val sum = if (usedText.isBlank()) {
+                                com.wolfpaw.consigliere.core.Kop(0)
+                            } else {
+                                parseRubText(usedText)
+                            }
+                            if (sum == null || usedText.contains('-')) {
+                                usedProblem = "Нужна сумма в рублях, например 120 000"
+                            } else {
+                                state.edit { p -> p.copy(deduction = p.deduction.copy(used = sum)) }
+                                usedProblem = null
+                            }
+                        }
+                    }
+                }
+
+            }
             KitCard {
                 KitTitle("Блокировка входа")
                 if (com.wolfpaw.consigliere.ui.AppLock.enabled) {
@@ -492,6 +501,13 @@ fun SettingsSheet(
                 }
             }
 
+            if (!state.demoMode) {
+                KitCard {
+                    KitRow("Учебный пример", onClick = { state.openDemo() })
+                    KitLabel("Посмотреть приложение на выдуманных данных, не трогая свои.")
+                    KitRow("Повторить обучение", onClick = { state.replayTour() })
+                }
+            }
             KitCard {
                 KitTitle("Виджет на рабочем столе")
                 KitLabel(

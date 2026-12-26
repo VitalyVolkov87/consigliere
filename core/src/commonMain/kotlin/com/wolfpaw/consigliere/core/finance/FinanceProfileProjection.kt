@@ -35,6 +35,7 @@ internal data class FinanceProfileProjection(
     val checkpoints: List<FinanceCheckpoint> = emptyList(),
     val checks: List<FinanceCheckRow> = emptyList(),
     val spentByMonth: Map<YearMonth, Kop> = emptyMap(),
+    val financedByMonth: Map<YearMonth, Kop> = emptyMap(),
     val buysByMonth: Map<YearMonth, Kop> = emptyMap(),
     /** Траты по дням: чтобы разнести потраченное по частям закрытого месяца. */
     val spentByDate: Map<Date, Kop> = emptyMap(),
@@ -1254,6 +1255,9 @@ internal fun projectFinance(
         checkpoints = comparableChecks,
         checks = checks,
         spentByMonth = spent.mapValues { Kop(it.value) },
+        financedByMonth = cardResult.schedule.groupBy { it.ym }.mapValues { (ym, cards) ->
+            Kop(cards.sumOf { it.purchases.v } - (cardResult.spent[ym]?.v ?: 0L))
+        },
         buysByMonth = buys.mapValues { Kop(it.value) },
         spentByDate = spentDate.mapValues { Kop(it.value) },
         closedPartsByMonth = closedPartsByMonth.mapValues { it.value.sortedBy { c -> c.start } },

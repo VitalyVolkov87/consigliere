@@ -595,6 +595,7 @@ class FinanceEngine private constructor(
             startMonth = asOf.ym,
             opening = Kop(opening.v - (covered ?: priorEstimate.v)),
             spentByMonth = spending,
+            financedByMonth = projection.financedByMonth,
             buysByMonth = projection.buysByMonth,
             span = window.span,
             months = window.months,

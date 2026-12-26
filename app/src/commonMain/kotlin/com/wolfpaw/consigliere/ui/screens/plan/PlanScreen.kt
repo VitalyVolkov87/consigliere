@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.plan
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.wolfpaw.consigliere.core.YearMonth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +80,7 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
  */
 @Composable
 fun PlanScreen(state: AppState) {
+    var journalOpen by rememberSaveable { mutableStateOf(false) }
     val snapshot = state.financePlanReady
     val profile = state.profile
     if (snapshot == null) {
@@ -89,8 +91,8 @@ fun PlanScreen(state: AppState) {
         return
     }
     // Полный план на горизонт профиля считает один чистый снимок; у blocked-снимка месяцев нет.
-    val all = remember(snapshot) { snapshot?.let(::planMonthsOf).orEmpty() }
-    if (snapshot == null || profile == null || all.isEmpty()) {
+    val all = remember(snapshot) { planMonthsOf(snapshot) }
+    if (profile == null || all.isEmpty()) {
         PlanEmpty(state, snapshot)
         return
     }
@@ -117,7 +119,14 @@ fun PlanScreen(state: AppState) {
     val set = order.firstOrNull { it.id == currentId } ?: order.first()
     // Выбор месяца и периода общий для таблицы и диаграммы: нажали месяц, диаграмма перерисовалась.
     val current = plan.lastOrNull { it.ym <= state.asOf.ym }?.ym ?: plan.first().ym
-    var selected by remember { mutableStateOf(current) }
+    val selected = all.getOrNull(state.monthShift)?.ym ?: current
+    fun selectMonth(ym: YearMonth) {
+        val shift = all.indexOfFirst { it.ym == ym }
+        if (shift >= 0 && shift != state.monthShift) {
+            state.monthShift = shift
+            state.moneyPart = null
+        }
+    }
     var selectedPart by remember { mutableStateOf<Int?>(null) }
     // Три состояния месяца словами: сверено, оценка по движениям, план (решение владельца 03.12, 4А).
     val observedMonths = remember(snapshot) { snapshot.checks.map { it.date.ym }.toSet() }
@@ -160,7 +169,7 @@ fun PlanScreen(state: AppState) {
                     selected = selected,
                     selectedPart = selectedPart,
                     onSelect = { ym, part ->
-                        selected = ym
+                        selectMonth(ym)
                         selectedPart = part
                     },
                     openKey = openKey,
@@ -181,9 +190,8 @@ fun PlanScreen(state: AppState) {
     // под кнопку: наборы идут прокручиваемым рядом, квадрат настроек стоит справа в том же ряду.
     // Лист поверх плана закрывает фон для диктора (решение 01.12, `B-194`): иначе обход
     // доступности читает строки таблицы, которых человек под листом не видит.
-    var journalOpen by rememberSaveable { mutableStateOf(false) }
     if (journalOpen) {
-        PlanJournal(state, profile, snapshot, selected, { selected = it }) { journalOpen = false }
+        PlanJournal(state, profile, snapshot, selected, { selectMonth(it); selectedPart = null }) { journalOpen = false }
     }
     val sheetOpen = settingsOpen || full || journalOpen
     Column(Modifier.fillMaxSize().behindSheet(sheetOpen)) {
@@ -244,7 +252,7 @@ fun PlanScreen(state: AppState) {
                                 open = chartOpen,
                                 onToggle = { chartOpen = !chartOpen },
                                 onPickMonth = { ym ->
-                                    selected = ym
+                                    selectMonth(ym)
                                     selectedPart = null
                                     openKey = monthKey(ym)
                                 },
@@ -264,7 +272,7 @@ fun PlanScreen(state: AppState) {
                             open = chartOpen,
                             onToggle = { chartOpen = !chartOpen },
                             onPickMonth = { ym ->
-                                selected = ym
+                                selectMonth(ym)
                                 selectedPart = null
                                 openKey = monthKey(ym)
                             },
@@ -286,7 +294,7 @@ fun PlanScreen(state: AppState) {
                         selected = selected,
                         selectedPart = selectedPart,
                         onSelect = { ym, part ->
-                            selected = ym
+                            selectMonth(ym)
                             selectedPart = part
                         },
                         openKey = openKey,

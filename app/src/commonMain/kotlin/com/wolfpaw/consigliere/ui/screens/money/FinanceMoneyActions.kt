@@ -44,6 +44,15 @@ internal fun financeDispatchCardId(option: FinanceTransferOption): String =
  * Карточки агрегированных предложений по каждому приходу денег (решение владельца 25.12):
  * одна карточка на счёт-получатель и приход, в сумме все платежи до следующего прихода.
  */
+internal fun FinanceActionCard.withAggregateTransfer(covered: Boolean): FinanceActionCard? = when {
+    !covered -> this
+    kind == FinanceActionKind.TOP_UP -> null
+    kind == FinanceActionKind.PAY_WITH_TOP_UP -> copy(
+        kind = FinanceActionKind.PAY_MANUAL, statusText = "", detailText = "Оплатить вручную. Пополнение показано отдельно.",
+    )
+    else -> this
+}
+
 private fun incomePrefix(ref: String): String = when (ref.substringBefore(':')) {
     "salary" -> "с зарплаты"
     "advance" -> "с аванса"
@@ -73,12 +82,22 @@ internal fun financeIncomeTopUpCards(topUps: List<FinanceIncomeTopUp>): List<Fin
         }
         FinanceActionCard(
             id = financeIncomeTopUpCardId(t),
-            kind = FinanceActionKind.TOP_UP,
+            kind = if (t.unfunded) FinanceActionKind.OVERDUE_RISK else FinanceActionKind.TOP_UP,
             title = t.recipientName,
             amountText = rubAmount(t.amount),
-            dateText = incomePrefix(t.incomeRef) + " " + dateText(t.incomeDate),
-            detailText = "Платежи: " + pays + "." + tail,
-            tone = FinanceActionTone.ATTENTION,
+            dateText = when {
+                t.unfunded -> "к " + dateText(t.payments.first().date)
+                t.immediate -> "сегодня · " + t.sourceName
+                t.incomeRef.startsWith("balance:") -> dateText(t.incomeDate) + " · " + t.sourceName
+                else -> incomePrefix(t.incomeRef) + " " + dateText(t.incomeDate)
+            },
+            statusText = if (t.unfunded) "Не хватает на платёж" else "",
+            detailText = when {
+                t.unfunded -> "Нет свободного остатка для перевода. " + pays
+                t.sourceName.isNotBlank() -> "Со счёта «" + t.sourceName + "». Платежи на " + rubAmount(t.paymentsTotal) + ". " + pays
+                else -> "Платежи: " + pays + "." + tail
+            },
+            tone = if (t.unfunded) FinanceActionTone.DANGER else FinanceActionTone.ATTENTION,
         )
     }
 

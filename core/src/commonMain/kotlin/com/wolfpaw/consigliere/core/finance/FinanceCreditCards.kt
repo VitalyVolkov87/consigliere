@@ -32,7 +32,7 @@ internal data class FinanceProfileCards(
     val cashback: List<FinanceCardCashback> = emptyList(),
     /** Занятая часть свободного бюджета: покупки картой, оплаченные своими деньгами (переплатой). */
     val spent: Map<YearMonth, Kop> = emptyMap(),
-    /** Та же занятая часть бюджета по дням покупок: нужна, чтобы разнести траты по частям месяца. */
+    /** Полная стоимость покупок, включая заёмную часть. Погашение не повторяет расход. */
     val spentByDate: Map<Date, Kop> = emptyMap(),
 )
 
@@ -629,10 +629,8 @@ internal fun profileCreditCards(
                     FinanceCardEventKind.PURCHASE -> {
                         monthPurchases[ev.date.ym] = (monthPurchases[ev.date.ym] ?: 0L) + ev.amount.v
                         val usedOwn = before.own.v - state.own.v
-                        if (usedOwn > 0L) {
-                            spent[ev.date.ym] = (spent[ev.date.ym] ?: 0L) + usedOwn
-                            spentDate[ev.date] = (spentDate[ev.date] ?: 0L) + usedOwn
-                        }
+                        if (usedOwn > 0L) spent[ev.date.ym] = (spent[ev.date.ym] ?: 0L) + usedOwn
+                        spentDate[ev.date] = (spentDate[ev.date] ?: 0L) + ev.amount.v
                     }
                     FinanceCardEventKind.PAYMENT -> {
                         paymentAmount[ev.ref] = usedAmount.v

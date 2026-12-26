@@ -121,7 +121,10 @@ import com.wolfpaw.consigliere.ui.screens.data.Section
  */
 @Composable
 fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
-    val snapshot = state.financeSnapshot
+    val shortPlan = state.financeSnapshot
+    val snapshot = if (shortPlan != null && state.monthShift >= shortPlan.months.size) {
+        state.financePlanReady ?: shortPlan
+    } else shortPlan
     val ym = shiftedMonthOf(snapshot, state.asOf, state.monthShift)
     val now = remember(snapshot, state.profile, state.asOf, ym) {
         moneyViewOf(snapshot, state.profile, state.asOf, ym)
@@ -230,7 +233,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     }
     val incomeTopUpCards = remember(incomeTopUps) { financeIncomeTopUpCards(incomeTopUps) }
     val incomeTopUpDrafts = remember(incomeTopUps, now.today) {
-        incomeTopUps.associate { financeIncomeTopUpCardId(it) to financeIncomeTopUpDraft(it, now.today) }
+        incomeTopUps.filterNot { it.unfunded }.associate { financeIncomeTopUpCardId(it) to financeIncomeTopUpDraft(it, now.today) }
     }
     val financeCards = remember(incomeTopUpCards, now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
         if (!now.finance || now.isPast) {
@@ -246,7 +249,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                                 it.kind != FinanceDispatchActionKind.RISK &&
                                 it.date.ym == now.ym
                         }
-                        .map { it.card }
+                        .mapNotNull { task ->
+                            val covered = incomeTopUps.any { t ->
+                                t.recipient.v == task.accountId?.value &&
+                                    t.payments.any { it.date == task.date }
+                            }
+                            task.card.withAggregateTransfer(covered)
+                        }
                 } else if (incomeTopUpCards.isEmpty()) {
                     financeShortActionCards(now.shorts)
                 } else {
@@ -255,7 +264,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             } else {
                 emptyList()
             }
-            incomeTopUpCards + other
+            val urgent = incomeTopUps.filter { it.immediate }.mapTo(mutableSetOf()) { financeIncomeTopUpCardId(it) }
+            incomeTopUpCards.filter { it.id in urgent } + other + incomeTopUpCards.filterNot { it.id in urgent }
         }
     }
     // Карточка агрегированного пополнения открывает перевод с прихода на счёт-получатель.
@@ -379,7 +389,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             gap.detail.ifBlank { gap.code.name }
         }
         val tips = if (now.isPast) emptyList() else tipTexts(
-            over = if (now.containsToday(now.partIndex)) -now.left(now.partIndex) else Kop(0),
+            over = if (now.containsToday(now.partIndex)) -now.partResult(now.partIndex) else Kop(0),
             errors = errors,
             short = now.month.short,
             levelAbove = now.levelAboveCapacity,
@@ -471,7 +481,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     onMoveRest = {
                         val p = state.profile
                         val target = p?.accounts?.firstOrNull { it.savings }?.id
-                        if (target != null && p != null) {
+                        if (target != null) {
                             restMove = RestTransfer(
                                 from = p.accountsInDisplayOrder().firstOrNull { it.holdsFreeMoney }?.id,
                                 to = target,
@@ -487,6 +497,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             }
             if (financeCards.isNotEmpty()) {
                 item {
+                    val due = incomeTopUps.filter { it.immediate && !it.unfunded }
+                    if (due.isNotEmpty()) {
+                        val sum = Kop(due.sumOf { it.amount.v })
+                        Text("Перевести сегодня  " + rubAmount(sum), color = Kit.Text,
+                            fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(vertical = 6.dp).testTag("transfers-today"))
+                    }
                     FinanceActionsBlock(
                         state = FinanceActionsState.Ready(FinanceActionsContent(cards = financeCards)),
                         callbacks = FinanceActionsCallbacks(
@@ -511,7 +528,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             }
             // Состав блоков считается до списка (решение владельца 02.12, пункт 2): пустой блок
             // не попадает в LazyColumn вообще, иначе spacedBy даёт просвет и до него, и после.
-            val monthShorts = if (now.isPast) emptyList() else shortsOnView(now.shorts, now.ym, now.today.ym)
+            val monthShorts = if (now.isPast || (now.finance && snapshot != null && !snapshot.blocked)) emptyList() else shortsOnView(now.shorts, now.ym, now.today.ym)
             items(blocks) { block ->
                 when (block) {
                     // Блок сумм и строка сверки открывают один список счетов (решение владельца 02.12,
@@ -545,7 +562,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     )
                     MoneyBlock.TIPS -> TipsCard(tips)
                     MoneyBlock.LEVEL -> LevelOffer(state, now)
-                    // Сегодняшние плановые строки без факта: до подтверждения они не деньги.
+                    // Календарь на сегодня уже учтён. Правка нужна при отклонении.
                     MoneyBlock.CONFIRM -> PendingCard(
                         now = now,
                         accounts = state.profile?.accounts.orEmpty(),
@@ -780,6 +797,18 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             if (now.ym == now.today.ym && spendable != null) {
                 ExplainSection("СКОЛЬКО МОЖНО ПОТРАТИТЬ", pressed == ExplainTarget.BOTH, "explain-section-now") {
                     SpendableExplain(spendable)
+                    now.journalSummary?.let {
+                        Text(it, color = Kit.Text, fontSize = KitType.Label.sp, modifier = Modifier.testTag("journal-balance"))
+                    }
+                    val availability = financeAvailabilityText(now)
+                    if (availability != null) {
+                        Text(
+                            availability,
+                            modifier = Modifier.testTag("now-finance-availability"),
+                            color = if (now.financeGuideShortfall.v > 0L) Kit.Warn else Kit.Text,
+                            fontSize = KitType.Label.sp,
+                        )
+                    }
                 }
             }
             // Один лист на обе суммы: нажатый раздел подсвечен, соседний стоит рядом, и видно,
@@ -967,7 +996,7 @@ private fun LifeCard(
             Box(infoTarget, contentAlignment = Alignment.Center) { KitIconView(KitIcon.INFO, Kit.Accent, 18.dp) }
         }
         LifeColumns(now, shownPart, showPart, spendable, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
-        MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
+        if (now.parts.size > 1) MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
         if (now.finance && currentMonth) {
             if (now.financeOnAccounts.v > 0L) {
                 Text(
@@ -993,17 +1022,14 @@ private fun LifeCard(
                     fontSize = KitType.Label.sp,
                 )
             }
-            now.journalSummary?.let {
-                Text(it, color = Kit.Text, fontSize = KitType.Label.sp, modifier = Modifier.testTag("journal-balance"))
-            }
-            val availability = financeAvailabilityText(now)
-            if (availability != null) {
-                Text(
-                    availability,
-                    modifier = Modifier.testTag("now-finance-availability"),
-                    color = if (now.financeGuideShortfall.v > 0L) Kit.Warn else Kit.Text,
-                    fontSize = KitType.Label.sp,
-                )
+            val close = now.journalClose
+            if (close != null) {
+                Row(Modifier.fillMaxWidth().clickable { onExplain(ExplainTarget.MONTH) }.padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("На конец месяца", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
+                    Text(rubAmount(close), color = if (close.v < 0L) Kit.Warn else Kit.Text,
+                        fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
         // Исключение владельца 20.12: кредитка не свободные траты. Предупреждаем только когда
@@ -1035,6 +1061,18 @@ private fun LifeColumns(
     val monthBudget = now.monthLife
     val shownPartSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
     val partBudget = part.limit
+    if (current && selectedToday && now.parts.size == 1 && spendable != null &&
+        monthSafe.v == shownPartSafe.v && !spendable.isBorrowing) {
+        MoneyColumn(
+            modifier = Modifier.fillMaxWidth().testTag("now-month-column"),
+            title = "До " + dayMonth(part.end) + " включительно",
+            left = shownPartSafe, spent = now.spentMonth, budget = monthBudget,
+            label = "Можно потратить", selected = true, state = ColumnState.CURRENT,
+            onClick = { onExplain(ExplainTarget.BOTH) }, tag = "now-part-column",
+            current = true, finance = now.finance, single = true,
+        )
+        return
+    }
     val monthCell: @Composable (Modifier) -> Unit = { m ->
         MoneyColumn(
             modifier = m,
@@ -1147,6 +1185,7 @@ private fun MoneyColumn(
     onAmountClick: (() -> Unit)? = null,
     showSpent: Boolean = true,
     finance: Boolean = false,
+    single: Boolean = false,
 ) {
     val shape = RoundedCornerShape(Kit.RadiusSmall)
     val onPanel = selected && current
@@ -1170,7 +1209,7 @@ private fun MoneyColumn(
     }
     val overrun = finance && state == ColumnState.CURRENT && left.v < 0L
     val shownValue = if (overrun) Kop(-left.v) else left
-    val shownLabel = label ?: if (overrun) "Превышение" else leftLabel(left, state)
+    val shownLabel = if (overrun) "Перерасход" else label ?: leftLabel(left, state)
     val talk = title + ". " + shownLabel + " " + rubAmountRound(shownValue) + ". " + spentText(spent, budget)
     Column(
         modifier
@@ -1187,7 +1226,7 @@ private fun MoneyColumn(
             fontWeight = FontWeight.SemiBold,
             // Две строки под заголовок заказаны в обеих карточках сразу: короткая подпись
             // не поднимает свои строки выше соседних (`B-394`).
-            minLines = 2,
+            minLines = if (single) 1 else 2,
             maxLines = 3,
         )
         Text(shownLabel, color = labelColor, fontSize = KitType.Caption.sp)
@@ -1196,7 +1235,7 @@ private fun MoneyColumn(
         // сумма остаётся прежней, подписи растут. Правило и числа держит `MoneyAmountTest`.
         val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
         Text(
-            rubAmountRound(shownValue),
+            if (single) rubAmount(shownValue) else rubAmountRound(shownValue),
             // Нажатие на само число открывает расчёт: так обещает учебная подсказка 1.08.
             modifier = if (onAmountClick != null) Modifier.clickable(onClick = onAmountClick) else Modifier,
             color = amountColor,
@@ -2338,8 +2377,8 @@ private fun FlowDetails(
             "Сумма 0 отменяет минимальный платёж этого месяца. Другая дата переносит его на выбранный " +
                 "день; следующие месяцы по-прежнему считаются по условиям карты."
         } else {
-            "Сумма и день здесь меняются только у этого факта: остальные месяцы по-прежнему считаются " +
-                "по условиям. Если это сегодняшняя строка, подтверждение включает её в «Свои деньги»."
+            "Эта сумма уже учтена по плану. Меняйте её или дату только при отклонении. " +
+                "Правка действует на одну выплату или один платёж."
         },
         color = Kit.Muted,
         fontSize = KitType.Small.sp,

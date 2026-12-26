@@ -60,7 +60,7 @@ internal fun SpendableExplain(s: Spendable) {
             "платежи $until",
             "−" + rubText(s.dayPayments) + "\u00A0₽",
             tag = "explain-now-day-out",
-            caption = "покрываются приходом этого дня",
+            caption = "учтены до зачисления дохода",
             valueColor = Kit.Warn,
         )
     }
@@ -83,7 +83,7 @@ internal fun SpendableExplain(s: Spendable) {
             valueColor = Kit.Warn,
         )
         s.repayBy?.let { repay ->
-            MoneyRow("вернуть до " + dayMonth(repay), "из жирного периода", tag = "explain-now-repay", valueColor = Kit.Warn)
+            MoneyRow("вернуть до " + dayMonth(repay), "из остатка следующего периода", tag = "explain-now-repay", valueColor = Kit.Warn)
         }
     } else {
         MoneyRow(
@@ -99,11 +99,9 @@ internal fun SpendableExplain(s: Spendable) {
         tag = "explain-now-plan-left",
     )
     KitText(
-        "Занято на счетах: деньги, которые нужны на платежи самого счёта впереди. Если счёту " +
-            "не хватает, его остаток свободным не считается. Платёж в день прихода покрывается " +
-            "приходом этого дня. Кредитный лимит в свободные траты не входит. Перехват с карты " +
-            "разрешён только когда после обязательных платежей не осталось своих, с возвратом " +
-            "в жирный период.",
+        "Остатки учитывают сегодняшние платежи и поступления по плану. Перед зарплатой оставляем " +
+            "деньги на утренние списания в день выплаты. Если приход задержался, измените его дату. " +
+            "Лимит кредитки не увеличивает бюджет.",
         color = Kit.Muted,
         size = KitType.Small,
     )

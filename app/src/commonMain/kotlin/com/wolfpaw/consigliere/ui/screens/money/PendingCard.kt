@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -33,9 +35,7 @@ import com.wolfpaw.consigliere.ui.kit.countWord
 /**
  * Лента подтверждений: сегодняшние плановые строки без факта (решение владельца 10.12, `B-434`).
  *
- * Пока строка здесь, она не входит в «Свои деньги»: зарплата ещё не пришла, платёж ещё не прошёл.
- * «Подтвердить» пишет факт с плановой суммой и сегодняшним днём. «Изменить» открывает тот же лист,
- * что и лента месяца: там сумма и день факта. Завтра неподтверждённая строка посчитается по плану сама.
+ * Сумма уже учтена расчётом. Отметка фиксирует факт по желанию пользователя.
  */
 @Composable
 internal fun PendingCard(
@@ -54,7 +54,7 @@ internal fun PendingCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Заголовок уступает ширину счётчику: на 320 dp счётчик ломался на «1 строк» и «а» (`B-521`).
-            KitTitle("Ждут подтверждения", Modifier.weight(1f))
+            KitTitle("Сегодня по плану", Modifier.weight(1f))
             KitText(
                 pendingCountLabel(rows.size),
                 color = Kit.Muted,
@@ -63,10 +63,10 @@ internal fun PendingCard(
                 softWrap = false,
             )
         }
-        KitLabel(
-            "Сегодняшние доходы и платежи. Пока не подтверждены, в «Своих деньгах» их нет. " +
-                "Завтра посчитаются по плану сами.",
-        )
+        KitLabel("Эти суммы уже учтены. Если всё верно, ничего делать не нужно.")
+        var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        com.wolfpaw.consigliere.ui.kit.KitRow("Платежи и доходы", expanded = open, onClick = { open = !open })
+        if (!open) return@KitCard
         // Решение владельца 17.12 (B-611): одной кнопкой подтвердить весь день как план,
         // остальные строки по-прежнему меняются по одной.
         KitButton(

@@ -49,7 +49,10 @@ data class FinanceMonthRow(
      * дня j=0. У следующих месяцев своя граница уже входит в [bound], здесь ноль.
      */
     val firstGap: Kop = Kop(0),
+    /** Часть покупок в долг. Занимает бюджет, но не снимает деньги со своих счетов. */
+    val financed: Kop = Kop(0),
 ) {
+    val cashForLife: Kop get() = ordinary - financed
     /** Осталось по бюджету: max(0, L - U - P). */
     val left: Kop get() = Kop(maxOf(0L, cap.v - used.v))
     /** Превышение общего лимита: max(0, U + P - L). */
@@ -166,6 +169,7 @@ object FinanceBalance {
          * Пусто значит жизнь по расчёту (ёмкость), как раньше.
          */
         levelByMonth: Map<YearMonth, Kop> = emptyMap(),
+        financedByMonth: Map<YearMonth, Kop> = emptyMap(),
     ): List<FinanceMonthRow> {
         val out = ArrayList<FinanceMonthRow>(months)
         var balance = opening.v
@@ -198,7 +202,8 @@ object FinanceBalance {
             }
             val used = (spentByMonth[ym]?.v ?: 0L) + (buysByMonth[ym]?.v ?: 0L)
             val ordinary = maxOf(used, cap)
-            val end = balance + income - payments - ordinary
+            val financed = financedByMonth[ym]?.v ?: 0L
+            val end = balance + income - payments - ordinary + financed
             var walk = balance
             var lowest = balance
             if (i == 0) {
@@ -214,6 +219,7 @@ object FinanceBalance {
                 payments = Kop(payments),
                 cap = Kop(cap),
                 ordinary = Kop(ordinary),
+                financed = Kop(financed),
                 closing = Kop(end),
                 bound = top,
                 used = Kop(used),

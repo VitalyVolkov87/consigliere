@@ -446,27 +446,10 @@ private fun FinanceActionCardView(card: FinanceActionCard, callbacks: FinanceAct
             },
             verticalArrangement = Arrangement.spacedBy(Kit.Space8),
         ) {
-            FinanceToneLine(status, card.tone)
-            KitText(
-                text = card.title,
-                color = Kit.Text,
-                size = KitType.Title,
-                weight = FontWeight.SemiBold,
-                lineHeight = KitType.Big,
-            )
-            KitText(
-                text = card.amountText,
-                color = Kit.Text,
-                size = KitType.Big,
-                weight = FontWeight.SemiBold,
-                lineHeight = KitType.Number,
-            )
-            KitText(
-                text = card.dateText,
-                color = Kit.Muted,
-                size = KitType.Label,
-                lineHeight = KitType.NoteLine,
-            )
+            FinanceToneLine(status + " · " + card.title, card.tone)
+            KitText(text = card.amountText, color = Kit.Text, size = KitType.Title,
+                weight = FontWeight.SemiBold, lineHeight = KitType.Big)
+            KitText(text = card.dateText, color = Kit.Muted, size = KitType.Label, lineHeight = KitType.NoteLine)
             if (card.detailText.isNotBlank()) {
                 KitText(
                     text = card.detailText,
