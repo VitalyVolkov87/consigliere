@@ -185,6 +185,7 @@ internal fun financeQueueOrder(queue: LoanQueue, loans: List<Loan>): List<LoanId
 internal data class FinanceQueuePlan(
     val from: YearMonth,
     val fixedBudget: Kop,
+    val monthly: Map<YearMonth, Kop> = emptyMap(),
     val growth: GoalGrowth,
     /** Взятые из суммы на цели суммы: действует последняя запись не позже месяца. */
     val cuts: List<PrepayCut> = emptyList(),
@@ -262,7 +263,7 @@ internal data class FinanceCushionRoad(
 
 /**
  * Проверить и разобрать поля целей профиля. Возвращает blocking gap на всё, что не входит в срез:
- * сумма на цели без порядка, порядок без суммы, `goalsFrom` раньше месяца расчёта,
+ * сумма на цели без порядка, порядок без суммы,
  * неизвестный ключ порядка или кредит очереди. `goalCuts` принимаются: последняя запись не позже
  * месяца уменьшает сумму на цели этого и следующих месяцев. Накопления без суммы в режиме `SUM`
  * или без срока в режиме `DATE` в ленту не встают, как и в старом порядке. Без суммы на цели и без
@@ -295,10 +296,7 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
         gap("goalsBudget ${budget.v}: сумма на цели должна быть положительной")
         return FinanceQueuePlanResult(gaps = gaps.toList())
     }
-    val from = profile.goalsFrom ?: asOf.ym
-    if (from < asOf.ym) {
-        gap("goalsFrom $from раньше месяца расчёта ${asOf.ym} не входит в срез")
-    }
+    val from = maxOf(profile.startMonth, profile.goalsFrom ?: asOf.ym)
     val loanIds = profile.loans.mapTo(HashSet()) { it.id.v }
     val loanNames = LinkedHashMap<String, String>()
     for (loan in profile.loans) loanNames[loan.id.v] = loan.name
@@ -402,6 +400,7 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
         plan = FinanceQueuePlan(
             from = from,
             fixedBudget = budget,
+            monthly = profile.journalTargets.associate { it.ym to it.amount },
             growth = profile.growth,
             cuts = profile.goalCuts,
             order = order,
@@ -467,7 +466,8 @@ internal fun financeQueueRoad(
         // Взятое в жизнь уменьшает сумму своего месяца и следующих: действует последняя запись
         // не позже месяца (Profile.goalCutOn). Ноль значит «на цели ничего не распределяем».
         val cut = plan.cuts.filter { it.ym <= ym }.maxByOrNull { it.ym }?.amount?.v ?: 0L
-        val budget = if (plan.fixedBudget.v <= 0L) 0L else (plan.fixedBudget.v + add - cut).coerceAtLeast(0L)
+        val budget = plan.monthly[ym]?.v
+            ?: if (plan.fixedBudget.v <= 0L) 0L else (plan.fixedBudget.v + add - cut).coerceAtLeast(0L)
         var left = budget
         val moves = ArrayList<FinanceGoalMove>()
         if (left > 0L) {

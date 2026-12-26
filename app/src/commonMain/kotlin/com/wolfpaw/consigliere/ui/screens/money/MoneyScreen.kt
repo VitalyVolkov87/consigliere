@@ -971,7 +971,7 @@ private fun LifeCard(
         if (now.finance && currentMonth) {
             if (now.financeOnAccounts.v > 0L) {
                 Text(
-                    "Останется на счетах: " + rubAmount(now.financeOnAccounts),
+                    "Вне бюджета на жизнь: " + rubAmount(now.financeOnAccounts),
                     modifier = Modifier.testTag("now-finance-on-accounts"),
                     color = Kit.Text,
                     fontSize = KitType.Label.sp,
@@ -993,7 +993,9 @@ private fun LifeCard(
                     fontSize = KitType.Label.sp,
                 )
             }
-            // Календарная доступность 0.9 (ТЗ 2.0, 7.4 п.5): число и дата уже в MoneyView.
+            now.journalSummary?.let {
+                Text(it, color = Kit.Text, fontSize = KitType.Label.sp, modifier = Modifier.testTag("journal-balance"))
+            }
             val availability = financeAvailabilityText(now)
             if (availability != null) {
                 Text(
@@ -1029,23 +1031,10 @@ private fun LifeColumns(
     val part = now.parts[shownPart]
     val current = now.ym == now.today.ym
     val selectedToday = shownPart == now.partIndex
-    // В текущем месяце показываем не остаток бюджета сам по себе, а деньги, которые правда можно
-    // потратить: месяц ограничен деньгами до конца месяца, период - деньгами до прихода.
-    val monthSafe = if (current && spendable != null) spendable.monthSafe else now.monthLeft
-    val monthBudget = if (current && spendable != null && monthSafe.v < now.monthLeft.v) {
-        Kop(now.spentMonth.v + monthSafe.v)
-    } else {
-        now.monthLife
-    }
-    val partSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
-    // В перехвате главная цифра периода это свои деньги, а не лимит карты: лимит это долг,
-    // его сумма и срок живут в предупреждении без шкалы расходов (ревью 20.12, B-691).
-    val shownPartSafe = partSafe
-    val partBudget = if (current && selectedToday && spendable != null) {
-        Kop(now.spent(shownPart).v + spendable.amount.v)
-    } else {
-        part.limit
-    }
+    val monthSafe = now.monthLeft
+    val monthBudget = now.monthLife
+    val shownPartSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
+    val partBudget = part.limit
     val monthCell: @Composable (Modifier) -> Unit = { m ->
         MoneyColumn(
             modifier = m,
@@ -1699,7 +1688,7 @@ internal fun tipTexts(over: Kop, errors: List<String>, short: Boolean, levelAbov
     buildList {
         if (over.v > 0L) add(
             "В этом периоде перерасход " + rubAmount(over) +
-                ". Следующие периоды и месяцы он не меняет: у них свои лимиты.",
+                ". Сумма уже учтена в остатке месяца и прогнозе.",
         )
         errors.forEach { err -> add(err) }
         if (short) add("Обязательства больше доходов: даже при нулевой жизни платежи не покрываются.")

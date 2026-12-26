@@ -774,7 +774,8 @@ class AppState(
         val p = profile ?: return
         val fresh = if (computedFor != null && computedFor != p) pendingClosedPartsNow() else parts
         if (fresh.isEmpty()) return
-        update(p.copy(closedParts = p.closedParts + fresh))
+        val completed = fresh.filter { it.end.ym < asOf.ym }.map { it.start.ym }.toSet()
+        update(p.copy(closedParts = p.closedParts.filterNot { it.start.ym in completed } + fresh))
     }
 
     /** Перечитать профиль с диска: нужно после импорта файла. */

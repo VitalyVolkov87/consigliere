@@ -28,7 +28,7 @@ data class WizardNextMoney(val date: Date, val title: String, val amount: Kop)
 data class WizardResultModel(
     /** До какого дня считается главное число: ближайшая выплата, иной доход или конец текущей части. */
     val until: Date,
-    /** Главное число: min(remaining, availableNow), не меньше нуля. */
+    /** Общая с главным экраном сумма до ближайшей выплаты. */
     val spendable: Kop,
     /** Превышение бюджета месяца: max(0, used - cap), отдельно от главного числа. */
     val over: Kop,
@@ -60,14 +60,14 @@ internal fun wizardResultModel(snapshot: FinanceSnapshot, asOf: Date): WizardRes
     if (snapshot.blocked) return null
     val month = snapshot.months.firstOrNull() ?: return null
     val remaining = snapshot.remaining ?: return null
-    val availableNow = snapshot.availableNow ?: return null
+    if (snapshot.availability == null) return null
     val row = month.row
     // Обязательства не покрываются даже при нулевых тратах: доходы и вход месяца меньше платежей.
     val x = row.opening.v + row.income.v - row.payments.v
     val shortage = if (row.cap.v == 0L && x < 0L) Kop(-x) else Kop(0)
     return WizardResultModel(
         until = spendableUntil(snapshot, month, asOf),
-        spendable = Kop(minOf(remaining.v, availableNow.v)),
+        spendable = com.wolfpaw.consigliere.ui.screens.money.spendableToday(snapshot),
         over = row.over,
         nextMoney = nextMoney(snapshot.calendar.entries, asOf),
         hasAnyIncome = snapshot.calendar.entries.any { it.amount.v > 0L && wizardIncomeRef(it.ref) },

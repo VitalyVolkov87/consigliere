@@ -50,7 +50,7 @@ fun widgetLines(snapshot: FinanceSnapshot): WidgetLines {
     val part = month.parts[index]
     return WidgetLines(
         partLabel = "На жизнь до " + part.end.d + " " + monthName(part.end.m),
-        part = rubRoundText(part.working.working) + "\u00A0₽",
+        part = rubRoundText(com.wolfpaw.consigliere.ui.screens.money.spendableToday(snapshot)) + "\u00A0₽",
         // Спецификация называет второе число «на месяц»: это остаток на месяц, а не сумма,
         // которой можно расплатиться. Путать их нельзя: числа разные.
         secondLabel = "На месяц",

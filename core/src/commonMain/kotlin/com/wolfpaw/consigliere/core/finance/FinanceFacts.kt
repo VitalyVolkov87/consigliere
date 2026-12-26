@@ -139,10 +139,16 @@ internal object FinanceFacts {
         factRef.startsWith("bonus:") && actual.startsWith("$factRef:")
 
     private fun opMatches(op: FinanceOperation, fact: FinanceResolvedFact): Boolean =
-        op.date == fact.date && (op.id == fact.ref || bonusAlias(op.id, fact.ref))
+        (op.date == fact.date || stablePayment(op.id, fact)) && (op.id == fact.ref || bonusAlias(op.id, fact.ref))
 
     private fun entryMatches(entry: FinanceCalendarEntry, fact: FinanceResolvedFact): Boolean =
-        entry.date == fact.date && (entry.ref == fact.ref || bonusAlias(entry.ref, fact.ref))
+        (entry.date == fact.date || stablePayment(entry.ref, fact)) &&
+            (entry.ref == fact.ref || bonusAlias(entry.ref, fact.ref))
+
+    // Перенос рабочего дня меняет расчётную дату, но не работодателя и месяц выплаты.
+    private fun stablePayment(ref: String, fact: FinanceResolvedFact): Boolean =
+        ref == fact.ref && monthSuffix.containsMatchIn(ref) &&
+            (ref.startsWith("salary:") || ref.startsWith("advance:"))
 
     /**
      * Заменить суммы и даты плановых операций. Несколько строк одного дня делят сумму факта
@@ -269,7 +275,7 @@ internal object FinanceFacts {
         if (used.isEmpty()) return payments
         val out = ArrayList<FinanceSalaryPayment>(payments.size)
         for (p in payments) {
-            val f = used.firstOrNull { it.date == p.date && (it.ref == p.ref || bonusAlias(p.ref, it.ref)) }
+            val f = used.firstOrNull { (it.date == p.date || stablePayment(p.ref, it)) && (it.ref == p.ref || bonusAlias(p.ref, it.ref)) }
             if (f == null) {
                 out += p
             } else if (f.amount.v != 0L) {

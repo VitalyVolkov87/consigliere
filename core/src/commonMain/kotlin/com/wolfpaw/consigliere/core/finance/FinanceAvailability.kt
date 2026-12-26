@@ -274,6 +274,9 @@ object FinanceAvailability {
         for (i in days.indices.reversed()) {
             low = minOf(low, reserve[i])
             forward[i] = low
+            // Трата после прихода возможна сегодня, но вчера нельзя было тратить деньги,
+            // нужные для сегодняшних утренних платежей и назначенных покупок.
+            if (incomeByDay[i] > 0L) low = minOf(low, reserve[i] - incomeByDay[i] + shares[i].v)
         }
         val points = List(days.size) { i ->
             FinanceAvailabilityPoint(

@@ -18,7 +18,7 @@ import com.wolfpaw.consigliere.core.model.cashAccountId
 import com.wolfpaw.consigliere.core.model.observationOrder
 
 /** Начало месяца [this] со сдвигом [n] месяцев (n >= 0). */
-private fun YearMonth.shiftBy(n: Int): YearMonth {
+internal fun YearMonth.shiftBy(n: Int): YearMonth {
     val z = y * 12 + (m - 1) + n
     return YearMonth(z / 12, z % 12 + 1)
 }
@@ -478,7 +478,7 @@ internal fun projectFinance(
         if (o.amount.v < 0L || (o.amount.v == 0L && !(o.kind == OneOffKind.CARD_PAY && o.full))) {
             gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "oneoff ${o.id.v}: сумма")
         }
-        if (o.date > walkLast.last) gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "oneoff ${o.id.v}: дата ${o.date}")
+        if (o.date > calcLast.last) gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "oneoff ${o.id.v}: дата ${o.date}")
         when (o.kind) {
             OneOffKind.SPEND -> {
                 // Пропущенный счёт обычной покупки это общий расход с неизвестным источником
@@ -536,7 +536,7 @@ internal fun projectFinance(
         val advance = op.kind == OpKind.SPEND && op.amount.v < 0L && op.date > op.recordedAt &&
             op.account.v !in cardAccountIds
         if (advance) {
-            if (op.date < firstDate || op.date > walkLast.last) {
+            if (op.date < firstDate || op.date > calcLast.last) {
                 gap(FinanceGapCode.OPERATION_OUT_OF_SLICE, "op $id: дата ${op.date}")
                 continue
             }
@@ -559,7 +559,7 @@ internal fun projectFinance(
             advanceSpends += op
             continue
         }
-        val futureTransfer = op.kind == OpKind.TRANSFER && op.date > asOf && op.date <= walkLast.last
+        val futureTransfer = op.kind == OpKind.TRANSFER && op.date > asOf && op.date <= calcLast.last
         if (op.date < firstDate || (op.date > asOf && !futureTransfer)) {
             gap(FinanceGapCode.OPERATION_OUT_OF_SLICE, "op $id: дата ${op.date}")
             continue
@@ -1063,10 +1063,24 @@ internal fun projectFinance(
         // самого дня в него ещё не входят, а разница принадлежит дню завершающей сверки.
         checkpoints += FinanceCheckpoint(date, 0, lines)
     }
-    val checks = FinanceLedger.reconcile(freeMoves, checkpoints)
+    // Наблюдение одного счёта не отменяет движения по другим. Перед сравнением доводим
+    // оставшиеся счета до того же утра, не сохраняя вымышленных наблюдений в профиле.
+    val comparableChecks = checkpoints.map { checkpoint ->
+        val present = checkpoint.lines.mapTo(mutableSetOf()) { it.account }
+        val missing = freeAccounts.filterNot { it.id.v in present }.mapNotNull { account ->
+            val last = observations.filter { it.account == account.id && it.date < checkpoint.date }
+                .maxWithOrNull(observationOrder)
+            val base = last?.balance ?: if (allowOpeningBalance) account.balance else return@mapNotNull null
+            val change = FinanceLedger.movesIn(movesByAccount[account.id.v].orEmpty(),
+                last?.date ?: planStart.first, checkpoint.date)
+            FinanceLine(account.id.v, Kop(base.v + change), last?.debt ?: account.debt)
+        }
+        checkpoint.copy(lines = checkpoint.lines + missing)
+    }
+    val checks = FinanceLedger.reconcile(freeMoves, comparableChecks)
 
     for (row in checks) {
-        if (row.diff.v > 0L) {
+        if (row.diff.v > 0L && row.date != walkStart.first) {
             val date = row.date
             if (date.ym >= walkStart) {
                 entries += FinanceCalendarEntry(date, row.diff, "financecheck:$date", date.ym, "Разница сверки")
@@ -1093,7 +1107,7 @@ internal fun projectFinance(
     for (op in manual) addSpent(op.date, op.budget.v)
     for ((date, amount) in cardResult.spentByDate) addSpent(date, amount.v)
     for (row in checks) {
-        if (row.diff.v < 0L) addSpent(row.date, -row.diff.v)
+        if (row.diff.v < 0L && row.date != walkStart.first) addSpent(row.date, -row.diff.v)
     }
     val spent = HashMap<YearMonth, Long>()
     for ((date, amount) in spentDate) spent[date.ym] = (spent[date.ym] ?: 0L) + amount
@@ -1237,7 +1251,7 @@ internal fun projectFinance(
         gaps = emptyList(),
         calendar = calendar,
         ledgerMoves = freeMoves,
-        checkpoints = checkpoints,
+        checkpoints = comparableChecks,
         checks = checks,
         spentByMonth = spent.mapValues { Kop(it.value) },
         buysByMonth = buys.mapValues { Kop(it.value) },

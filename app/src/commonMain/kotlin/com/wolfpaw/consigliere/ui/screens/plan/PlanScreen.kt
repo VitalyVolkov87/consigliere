@@ -181,11 +181,19 @@ fun PlanScreen(state: AppState) {
     // под кнопку: наборы идут прокручиваемым рядом, квадрат настроек стоит справа в том же ряду.
     // Лист поверх плана закрывает фон для диктора (решение 01.12, `B-194`): иначе обход
     // доступности читает строки таблицы, которых человек под листом не видит.
-    val sheetOpen = settingsOpen || full
+    var journalOpen by rememberSaveable { mutableStateOf(false) }
+    if (journalOpen) {
+        PlanJournal(state, profile, snapshot, selected, { selected = it }) { journalOpen = false }
+    }
+    val sheetOpen = settingsOpen || full || journalOpen
     Column(Modifier.fillMaxSize().behindSheet(sheetOpen)) {
         KitStrip {
             // Столбец обязателен: KitStrip это Box, и два ребёнка легли бы друг на друга.
             Column(Modifier.fillMaxWidth()) {
+                KitButton("Открыть журнал", fullWidth = true,
+                    modifier = Modifier.padding(horizontal = Kit.ScreenPad).testTag("plan-journal"),
+                    small = true, secondary = true,
+                ) { journalOpen = true }
                 PlanSetRow(
                     modifier = Modifier.padding(
                         start = Kit.ScreenPad,

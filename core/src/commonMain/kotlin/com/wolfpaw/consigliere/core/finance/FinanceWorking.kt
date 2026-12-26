@@ -128,6 +128,7 @@ object FinanceWorking {
         parts: List<FinanceWorkingPart>,
         thresholdBp: Int = DEFAULT_THRESHOLD_BP,
         monthlyMin: Kop = Kop(0),
+        nearestFirst: Boolean = false,
     ): FinanceWorkingResult {
         require(thresholdBp in 0..10_000) { "порог перерасхода должен быть в базисных пунктах 0..10000" }
         val n = parts.size
@@ -162,7 +163,7 @@ object FinanceWorking {
             var need = -rem[i]
             rem[i] = 0L
             val threshold = mulDiv(maxOf(0L, parts[i].allotted.v), thresholdBp.toLong(), 10_000L)
-            if (need <= threshold) {
+            if (nearestFirst || need <= threshold) {
                 // Малый: ближайшие доступные части после перерасходованной, по календарю.
                 for (j in i + 1 until n) {
                     if (need == 0L) break

@@ -313,7 +313,10 @@ internal fun profileLoans(
             policy = row.policy,
         )
     val allSchedule = run.rows.map { scheduleRow(it) }
-    val schedule = allSchedule.filter { it.ym >= walkStart }
+    // Для повторного расчёта очереди нужны и предыдущие месяцы, иначе уже назначенная
+    // досрочка исчезает из остатка тела долга на границе месяца.
+    val queueStart = profile.goalsFrom?.let { maxOf(profile.startMonth, it) } ?: walkStart
+    val schedule = allSchedule.filter { it.ym >= minOf(walkStart, queueStart) }
     val scheduleByLoan = schedule.groupBy { it.loanId.v }
     val summaries = rules.map { rule ->
         val loan = sourceByLoan.getValue(rule.id)

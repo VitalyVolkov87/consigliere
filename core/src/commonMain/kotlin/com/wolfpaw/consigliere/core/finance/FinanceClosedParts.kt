@@ -17,7 +17,7 @@ fun financePendingClosedParts(
 ): List<ClosedPart> {
     if (snapshot.blocked) return emptyList()
     val known = profile.closedParts.mapTo(HashSet()) { it.start to it.end }
-    return snapshot.months
+    return snapshot.priorClosed.filter { (it.start to it.end) !in known } + snapshot.months
         .flatMap { it.parts }
         .filter { it.end < asOf && (it.start to it.end) !in known }
         .sortedBy { it.start }

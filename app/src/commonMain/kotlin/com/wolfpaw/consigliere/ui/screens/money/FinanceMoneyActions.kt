@@ -126,17 +126,17 @@ internal fun financeAvailabilityText(
     afterIncome: Boolean,
     shortfall: Kop,
 ): String {
-    val head = "Дополнительно доступно сейчас: " + rubAmount(now)
+    val head = "Запас после плановых трат: " + rubAmount(now)
     val tail = if (later.v > 0L && firstDate != null) {
         if (afterIncome) {
-            ". После поступления " + dateText(firstDate) + " станет доступно ещё " + rubAmount(later)
+            ". После поступления " + dateText(firstDate) + " запас вырастет на " + rubAmount(later)
         } else {
-            ". " + dateText(firstDate) + " станет доступно ещё " + rubAmount(later)
+            ". " + dateText(firstDate) + " запас вырастет на " + rubAmount(later)
         }
     } else {
         ""
     }
-    val lack = if (shortfall.v > 0L) ". Ориентиру не хватает " + rubAmount(shortfall) else ""
+    val lack = if (shortfall.v > 0L) ". До плановой суммы не хватает " + rubAmount(shortfall) else ""
     return head + tail + lack
 }
 

@@ -126,7 +126,7 @@ fun SettingsSheet(
             StartDateCard(state, onConfirmEarlier = { startAsk = it })
             KitCard {
                 KitRow("Расчёт месяца", Modifier.testTag("finance-open"), onClick = onFinance)
-                KitLabel("Расчёт по ТЗ 2.0: предел месяца, сверка, доли и конец месяца из одного снимка профиля. Экран ничего не пересчитывает.")
+                KitLabel("Обычные траты можно не записывать. Сверьте остатки, когда удобно. Для разовой правки откройте «План» и выберите «Журнал».")
             }
             if (state.financeMigrationAllowed) {
                 FinanceMigrationCard(state, onAsk = { financeConfirm = true })
@@ -677,23 +677,15 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
     KitCard {
         // Ручной уровень жизни убран (B-615): ровная жизнь считается по ёмкости. Здесь остались
         // выравнивание денег (B-677), минимальный остаток на жизнь и судьба остатка месяца.
-        // Выбор прямой: «как раньше» (null), «да» и «нет» видны сразу, а не прячутся за
-        // выключенным переключателем (ревью 20.12, B-690).
         val timeline = p.alignTimeline()
         val chosen = timeline.lastOrNull()?.align
         val choiceFrom = timeline.lastOrNull()?.from
         KitTitle("Выравнивать деньги")
         ChoiceChips(
-            options = listOf<Boolean?>(null, true, false),
-            selected = chosen,
-            label = { value -> when (value) { null -> "По расчёту (как было)"; true -> "Да"; false -> "Нет" } },
-            tag = { value ->
-                when (value) {
-                    null -> "settings-align-money-old"
-                    true -> "settings-align-money-yes"
-                    false -> "settings-align-money-no"
-                }
-            },
+            options = listOf(true, false),
+            selected = chosen ?: true,
+            label = { value -> if (value) "Выравнивать" else "По месяцам" },
+            tag = { value -> if (value) "settings-align-money-yes" else "settings-align-money-no" },
         ) { value ->
             // Дата выбора записывается в профиль: переход на другой месяц не передвинет границу
             // и не перепишет уже показанные месяцы (ревью 20.12, B-681).
@@ -703,19 +695,8 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
             KitLabel("Выбор действует с " + dateText(from.first) + ".")
         }
         KitLabel(
-            when (chosen) {
-                true -> "Да: свободные траты одинаковые. Жирный месяц откладывает запас, тонкий тратит его. " +
-                    "Если в этом месяце уже была сверка, новый расчёт вступит со следующего месяца."
-
-                false -> "Нет: каждый месяц тратит весь остаток после обязательных платежей, запаса на тонкие " +
-                    "месяцы не будет. Если после сверки 31 января на счетах 30 000 ₽, в феврале можно " +
-                    "потратить 30 000 ₽, а в марте уже 0 ₽."
-
-                // Прежний расчёт раскладывает сумму по месяцам вперёд. Это не «без выравнивания»:
-                // иначе человек путает его с «Нет», где февраль забирает весь остаток (ревью 20.12).
-                null -> "По расчёту, как было: сумма на месяц раскладывается на все месяцы вперёд. Если после " +
-                    "сверки 31 января на счетах 30 000 ₽, на февраль выйдет 2 727,27 ₽ в месяц, а не 30 000 ₽ сразу."
-            },
+            if (chosen != false) "Часть денег из доходного месяца остаётся на месяцы с меньшим доходом."
+            else "Каждый месяц получает остаток после платежей. Проверьте, хватает ли денег в следующих месяцах.",
         )
         val month = state.financeSnapshot?.months?.firstOrNull { it.ym == state.asOf.ym }
         if (month != null) {

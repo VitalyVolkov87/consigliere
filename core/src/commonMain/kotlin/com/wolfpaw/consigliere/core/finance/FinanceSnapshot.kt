@@ -96,6 +96,8 @@ data class FinanceSnapshot(
     val checks: List<FinanceCheckRow>,
     val accounts: List<FinanceSnapshotAccount>,
     val availability: FinanceAvailabilityResult?,
+    val priorEstimate: Kop = Kop(0),
+    val priorClosed: List<com.wolfpaw.consigliere.core.model.ClosedPart> = emptyList(),
     val gaps: List<FinanceGap> = emptyList(),
     /** Выплаты работ, вошедшие в окно: дата, начислено, НДФЛ и сумма на руки. */
     val salaryPayments: List<FinanceSalaryPayment> = emptyList(),

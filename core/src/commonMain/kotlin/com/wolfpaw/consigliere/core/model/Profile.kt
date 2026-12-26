@@ -556,6 +556,12 @@ data class Fact(
     val movedTo: Date? = null,
 )
 
+/** Одно назначение стратегии на месяц. Ноль явно отменяет взнос этого месяца. */
+@Serializable
+data class JournalTarget(val ym: YearMonth, val amount: Kop) {
+    init { require(amount.v >= 0L) }
+}
+
 @Serializable
 data class ClosedPart(val start: Date, val end: Date, val allotted: Kop, val closedAt: Date)
 
@@ -2422,6 +2428,7 @@ data class Profile(
      * нужна, чтобы на жизнь не уходил остаток и чтобы ступени шли одна за другой.
      */
     val goalsBudget: Kop? = null,
+    val journalTargets: List<JournalTarget> = emptyList(),
     /** Что закреплено: сумма на цели или жизнь. null значит прежнюю настройку `fixedSide`. */
     val allocSide: AllocSide? = null,
     /** Прирост суммы на цели: нет, освободившиеся платежи, после закрытия кредита. */
