@@ -36,6 +36,7 @@ internal data class JournalCell(
     val ref: String? = null, val fact: Fact? = null,
     val kind: OneOffKind? = null, val item: OneOff? = null,
     val card: AccountId? = null,
+    val adjust: FinanceCardBudget? = null,
 ) {
     val edited get() = item != null || fact != null
 }
@@ -78,8 +79,16 @@ internal fun journalCells(p: Profile, s: FinanceSnapshot, ym: YearMonth): List<J
     if (p.accounts.any { it.holdsFreeMoney && it.currency == "RUB" }) {
         if (ym == s.asOf.ym) for (card in s.cards) {
             val kind = OneOffKind.CARD_PAY
-            val item = p.oneOffs.firstOrNull { it.id == journalId(ym, kind, card.id) }
-            if (item != null && item.date != start) continue
+            card.budget?.let { budget ->
+                val payment = p.oneOffs.firstOrNull {
+                    it.card == card.id && it.date == budget.since && it.cardBudget != null
+                }
+                if (payment != null) add(JournalCell("Остаток на покупки · " + card.name,
+                    budget.remaining, start, kind = kind, item = payment, card = card.id, adjust = budget))
+            }
+            val prefix = journalId(ym, kind, card.id)
+            val item = p.oneOffs.firstOrNull { it.date == start && it.card == card.id &&
+                (it.id == prefix || it.id.v == prefix.v + "-" + start.d) }
             add(JournalCell("Внести на карту · " + card.name, item?.amount, start,
                 kind = kind, item = item, card = card.id))
         }
@@ -95,17 +104,35 @@ internal fun journalCells(p: Profile, s: FinanceSnapshot, ym: YearMonth): List<J
 private fun journalId(ym: YearMonth, kind: OneOffKind, card: AccountId? = null) =
     OneOffId("journal-" + kind.name + "-" + ym + (card?.let { "-" + it.v } ?: ""))
 
-internal fun journalChange(p: Profile, cell: JournalCell, today: Date, amount: Kop?, day: Date, accountId: AccountId?): Profile {
+internal fun journalChange(p: Profile, cell: JournalCell, today: Date, amount: Kop?, day: Date, accountId: AccountId?,
+                           through: Date? = null): Profile {
     val ym = cell.date.ym
     require(day.ym == ym && day >= today && (amount == null || amount.v >= 0))
+    if (cell.adjust != null) {
+        val payment = requireNotNull(cell.item)
+        val route = requireNotNull(payment.cardBudget)
+        val used = cell.adjust.assigned - cell.adjust.remaining
+        val limit = if (amount == null) null else used + amount
+        require(limit == null || limit <= payment.amount)
+        return p.copy(oneOffs = p.oneOffs.map {
+            if (it.id == payment.id) it.copy(cardBudget = route.copy(limit = limit)) else it
+        })
+    }
     if (cell.kind != null) {
-        val id = journalId(ym, cell.kind, cell.card)
+        val prefix = journalId(ym, cell.kind, cell.card)
+        val id = cell.item?.id ?: if (cell.card == null) prefix else OneOffId(prefix.v + "-" + day.d)
         val keep = p.oneOffs.filterNot { it.id == id }
         if (amount == null || amount.v == 0L) return p.copy(oneOffs = keep)
         val target = requireNotNull(accountId)
         val entry = OneOff(id, day, amount, cell.kind, cell.label,
             account = target.takeIf { cell.kind != OneOffKind.INCOME }, card = cell.card,
-            to = target.takeIf { cell.kind == OneOffKind.INCOME })
+            to = target.takeIf { cell.kind == OneOffKind.INCOME },
+            cardBudget = through?.let { end ->
+                val earlier = cell.item?.cardBudget?.earlierPurchases ?: p.ops.filter {
+                    it.kind == OpKind.SPEND && it.account == cell.card && it.date == today
+                }.map { it.id.v }
+                CardBudgetPlan(end, earlier)
+            })
         return p.copy(oneOffs = keep + entry)
     }
     if (cell.ref != null) {
@@ -267,7 +294,15 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
         JournalLine("На конец", r.closing, true)
         if (r.over.v > 0L) JournalLine("Сверх лимита", r.over)
-        KitRow("Осталось на жизнь", value = rubAmount(r.left),
+        val routed = if (index == 0) snapshot.cardAllowances() else emptyMap()
+        if (routed.isNotEmpty()) {
+            JournalLine("Другими способами за месяц", r.left)
+            for (card in snapshot.cards) {
+                val amount = routed[card.id] ?: continue
+                JournalLine(card.name + " · на покупки", amount)
+            }
+        }
+        KitRow("Осталось на жизнь", value = rubAmount(Kop(r.left.v + routed.values.sumOf { it.v })),
             expanded = details, onClick = { details = !details })
         if (details) {
             JournalLine("Доход минус платежи", r.income - r.payments)
@@ -297,11 +332,19 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
     val rawDay = day.toIntOrNull() ?: 0
     val date = if (reset) cell.date else if (rawDay in 1..ym.days) ym.day(rawDay) else null
     val parsed = if (reset) null else parseRubSumText(amount)
-    val draft = remember(p, reset, parsed, date, account) {
+    val part = base.months[index].parts.firstOrNull { base.asOf in it.start..it.end }
+    var route by remember { mutableStateOf(cell.item?.cardBudget != null) }
+    val existingRoute = cell.card != null && p.oneOffs.any { item ->
+        item.card == cell.card && item.id != cell.item?.id && item.cardBudget?.let { it.through >= base.asOf } == true
+    }
+    val through = if (route && !reset) cell.item?.cardBudget?.through ?: part?.end else null
+    val maxRemainder = cell.adjust?.let { requireNotNull(cell.item).amount - it.assigned + it.remaining }
+    val draft = remember(p, reset, parsed, date, account, through) {
         if ((!reset && parsed == null) || date == null || date < base.asOf) null
-        else if (!reset && parsed == cell.value && date == cell.date &&
+        else if (maxRemainder != null && parsed != null && parsed > maxRemainder) null
+        else if (!reset && parsed == cell.value && date == cell.date && through == cell.item?.cardBudget?.through &&
             (cell.item == null || account?.id == (cell.item.account ?: cell.item.to))) p
-        else journalChange(p, cell, base.asOf, parsed, date, account?.id)
+        else journalChange(p, cell, base.asOf, parsed, date, account?.id, through)
     }
     var preview by remember(draft) { mutableStateOf<FinanceSnapshot?>(null) }
     LaunchedEffect(draft) {
@@ -317,9 +360,21 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
     KitTitle(cell.label)
     if (!reset) {
         MoneyField(amount, { amount = it }, "Сумма в рублях", "journal-amount")
-        if (cell.kind != null) {
+        if (maxRemainder != null) {
+            KitLabel("Введите остаток до " + cell.adjust?.through + ". Можно от нуля до " +
+                rubAmount(maxRemainder) + ". Сам взнос и записанные покупки сохранятся.")
+        } else if (cell.kind != null) {
             if (cell.card == null) MoneyField(day, { day = it }, "Число месяца", "journal-day")
-            else KitLabel("Взнос сегодня. Сохранится только перевод. Покупка ниже нужна для проверки.")
+            else {
+                if (!existingRoute && part != null) {
+                    KitSwitchRow("Для покупок с карты", route, tag = "journal-card-route") { route = it }
+                }
+                if (route) {
+                    KitLabel("Взнос сегодня. Покупки до " + through + " входят в бюджет периода. " +
+                        "Можно не записывать каждую. В конце периода остаток будет учтён как покупка по плану.")
+                } else KitLabel(if (existingRoute) "На покупки уже выделено. Этот взнос только уменьшит долг."
+                    else "Погасить долг сегодня. Новых покупок в плане не появится.")
+            }
             KitButton("Счёт · " + account?.name.orEmpty(), secondary = true, fullWidth = true) {
                 val pos = accounts.indexOfFirst { it.id == account?.id }
                 account = accounts[(pos + 1) % accounts.size]
@@ -327,36 +382,73 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
         } else KitLabel("Ноль пропускает этот взнос или платёж. Следующий месяц считается по правилам.")
     }
     if (cell.edited || (cell.ref == null && cell.kind == null && p.journalTargets.any { it.ym == ym })) {
-        KitButton(if (reset) "Вернуть правку" else if (cell.kind == null) "Вернуть расчёт" else "Убрать запись",
+        KitButton(if (reset) "Вернуть правку" else if (cell.kind == null || cell.adjust != null) "Вернуть расчёт" else "Убрать запись",
             secondary = true, fullWidth = true) { reset = !reset }
     }
     val result = preview
     when {
         error != null -> KitLabel(error.orEmpty(), color = Kit.Warn)
+        draft == null && maxRemainder != null -> KitLabel("Нужна сумма до " + rubAmount(maxRemainder), color = Kit.Warn)
         draft == null -> KitLabel("Проверьте сумму и дату. Прошедшие дни здесь закрыты.")
         draft == p -> KitLabel("Пока без изменений")
         result == null -> KitLabel("Пересчитываю журнал…")
         result.blocked -> KitLabel(result.gaps.firstOrNull { it.blocking }?.detail.orEmpty(), color = Kit.Warn)
         else -> {
-            val funded = if (cell.card != null && parsed != null && parsed.v > 0) {
+            val funded = if (cell.adjust != null) {
+                val card = result.cards.firstOrNull { it.id == cell.card }
+                if (card != null) {
+                    val left = result.cardAllowances()[card.id] ?: Kop(0)
+                    JournalLine("Осталось для покупок с карты", left)
+                    JournalLine("Другими способами", com.wolfpaw.consigliere.ui.screens.money.spendableToday(result))
+                    JournalLine("Долг сегодня", card.debt)
+                    if (left.v > 0L) ReturnDetails(result, card, left)
+                }
+                card != null
+            } else if (cell.card != null && parsed != null && parsed.v > 0) {
                 val card = result.cards.firstOrNull { it.id == cell.card }
                 val from = base.accounts.firstOrNull { it.id == account?.id }
                 val oldPayment = if (cell.item?.account == account?.id) cell.item?.amount?.v ?: 0L else 0L
                 val source = (from?.own?.v ?: 0L) + oldPayment
+                val before = com.wolfpaw.consigliere.ui.screens.money.spendableToday(base)
+                val oldAllowance = if (cell.item?.cardBudget != null) cell.item.amount.v else 0L
+                val allowance = result.cardAllowances()[cell.card]?.v ?: 0L
+                val previous = base.cards.firstOrNull { it.id == cell.card }
+                val debt = (previous?.debt?.v ?: 0L) + (cell.item?.amount?.v ?: 0L)
+                val max = minOf(source, before.v + oldAllowance, debt).coerceAtLeast(0L)
+                val adequate = card != null && source >= parsed.v &&
+                    (!route || (parsed.v <= max && allowance == card.budget?.remaining?.v &&
+                        (allowance == parsed.v || cell.item?.cardBudget != null)))
+                JournalLine("На счёте до взноса", Kop(source))
                 if (card != null) {
-                    val before = com.wolfpaw.consigliere.ui.screens.money.spendableToday(base)
-                    val available = Kop(minOf(before.v + oldPayment, parsed.v, card.available.v, source).coerceAtLeast(0L))
-                    JournalLine("На счёте до взноса", Kop(source))
-                    JournalLine("Долг после взноса", card.debt)
-                    JournalLine("Доступно по карте", card.available)
-                    JournalLine("Из внесённого в пределах бюджета", available, true)
-                    JournalLine("Долг после такой покупки", card.debt + Kop((available.v - card.own.v).coerceAtLeast(0)))
-                    val due = result.cardGraceDue.filter { it.id == card.id }.minByOrNull { it.date }
-                    if (due != null) JournalLine("По текущему долгу до " + due.date, due.amount)
-                    KitLabel("Это часть бюджета периода. Взнос не увеличивает бюджет. Срок и возможность беспроцентного возврата новой покупки не подтверждены.", color = Kit.Warn)
-                    if (source < parsed.v) KitLabel("На выбранном счёте недостаточно денег.", color = Kit.Warn)
+                    JournalLine("Долг к концу дня", card.debt)
+                    JournalLine("Доступно по данным карты", card.available)
+                    if (route) {
+                        val cash = com.wolfpaw.consigliere.ui.screens.money.spendableToday(result)
+                        JournalLine("Можно с карты", Kop(allowance), true)
+                        JournalLine("Другими способами", cash)
+                        val other = result.cardAllowances().filterKeys { it != card.id }.values.sumOf { it.v }
+                        if (other > 0L) JournalLine("С других кредиток", Kop(other))
+                        JournalLine("Всего сейчас", cash + Kop(allowance + other), true)
+                        val delta = result.months[index].row.cap - base.months[index].row.cap
+                        if (delta.v != 0L) {
+                            JournalLine("Изменение лимита месяца", delta)
+                            KitLabel("Взнос и покупки меняют будущий график платежей. Лимит пересчитан с учётом этого графика.")
+                        }
+                        JournalLine("Долг после покупки на эту сумму",
+                            card.debt + Kop((allowance - card.own.v).coerceAtLeast(0)))
+                        ReturnDetails(result, card, Kop(allowance))
+                    } else {
+                        JournalLine("Со своих счетов после взноса",
+                            com.wolfpaw.consigliere.ui.screens.money.spendableToday(result))
+                        val due = result.cardGraceDeadlines.filter { it.id == card.id }.minByOrNull { it.date }
+                        if (due != null) JournalLine("По текущему долгу до " + due.date, due.amount)
+                    }
                 }
-                card != null && source >= parsed.v
+                if (source < parsed.v) KitLabel("На выбранном счёте недостаточно денег.", color = Kit.Warn)
+                else if (route && !adequate) KitLabel(
+                    "Уменьшите взнос. Из текущего бюджета в счёт долга можно направить до " + rubAmount(Kop(max)) +
+                        ". Банк и график платежей могут ограничить сумму.", color = Kit.Warn)
+                adequate
             } else true
             KitTitle("До и после · на конец месяца")
             for (i in 0..minOf(index + 2, base.months.lastIndex)) {
@@ -375,5 +467,31 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
             }
             JournalTotals(result, index)
         }
+    }
+}
+
+@Composable
+private fun ReturnDetails(s: FinanceSnapshot, card: FinanceCardSummary, amount: Kop) {
+    val check = s.returnCheck(card, amount)
+    if (check == null) {
+        KitLabel("Срок льготы для покупки сегодня неизвестен.", color = Kit.Warn)
+        return
+    }
+    KitLabel("Если купить сегодня, расчётный срок возврата по условиям карты " + check.due + ".")
+    if (check.uncertainDebt) {
+        KitLabel("Есть долг вне известной льготы. Срок для новой покупки не гарантирует отсутствие процентов.",
+            color = Kit.Warn)
+    }
+    if (check.beyondCalendar) {
+        KitLabel("Срок позже конца плана. Проверить возврат пока нельзя.", color = Kit.Warn)
+        return
+    }
+    JournalLine("По известным срокам", check.required)
+    JournalLine("Назначено на возврат", check.assigned)
+    if (check.firstGap != null) {
+        JournalLine("Не назначено к " + check.firstGap, check.missing, true)
+        KitLabel("Погашение не обеспечено. Проверьте сумму по выписке банка.", color = Kit.Warn)
+    } else {
+        KitLabel("Платежи по известным срокам назначены. Проверьте остаток на счёте перед списанием.")
     }
 }

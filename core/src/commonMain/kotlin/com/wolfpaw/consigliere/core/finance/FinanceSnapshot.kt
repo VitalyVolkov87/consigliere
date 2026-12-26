@@ -170,6 +170,65 @@ data class FinanceSnapshot(
     val availableNow: Kop? get() = availability?.availableNow
 }
 
+/**
+ * Покупки через карту уже входят в P. Если пользователь потратил больше с других
+ * счетов, не предлагаем тот же остаток повторно. При нескольких картах делим лимит один раз.
+ */
+fun FinanceSnapshot.cardAllowances(): Map<AccountId, Kop> {
+    val month = months.firstOrNull() ?: return emptyMap()
+    val part = month.parts.firstOrNull { asOf in it.start..it.end } ?: return emptyMap()
+    val active = cards.filter { it.budget != null }.sortedBy { it.id.v }
+    if (active.isEmpty()) return emptyMap()
+    val planned = active.sumOf { requireNotNull(it.budget).remaining.v }
+    val deficit = maxOf(month.row.over.v, -part.working.signed.v)
+    var limit = (planned - deficit).coerceAtLeast(0L)
+    return active.associate { card ->
+        val available = minOf(requireNotNull(card.budget).availableToday.v, limit)
+        limit -= available
+        card.id to Kop(available)
+    }
+}
+
+data class FinanceReturnCheck(
+    val due: Date,
+    val required: Kop,
+    val assigned: Kop,
+    val firstGap: Date?,
+    val missing: Kop,
+    val uncertainDebt: Boolean,
+    val beyondCalendar: Boolean,
+)
+
+/** Сравниваем срок покупки сегодня с уже назначенными платежами по карте.
+ * Взнос сегодня исполнен, не используем его второй раз. На срок льготы не
+ * переносим более ранний дефицит. Деньги из неподтверждённого минимума не обещаем. */
+fun FinanceSnapshot.returnCheck(card: FinanceCardSummary, amount: Kop): FinanceReturnCheck? {
+    val deadline = card.budget?.purchaseDue ?: return null
+    val needs = mutableMapOf(deadline to (amount.v - card.own.v).coerceAtLeast(0L))
+    var uncertain = !card.state.groupsKnown
+    for (group in card.state.groups) {
+        if (group.principal.v <= 0L) continue
+        val due = group.dueOn
+        if (!group.graceEligible || due == null || due <= asOf) uncertain = true
+        else if (due <= deadline) needs[due] = (needs[due] ?: 0L) + group.principal.v
+    }
+    val scheduled = cardPayments.filter { it.cardId == card.id && it.date > asOf &&
+        it.date <= deadline && !it.needsConsent }.sortedBy { it.date }
+    var needed = 0L
+    var first: Date? = null
+    var gap = 0L
+    for ((date, principal) in needs.entries.sortedBy { it.key }) {
+        needed += principal
+        val funds = scheduled.takeWhile { it.date <= date }.sumOf { it.amount.v }
+        if (funds < needed && first == null) {
+            first = date
+            gap = needed - funds
+        }
+    }
+    return FinanceReturnCheck(deadline, Kop(needed), Kop(scheduled.sumOf { it.amount.v }),
+        first, Kop(gap), uncertain, deadline > months.last().ym.last)
+}
+
 /** Месяц снимка: строка FinanceBalance, доли, рабочие остатки и запланированные разовые покупки. */
 data class FinanceMonth(
     val ym: YearMonth,
@@ -344,6 +403,15 @@ data class FinanceLoanSummary(
  * долгу выписки можно спросить у [minimumPayment]. [graceAmount] и [graceShortfall] считает
  * FinanceCredit; у карты с льготой группы покупок несут срок возврата и право на льготу.
  */
+data class FinanceCardBudget(
+    val since: Date,
+    val through: Date,
+    val assigned: Kop,
+    val remaining: Kop,
+    val purchaseDue: Date?,
+    val availableToday: Kop,
+)
+
 data class FinanceCardSummary(
     val id: AccountId,
     val name: String,
@@ -357,6 +425,7 @@ data class FinanceCardSummary(
     val minimum: FinanceCreditAmount = FinanceCreditAmount(unknown = FinanceCreditUnknown.STATEMENT_UNKNOWN),
     val graceAmount: FinanceCreditAmount = FinanceCreditAmount(amount = Kop(0)),
     val graceShortfall: FinanceCreditShortfall = FinanceCreditShortfall(),
+    val budget: FinanceCardBudget? = null,
 ) {
     /** Минимум по долгу выписки [statementDebt] по условиям карты: максимум из процента и минимума. */
     fun minimumPayment(statementDebt: Kop): FinanceCreditAmount {

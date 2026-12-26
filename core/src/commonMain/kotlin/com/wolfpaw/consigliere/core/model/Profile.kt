@@ -1037,6 +1037,15 @@ enum class SavingsMode { SUM, DATE }
 @Serializable
 enum class PrepayEffect { TERM, PAYMENT }
 
+/** Часть бюджета, которую решили потратить через карту до конца периода.
+ * Покупки до внесения денег в тот же день к новому назначению не относятся. */
+@Serializable
+data class CardBudgetPlan(
+    val through: Date,
+    val earlierPurchases: List<String> = emptyList(),
+    val limit: Kop? = null,
+)
+
 /**
  * Разовая операция вне расписания: крупная покупка, досрочка, погашение карты, разовый доход.
  *
@@ -1064,8 +1073,14 @@ data class OneOff(
     /** Погасить долг целиком к этой дате: сумма пересчитывается, а не хранится числом. */
     val full: Boolean = false,
     val note: String = "",
+    val cardBudget: CardBudgetPlan? = null,
 ) {
     init {
+        require(cardBudget == null || (kind == OneOffKind.CARD_PAY && !full &&
+            cardBudget.through >= date && cardBudget.through.ym == date.ym &&
+            (cardBudget.limit == null || cardBudget.limit.v in 0L..amount.v))) {
+            "Назначение на покупки действует до конца периода текущего месяца"
+        }
         require(amount.v > 0L || full) { "сумма разовой операции должна быть положительной" }
         require(kind != OneOffKind.PREPAY || loan != null) { "досрочка должна указывать кредит" }
         require(kind != OneOffKind.CARD_PAY || card != null) { "погашение должно указывать карту" }

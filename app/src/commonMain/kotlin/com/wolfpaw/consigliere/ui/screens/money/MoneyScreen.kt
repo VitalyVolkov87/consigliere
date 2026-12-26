@@ -996,6 +996,19 @@ private fun LifeCard(
             Box(infoTarget, contentAlignment = Alignment.Center) { KitIconView(KitIcon.INFO, Kit.Accent, 18.dp) }
         }
         LifeColumns(now, shownPart, showPart, spendable, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
+        if (currentMonth && shownPart == now.partIndex && spendable != null) {
+            val assigned = now.financeCreditCards.filter { it.budget != null }
+            if (assigned.isNotEmpty()) {
+                val total = Kop(assigned.sumOf { it.forPurchases.v } + spendable.amount.v)
+                MoneyRow("Всего можно потратить", rubAmount(total), tag = "now-budget-combined")
+                for (card in assigned) {
+                    val plan = requireNotNull(card.budget)
+                    MoneyRow(card.name + " до " + dayMonth(plan.through), rubAmount(card.forPurchases),
+                        caption = "Из бюджета периода выделено " + rubAmount(plan.assigned) +
+                            ". Изменить остаток можно в журнале.", tag = "now-budget-card-" + card.account.v)
+                }
+            }
+        }
         if (now.parts.size > 1) MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
         if (now.finance && currentMonth) {
             if (now.financeOnAccounts.v > 0L) {
@@ -1061,13 +1074,14 @@ private fun LifeColumns(
     val monthBudget = now.monthLife
     val shownPartSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
     val partBudget = part.limit
+    val currentLabel = if (now.financeCreditCards.any { it.budget != null }) "Со своих счетов" else "Можно потратить"
     if (current && selectedToday && now.parts.size == 1 && spendable != null &&
         monthSafe.v == shownPartSafe.v && !spendable.isBorrowing) {
         MoneyColumn(
             modifier = Modifier.fillMaxWidth().testTag("now-month-column"),
             title = "До " + dayMonth(part.end) + " включительно",
             left = shownPartSafe, spent = now.spentMonth, budget = monthBudget,
-            label = "Можно потратить", selected = true, state = ColumnState.CURRENT,
+            label = currentLabel, selected = true, state = ColumnState.CURRENT,
             onClick = { onExplain(ExplainTarget.BOTH) }, tag = "now-part-column",
             current = true, finance = now.finance, single = true,
         )
@@ -1106,7 +1120,7 @@ private fun LifeColumns(
             spent = now.spent(shownPart),
             budget = partBudget,
             label = if (current && selectedToday && spendable != null) {
-                if (spendable.isBorrowing) "Своих до аванса" else "Можно потратить"
+                if (spendable.isBorrowing) "Своих до аванса" else currentLabel
             } else {
                 null
             },

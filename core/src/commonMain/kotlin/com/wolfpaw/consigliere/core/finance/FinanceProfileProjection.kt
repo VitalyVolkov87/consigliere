@@ -36,6 +36,7 @@ internal data class FinanceProfileProjection(
     val checks: List<FinanceCheckRow> = emptyList(),
     val spentByMonth: Map<YearMonth, Kop> = emptyMap(),
     val financedByMonth: Map<YearMonth, Kop> = emptyMap(),
+    val routedByMonth: Map<YearMonth, Kop> = emptyMap(),
     val buysByMonth: Map<YearMonth, Kop> = emptyMap(),
     /** Траты по дням: чтобы разнести потраченное по частям закрытого месяца. */
     val spentByDate: Map<Date, Kop> = emptyMap(),
@@ -1211,6 +1212,11 @@ internal fun projectFinance(
         }
         plannedSpends[ym] = (plannedSpends[ym].orEmpty() + extra).sortedBy { it.date }
     }
+    for (buy in cardResult.reserved) {
+        val ym = buy.date.ym
+        buys[ym] = (buys[ym] ?: 0L) + buy.amount.v
+        plannedSpends[ym] = (plannedSpends[ym].orEmpty() + buy).sortedBy { it.date }
+    }
     // Факт разовой траты меняет покупку месяца: сумму в buys и строку plannedSpends.
     for (f in facts) {
         if (f.key !in matchedFacts) continue
@@ -1255,6 +1261,7 @@ internal fun projectFinance(
         checkpoints = comparableChecks,
         checks = checks,
         spentByMonth = spent.mapValues { Kop(it.value) },
+        routedByMonth = cardResult.routed,
         financedByMonth = cardResult.schedule.groupBy { it.ym }.mapValues { (ym, cards) ->
             Kop(cards.sumOf { it.purchases.v } - (cardResult.spent[ym]?.v ?: 0L))
         },

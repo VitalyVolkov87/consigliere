@@ -34,6 +34,8 @@ internal data class FinanceProfileCards(
     val spent: Map<YearMonth, Kop> = emptyMap(),
     /** Полная стоимость покупок, включая заёмную часть. Погашение не повторяет расход. */
     val spentByDate: Map<Date, Kop> = emptyMap(),
+    val reserved: List<FinancePlannedSpend> = emptyList(),
+    val routed: Map<YearMonth, Kop> = emptyMap(),
 )
 
 private enum class FinanceCardEventKind { PURCHASE, PAYMENT, CASH, CASHBACK }
@@ -315,6 +317,8 @@ internal fun profileCreditCards(
     val cashbackRows = ArrayList<FinanceCardCashback>()
     val spent = HashMap<YearMonth, Long>()
     val spentDate = HashMap<Date, Long>()
+    val reserved = ArrayList<FinancePlannedSpend>()
+    val routed = HashMap<YearMonth, Long>()
 
     for (a in cardAccounts) {
         if (a.id.v !in valid) continue
@@ -390,7 +394,45 @@ internal fun profileCreditCards(
                 )
             }
         }
-        val evs = (events[key].orEmpty() + cashbackEvents).sortedWith(compareBy({ it.date }, { it.sequence }))
+        // Взнос под покупки задаёт способ оплаты части бюджета. Траты до взноса в тот
+        // же день идут первыми. Новые покупки уменьшают незанятый остаток назначения.
+        val plans = profile.oneOffs.filter { it.card == a.id && it.cardBudget != null }.sortedBy { it.date }
+        val payPlan = plans.associateBy { "financecardpay:" + it.id.v }
+        val estimates = plans.associateBy { "cardplan:" + it.id.v }
+        val remaining = plans.associate { it.id to (it.cardBudget?.limit ?: it.amount).v }.toMutableMap()
+        val routedById = plans.associate { it.id to 0L }.toMutableMap()
+        val scheduled = estimates.map { (ref, item) ->
+            FinanceCardEvent(requireNotNull(item.cardBudget).through, FinanceCardEventKind.PURCHASE,
+                item.amount, null, ref, "Покупки по плану · " + a.name, sequence++)
+        }
+        fun phase(e: FinanceCardEvent): Int = when {
+            e.ref in estimates -> 3
+            e.ref in payPlan -> 1
+            e.kind == FinanceCardEventKind.PURCHASE && plans.any { item ->
+                item.date == e.date && e.ref.removePrefix("cardbuy:") !in requireNotNull(item.cardBudget).earlierPurchases
+            } -> 2
+            else -> 0
+        }
+        val evs = (events[key].orEmpty() + cashbackEvents + scheduled)
+            .sortedWith(compareBy({ it.date }, { phase(it) }, { it.sequence }))
+        var beforeEstimate: FinanceCreditState? = null
+        // Один и тот же расход нельзя отнести к нескольким взносам.
+        fun consume(day: Date, amount: Long, own: Long, ref: String? = null): Long {
+            var left = amount
+            var ownLeft = own
+            for (item in plans) {
+                val plan = requireNotNull(item.cardBudget)
+                if (day < item.date || day > plan.through || left <= 0L) continue
+                if (ref != null && ref.removePrefix("cardbuy:") in plan.earlierPurchases) continue
+                val matched = minOf(left, remaining.getValue(item.id))
+                val fromOwn = minOf(matched, ownLeft)
+                routedById[item.id] = routedById.getValue(item.id) + matched - fromOwn
+                remaining[item.id] = remaining.getValue(item.id) - matched
+                left -= matched
+                ownLeft -= fromOwn
+            }
+            return amount - left
+        }
         val latestObservations = profile.observations
             .filter { it.account == a.id }
             .sortedWith(observationOrder)
@@ -399,7 +441,9 @@ internal fun profileCreditCards(
             .sortedBy { it.date }
         val boundarySet = HashSet<Date>()
         boundarySet += planStart.first
-        boundarySet += asOf.plusDays(1L)
+        // Дата просмотра не является движением. Если её добавить в расчёт графика,
+        // ставка округлится дважды и одно открытие приложения изменит будущий платёж.
+        val viewAt = asOf.plusDays(1L)
         for (ev in evs) boundarySet += ev.date
         for (o in latestObservations) boundarySet += o.date
         val minimumDates = HashSet<Date>()
@@ -453,6 +497,10 @@ internal fun profileCreditCards(
 
         for (boundary in boundaries) {
             if (boundary < state.asOf) continue
+            if (viewAt < boundary && viewAt >= state.asOf && viewAt !in stateAt) {
+                val view = FinanceCredit.accrue(state, viewAt)
+                if (view.unknown == null) stateAt[viewAt] = view.state
+            }
             if (boundary > state.asOf) {
                 val before = state
                 val accrued = FinanceCredit.accrue(state, boundary)
@@ -481,6 +529,17 @@ internal fun profileCreditCards(
                     )
                     failed = true
                     break
+                }
+                // В сверке уже учтены записанные покупки и проценты. Прирост долга
+                // сверх расчёта замещает оценку внутри назначения, не добавляется к ней.
+                val diff = observed.debt.v - FinanceCredit.totalDebt(state).v
+                val previous = boundary.plusDays(-1L)
+                if (diff > 0L && plans.isNotEmpty()) {
+                    val inferred = consume(previous, diff, 0L)
+                    if (inferred > 0L) {
+                        monthPurchases[previous.ym] = (monthPurchases[previous.ym] ?: 0L) + inferred
+                        spentDate[previous] = (spentDate[previous] ?: 0L) + inferred
+                    }
                 }
                 if (state.own != observed.balance) {
                     state = state.copy(own = observed.balance)
@@ -573,7 +632,14 @@ internal fun profileCreditCards(
                 }
             }
             if (failed) break
-            for (ev in eventsAt[boundary].orEmpty()) {
+            for (original in eventsAt[boundary].orEmpty()) {
+                val estimate = estimates[original.ref]
+                val ev = if (estimate == null) original else {
+                    val amount = minOf(remaining.getValue(estimate.id), cardAvailableOn(state, boundary)?.v ?: 0L)
+                    if (amount <= 0L) continue
+                    if (boundary == asOf && beforeEstimate == null) beforeEstimate = state
+                    original.copy(amount = Kop(amount))
+                }
                 val before = state
                 val usedAmount: Kop
                 val operation = when (ev.kind) {
@@ -630,7 +696,13 @@ internal fun profileCreditCards(
                         monthPurchases[ev.date.ym] = (monthPurchases[ev.date.ym] ?: 0L) + ev.amount.v
                         val usedOwn = before.own.v - state.own.v
                         if (usedOwn > 0L) spent[ev.date.ym] = (spent[ev.date.ym] ?: 0L) + usedOwn
-                        spentDate[ev.date] = (spentDate[ev.date] ?: 0L) + ev.amount.v
+                        if (estimate == null) consume(ev.date, ev.amount.v, usedOwn, ev.ref)
+                        else routedById[estimate.id] = routedById.getValue(estimate.id) + ev.amount.v - usedOwn
+                        if (estimate != null && ev.date >= asOf) {
+                            reserved += FinancePlannedSpend(ev.date, ev.amount, ev.ref, ev.title)
+                        } else {
+                            spentDate[ev.date] = (spentDate[ev.date] ?: 0L) + ev.amount.v
+                        }
                     }
                     FinanceCardEventKind.PAYMENT -> {
                         paymentAmount[ev.ref] = usedAmount.v
@@ -647,7 +719,13 @@ internal fun profileCreditCards(
         }
         if (failed) continue
 
-        val at = stateAt[asOf.plusDays(1L)]
+        for ((ref, item) in payPlan) {
+            val paid = (paymentAmount[ref] ?: 0L) - (ownDelta[ref] ?: 0L)
+            val actual = minOf(paid, routedById.getValue(item.id)).coerceAtLeast(0L)
+            routed[item.date.ym] = (routed[item.date.ym] ?: 0L) + actual
+        }
+        val at = beforeEstimate?.let { FinanceCredit.accrue(it, asOf.plusDays(1L)).state }
+            ?: stateAt[asOf.plusDays(1L)]
         if (at == null) {
             gap(FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE, "карта $key: нет состояния на конец дня $asOf")
             continue
@@ -675,6 +753,12 @@ internal fun profileCreditCards(
             minimum = FinanceCreditAmount(unknown = FinanceCreditUnknown.STATEMENT_UNKNOWN),
             graceAmount = FinanceCredit.graceAmount(at, asOf),
             graceShortfall = FinanceCredit.firstGraceShortfall(at, emptyList()),
+            budget = plans.firstOrNull { asOf in it.date..requireNotNull(it.cardBudget).through }?.let { item ->
+                val through = requireNotNull(item.cardBudget).through
+                val left = reserved.firstOrNull { it.id == "cardplan:" + item.id.v }?.amount ?: Kop(0)
+                FinanceCardBudget(item.date, through, item.cardBudget?.limit ?: item.amount, left,
+                    cardPurchaseDeadline(card, asOf), Kop(minOf(left.v, available.v)))
+            },
         )
 
         var m = walkStart
@@ -830,6 +914,8 @@ internal fun profileCreditCards(
         cashback = cashbackRows,
         spent = spent.mapValues { Kop(it.value) },
         spentByDate = spentDate.mapValues { Kop(it.value) },
+        reserved = reserved,
+        routed = routed.mapValues { Kop(it.value) },
     )
 }
 

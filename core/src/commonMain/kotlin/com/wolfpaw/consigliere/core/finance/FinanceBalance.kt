@@ -170,6 +170,7 @@ object FinanceBalance {
          */
         levelByMonth: Map<YearMonth, Kop> = emptyMap(),
         financedByMonth: Map<YearMonth, Kop> = emptyMap(),
+        routedByMonth: Map<YearMonth, Kop> = emptyMap(),
     ): List<FinanceMonthRow> {
         val out = ArrayList<FinanceMonthRow>(months)
         var balance = opening.v
@@ -180,11 +181,14 @@ object FinanceBalance {
             val cap: Long
             val floor = capFloorByMonth[ym]?.v ?: 0L
             val recorded = levelByMonth[ym]?.v
+            // Взнос под покупки уже попал в платежи. Для лимита нейтрализуем только
+            // его часть, заменившую расход со своего счёта. Деньги и долг идут как есть.
+            val capacity = Kop(balance + (routedByMonth[ym]?.v ?: 0L))
             if (aligned) {
-                top = ceiling(moves, ym, Kop(balance), span)
+                top = ceiling(moves, ym, capacity, span)
                 cap = capWithLevel(base = maxOf(0L, top.limit.v), floor = floor, recorded = recorded)
             } else {
-                val limit = unalignedLimit(moves, ym, Kop(balance), span)
+                val limit = unalignedLimit(moves, ym, capacity, span)
                 cap = capWithLevel(base = maxOf(0L, limit.v), floor = floor, recorded = recorded)
                 top = FinanceBound(
                     limit = limit,

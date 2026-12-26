@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.finance.cardAllowances
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.divRound
@@ -70,6 +71,8 @@ data class FinanceCreditCardView(
     val minimumPayment: com.wolfpaw.consigliere.core.finance.FinanceCreditAmount? = null,
     val graceShortfall: FinanceCreditShortfall? = null,
     val interception: FinanceCreditInterception? = null,
+    val budget: com.wolfpaw.consigliere.core.finance.FinanceCardBudget? = null,
+    val forPurchases: Kop = Kop(0),
 )
 
 /** Подсказка записи снятия, у которой не выбран счёт получателя. */
@@ -533,15 +536,20 @@ class MoneyView(
 
     val shortage: Kop get() = month.shortage
 
-    fun flowsOn(d: Date): List<Flow> = flows.filter { it.date == d }
+    // Снимок неизменяем. Не прогоняем все записи через фильтр на каждый день месяца.
+    private val byFlowDay by lazy { flows.groupBy { it.date } }
+    private val byOpDay by lazy { ops.groupBy { it.date } }
+    private val checksByDay by lazy { reconcileMoves.groupBy { it.date } }
 
-    fun opsOn(d: Date): List<Op> = ops.filter { it.date == d }
+    fun flowsOn(d: Date): List<Flow> = byFlowDay[d].orEmpty()
+
+    fun opsOn(d: Date): List<Op> = byOpDay[d].orEmpty()
 
     fun dayRows(d: Date): List<DayRow> = buildList {
-        flows.filter { it.date == d && it.kind == FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
-        flows.filter { it.date == d && it.kind != FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
+        flowsOn(d).filter { it.kind == FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
+        flowsOn(d).filter { it.kind != FlowKind.INCOME }.forEach { add(DayRow.Planned(it)) }
         opsOn(d).forEach { add(DayRow.Recorded(it)) }
-        reconcileMoves.filter { it.date == d }.forEach { add(DayRow.Reconciled(it.date, it.amount)) }
+        checksByDay[d].orEmpty().forEach { add(DayRow.Reconciled(it.date, it.amount)) }
     }
 
     val days: List<Date>
@@ -1027,6 +1035,7 @@ internal fun moneyViewOf(
     val signedList = month.parts.map { it.working.signed }
     val avail = snapshot.availability
     val current = month.ym == snapshot.asOf.ym || month.ym == asOf.ym
+    val allowances = if (current) snapshot.cardAllowances() else emptyMap()
     val creditCards = if (current) snapshot.cards.map { card ->
         FinanceCreditCardView(
             account = card.id,
@@ -1036,6 +1045,8 @@ internal fun moneyViewOf(
             minimumPayment = card.minimum,
             graceShortfall = card.graceShortfall,
             interception = null,
+            budget = card.budget,
+            forPurchases = allowances[card.id] ?: Kop(0),
         )
     } else emptyList()
     val creditAvailable = if (current) {

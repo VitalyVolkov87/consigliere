@@ -490,7 +490,9 @@ class FinanceEngine private constructor(
             .filterNot { it.ref.startsWith("oneoff:op:") || it.ref.startsWith("financebuy:") }
             .map { FinanceAvailabilityEvent(it.date, it.amount) }.toList()
         val assignments = protectedMonths.flatMap { it.plannedSpends }
-            .filter { it.date > asOf }
+            // Перевод уже уменьшил платёжный остаток. Бюджет на карту занят в P,
+            // повторно защищать его на дебетовом счёте не требуется.
+            .filter { it.date > asOf && !it.id.startsWith("cardplan:") }
             .map { FinanceAvailabilityAssignment(it.date, it.amount) }
         val availability = FinanceAvailability.computeHorizon(
             today = asOf,
@@ -596,6 +598,7 @@ class FinanceEngine private constructor(
             opening = Kop(opening.v - (covered ?: priorEstimate.v)),
             spentByMonth = spending,
             financedByMonth = projection.financedByMonth,
+            routedByMonth = projection.routedByMonth,
             buysByMonth = projection.buysByMonth,
             span = window.span,
             months = window.months,
