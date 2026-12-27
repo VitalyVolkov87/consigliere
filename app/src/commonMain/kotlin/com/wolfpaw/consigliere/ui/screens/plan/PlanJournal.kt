@@ -25,6 +25,7 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.*
 import com.wolfpaw.consigliere.ui.screens.money.MoneyField
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.screens.money.parseRubSumText
 import com.wolfpaw.consigliere.ui.screens.money.rubAmount
 import kotlinx.coroutines.Dispatchers
@@ -206,7 +207,7 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
                                     }
                                     if (base.checks.isNotEmpty()) KitTitle("Сверки и поправки")
                                     base.checks.asReversed().forEach { check ->
-                                        JournalLine(check.date.toString() + " · остаток", check.closing)
+                                        JournalLine(dateText(check.date) + " · остаток", check.closing)
                                         JournalLine("Расхождение с расчётом", check.diff)
                                     }
                                 }
@@ -304,7 +305,7 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
             JournalLine("Другими способами за месяц", r.left)
             for (card in snapshot.cards) {
                 val amount = routed[card.id] ?: continue
-                JournalLine(card.name + " · на покупки", amount)
+                JournalLine("Карта «" + card.name + "»", amount)
             }
         }
         KitRow("Осталось на жизнь", value = rubAmount(Kop(r.left.v + routed.values.sumOf { it.v })),
@@ -366,7 +367,7 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
     if (!reset) {
         MoneyField(amount, { amount = it }, "Сумма в рублях", "journal-amount")
         if (maxRemainder != null) {
-            KitLabel("Введите остаток до " + cell.adjust?.through + ". Можно от нуля до " +
+            KitLabel("Введите остаток до " + dateText(requireNotNull(cell.adjust).through) + ". Можно от нуля до " +
                 rubAmount(maxRemainder) + ". Сам взнос и записанные покупки сохранятся.")
         } else if (cell.kind != null) {
             if (cell.card == null) MoneyField(day, { day = it }, "Число месяца", "journal-day")
@@ -374,8 +375,8 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
                 if (!existingRoute && part != null) {
                     KitSwitchRow("Для покупок с карты", route, tag = "journal-card-route") { route = it }
                 }
-                if (route) {
-                    KitLabel("Взнос сегодня. Покупки до " + through + " входят в бюджет периода. " +
+                if (route && through != null) {
+                    KitLabel("Взнос сегодня. Покупки до " + dateText(through) + " входят в бюджет периода. " +
                         "Можно не записывать каждую. В конце периода остаток будет учтён как покупка по плану.")
                 } else KitLabel(if (existingRoute) "На покупки уже выделено. Этот взнос только уменьшит долг."
                     else "Погасить долг сегодня. Новых покупок в плане не появится.")
@@ -446,7 +447,7 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
                         JournalLine("Со своих счетов после взноса",
                             com.wolfpaw.consigliere.ui.screens.money.spendableToday(result))
                         val due = result.cardGraceDeadlines.filter { it.id == card.id }.minByOrNull { it.date }
-                        if (due != null) JournalLine("По текущему долгу до " + due.date, due.amount)
+                        if (due != null) JournalLine("По текущему долгу до " + dateText(due.date), due.amount)
                     }
                 }
                 if (source < parsed.v) KitLabel("На выбранном счёте недостаточно денег.", color = Kit.Warn)
@@ -482,7 +483,7 @@ private fun ReturnDetails(s: FinanceSnapshot, card: FinanceCardSummary, amount: 
         KitLabel("Срок льготы для покупки сегодня неизвестен.", color = Kit.Warn)
         return
     }
-    KitLabel("Если купить сегодня, расчётный срок возврата по условиям карты " + check.due + ".")
+    KitLabel("Если купить сегодня, расчётный срок возврата по условиям карты " + dateText(check.due) + ".")
     if (check.uncertainDebt) {
         KitLabel("Есть долг вне известной льготы. Срок для новой покупки не гарантирует отсутствие процентов.",
             color = Kit.Warn)
@@ -493,8 +494,9 @@ private fun ReturnDetails(s: FinanceSnapshot, card: FinanceCardSummary, amount: 
     }
     JournalLine("По известным срокам", check.required)
     JournalLine("Назначено на возврат", check.assigned)
-    if (check.firstGap != null) {
-        JournalLine("Не назначено к " + check.firstGap, check.missing, true)
+    val firstGap = check.firstGap
+    if (firstGap != null) {
+        JournalLine("Не назначено к " + dateText(firstGap), check.missing, true)
         KitLabel("Погашение не обеспечено. Проверьте сумму по выписке банка.", color = Kit.Warn)
     } else {
         KitLabel("Платежи по известным срокам назначены. Проверьте остаток на счёте перед списанием.")

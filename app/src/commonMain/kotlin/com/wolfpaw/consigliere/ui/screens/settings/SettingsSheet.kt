@@ -103,7 +103,7 @@ fun SettingsSheet(
     var rateCalendar by remember { mutableStateOf(false) }
     // Подтверждение раннего «Начала расчёта» живёт на уровне листа: KitConfirm рисуется поверх содержимого.
     var startAsk by remember { mutableStateOf<YearMonth?>(null) }
-    // Подтверждение явного переноса профиля на 0.9 тоже рисуется поверх листа (B-757).
+    // Подтверждение явного переноса профиля тоже рисуется поверх листа (B-757).
     var financeConfirm by remember { mutableStateOf(false) }
 
     ExplainSheet("Настройки", onClose, compact = !showHeader) {
@@ -128,9 +128,6 @@ fun SettingsSheet(
             KitCard {
                 KitRow("Расчёт месяца", Modifier.testTag("finance-open"), onClick = onFinance)
                 KitLabel("Обычные траты можно не записывать. Сверьте остатки, когда удобно. Для разовой правки откройте «План» и выберите «Журнал».")
-            }
-            if (state.financeMigrationAllowed) {
-                FinanceMigrationCard(state, onAsk = { financeConfirm = true })
             }
             KitCard {
                 KitTitle("Тема")
@@ -516,6 +513,9 @@ fun SettingsSheet(
                 )
                 KitLabel("Добавить: долгое нажатие на свободном месте рабочего стола, «Виджеты», «Консильери».")
             }
+            if (state.financeMigrationAllowed) {
+                FinanceMigrationCard(state, onAsk = { financeConfirm = true })
+            }
 
         }
     }
@@ -590,11 +590,11 @@ fun SettingsSheet(
     if (financeConfirm) {
         KitConfirm(
             tag = "finance-migrate-confirm",
-            title = "Перенести профиль на 0.9?",
-            sub = "Файл профиля и журнал записей будут переписаны на схеме 0.9. Перед записью старые файлы сохранятся в отдельном снимке. При сбое файлы вернутся из снимка, профиль останется прежним.",
+            title = "Обновить формат файла?",
+            sub = "Файл профиля и журнал записей будут сохранены в текущем формате. Перед записью старые файлы сохранятся в отдельном снимке. При сбое файлы вернутся из снимка, профиль останется прежним.",
             confirmTag = "finance-migrate-confirm-ok",
             cancelTag = "finance-migrate-confirm-cancel",
-            confirmText = "Перенести",
+            confirmText = "Обновить",
             onCancel = { financeConfirm = false },
             onConfirm = {
                 financeConfirm = false

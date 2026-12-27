@@ -26,6 +26,9 @@ internal fun financePlanCanRun(plan: FinanceMigration.Plan?): Boolean =
  * Чистая функция: её же проверяют тесты.
  */
 internal fun financePlanLines(plan: FinanceMigration.Plan): List<String> {
+    if (!plan.needsWrite && plan.problem == null && plan.duplicates.isEmpty()) {
+        return listOf("Формат актуален. Обновлять файл не нужно.")
+    }
     val out = ArrayList<String>()
     val from = plan.sourceSchema?.toString() ?: "неизвестна"
     out += "Схема файла: $from → ${plan.targetSchema}"
@@ -42,32 +45,28 @@ internal fun financePlanLines(plan: FinanceMigration.Plan): List<String> {
     plan.differences.forEach { out += it }
     if (plan.duplicates.isNotEmpty()) out += "Повторы: " + plan.duplicates.joinToString("; ")
     plan.problem?.let { out += "Причина отказа: $it" }
-    if (!plan.needsWrite && plan.problem == null) {
-        out += "Файл уже на схеме ${plan.sourceSchema ?: plan.targetSchema}: перенос не нужен."
-    }
     return out
 }
 
 /**
- * Карточка «Перенести профиль на 0.9» в настройках (`B-757`). План читается только по нажатию
+ * Карточка «Проверить формат профиля» в настройках (`B-757`). План читается только по нажатию
  * и ничего не пишет; перенос идёт только после отдельного подтверждения ([onAsk]).
  */
 @Composable
 fun FinanceMigrationCard(state: AppState, onAsk: () -> Unit) {
     KitCard(Modifier.testTag("finance-migrate-card")) {
         KitRow(
-            "Перенести профиль на 0.9",
+            "Проверить формат профиля",
             Modifier.testTag("finance-migrate-open"),
-            value = if (state.financeMigrationBusy) "Идёт перенос" else null,
+            value = if (state.financeMigrationBusy) "Обновляем файл" else null,
             onClick = { state.readFinanceMigrationPlan() },
         )
         KitLabel(
-            "Перенос рабочего файла профиля на текущую схему 0.9. Сначала показываем план: " +
-                "сколько счетов, сверок, кредитов и записей станет после переноса. Без подтверждения ничего не пишется.",
+            "Для файлов из старых версий. Проверка не меняет данные.",
         )
         val plan = state.financeMigrationPlan
         if (plan != null) {
-            KitTitle("План переноса")
+            if (plan.needsWrite) KitTitle("Что изменится")
             financePlanLines(plan).forEachIndexed { i, line ->
                 KitLabel(line, Modifier.testTag("finance-migrate-plan-$i"))
             }
@@ -82,13 +81,10 @@ fun FinanceMigrationCard(state: AppState, onAsk: () -> Unit) {
                     Modifier.testTag("finance-migrate-plan-duplicates"),
                     color = Kit.Danger,
                 )
-                !plan.needsWrite -> KitLabel(
-                    "Перенос не нужен: профиль уже на схеме ${plan.sourceSchema ?: plan.targetSchema}.",
-                    Modifier.testTag("finance-migrate-noop"),
-                )
+                !plan.needsWrite -> Unit
                 financePlanCanRun(plan) -> {
                     KitButton(
-                        text = "Перенести профиль",
+                        text = "Обновить формат",
                         modifier = Modifier.fillMaxWidth().testTag("finance-migrate-ask"),
                         fullWidth = true,
                         enabled = !state.financeMigrationBusy,

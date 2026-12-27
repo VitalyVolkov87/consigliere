@@ -1002,8 +1002,8 @@ private fun LifeCard(
                 MoneyRow("Со своих счетов", rubAmount(spendable.amount), tag = "now-budget-own")
                 for (card in assigned) {
                     val plan = requireNotNull(card.budget)
-                    MoneyRow(card.name + " до " + dayMonth(plan.through), rubAmount(card.forPurchases),
-                        caption = "Из бюджета периода выделено " + rubAmount(plan.assigned) +
+                    MoneyRow("Карта «" + card.name + "»", rubAmount(card.forPurchases),
+                        caption = "Выделено " + rubAmount(plan.assigned) + " до " + dayMonth(plan.through) +
                             ". Изменить остаток можно в журнале.", tag = "now-budget-card-" + card.account.v)
                 }
             }

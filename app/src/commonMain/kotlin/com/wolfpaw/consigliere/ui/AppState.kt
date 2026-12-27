@@ -827,7 +827,7 @@ class AppState(
             host.financeMigrationPlan()
         } catch (e: Exception) {
             financeMigrationPlan = null
-            financeMigrationError = "План переноса на 0.9 не прочитан: ${e.message ?: "ошибка чтения"}"
+            financeMigrationError = "Не удалось проверить формат файла: ${e.message ?: "ошибка чтения"}"
             return null
         }
         financeMigrationPlan = plan
@@ -844,12 +844,12 @@ class AppState(
     fun migrateFinance(): FinanceMigration.Outcome? {
         val host = store as? FinanceMigrationStore
         if (host == null) {
-            financeMigrationError = "Это хранилище не умеет переносить профиль на 0.9"
+            financeMigrationError = "В этом хранилище нельзя обновить формат файла"
             return null
         }
         if (financeMigrationBusy) return null
         if (demoMode) {
-            financeMigrationError = "Учебный пример на 0.9 не переносится: открой свой профиль"
+            financeMigrationError = "Откройте свой профиль для обновления формата"
             return null
         }
         if (backupSource != null) {
@@ -874,7 +874,7 @@ class AppState(
         }
         val result = outcome
         if (result == null) {
-            financeMigrationError = "Перенос профиля на 0.9 не выполнен: $thrown"
+            financeMigrationError = "Обновить формат профиля не удалось: $thrown"
             return null
         }
         if (result.error != null) {
