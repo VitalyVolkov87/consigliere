@@ -891,7 +891,7 @@ private fun monthBudgetOf(month: FinanceMonth, snapshot: FinanceSnapshot, profil
         MonthPart(p.start, p.end, p.allotted, partOpener(p.opener))
     }
     val row = month.row
-    val x = row.opening.v + row.income.v + row.otherCash.v - row.payments.v
+    val x = row.beforeLife.v
     val short = row.cap.v == 0L && x < 0L
     val capacity = if (short) Kop(x) else row.cap
     val planned = month.plannedSpends.map { s ->
@@ -901,7 +901,7 @@ private fun monthBudgetOf(month: FinanceMonth, snapshot: FinanceSnapshot, profil
         seriesTransferMoves(snapshot, profile, month.ym)
     val plan = PlanMonth(
         moneyStart = row.opening,
-        remainder = Kop(row.closing.v - row.opening.v + row.cap.v),
+        remainder = row.delta + row.cap,
         life = row.cap,
         capacity = capacity,
         short = short,

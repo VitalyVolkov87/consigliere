@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.core.finance
 
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.time.ProductionCalendar
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Loan
@@ -37,6 +38,21 @@ internal enum class FinanceLoanMode { NORMAL, QUEUE, GROWTH_BASE }
 /** Сколько месяцев от [from] до [to] включительно. */
 private fun monthSpan(from: YearMonth, to: YearMonth): Int =
     (to.y - from.y) * 12 + (to.m - from.m) + 1
+
+private val bankCalendar by lazy { ProductionCalendar.russia() }
+private val rollingBanks = setOf("сбер", "сбербанк", "сбера", "сбербанка", "sber", "sberbank", "втб", "втб24", "vtb", "vtb24")
+private val bankWords = Regex("[^а-яёa-z0-9]+")
+
+/** Для других банков правило задаёт сам владелец, без догадок по платёжному счёту. */
+fun loanWorkdayDefault(name: String): Boolean = name.lowercase().split(bankWords).any { it in rollingBanks }
+
+/** Федеральный календарь банка не зависит от личного рабочего графика. */
+fun loanDebitDate(contract: Date, shift: Boolean, calendar: ProductionCalendar = ProductionCalendar.russia()): Date {
+    if (!shift) return contract
+    var date = contract
+    while (!calendar.isWorkday(date)) date = date.plusDays(1L)
+    return date
+}
 
 /** Остаток тела кредита на конец дня [date] по строкам графика из [FinanceCalendarDebt]. */
 private fun loanBalanceOn(loan: Loan, rows: List<FinanceCalendarLoanMonth>, date: Date): Kop {
@@ -255,15 +271,31 @@ internal fun profileLoans(
         )
     }
     val run = FinanceCalendarDebt.run(rules, planStart, horizon, plan)
+    // Проценты и разбивку платежа оставляем на договорном графике. Меняется только
+    // исполнение платежа. Ключ и месяц договора сохраняются и после перехода года.
+    val calendar = bankCalendar
+    val rolling = profile.loans.filter { it.nextWorkday ?: loanWorkdayDefault(it.name) }
+        .mapTo(HashSet()) { it.id.v }
+    val facts = FinanceFacts.resolve(profile, planStart, calcLast).filter { it.ref.startsWith("loan:") }
+        .associateBy { it.ref }
+    val paymentRows = run.rows.map { row ->
+        if (row.payment.v <= 0L) return@map row
+        val fact = facts["loan:${row.loanId}:${row.ym}"]
+        val debit = fact?.newDate ?: loanDebitDate(row.date, row.loanId in rolling, calendar)
+        if (debit == row.date) row else row.copy(date = debit)
+    }
 
     val entries = ArrayList<FinanceCalendarEntry>()
     val operations = ArrayList<FinanceOperation>()
-    for (row in run.rows) {
+    for ((index, row) in paymentRows.withIndex()) {
         val account = accountsByLoan[row.loanId] ?: continue
         val loan = sourceByLoan[row.loanId] ?: continue
         if (row.payment.v > 0L) {
             val ref = "loan:${row.loanId}:${row.ym}"
-            val title = "Платёж: ${loan.name}"
+            val contract = run.rows[index].date
+            val title = "Платёж: ${loan.name}" + if (contract == row.date) "" else
+                " (по графику " + contract.d.toString().padStart(2, '0') + "." +
+                    contract.m.toString().padStart(2, '0') + ")"
             operations += FinanceOperation(
                 id = ref,
                 kind = FinanceOperationKind.EXPENSE,
@@ -271,7 +303,7 @@ internal fun profileLoans(
                 postings = listOf(FinancePosting(account, own = Kop(-row.payment.v))),
                 purpose = title,
             )
-            if (row.ym >= walkStart) {
+            if (row.date.ym in walkStart..calcLast) {
                 entries += FinanceCalendarEntry(row.date, Kop(-row.payment.v), ref, row.ym, title)
             }
         }
@@ -312,11 +344,11 @@ internal fun profileLoans(
             queueLeft = row.queueLeft,
             policy = row.policy,
         )
-    val allSchedule = run.rows.map { scheduleRow(it) }
+    val allSchedule = paymentRows.map { scheduleRow(it) }
     // Для повторного расчёта очереди нужны и предыдущие месяцы, иначе уже назначенная
     // досрочка исчезает из остатка тела долга на границе месяца.
     val queueStart = profile.goalsFrom?.let { maxOf(profile.startMonth, it) } ?: walkStart
-    val schedule = allSchedule.filter { it.ym >= minOf(walkStart, queueStart) }
+    val schedule = allSchedule.filter { maxOf(it.ym, it.date.ym) >= minOf(walkStart, queueStart) }
     val scheduleByLoan = schedule.groupBy { it.loanId.v }
     val summaries = rules.map { rule ->
         val loan = sourceByLoan.getValue(rule.id)
@@ -337,12 +369,12 @@ internal fun profileLoans(
         FinanceLoanSummary(
             id = loan.id,
             name = loan.name,
-            balanceOn = loanBalanceOn(loan, run.rows.filter { it.loanId == rule.id }, asOf),
+            balanceOn = loanBalanceOn(loan, paymentRows.filter { it.loanId == rule.id }, asOf),
             rateBp = rule.rateOn(asOf),
             payment = rule.paymentOn(asOf),
             day = loan.day,
             kind = rule.kind,
-            closedOn = run.rows.firstOrNull { it.loanId == rule.id && it.closed }?.ym,
+            closedOn = paymentRows.firstOrNull { it.loanId == rule.id && it.closed }?.let { maxOf(it.ym, it.date.ym) },
             totals = totals,
         )
     }

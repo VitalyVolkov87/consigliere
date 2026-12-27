@@ -32,7 +32,7 @@ data class FinanceBound(
     }
 }
 
-/** Строка помесячного плана 0.9: от входа до выхода и ограничитель, который её определил. */
+/** Строка единого журнала: от входа до выхода и ограничитель, который её определил. */
 data class FinanceMonthRow(
     val ym: YearMonth,
     val opening: Kop,
@@ -54,7 +54,13 @@ data class FinanceMonthRow(
     val savingsTransfer: Kop = Kop(0),
     val borrowed: Kop = Kop(0),
     val correction: Kop = Kop(0),
+    val flows: JournalFlows = JournalFlows(),
 ) {
+    val net: Kop get() = income - payments
+    val beforeLife: Kop get() = opening + net + otherCash
+    val delta: Kop get() = closing - opening
+    val lifeWithProtected: Kop get() = ordinary + flows.reserved
+    fun afterCards(debt: Kop): Kop = closing - debt
     val otherCash: Kop get() = savingsTransfer + borrowed + correction
     val cashForLife: Kop get() = ordinary - financed
     /** Осталось по бюджету: max(0, L - U - P). */
@@ -83,37 +89,8 @@ object FinanceBalance {
      * максимальная одинаковая сумма на месяц. Отрицательная граница не обрезается: её обрежет
      * вызывающий до нуля, чтобы был виден разрыв.
      */
-    fun ceiling(moves: List<FinanceMove>, month: YearMonth, opening: Kop, span: Int = 12): FinanceBound {
-        var balance = opening.v
-        var best: FinanceBound? = null
-        for (j in 0 until span) {
-            val ym = month.shift(j)
-            val rows = fixedMonth(moves, ym)
-            require(rows.isNotEmpty()) { "Календарь неполон: $ym" }
-            for (event in rows) {
-                balance += event.amount.v
-                if (j > 0) {
-                    val bound = FinanceBound(
-                        limit = Kop(floorDiv(balance, j.toLong())),
-                        dateKey = event.date.toString(),
-                        kind = FinanceBoundKind.BEFORE_LIFE,
-                        months = j,
-                        balance = Kop(balance),
-                    )
-                    if (best == null || bound < best) best = bound
-                }
-            }
-            val endBound = FinanceBound(
-                limit = Kop(floorDiv(balance, (j + 1).toLong())),
-                dateKey = ym.toString(),
-                kind = FinanceBoundKind.END,
-                months = j + 1,
-                balance = Kop(balance),
-            )
-            if (best == null || endBound < best) best = endBound
-        }
-        return best ?: error("Пустое окно выравнивания")
-    }
+    fun ceiling(moves: List<FinanceMove>, month: YearMonth, opening: Kop, span: Int = 12): FinanceBound =
+        JournalIndex(moves).bound(month, opening, span)
 
     /**
      * Цепочка месяцев (ТЗ 8.3, 8.4). В месяце 0 уже занято [spent] и [buy]; в следующих месяцах
@@ -176,111 +153,17 @@ object FinanceBalance {
         financedByMonth: Map<YearMonth, Kop> = emptyMap(),
         routedByMonth: Map<YearMonth, Kop> = emptyMap(),
         cashReserves: List<FinanceMove> = emptyList(),
-    ): List<FinanceMonthRow> {
-        val out = ArrayList<FinanceMonthRow>(months)
-        var balance = opening.v
-        // Деньги на счёте увеличиваются при снятии и уменьшаются при погашении.
-        // Бюджет исключает непогашенное тело в обе стороны. Комиссии и проценты остаются.
-        val changes = cashReserves.filter { it.date.ym >= startMonth }.associateBy { it.ref }.toMutableMap()
-        val budgetMoves = if (changes.isEmpty()) moves else buildList {
-            for (move in moves) {
-                val reserve = changes.remove(move.ref)
-                add(if (reserve == null) move else move.copy(amount = move.amount - reserve.amount))
-            }
-            // Погашение по сверке или кешбэком может не иметь строки платёжного счёта.
-            for (reserve in changes.values) add(reserve.copy(amount = -reserve.amount))
-        }
-        var cashAdvance = cashReserves.filter { it.date.ym < startMonth }.sumOf { it.amount.v }
-        for (i in 0 until months) {
-            val ym = startMonth.shift(i)
-            val aligned = alignment.lastOrNull { it.from <= ym }?.align != false
-            val top: FinanceBound
-            val cap: Long
-            val floor = capFloorByMonth[ym]?.v ?: 0L
-            val recorded = levelByMonth[ym]?.v
-            // Взнос под покупки уже попал в платежи. Для лимита нейтрализуем только
-            // его часть, заменившую расход со своего счёта. Деньги и долг идут как есть.
-            val capacity = Kop(balance - cashAdvance + (routedByMonth[ym]?.v ?: 0L))
-            if (aligned) {
-                top = ceiling(budgetMoves, ym, capacity, span)
-                cap = capWithLevel(base = maxOf(0L, top.limit.v), floor = floor, recorded = recorded)
-            } else {
-                val limit = unalignedLimit(budgetMoves, ym, capacity, span)
-                cap = capWithLevel(base = maxOf(0L, limit.v), floor = floor, recorded = recorded)
-                top = FinanceBound(
-                    limit = limit,
-                    dateKey = ym.toString(),
-                    kind = FinanceBoundKind.UNALIGNED,
-                    months = 0,
-                    balance = Kop(balance),
-                )
-            }
-            val fixed = fixedMonth(moves, ym)
-            var income = 0L
-            var payments = 0L
-            var savingsTransfer = 0L
-            var borrowed = 0L
-            var correction = 0L
-            for (event in fixed) {
-                when (financeFlowOf(event.ref, event.amount)) {
-                    FinanceCalendarFlow.INCOME -> income += event.amount.v
-                    FinanceCalendarFlow.PAYMENT -> payments -= event.amount.v
-                    FinanceCalendarFlow.TRANSFER -> savingsTransfer += event.amount.v
-                    FinanceCalendarFlow.BORROWING -> borrowed += event.amount.v
-                    FinanceCalendarFlow.CORRECTION -> correction += event.amount.v
-                    FinanceCalendarFlow.EMPTY -> Unit
-                }
-            }
-            cashAdvance += cashReserves.filter { it.date.ym == ym }.sumOf { it.amount.v }
-            val used = (spentByMonth[ym]?.v ?: 0L) + (buysByMonth[ym]?.v ?: 0L)
-            val ordinary = maxOf(used, cap)
-            val financed = financedByMonth[ym]?.v ?: 0L
-            val end = balance + income + savingsTransfer + borrowed + correction - payments - ordinary + financed
-            var walk = balance
-            var lowest = balance
-            if (i == 0) {
-                for (event in fixed) {
-                    walk += event.amount.v
-                    if (walk < lowest) lowest = walk
-                }
-            }
-            out += FinanceMonthRow(
-                ym = ym,
-                opening = Kop(balance),
-                income = Kop(income),
-                payments = Kop(payments),
-                cap = Kop(cap),
-                ordinary = Kop(ordinary),
-                financed = Kop(financed),
-                savingsTransfer = Kop(savingsTransfer),
-                borrowed = Kop(borrowed),
-                correction = Kop(correction),
-                closing = Kop(end),
-                bound = top,
-                used = Kop(used),
-                firstGap = if (i == 0) Kop(maxOf(0L, -lowest)) else Kop(0),
-            )
-            balance = end
-        }
-        return out
-    }
+    ): List<FinanceMonthRow> = FinanceJournal.walkMonths(
+        moves, startMonth, opening, spentByMonth, buysByMonth, span, months, capFloorByMonth,
+        alignment, levelByMonth, financedByMonth, routedByMonth, cashReserves,
+    )
 
     /**
      * Выравнивание выключено (ТЗ 7.3): X = вход + доходы − обязательства; Z это запас под
      * будущие обязательные движения до конца окна с нулевыми обычными тратами. L = max(0, X − Z).
      */
-    fun unalignedLimit(moves: List<FinanceMove>, month: YearMonth, opening: Kop, span: Int = 12): Kop {
-        val x = opening.v + fixedMonth(moves, month).sumOf { it.amount.v }
-        var balance = 0L
-        var lowest = 0L
-        for (j in 1 until span) {
-            for (event in fixedMonth(moves, month.shift(j))) {
-                balance += event.amount.v
-                if (balance < lowest) lowest = balance
-            }
-        }
-        return Kop(maxOf(0L, x + lowest))
-    }
+    fun unalignedLimit(moves: List<FinanceMove>, month: YearMonth, opening: Kop, span: Int = 12): Kop =
+        JournalIndex(moves).withoutAlignment(month, opening, span)
 
     /** Деление вниз, как // в эталоне ТЗ: отрицательное частное округляется к минус бесконечности. */
     internal fun floorDiv(a: Long, b: Long): Long {
@@ -294,18 +177,4 @@ object FinanceBalance {
         val z = y * 12 + (m - 1) + n
         return YearMonth(z / 12, z % 12 + 1)
     }
-}
-
-/**
- * Предел месяца с записанным человеком уровнем жизни.
- *
- * Без записи это прежняя жизнь по расчёту: ёмкость, но не ниже закрытых частей.
- * С записью уровень сильнее ёмкости и держится, как в старом правиле FIN-LEVEL: записанная сумма
- * не поднимается ёмкостью. Месяц нехватки (ёмкость ноль и ниже) жизнь обнуляет, но закрытые части
- * остаются нижней границей: прошлое не переписывается.
- */
-private fun capWithLevel(base: Long, floor: Long, recorded: Long?): Long = when {
-    recorded == null -> maxOf(base, floor)
-    base <= 0L -> floor
-    else -> maxOf(recorded, floor)
 }

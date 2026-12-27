@@ -236,6 +236,7 @@ data class FinanceMonth(
     val parts: List<FinancePart>,
     val working: FinanceWorkingResult,
     val plannedSpends: List<FinancePlannedSpend>,
+    val journal: JournalDetails = JournalDetails(),
 )
 
 /** Чем открывается часть месяца: выплатой зарплаты или аванса (подпись «до зарплаты» / «до аванса»). */
@@ -362,7 +363,10 @@ data class FinanceLoanScheduleRow(
      * всех кредитов месяца: это применённая сумма остатка, а не доля одного кредита.
      */
     val policy: Kop = Kop(0),
-)
+) {
+    /** На конец договорного месяца тело отложенного платежа ещё не списано. */
+    val debtAtMonthEnd: Kop get() = if (date.ym > ym) closing + principal else closing
+}
 
 /** Итоги кредита по строкам показанного графика: от [opening] до [closing]. */
 data class FinanceLoanTotals(

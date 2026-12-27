@@ -15,7 +15,7 @@ import com.wolfpaw.consigliere.core.model.alignTimeline
  * Единая дверь чистого финансового ядра 1.0 (первый вертикальный срез).
  *
  * Путь расчёта целиком новый: Profile -> projectFinance (календарь, ручные операции и сверки
- * через FinanceOperations и FinanceLedger) -> FinanceBalance.walkMonths -> FinanceParts.allocate
+ * через FinanceOperations и FinanceLedger) -> FinanceJournal.walkMonths -> FinanceParts.allocate
  * и FinanceWorking.compute -> FinanceAvailability.computeHorizon -> FinanceSnapshot. Старый
  * Engine, его MoneyView, MonthBudget и мосты не вызываются; в пакете core.finance нет их импортов.
  *
@@ -403,6 +403,7 @@ class FinanceEngine private constructor(
             asOf,
             listOf(FinanceGap(FinanceGapCode.OPENING_UNKNOWN, detail = "нет остатка на начало окна")),
         )
+        val details = JournalDetailsIndex(profile, projection, asOf, road)
         val months = rows.map { row ->
             val ym = row.ym
             val closed = closedByMonth[ym].orEmpty()
@@ -468,6 +469,7 @@ class FinanceEngine private constructor(
                 },
                 working = working,
                 plannedSpends = monthSpends,
+                journal = details.details(row, Kop(spent.sum()), Kop(purchase.sum())),
             )
         }
 
@@ -515,7 +517,7 @@ class FinanceEngine private constructor(
             salaryPayments = projection.salaryPayments,
             payslips = projection.payslips,
             loans = projection.loans,
-            loanSchedule = projection.loanSchedule.filter { it.ym >= asOf.ym },
+            loanSchedule = projection.loanSchedule.filter { maxOf(it.ym, it.date.ym) >= asOf.ym },
             cards = projection.cards,
             cardSchedule = projection.cardSchedule,
             cardGraceDue = projection.cardGraceDue,
@@ -579,7 +581,7 @@ class FinanceEngine private constructor(
 
     /**
      * Помесячная цепочка по готовой проекции: предел, доли и закрытые части считаются одним
-     * FinanceBalance.walkMonths. Этой же цепочкой пользуется пробный проход политики нехватки,
+     * FinanceJournal.walkMonths. Этой же цепочкой пользуется пробный проход политики нехватки,
      * поэтому снимок и потолки досрочки не могут разойтись.
      */
     private fun monthRows(
@@ -592,7 +594,7 @@ class FinanceEngine private constructor(
         val spending = if (covered == null) projection.spentByMonth else projection.spentByMonth +
             (asOf.ym to Kop((projection.spentByMonth[asOf.ym]?.v ?: 0L) - covered))
         val capFloors = projection.closedPartsByMonth.mapValues { (_, list) -> Kop(list.sumOf { it.allotted.v }) }
-        return FinanceBalance.walkMonths(
+        return FinanceJournal.walkMonths(
             moves = projection.calendar.moves(),
             startMonth = asOf.ym,
             opening = Kop(opening.v - (covered ?: priorEstimate.v)),
@@ -614,7 +616,7 @@ class FinanceEngine private constructor(
         projection: FinanceProfileProjection,
     ): List<FinanceCapitalMonth> {
         val loanDebt = projection.loanSchedule.groupBy { it.ym }
-            .mapValues { (_, rows) -> rows.sumOf { it.closing.v } }
+            .mapValues { (_, rows) -> rows.sumOf { it.debtAtMonthEnd.v } }
         val cardDebt = projection.cardSchedule.groupBy { it.ym }
             .mapValues { (_, rows) -> rows.sumOf { it.closing.v } }
         return months.map { month ->

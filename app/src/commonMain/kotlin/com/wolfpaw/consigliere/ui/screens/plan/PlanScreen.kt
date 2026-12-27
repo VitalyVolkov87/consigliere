@@ -80,7 +80,7 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
  */
 @Composable
 fun PlanScreen(state: AppState) {
-    var journalOpen by rememberSaveable { mutableStateOf(false) }
+    var journalOpen by rememberSaveable { mutableStateOf(true) }
     val snapshot = state.financePlanReady
     val profile = state.profile
     if (snapshot == null) {
@@ -192,8 +192,9 @@ fun PlanScreen(state: AppState) {
     // доступности читает строки таблицы, которых человек под листом не видит.
     if (journalOpen) {
         PlanJournal(state, profile, snapshot, selected, { selectMonth(it); selectedPart = null }) { journalOpen = false }
+        return
     }
-    val sheetOpen = settingsOpen || full || journalOpen
+    val sheetOpen = settingsOpen || full
     Column(Modifier.fillMaxSize().behindSheet(sheetOpen)) {
         KitStrip {
             // Столбец обязателен: KitStrip это Box, и два ребёнка легли бы друг на друга.

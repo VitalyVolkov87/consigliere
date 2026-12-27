@@ -54,14 +54,13 @@ internal fun financeMonthMustPayRef(ref: String): Boolean =
 fun financeMonthMoney(snapshot: FinanceSnapshot, ym: YearMonth): FinanceMonthMoney? {
     if (snapshot.blocked) return null
     val month = snapshot.months.firstOrNull { it.ym == ym } ?: return null
-    val entries = snapshot.calendar.ofMonth(ym)
-    val income = entries.sumOf { if (it.isIncome && financeMonthIncomeRef(it.ref)) it.amount.v else 0L }
-    val mustPay = entries.sumOf { if (it.isPayment && financeMonthMustPayRef(it.ref)) -it.amount.v else 0L }
+    val income = month.row.flows.plannedIncome
+    val mustPay = month.row.flows.recurring
     return FinanceMonthMoney(
         ym = ym,
-        income = Kop(income),
-        mustPay = Kop(mustPay),
-        free = Kop(income - mustPay),
+        income = income,
+        mustPay = mustPay,
+        free = income - mustPay,
         level = month.row.cap,
         planned = snapshot.goalRoad.month(ym)?.budget,
     )

@@ -223,8 +223,7 @@ internal data class FinanceProfileProjection(
  *   `CUT_LIFE` и `CUT_PREPAY`: FinanceEngine считает потолок регулярной досрочки по пробному
  *   проходу (`FinanceShortage.kt`) и передаёт его сюда входом `prepayCap`.
  * - Косметические поля (имя, заметка, категория, цвет, тема, порядок показа, подсказки) не
- *   влияют на числа. `overspendBp` в 0..10000 передаётся в FinanceWorking как порог
- *   перерасхода. `allocSide` это тоже запись выбора человека для экрана «Закрепить сумму», а не
+ *   влияют на числа. Старый порог перерасхода не применяется. `allocSide` это тоже запись выбора человека для экрана «Закрепить сумму», а не
  *   отдельный расчёт: старый движок её не читает, числа задают `goalsBudget`, `goalsFrom` и
  *   `growth`. Поэтому `GOALS` и `LIFE` принимаются без gap и снимок не меняют.
  * - Очереди досрочного погашения и свои цели поддержаны: `loanQueues`, `goalOrder` из ключей
@@ -419,7 +418,6 @@ internal fun projectFinance(
     // Снежный ком выключен: FinanceCalendarDebt уже умеет не добавлять freed в досрочку.
     // Освободившиеся платежи при freedToSavings уходят переводом на счёт накоплений ниже.
     unsupported("strategy", profile.strategy !in setOf("custom", "rate", "small", "free"))
-    unsupported("overspendBp", profile.overspendBp.v !in 0..10_000)
     // goalBlocks это поле старых файлов до схемы 59: активные цели живут в goalOrder, а старый
     // движок goalBlocks не читает. Принимаем его без gap, как allocSide и mainChanges: числа
     // снимка от него не меняются.

@@ -244,6 +244,7 @@ private fun LoanForm(
     val isNew = loan == null
     val key = loan?.id
     var name by remember(key) { mutableStateOf(loan?.name ?: "") }
+    var workday by remember(key) { mutableStateOf(loan?.nextWorkday) }
     var balanceText by remember(key) { mutableStateOf(loan?.balance?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var rateText by remember(key) { mutableStateOf(loan?.let { bpText(it.rateBp) } ?: "") }
     var kind by remember(key) { mutableStateOf(loan?.kind ?: PaymentKind.ANNUITY) }
@@ -431,6 +432,7 @@ private fun LoanForm(
             prepayMinimum = prepayMin,
             terms = old?.terms.orEmpty(),
             changes = old?.changes.orEmpty(),
+            nextWorkday = workday,
             account = chosen,
             issuedOn = issued,
             amount = amount,
@@ -701,6 +703,11 @@ private fun LoanForm(
                     LoanField("Платёж в месяц", paymentText, "loan-payment") { paymentText = it }
                 }
                 LoanField("День платежа, число месяца", dayText, "loan-day") { dayText = it }
+                com.wolfpaw.consigliere.ui.kit.KitSwitchRow(
+                    "В выходной списать в следующий рабочий день",
+                    workday ?: com.wolfpaw.consigliere.core.finance.loanWorkdayDefault(name),
+                    tag = "loan-workday",
+                ) { workday = it }
                 LoanField("День досрочки, число месяца", prepayDayText, "loan-prepay-day") { prepayDayText = it }
                 KitLabel("Пусто значит общий день из листа «Досрочка». Свой день нужен, когда банк принимает досрочку только в этот день.")
                 LoanField("Минимальная досрочка у банка, руб", prepayMinText, "loan-prepay-minimum") { prepayMinText = it }

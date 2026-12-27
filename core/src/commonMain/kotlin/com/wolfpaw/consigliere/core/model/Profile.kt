@@ -750,6 +750,8 @@ data class Loan(
      * до конца расчёта или до следующей записи.
      */
     val changes: List<LoanChange> = emptyList(),
+    /** Только регулярные списания. У старых файлов без настройки банк определяем по названию кредита. */
+    val nextWorkday: Boolean? = null,
 ) {
     private val loanHistory: List<LoanChange> get() = changes.sortedBy { it.from }
 
