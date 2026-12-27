@@ -799,7 +799,7 @@ data class Loan(
         val months = graceMonthsOn(ym.last)
         if (months < 1) return false
         val offset = (ym.y - from.y) * 12 + (ym.m - from.m)
-        return offset in 0 until graceMonths
+        return offset in 0 until months
     }
 
     fun rateOn(d: Date): Bp = terms.lastOrNull { it.from <= d }?.rateBp ?: rateBp

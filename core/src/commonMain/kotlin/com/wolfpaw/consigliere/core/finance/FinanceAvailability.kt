@@ -172,6 +172,7 @@ object FinanceAvailability {
         events: List<FinanceAvailabilityEvent> = emptyList(),
         assignments: List<FinanceAvailabilityAssignment> = emptyList(),
         onAccounts: Kop? = null,
+        allowDeficit: Boolean = false,
     ): FinanceAvailabilityResult {
         require(parts.isNotEmpty()) { "в месяце не осталось частей" }
         val days = ArrayList<Date>()
@@ -198,6 +199,7 @@ object FinanceAvailability {
             events = events,
             assignments = assignments,
             accounts = onAccounts ?: Kop(guideSum),
+            allowDeficit = allowDeficit,
         )
     }
 
@@ -225,7 +227,7 @@ object FinanceAvailability {
             require(first == next) { "части должны покрывать все дни подряд, без пропусков и пересечений" }
             next = part.end.plusDays(1L)
         }
-        return computeParts(today, parts, events, assignments, onAccounts)
+        return computeParts(today, parts, events, assignments, onAccounts, allowDeficit = true)
     }
 
     private fun computeShares(
@@ -236,6 +238,7 @@ object FinanceAvailability {
         events: List<FinanceAvailabilityEvent>,
         assignments: List<FinanceAvailabilityAssignment>,
         accounts: Kop,
+        allowDeficit: Boolean = false,
     ): FinanceAvailabilityResult {
         require(days.isNotEmpty()) { "в периоде не осталось дней" }
         require(days.first() >= today) { "день периода раньше сегодняшнего" }
@@ -243,7 +246,7 @@ object FinanceAvailability {
             require(days[i] > days[i - 1]) { "дни периода должны идти строго по возрастанию без повторов" }
         }
         require(shares.size == days.size) { "долей ориентира должно быть столько же, сколько дней" }
-        require(accounts.v >= 0L) { "остаток на счетах не может быть отрицательным" }
+        require(allowDeficit || accounts.v >= 0L) { "остаток на счетах не может быть отрицательным" }
         for (a in assignments) require(a.amount.v >= 0L) { "защищённое назначение не может быть отрицательным" }
 
         val index = HashMap<Date, Int>(days.size)
@@ -292,7 +295,7 @@ object FinanceAvailability {
         val minReserve = forward[0]
         // Если период начинается позже сегодня, доход его первого дня ещё не получен:
         // сейчас можно распоряжаться только тем, что уже лежит на счетах.
-        val availableNow = minOf(accounts.v, maxOf(0L, minReserve))
+        val availableNow = minOf(accounts.v, minReserve).coerceAtLeast(0L)
         val availableAtEnd = maxOf(0L, reserve.last())
         val later = availableAtEnd - availableNow
         var firstIndex: Int? = null

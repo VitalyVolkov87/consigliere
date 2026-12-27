@@ -13,7 +13,10 @@ import androidx.core.app.NotificationManagerCompat
 import com.wolfpaw.consigliere.MainActivity
 import com.wolfpaw.consigliere.R
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.core.finance.FinanceEngine
+import com.wolfpaw.consigliere.core.finance.FinanceBook
+import com.wolfpaw.consigliere.core.model.migrateBillsToSeries
+import com.wolfpaw.consigliere.core.model.prepayNotGoal
+import com.wolfpaw.consigliere.core.model.withCashAccount
 import com.wolfpaw.consigliere.core.finance.FinanceNotifyLine
 import com.wolfpaw.consigliere.core.finance.daysSinceReconcile
 import com.wolfpaw.consigliere.core.finance.financeNotifyLines
@@ -84,12 +87,12 @@ object Reminders {
     fun notifyIfDue(context: Context): Int {
         val store = FileProfileStore(File(context.filesDir, "consigliere"))
         val profile = when (val r = store.load()) {
-            is LoadResult.Ok -> r.profile
+            is LoadResult.Ok -> r.profile.migrateBillsToSeries().prepayNotGoal().withCashAccount()
             else -> return 0
         }
         val now = LocalDate.now()
         val today = Date(now.year, now.monthValue, now.dayOfMonth)
-        val snapshot = FinanceEngine().calculate(profile, asOf = today)
+        val snapshot = FinanceBook.calculate(profile, asOf = today).overview
         if (snapshot.blocked) return 0
         val prefs = prefs(context)
         val lines = financeNotifyLines(

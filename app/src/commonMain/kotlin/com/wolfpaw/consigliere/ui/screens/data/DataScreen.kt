@@ -1,12 +1,16 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
+import com.wolfpaw.consigliere.ui.kit.KitIcon
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.MenuLine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -96,25 +100,48 @@ private fun DataSettingsScreen(
     onOpen: (Section) -> Unit,
 ) {
     // Уровень «Назад» ставит сам лист настроек: второй такой же закрывал бы два уровня за раз.
-    Column(Modifier.fillMaxSize()) {
-        KitStrip {
-            // Касание активного раздела оставляет экран на месте: выход только «Назад».
-            DataJumpBar(current = DataJump.SETTINGS) { picked ->
-                if (picked != DataJump.SETTINGS) onSwitch(picked)
-            }
-        }
-        Box(Modifier.weight(1f)) {
+    var settings by remember { mutableStateOf(false) }
+    if (settings) {
             SettingsSheet(
                 state = state,
-                onClose = onClose,
-                onProfiles = onProfiles,
-                onCard = { id -> onOpen(if (id == null) Section.CARDS else Section.Card(id)) },
+                onClose = { settings = false },
                 onLevel = { onOpen(Section.LEVEL) },
                 onRemainder = { onOpen(Section.REMAINDER) },
                 onFinance = { onOpen(Section.Finance) },
-                showHeader = false,
+                showHeader = true,
             )
+        return
+    }
+    BackLevel(NavLevelKind.SCREEN, onClose)
+    val profile = state.profile
+    val cards = profile?.accounts.orEmpty().filter { it.kind == Account.Kind.CREDIT_CARD }
+    val card = cards.singleOrNull()
+    val amounts = state.financeSnapshot?.cards?.find { it.id == card?.id }
+    val minimum = amounts?.nextMinimum
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Kit.ScreenPad),
+        verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+        KitTitle("Данные")
+        KitCard {
+            MenuLine(KitIcon.WALLET, "Счета и остатки", "Свои деньги, накопления, вклады", "data-jump-accounts") {
+                onSwitch(DataJump.ACCOUNTS)
+            }
+            MenuLine(KitIcon.CARD_CREDIT, "Кредитные карты",
+                when {
+                    minimum != null -> (if (minimum.bank) "По банку " else "В плане ") + rubText(minimum.left) + " ₽ до " + dateText(minimum.date)
+                    card != null -> card.name + " · Указать платёж из банка"
+                    else -> "Лимиты, выписки, льготный период"
+                }, "settings-cards") { onOpen(if (card == null) Section.CARDS else Section.Card(card.id.v)) }
+            MenuLine(KitIcon.CASH, "Доходы", "Зарплата, пенсия, другие поступления", "data-jump-income") { onSwitch(DataJump.INCOME) }
+            MenuLine(KitIcon.BANK, "Кредиты и платежи", "Договоры, регулярные расходы, удержания", "data-jump-debts") {
+                onSwitch(DataJump.DEBTS)
+            }
         }
+        KitCard {
+            MenuLine(KitIcon.BARS, "Отчёты", "Расходы по категориям и итоги года", "data-jump-reports") { onSwitch(DataJump.REPORTS) }
+            MenuLine(KitIcon.PERSON, "Профили и копии", state.profileName, "data-profiles") { onProfiles() }
+            MenuLine(KitIcon.SLIDERS, "Настройки", "Бюджет, напоминания, тема и код входа", "data-jump-settings") { settings = true }
+        }
+        KitRow("Валюты и курсы", Modifier.testTag("data-jump-currencies"), onClick = { onSwitch(DataJump.CURRENCIES) })
     }
 }
 
@@ -146,7 +173,6 @@ private fun SectionView(
         Section.PERIODS -> PeriodsSheet(state, close)
         Section.LEVEL -> LevelSheet(state, close)
         Section.REMAINDER -> RemainderSheet(state, close)
-        Section.REFINANCE -> com.wolfpaw.consigliere.ui.screens.goals.RefinanceSheet(state, onClose = close)
         Section.REPORT -> ReportSheet(state, close)
         Section.PROFILES -> ProfilesSheet(state, onClose = close)
         Section.MONTH_REPORT -> SpendReportSheet(state, close)
@@ -198,9 +224,11 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
     }
     Column(Modifier.fillMaxSize()) {
         KitStrip {
-            // Касание активного раздела оставляет экран на месте: выход только «Назад».
-            DataJumpBar(current = jump) { picked ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                com.wolfpaw.consigliere.ui.kit.KitIconButton(KitIcon.LEFT, "К разделам", onClick = onClose)
+                DataJumpBar(Modifier.weight(1f), current = jump) { picked ->
                 if (picked != jump) onSwitch(picked)
+                }
             }
         }
         Column(
@@ -219,8 +247,8 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
                 // «Обязательства» это всё, что надо платить каждый месяц: постоянные расходы,
                 // удержания, кредиты и карты.
                 DataJump.DEBTS -> {
-                    CardsCard(state, p) { open(it) }
                     LoansCard(state, p) { open(it) }
+                    CardsCard(state, p) { open(it) }
                     SeriesCard(state, p) { open(it) }
                     WithholdsCard(state, p) { open(it) }
                 }
@@ -398,7 +426,6 @@ private fun LoansCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                 }
             }
         }
-        KitRow("Рефинансировать кредит", onClick = { open(Section.REFINANCE) })
     }
 }
 
@@ -645,7 +672,7 @@ internal enum class DataJump(val title: String) {
     REPORTS("Отчёты"),
 
     /** Своя вкладка настроек (решение владельца 03.12): раньше это была карточка на корне. */
-    SETTINGS("Настройки"),
+    SETTINGS("Все данные"),
 }
 
 /** Подпись кнопки для озвучивания. */
@@ -661,7 +688,7 @@ internal fun jumpTalk(jump: DataJump, current: Boolean): String =
  * Раньше в сетке стоял кегль 13 sp, и «Обязательства» на 320 dp обрезались. Мелкая подпись
  * осталась, но раскладка теперь другая: вкладки идут одной лентой и листаются.
  */
-internal const val DATA_TAB_SP = 10f
+internal const val DATA_TAB_SP = 13f
 
 /**
  * Полоса частей: шесть вкладок одной лентой, которая листается вбок.
@@ -751,7 +778,6 @@ internal sealed interface Section {
     data object PERIODS : Section
     data object LEVEL : Section
     data object REMAINDER : Section
-    data object REFINANCE : Section
     data object REPORT : Section
     data object MONTH_REPORT : Section
     data object CURRENCIES : Section

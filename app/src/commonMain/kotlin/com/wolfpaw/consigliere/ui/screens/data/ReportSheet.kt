@@ -30,6 +30,7 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.RevealSection
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
@@ -111,8 +112,7 @@ state: AppState, onClose: () -> Unit) {
                 }
             }
 
-            KitCard {
-                KitTitle("По месяцам")
+            RevealSection("По месяцам", "report-months-expand") {
                 months.forEach { m ->
                     // Месяц и его строки на разных строках: на узком экране они иначе слипаются.
                     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("report-month-" + m.ym.m)) {
@@ -151,8 +151,7 @@ state: AppState, onClose: () -> Unit) {
             val export = com.wolfpaw.consigliere.ui.FileTransfer.exportCsv
             val exportOps = com.wolfpaw.consigliere.ui.FileTransfer.exportOps
             val exportHtml = com.wolfpaw.consigliere.ui.FileTransfer.exportHtml
-            KitCard {
-                KitTitle("Файл")
+            RevealSection("Выгрузить отчёт", "report-export-expand") {
                 KitButton(
                     text = "Выгрузить CSV",
                     modifier = Modifier.fillMaxWidth().testTag("report-csv"), fullWidth = true,

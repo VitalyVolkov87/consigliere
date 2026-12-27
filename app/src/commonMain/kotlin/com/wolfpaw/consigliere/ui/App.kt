@@ -339,7 +339,7 @@ private fun BottomBar(state: AppState) {
                         Modifier
                             .weight(1f)
                             .height(68.dp)
-                            .background(if (selected) Kit.Selected else Color.Transparent)
+
                             // Подпись и действие в одном узле: иначе озвучивание находит нажимаемый узел
                             // без подписи, а подпись лежит отдельным узлом рядом.
                             .accessibleClick(
@@ -359,7 +359,11 @@ private fun BottomBar(state: AppState) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            KitIconView(iconOf(t), if (selected) Kit.Accent else Kit.Muted, 24.dp)
+                            Box(Modifier.background(if (selected) Kit.Selected else Color.Transparent,
+                                androidx.compose.foundation.shape.RoundedCornerShape(Kit.Radius))
+                                .padding(horizontal = Kit.Space16, vertical = Kit.Space4)) {
+                                KitIconView(iconOf(t), if (selected) Kit.Accent else Kit.Muted, 24.dp)
+                            }
                             Text(
                                 t.title,
                                 color = if (selected) Kit.Accent else Kit.Muted,

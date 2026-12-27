@@ -78,11 +78,9 @@ import com.wolfpaw.consigliere.ui.screens.data.accountName
 fun SettingsSheet(
     state: AppState,
     onClose: () -> Unit,
-    onProfiles: () -> Unit = {},
     onLevel: () -> Unit = {},
     onRemainder: () -> Unit = {},
     onFinance: () -> Unit = {},
-    onCard: (String?) -> Unit = {},
     /**
      * Заголовок с кнопкой назад. У вкладки «Настройки» его нет: вкладки это верхний уровень,
      * полоса разделов уже показывает, где человек, а назад ведут нижние вкладки и системная кнопка.
@@ -114,18 +112,8 @@ fun SettingsSheet(
             val calculationOpen = panel == "budget"
             val economicsOpen = panel == "economics"
             val theme = state.profile?.theme ?: ThemeKind.SYSTEM
-            val cards = state.profile?.accounts.orEmpty().filter {
-                it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD
-            }
-            val mainCard = cards.singleOrNull()
-            val bill = state.financeSnapshot?.cards?.find { it.id == mainCard?.id }?.nextMinimum
             KitCard {
-                KitTitle("Мои деньги")
-                KitRow("Кредитные карты", Modifier.testTag("settings-cards"),
-                    value = mainCard?.name ?: if (cards.isEmpty()) "Добавить" else cards.size.toString(),
-                    onClick = { onCard(mainCard?.id?.v) })
-                if (bill != null) KitLabel((if (bill.bank) "По банку " else "В плане ") +
-                    rubText(bill.left) + " ₽ до " + dateText(bill.date))
+                KitTitle("Бюджет")
                 KitRow("Расчёт месяца", Modifier.testTag("finance-open"), onClick = onFinance)
                 KitRow("Правила бюджета", expanded = calculationOpen,
                     modifier = Modifier.testTag("settings-budget"), onClick = { toggle("budget") })
@@ -136,7 +124,6 @@ fun SettingsSheet(
             }
             KitCard {
                 KitTitle("Приложение")
-                KitRow("Профили", onClick = onProfiles)
                 KitRow("Тема", value = themeTitle(theme), expanded = panel == "theme", onClick = { toggle("theme") })
                 if (panel == "theme") {
                 ChoiceChips(

@@ -3,6 +3,9 @@ package com.wolfpaw.consigliere.core.finance
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.CardTerms
+import com.wolfpaw.consigliere.core.model.ClosedPart
 
 /** Одна проекция на версию профиля и дату. Первые 13 месяцев разделяют строки,
  * части, долги и сверки с длинным журналом. Окно отображения не влияет на графики. */
@@ -22,8 +25,26 @@ class FinanceBook private constructor(val full: FinanceSnapshot) {
     }
 
     companion object {
-        fun calculate(profile: Profile, asOf: Date): FinanceBook =
-            FinanceBook(FinanceEngine(FinanceWindow(240, 12)).calculate(profile, asOf))
+        fun calculate(profile: Profile, asOf: Date): FinanceBook {
+            val notes = mutableListOf<String>()
+            val input = profile.bookInput(asOf, notes)
+            var book = FinanceEngine(FinanceWindow(FINANCE_PREPAY_COMPARE_MONTHS, 12)).calculate(input, asOf)
+            if (book.blocked && book.gaps.any { it.month?.let { m -> m > asOf.ym } == true ||
+                    it.code == FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE ||
+                    it.code == FinanceGapCode.LOAN_OUT_OF_SLICE ||
+                    it.code == FinanceGapCode.JOB_OUT_OF_SLICE }) {
+                // Проверяем более короткий горизонт тем же ядром и без исключения операций.
+                val short = FinanceEngine().calculate(input, asOf)
+                if (!short.blocked) {
+                    notes += "Прогноз доступен на 13 месяцев. Для более дальних дат проверьте условия договоров."
+                    book = short
+                }
+            }
+            if (book.availability?.onAccounts?.v?.let { it < 0 } == true) {
+                notes += "На платёжных счетах дефицит. Проверьте последние списания и сверьте остатки."
+            }
+            return FinanceBook(if (notes.isEmpty()) book else book.copy(notices = notes))
+        }
     }
 }
 
@@ -86,3 +107,45 @@ val FinanceSnapshot.availableFromOwn: Kop get() = spendingOn()?.amount ?: Kop(0)
 val FinanceSnapshot.cardBudgetLeft: Kop get() = Kop(cardAllowances().values.sumOf { it.v })
 val FinanceSnapshot.availableForPurchases: Kop get() = availableFromOwn + cardBudgetLeft
 val FinanceSnapshot.monthForPurchases: Kop? get() = remaining?.plus(cardBudgetLeft)
+
+// Совместимость с сохранёнными профилями. Изменяем только вход расчёта, а не файл.
+// Платежи, операции, наблюдения, ручные правки и ставки сохраняются.
+private fun Profile.bookInput(day: Date, notes: MutableList<String>): Profile {
+    val free = accounts.filterNot { it.savings }
+    var balances = accounts
+    var total = startMoney
+    if (accounts.size > 1 && free.isNotEmpty()) {
+        val sum = free.sumOf { it.balance.v }
+        if (sum != startMoney.v) {
+            val original = free.filter { it.kind != Account.Kind.CASH && it.kind != Account.Kind.CREDIT_CARD }
+            if (free.all { it.balance.v == 0L } && original.size == 1) {
+                // Старый профиль с одним счётом хранит начало в общем поле. При
+                // добавлении «Наличных» не превращаем исходный остаток в ноль.
+                balances = accounts.map { if (it.id == original.single().id) it.copy(balance = startMoney) else it }
+                notes += "Начальный остаток взят из профиля для счёта «" + original.single().name + "»."
+            } else if (free.any { it.balance.v != 0L }) {
+                total = Kop(sum)
+                notes += "Начало плана взято из остатков счетов. Сохранённая общая сумма отличалась."
+            }
+        }
+    }
+    if (balances.any { it.kind == Account.Kind.CREDIT_CARD && it.card == null }) {
+        balances = balances.map {
+            if (it.kind == Account.Kind.CREDIT_CARD && it.card == null) {
+                notes += "«" + it.name + "» без условий. Уточните платёж и проценты по карте."
+                it.copy(card = CardTerms())
+            } else it
+        }
+    }
+    val locked = mutableListOf<ClosedPart>()
+    for (part in closedParts.sortedByDescending { it.closedAt }) {
+        if (part.end >= day || part.start < startDate || part.start > part.end ||
+            part.start.ym != part.end.ym || part.allotted.v < 0L ||
+            locked.any { it.start <= part.end && it.end >= part.start }) continue
+        locked += part
+    }
+    val changed = locked.size != closedParts.size
+    if (changed) notes += "В истории есть повторные или незавершённые периоды. Использованы последние корректные записи."
+    if (!changed && balances === accounts && total == startMoney) return this
+    return copy(accounts = balances, startMoney = total, closedParts = if (changed) locked.sortedBy { it.start } else closedParts)
+}

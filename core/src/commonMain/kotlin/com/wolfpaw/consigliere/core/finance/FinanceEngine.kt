@@ -507,7 +507,7 @@ class FinanceEngine private constructor(
             parts = guideParts,
             events = events,
             assignments = assignments,
-            onAccounts = Kop((onAccounts.v - unverified.v).coerceAtLeast(0L)),
+            onAccounts = if (onAccounts.v < 0) onAccounts else Kop((onAccounts.v - unverified.v).coerceAtLeast(0L)),
         )
 
         return FinanceSnapshot(

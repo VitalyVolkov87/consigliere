@@ -133,24 +133,24 @@ object Kit {
      */
     internal val Dark = KitPalette(
         isDark = true,
-        bg = Color(0xFF0E1114),
-        surface = Color(0xFF161A1F),
-        surfaceHigh = Color(0xFF1F242B),
-        text = Color(0xFFECF0F5),
-        muted = Color(0xFFA8B3C1),
-        accent = Color(0xFFB5C6FF),
+        bg = Color(0xFF0C161B),
+        surface = Color(0xFF14232A),
+        surfaceHigh = Color(0xFF1E323A),
+        text = Color(0xFFF1F8F8),
+        muted = Color(0xFFAEC2C7),
+        accent = Color(0xFF7BE0C3),
         warn = Color(0xFFFFCA8B),
         danger = Color(0xFFFFA9B7),
-        cobalt = Color(0xFF2A4FC2),
+        cobalt = Color(0xFF096853),
         onCobalt = Color(0xFFFFFFFF),
-        line = Color(0xFF333A44),
-        selected = Color(0xFF23324E),
-        soft = Color(0xFFC7D1DE),
-        faint = Color(0xFF96A1B0),
+        line = Color(0xFF2A4148),
+        selected = Color(0xFF19483F),
+        soft = Color(0xFFCFE0E2),
+        faint = Color(0xFF9CB6BD),
         green = Color(0xFF8CE0BD),
         violet = Color(0xFFC6AFFF),
         greenSurface = Color(0xFF213A32),
-        periodBg = Color(0xFF10362A),
+        periodBg = Color(0xFF103C3B),
         periodText = Color(0xFFF2FBF6),
         periodMuted = Color(0xFFBCD6C9),
         periodLine = Color(0xFF2E5748),
@@ -173,24 +173,24 @@ object Kit {
      */
     internal val Light = KitPalette(
         isDark = false,
-        bg = Color(0xFFF2F4F7),
+        bg = Color(0xFFF1F6F5),
         surface = Color(0xFFFFFFFF),
-        surfaceHigh = Color(0xFFE9EDF2),
+        surfaceHigh = Color(0xFFE5EFED),
         text = Color(0xFF172521),
         muted = Color(0xFF4C5866),
-        accent = Color(0xFF2446AC),
+        accent = Color(0xFF006458),
         warn = Color(0xFF824400),
         danger = Color(0xFFA82035),
-        cobalt = Color(0xFF2A4FC2),
+        cobalt = Color(0xFF096853),
         onCobalt = Color(0xFFFFFFFF),
-        line = Color(0xFFD9DEE6),
-        selected = Color(0xFFE4EBFF),
+        line = Color(0xFFD3E3DF),
+        selected = Color(0xFFD2F2E9),
         soft = Color(0xFF2C3644),
         faint = Color(0xFF5C6773),
         green = Color(0xFF096745),
         violet = Color(0xFF7250B2),
         greenSurface = Color(0xFFCFE9DA),
-        periodBg = Color(0xFF10362A),
+        periodBg = Color(0xFF103C3B),
         periodText = Color(0xFFF2FBF6),
         periodMuted = Color(0xFFBCD6C9),
         periodLine = Color(0xFF2E5748),
@@ -271,7 +271,7 @@ object Kit {
      * зелёной подложке обычный текст тёмной темы не читается в светлой.
      */
     val PeriodBg: Color get() = palette.periodBg
-    val PeriodEnd: Color get() = Color(0xFF125B53)
+    val PeriodEnd: Color get() = Color(0xFF105B51)
     val PeriodText: Color get() = palette.periodText
     val PeriodMuted: Color get() = palette.periodMuted
     val PeriodLine: Color get() = palette.periodLine
@@ -320,7 +320,7 @@ object Kit {
      * Меньшие числа 2, 4, 6, 8 остаются внутренними: строка карточки, подпись под числом,
      * плитки в ряду. Правило про них держит `KitSpacingTest`.
      */
-    val BlockGap = 10.dp
+    val BlockGap = 12.dp
 
     /** Область нажатия по спецификации § 12: меньше 48 dp не бывает. */
     val Touch = 48.dp
@@ -343,9 +343,9 @@ object Kit {
     val RadiusSmall = 12.dp
 
     /** Чип и отметка: мелкое скругление внутри карточки. */
-    val RadiusChip = 10.dp
+    val RadiusChip = 16.dp
     val RadiusTick = 6.dp
-    val Radius = 16.dp
+    val Radius = 18.dp
     val RadiusBig = 20.dp
 }
 
@@ -647,7 +647,8 @@ fun KitCard(
     }
     val base = modifier
         .fillMaxWidth()
-        .background(tint ?: Kit.Surface, RoundedCornerShape(Kit.Radius))
+        .clip(RoundedCornerShape(Kit.Radius))
+        .background(tint ?: Kit.Surface)
         .then(press)
         .padding(16.dp)
     Column(base, verticalArrangement = verticalArrangement) { content() }

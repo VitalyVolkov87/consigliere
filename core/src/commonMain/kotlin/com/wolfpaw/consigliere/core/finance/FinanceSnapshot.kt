@@ -96,6 +96,7 @@ data class FinanceSnapshot(
     val checks: List<FinanceCheckRow>,
     val accounts: List<FinanceSnapshotAccount>,
     val availability: FinanceAvailabilityResult?,
+    val notices: List<String> = emptyList(),
     val priorEstimate: Kop = Kop(0),
     val priorClosed: List<com.wolfpaw.consigliere.core.model.ClosedPart> = emptyList(),
     val gaps: List<FinanceGap> = emptyList(),

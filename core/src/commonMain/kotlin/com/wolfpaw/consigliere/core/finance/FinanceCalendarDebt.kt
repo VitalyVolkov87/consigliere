@@ -87,6 +87,7 @@ data class FinanceCalendarLoan(
     val prepayDays: List<FinanceCalendarPrepayDayTerm> = emptyList(),
     val actualPayments: Map<YearMonth, Kop> = emptyMap(),
     val actualEarly: Map<YearMonth, Kop> = emptyMap(),
+    val contract: com.wolfpaw.consigliere.core.model.Loan? = null,
 ) {
     init {
         require(id.isNotBlank()) { "у кредита нет идентификатора" }
@@ -134,7 +135,16 @@ data class FinanceCalendarLoan(
     }
 
     /** Первый месяц с платежом по договору, открытому датой [startsOn]; null - с начала расчёта. */
-    fun firstPayMonth(): YearMonth? = startsOn?.let { s -> if (s.ym.day(day) > s) s.ym else s.ym.next() }
+    fun paymentDate(ym: YearMonth): Date {
+        val oldDay = contract?.dayOn(ym.first) ?: day
+        val changed = contract?.dayOn(ym.day(oldDay)) ?: oldDay
+        val proposed = ym.day(changed)
+        // Изменение не создаёт платёж задним числом.
+        return if ((contract?.dayOn(proposed) ?: day) == changed) proposed else ym.day(oldDay)
+    }
+    fun suspended(ym: YearMonth) = contract?.let { it.skips(ym) || it.inGrace(ym) } == true
+
+    fun firstPayMonth(): YearMonth? = startsOn?.let { s -> if (paymentDate(s.ym) > s) s.ym else s.ym.next() }
 }
 
 /**
@@ -367,7 +377,7 @@ object FinanceCalendarDebt {
                 }
                 val opening = balance[j]
                 val int = monthInterest(loan, opening, ym).v
-                val payDate = ym.day(loan.day)
+                val payDate = loan.paymentDate(ym)
                 val need = opening + int
                 val early = mine.filter { it.date <= payDate }
                 var wanted = 0L
@@ -411,7 +421,7 @@ object FinanceCalendarDebt {
                     if (paymentOverridden[j]) {
                         val since = paymentOverrideFrom[j]
                         val termsWin = since != null &&
-                            loan.payments.any { it.from > since.day(loan.day) && it.from <= payDate }
+                            loan.payments.any { it.from > loan.paymentDate(since) && it.from <= payDate }
                         if (termsWin) {
                             paymentOverridden[j] = false
                             paymentOverrideFrom[j] = null
@@ -458,7 +468,8 @@ object FinanceCalendarDebt {
                         }
                     }
                 }
-                val payNow = loan.actualPayments[ym]?.let { minOf(it.v, need) } ?: when (loan.kind) {
+                val suspended = loan.suspended(ym)
+                val payNow = loan.actualPayments[ym]?.let { minOf(it.v, need) } ?: if (suspended) 0L else when (loan.kind) {
                     FinanceCalendarLoanKind.ANNUITY -> minOf(payment[j], opening + int)
                     FinanceCalendarLoanKind.DIFFERENTIATED -> {
                         val share = when {
@@ -480,9 +491,9 @@ object FinanceCalendarDebt {
                 principals[j] = principalPaid
                 uncovered[j] = unpaid
                 balance[j] = after
-                if (loan.kind == FinanceCalendarLoanKind.DIFFERENTIATED && termLeft[j] > 0) termLeft[j] -= 1
+                if (payNow > 0L && loan.kind == FinanceCalendarLoanKind.DIFFERENTIATED && termLeft[j] > 0) termLeft[j] -= 1
                 closedNow[j] = after == 0L
-                lastPayment[j] = payNow
+                if (payNow > 0L) lastPayment[j] = payNow
                 openIdx += j
             }
             for (j in openIdx) if (closedNow[j]) closeLoan(loans[j], payment[j], lastPayment[j], ym, freed, closed, j)
@@ -491,7 +502,7 @@ object FinanceCalendarDebt {
             // остаток закрывает долг: после платежа она платит проценты за дни до своей даты.
             for (j in openIdx) {
                 if (closedByOnce[j] || closedNow[j] || balance[j] <= 0L) continue
-                val payDate = ym.day(loans[j].day)
+                val payDate = loans[j].paymentDate(ym)
                 val mine = prepay.once.filter { it.loanId == loans[j].id && it.date.ym == ym }.sortedBy { it.date }
                 var paidLatePayment = false
                 fun addOnce(id: String, date: Date, amount: Long, account: String?) {
@@ -507,7 +518,7 @@ object FinanceCalendarDebt {
                     val x = minOf(waitingTotal, balance[j])
                     if (x >= loans[j].prepayMinimumOn(ym.first).v || x >= balance[j]) {
                         var left = x
-                        val day = ym.day(prepayDayOf(loans[j], prepay, ym.first) ?: loans[j].day)
+                        val day = ym.day(prepayDayOf(loans[j], prepay, ym.first) ?: loans[j].paymentDate(ym).d)
                         for ((account, amount) in waiting) {
                             if (left <= 0L) break
                             val pay = minOf(amount, left)
@@ -596,7 +607,7 @@ object FinanceCalendarDebt {
             // Назначения идут только своему кредиту и ждут его минимум отдельно от общего бюджета.
             prepay.assigned[ym].orEmpty().forEach { (id, amount) ->
                 val j = loans.indexOfFirst { it.id == id }
-                if (j < 0 || ym in loans[j].actualEarly) return@forEach
+                if (j < 0 || loans[j].suspended(ym) || ym in loans[j].actualEarly) return@forEach
                 val first = loans[j].firstPayMonth()
                 if (first != null && ym < first) return@forEach
                 val queued = amount.v + (queueCarry[id] ?: 0L)
@@ -638,7 +649,7 @@ object FinanceCalendarDebt {
 
             budget = (budget - assignedByOwner).coerceAtLeast(0L)
             if (budget > 0L) {
-                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L && ym !in loans[it].actualEarly }
+                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L && !loans[it].suspended(ym) && ym !in loans[it].actualEarly }
                     .sortedWith(debtOrder(loans, prepay, ym))
                 for (j in order) {
                     if (budget <= 0L) break
@@ -663,7 +674,7 @@ object FinanceCalendarDebt {
                                         val left = (end.y - ym.y) * 12 + (end.m - ym.m)
                                         payment[j] = annuityPayment(
                                             Kop(balance[j]),
-                                            loans[j].rateOn(ym.day(loans[j].day)),
+                                            loans[j].rateOn(loans[j].paymentDate(ym)),
                                             left,
                                         ).v
                                     } else {
@@ -686,7 +697,7 @@ object FinanceCalendarDebt {
             }
             carry = when {
                 skipped -> carry
-                budget > 0L && balance.any { it > 0L } && openIdx.none { ym in loans[it].actualEarly } -> budget
+                budget > 0L && balance.any { it > 0L } && openIdx.none { ym in loans[it].actualEarly } && openIdx.any { !loans[it].suspended(ym) } -> budget
                 else -> 0L
             }
             carryOver[ym] = Kop(carry)
@@ -695,7 +706,7 @@ object FinanceCalendarDebt {
             val wanted = prepay.remainder[ym]?.v ?: 0L
             var remainderLeft = wanted
             if (wanted > 0L) {
-                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L && ym !in loans[it].actualEarly }
+                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L && !loans[it].suspended(ym) && ym !in loans[it].actualEarly }
                     .sortedWith(debtOrder(loans, prepay, ym))
                 for (j in order) {
                     if (remainderLeft <= 0L) break
@@ -715,7 +726,7 @@ object FinanceCalendarDebt {
             val policy = Kop(wanted - remainderLeft)
             for (j in openIdx) {
                 if (closedByOnce[j]) continue
-                val payDate = ym.day(loans[j].day)
+                val payDate = loans[j].paymentDate(ym)
                 var correction = 0L
                 val prepayDay = prepayDayOf(loans[j], prepay, ym.first)
                 if (prepaid[j] != 0L && prepayDay != null) {
@@ -784,7 +795,7 @@ object FinanceCalendarDebt {
                 rows += FinanceCalendarLoanMonth(
                     ym = ym,
                     loanId = loans[j].id,
-                    date = ym.day(loans[j].day),
+                    date = loans[j].paymentDate(ym),
                     opening = Kop(openings[j]),
                     interest = Kop(interests[j]),
                     payment = Kop(regular[j]),
@@ -861,7 +872,7 @@ private fun closingInterestBeforePayment(
     ym: YearMonth,
     day: Date,
 ): Long {
-    val prev = ym.prev().day(loan.day)
+    val prev = loan.paymentDate(ym.prev())
     val opened = loan.startsOn
     val from = if (opened != null && opened > prev) opened else prev
     return dailyInterest(loan, balance, from, day)
@@ -941,10 +952,10 @@ private fun dailyInterest(loan: FinanceCalendarLoan, balance: Long, from: Date, 
  */
 private fun monthInterest(loan: FinanceCalendarLoan, balance: Long, ym: YearMonth): Kop {
     if (balance <= 0L) return Kop(0)
-    val prev = ym.prev().day(loan.day)
-    val pay = ym.day(loan.day)
+    val prev = loan.paymentDate(ym.prev())
+    val pay = loan.paymentDate(ym)
     val open = loan.startsOn
-    if (loan.rateModel == FinanceCalendarRateModel.DAILY) {
+    if (loan.rateModel == FinanceCalendarRateModel.DAILY || (loan.contract?.dayOn(prev) != loan.contract?.dayOn(pay) && loan.contract?.changes?.any { it.day != null && it.from.ym == ym } == true)) {
         val from = if (open != null && open > prev) open else prev
         return Kop(dailyInterest(loan, balance, from, pay))
     }

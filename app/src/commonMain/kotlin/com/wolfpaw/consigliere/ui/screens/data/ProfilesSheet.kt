@@ -22,6 +22,7 @@ import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
+import com.wolfpaw.consigliere.ui.kit.RevealSection
 import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitRow
@@ -75,8 +76,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
     ExplainSheet("Профили", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
-                KitTitle("Профили")
-                KitLabel("Текущий профиль помечен «открыт». Остальные открываются, переименовываются и удаляются.")
+                KitTitle("Текущий профиль")
                 // Текущий профиль первой строкой.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     KitLabel(current, Modifier.weight(1f).testTag("profile-current-name"))
@@ -182,37 +182,10 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                         }
                     }
                 }
-                if (others.isEmpty()) {
-                    KitLabel("Других профилей пока нет. Сохраните текущий под именем, чтобы завести второй.")
-                }
             }
 
             KitCard {
-                KitTitle("Сохранить текущий как профиль")
-                Field("Имя профиля", name, "profile-name", "Имя нового профиля") { name = it }
-                KitButton(
-                    "Сохранить",
-                    Modifier.testTag("profile-save"),
-                    secondary = true,
-                    fullWidth = true,
-                ) {
-                    val target = name.trim()
-                    val problem = state.saveProfileAs(target)
-                    if (problem == null) {
-                        hint = "Профиль «" + target + "» сохранён"
-                        name = ""
-                        reload()
-                    } else if (problem.contains("уже есть")) {
-                        // Одноимённый профиль не затирается: человек выбирает другое имя или подтверждает замену.
-                        replacing = target
-                    } else {
-                        hint = problem
-                    }
-                }
-            }
-
-            KitCard {
-                KitTitle("Загрузить профиль из файла")
+                KitTitle("Обмен файлами")
                 KitLabel("Файл профиля заменит текущий. Перед заменой снимается резервная копия.")
                 KitRow(
                     "Загрузить из файла",
@@ -238,29 +211,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                 )
             }
 
-            KitCard {
-                KitTitle("Новый профиль с нуля")
-                KitLabel("Текущий останется в списке копией под свободным именем. Мастер соберёт второй профиль заново.")
-                KitButton(
-                    "Создать новый",
-                    Modifier.testTag("profile-new"),
-                    danger = true,
-                    fullWidth = true,
-                ) {
-                    // Текущий остаётся копией под свободным именем («Основной 2», если «Основной» занят):
-                    // замены здесь нет, поэтому и подтверждения нет. Отказ записи останавливает создание:
-                    // иначе мастер затёр бы несохранённую базу.
-                    val problem = state.saveProfileCopy()
-                    if (problem != null) {
-                        hint = problem
-                    } else {
-                        onClose()
-                        // Новый профиль начинается с чистого черновика, а не продолжает прежний (`B-226`).
-                        state.startFresh()
-                    }
-                }
-            }
-
+            (transferNote ?: hint)?.let { KitLabel(it, Modifier.testTag("profile-hint")) }
             KitCard {
                 KitTitle("Резервные копии")
                 if (backups.isEmpty()) {
@@ -284,15 +235,58 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                 }
             }
 
-            KitCard {
-                KitTitle("Что с данными")
+            RevealSection("Создать копию профиля", "profile-copy-expand") {
+                Field("Имя профиля", name, "profile-name", "Имя нового профиля") { name = it }
+                KitButton(
+                    "Сохранить",
+                    Modifier.testTag("profile-save"),
+                    secondary = true,
+                    fullWidth = true,
+                ) {
+                    val target = name.trim()
+                    val problem = state.saveProfileAs(target)
+                    if (problem == null) {
+                        hint = "Профиль «" + target + "» сохранён"
+                        name = ""
+                        reload()
+                    } else if (problem.contains("уже есть")) {
+                        // Одноимённый профиль не затирается: человек выбирает другое имя или подтверждает замену.
+                        replacing = target
+                    } else {
+                        hint = problem
+                    }
+                }
+            }
+
+            RevealSection("Начать с нуля", "profile-create-expand") {
+                KitLabel("Приложение сохранит копию текущего профиля и откроет настройку нового.")
+                KitButton(
+                    "Создать новый",
+                    Modifier.testTag("profile-new"),
+                    danger = true,
+                    fullWidth = true,
+                ) {
+                    // Текущий остаётся копией под свободным именем («Основной 2», если «Основной» занят):
+                    // замены здесь нет, поэтому и подтверждения нет. Отказ записи останавливает создание:
+                    // иначе мастер затёр бы несохранённую базу.
+                    val problem = state.saveProfileCopy()
+                    if (problem != null) {
+                        hint = problem
+                    } else {
+                        onClose()
+                        // Новый профиль начинается с чистого черновика, а не продолжает прежний (`B-226`).
+                        state.startFresh()
+                    }
+                }
+            }
+
+            RevealSection("Где хранятся данные", "profile-storage-expand") {
                 KitLabel("Профиль хранится одним файлом на устройстве.")
                 KitLabel("Работает без интернета: данные лежат на телефоне и никуда не уходят.")
-                KitLabel("Главный экран: " + profile.startDate.toString() + ", деньги на начало " +
+                KitLabel("Начало плана " + profile.startDate.toString() + ", деньги на начало " +
                     rubText(profile.startMoney) + "\u00A0₽.")
             }
 
-            (transferNote ?: hint)?.let { KitLabel(it, Modifier.testTag("profile-hint")) }
         }
     }
 

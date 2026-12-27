@@ -92,7 +92,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     fun values(): Pair<com.wolfpaw.consigliere.core.Kop, Date>? {
         val sum = parseRubText(amountText)
         if (sum == null) {
-            hint = "Введите сумму вхождения"
+            hint = "Введите сумму операции"
             return null
         }
         val date = parseDateText(dateInput)
@@ -117,17 +117,19 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                 }
                 KitLabel(
                     if (head.kind == OpKind.INCOME) {
-                        "Доход серии двигает деньги. Пропуск или замена меняют только свой день."
+                        "Каждое поступление увеличивает остаток на счёте."
+                    } else if (head.kind == OpKind.TRANSFER) {
+                        "Перевод меняет остатки двух счетов. В доходы он не входит."
                     } else {
-                        "Вхождения траты и перевода это дневник: деньги они не двигают."
+                        "Расход уже учтён в плане. Измените сумму или пропустите дату, если планы поменялись."
                     },
                 )
             }
 
             KitCard {
-                KitTitle("Ближайшие вхождения")
+                KitTitle("Ближайшие даты")
                 if (entries.isEmpty()) {
-                    KitLabel("Дат больше нет: серия закончилась или все вхождения убраны.")
+                    KitLabel("В плане больше нет повторов.")
                 } else {
                     entries.take(6).forEach { entry ->
                         val label = dateText(entry.date) +
@@ -144,17 +146,17 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
 
             if (current != null) {
                 KitCard {
-                    KitTitle("Правка вхождения")
-                    KitLabel("Сумма за этот день")
+                    KitTitle("Изменить операцию")
+                    KitLabel("Сумма")
                     SeriesField(amountText, { text ->
                         amountText = moneyTyping(text)
                         hint = null
-                    }, "series-amount", "Сумма вхождения")
-                    KitLabel("Дата этого дня")
+                    }, "series-amount", "Сумма операции")
+                    KitLabel("Новая дата")
                     SeriesField(dateInput, { text ->
                         dateInput = text.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' || ch == ' ' }
                         hint = null
-                    }, "series-date", "Дата вхождения")
+                    }, "series-date", "Дата операции")
                     hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
                     // Вопрос над кнопками называет выбор целиком, на кнопках две слова (`B-85`).
                     KitLabel("Что поменять: только этот день или все следующие?")
@@ -176,8 +178,8 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                         state.edit { p -> p.skipOccurrence(seriesId, key) }
                     }
                     KitLabel(
-                        "«Только эта» меняет один день, соседние остаются. «И дальше» меняет сумму и день " +
-                            "с этого дня: месяц сетки остаётся исходным, прошлые месяцы не пересчитываются.",
+                        "«И дальше» применит новую сумму и число месяца " +
+                            "с выбранной даты. Прошлые месяцы сохранятся.",
                     )
                 }
             }
@@ -218,7 +220,7 @@ private fun SeriesDeleteView(preview: SeriesDeletePreview) {
         "Три ближайшие даты",
         value = if (preview.nextDates.isEmpty()) "больше нет" else preview.nextDates.joinToString(", ") { dateText(it) },
     )
-    KitRow("Вхождений до конца горизонта", value = preview.occurrencesToHorizon.toString())
+    KitRow("Повторов до конца плана", value = preview.occurrencesToHorizon.toString())
     val change = preview.monthChange.v
     KitRow(
         if (preview.kind == OpKind.INCOME) "Доход месяца" else "Записанные траты месяца",
@@ -228,8 +230,8 @@ private fun SeriesDeleteView(preview: SeriesDeletePreview) {
             else -> "не изменится"
         },
     )
-    KitRow("Записей по вхождениям", value = preview.recorded.toString())
-    KitLabel("Записи по вхождениям остаются: они принадлежат дневнику, а не серии.")
+    KitRow("Записанных операций", value = preview.recorded.toString())
+    KitLabel("Отдельно записанные операции сохранятся.")
 }
 
 /** Поле серии: сумма или дата. Набрано текстом, разбор отдельно, чтобы кривой ввод не стал числом. */

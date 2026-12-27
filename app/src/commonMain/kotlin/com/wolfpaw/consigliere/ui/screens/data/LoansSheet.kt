@@ -113,7 +113,10 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             if (loans == null) {
                 KitCard(Modifier.testTag("loans-blocked")) {
-                    KitLabel("Расчёт неполный: суммы по кредитам не показаны.")
+                    KitLabel("Выберите договор для правки. Прогноз временно недоступен.")
+                    profile.loansInDisplayOrder().forEach { loan ->
+                        KitRow(loan.name, onClick = { editing = loan.id.v })
+                    }
                 }
             } else if (profile.loans.isEmpty()) {
                 KitLabel("Кредитов нет. Платежи по ним не отнимают деньги на жизнь.")
@@ -263,8 +266,6 @@ private fun LoanForm(
     var termsOk by remember(key) { mutableStateOf(false) }
     var loanHistDate by remember(key) { mutableStateOf("") }
     var loanHistDay by remember(key) { mutableStateOf("") }
-    var loanHistKind by remember(key) { mutableStateOf<PaymentKind?>(null) }
-    var loanHistTerm by remember(key) { mutableStateOf("") }
     var loanHistPrepayDay by remember(key) { mutableStateOf("") }
     var loanHistPrepayMin by remember(key) { mutableStateOf("") }
     var loanHistMortgage by remember(key) { mutableStateOf<Boolean?>(null) }
@@ -398,8 +399,8 @@ private fun LoanForm(
             return
         }
         val chosen = accountId
-        if (chosen != null && profile.accounts.firstOrNull { it.id == chosen }?.savings == true) {
-            error = "С защищённого счёта платить нельзя. Выберите другой счёт."
+        if (profile.accounts.none { it.id == chosen && it.kind != Account.Kind.CREDIT_CARD && !it.savings }) {
+            error = "Выберите обычный счёт для списания."
             return
         }
         // У дифференцированного платежа поле платежа в модели это первый платёж: его считает ядро,
@@ -642,44 +643,6 @@ private fun LoanForm(
 
                 // Вид кредита это только слово в списке и отчёте (`B-334`): расчёт и вычет
                 // живут отдельно, поэтому вид и галочка ипотеки не связаны.
-                Text("Вид кредита", color = Kit.Muted, fontSize = KitType.Label.sp)
-                ChoiceChips(
-                    options = LoanView.values().toList(),
-                    selected = view,
-                    label = { loanViewLabel(it) },
-                    tag = { "loan-view-" + it.name.lowercase() },
-                    onPick = { view = it; error = null },
-                )
-                KitLabel("На расчёт не влияет: вид нужен для слов в списке и отчёте.")
-
-                // Ипотека: отметка нужна вычету по процентам, без неё он не считается.
-                Text("Ипотека", color = Kit.Muted, fontSize = KitType.Label.sp)
-                ChoiceChips(
-                    options = listOf(false, true),
-                    selected = mortgage,
-                    label = { if (it) "Да, ипотека" else "Нет" },
-                    tag = { "loan-mortgage-" + it },
-                    onPick = { mortgage = it; error = null },
-                )
-                KitLabel(
-                    if (mortgage) {
-                        "Проценты по этому кредиту дают вычет. Включается в «Настройках», раздел «Вычет по ипотеке»."
-                    } else {
-                        "Отметьте, если проценты по кредиту дают налоговый вычет."
-                    },
-                )
-
-                // Своя схема досрочки (`B-362`): своя сильнее общей из листа «Досрочка».
-                Text("Схема досрочки", color = Kit.Muted, fontSize = KitType.Label.sp)
-                ChoiceChips(
-                    options = listOf<PrepayEffect?>(null, PrepayEffect.TERM, PrepayEffect.PAYMENT),
-                    selected = prepayEffect,
-                    label = { prepayEffectLabel(it) },
-                    tag = { "loan-prepay-effect-" + (it?.name?.lowercase() ?: "common") },
-                    onPick = { prepayEffect = it; error = null },
-                )
-                KitLabel("«Как в настройке» значит общее правило из листа «Досрочка».")
-
                 if (kind == PaymentKind.DIFFERENTIATED) {
                     LoanField("Срок, сколько платежей осталось", termText, "loan-term") { termText = it }
                 } else {
@@ -691,50 +654,11 @@ private fun LoanForm(
                     workday ?: com.wolfpaw.consigliere.core.finance.loanWorkdayDefault(name),
                     tag = "loan-workday",
                 ) { workday = it }
-                LoanField("День досрочки, число месяца", prepayDayText, "loan-prepay-day") { prepayDayText = it }
-                KitLabel("Пусто значит общий день из листа «Досрочка». Свой день нужен, когда банк принимает досрочку только в этот день.")
-                LoanField("Минимальная досрочка у банка, руб", prepayMinText, "loan-prepay-minimum") { prepayMinText = it }
-                val minimumNow = parseRubText(prepayMinText)
-                prepayMinimumHint(minimumNow ?: Kop(0))?.let { KitLabel(it) }
-
-                val shown = hint
-                if (shown != null) KitLabel("Условия договора без будущих досрочек. План с досрочками виден в журнале.")
-                if (shown != null) {
-                    val end = shown.end
-                    if (end != null) {
-                        if (kind == PaymentKind.DIFFERENTIATED) {
-                            KitRow(
-                                "платёж в первый месяц",
-                                Modifier.testTag("loan-hint-first"),
-                                value = rubText(shown.first) + "\u00A0₽",
-                            )
-                            KitRow(
-                                "платёж в последний месяц",
-                                Modifier.testTag("loan-hint-last"),
-                                value = rubText(shown.last) + "\u00A0₽",
-                            )
-                        }
-                        KitRow("закроется примерно в", Modifier.testTag("loan-hint-end"), value = end)
-                        KitRow("переплата", Modifier.testTag("loan-hint-interest"), value = rubText(shown.over) + "\u00A0₽")
-                    }
-                    val problem = shown.problem
-                    if (problem != null) {
-                        Text(
-                            problem,
-                            Modifier.fillMaxWidth().testTag("loan-hint-problem"),
-                            color = Kit.Warn,
-                            fontSize = KitType.Label.sp,
-                            lineHeight = 18.sp,
-                        )
-                    }
-                } else {
-                    KitLabel("Введите остаток и ставку: покажу месяц закрытия и переплату.")
-                }
-
+                LoanField("Дата выдачи", issuedText, "loan-issued") { issuedText = it }
                 Text("Счёт списания", color = Kit.Muted, fontSize = KitType.Label.sp)
                 if (profile.accounts.isEmpty()) KitLabel(ACCOUNT_FIRST)
                 KitChipFlow {
-                    profile.accountsInDisplayOrder().forEach { acc ->
+                    profile.accountsInDisplayOrder().filter { it.kind != Account.Kind.CREDIT_CARD && !it.savings }.forEach { acc ->
                         val savings = acc.savings
                         LoanChip(
                             text = if (savings) acc.name + " (накопления)" else acc.name,
@@ -743,7 +667,7 @@ private fun LoanForm(
                             onClick = {
                                 if (savings) {
                                     accountProblem =
-                                        "С защищённого счёта платить нельзя. Выберите другой счёт."
+                                        "Выберите обычный счёт для списания."
                                 } else {
                                     accountId = acc.id
                                     accountProblem = null
@@ -762,31 +686,105 @@ private fun LoanForm(
                     )
                 }
                 if (profile.accounts.isEmpty()) {
-                    KitLabel("Кредит можно записать без счёта списания: тогда платёж идёт из общей суммы.")
+                    KitLabel("Сначала добавьте счёт для платежей.")
                 }
 
-                KitTitle("Даты и сверка")
-                LoanField("Дата начала кредита", issuedText, "loan-issued") { issuedText = it }
-                LoanField("Исходная сумма кредита, можно пусто", amountText, "loan-amount") { amountText = it }
-                LoanField("Дата окончания, можно пусто", closedText, "loan-closed") { closedText = it }
-                KitLabel("Дата окончания значит, что с этого дня платежей по кредиту нет.")
 
-                if (restNow != null && amountNow != null) {
-                    if (restNow > amountNow) {
-                        Text(
-                            "Остаток больше исходной суммы. Проверьте числа: возможно, сумма введена с ошибкой.",
-                            Modifier.fillMaxWidth().testTag("loan-check-hint"),
-                            color = Kit.Warn,
-                            fontSize = KitType.Label.sp,
-                            lineHeight = 18.sp,
-                        )
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Вид кредита и ипотека", "loan-type-options", initial = false) {
+                    Text("Название в списке", color = Kit.Muted, fontSize = KitType.Label.sp)
+                    ChoiceChips(
+                        options = LoanView.values().toList(),
+                        selected = view,
+                        label = { loanViewLabel(it) },
+                        tag = { "loan-view-" + it.name.lowercase() },
+                        onPick = { view = it; error = null },
+                    )
+
+
+                    // Ипотека: отметка нужна вычету по процентам, без неё он не считается.
+                    KitLabel("На расчёт не влияет. Вычет по процентам задаётся отдельно.")
+                    Text("Учитывать проценты для вычета", color = Kit.Muted, fontSize = KitType.Label.sp)
+                    ChoiceChips(
+                        options = listOf(false, true),
+                        selected = mortgage,
+                        label = { if (it) "Да" else "Нет" },
+                        tag = { "loan-mortgage-" + it },
+                        onPick = { mortgage = it; error = null },
+                    )
+                    if (mortgage) KitLabel("Проверьте раздел «Вычет по ипотеке» в настройках бюджета.")
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Досрочное погашение", "loan-extra-options", initial = false) {
+                    Text("Схема досрочки", color = Kit.Muted, fontSize = KitType.Label.sp)
+                    ChoiceChips(
+                        options = listOf<PrepayEffect?>(null, PrepayEffect.TERM, PrepayEffect.PAYMENT),
+                        selected = prepayEffect,
+                        label = { prepayEffectLabel(it) },
+                        tag = { "loan-prepay-effect-" + (it?.name?.lowercase() ?: "common") },
+                        onPick = { prepayEffect = it; error = null },
+                    )
+                    KitLabel("«Как в настройке» значит общее правило из листа «Досрочка».")
+
+                    LoanField("День досрочки, число месяца", prepayDayText, "loan-prepay-day") { prepayDayText = it }
+                    KitLabel("Пусто значит общий день из листа «Досрочка». Свой день нужен, когда банк принимает досрочку только в этот день.")
+                    LoanField("Минимальная досрочка у банка, руб", prepayMinText, "loan-prepay-minimum") { prepayMinText = it }
+                    val minimumNow = parseRubText(prepayMinText)
+                    prepayMinimumHint(minimumNow ?: Kop(0))?.let { KitLabel(it) }
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Срок, проценты и исходная сумма", "loan-schedule-info", initial = false) {
+                    val shown = hint
+                    if (shown != null) KitLabel("Условия договора без будущих досрочек. План с досрочками виден в журнале.")
+                    if (shown != null) {
+                        val end = shown.end
+                        if (end != null) {
+                            if (kind == PaymentKind.DIFFERENTIATED) {
+                                KitRow(
+                                    "платёж в первый месяц",
+                                    Modifier.testTag("loan-hint-first"),
+                                    value = rubText(shown.first) + "\u00A0₽",
+                                )
+                                KitRow(
+                                    "платёж в последний месяц",
+                                    Modifier.testTag("loan-hint-last"),
+                                    value = rubText(shown.last) + "\u00A0₽",
+                                )
+                            }
+                            KitRow("закроется примерно в", Modifier.testTag("loan-hint-end"), value = end)
+                            KitRow("переплата", Modifier.testTag("loan-hint-interest"), value = rubText(shown.over) + "\u00A0₽")
+                        }
+                        val problem = shown.problem
+                        if (problem != null) {
+                            Text(
+                                problem,
+                                Modifier.fillMaxWidth().testTag("loan-hint-problem"),
+                                color = Kit.Warn,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
                     } else {
-                        KitLabel(
-                            "Выплачено " + rubText(amountNow - restNow) + "\u00A0₽ из " + rubText(amountNow) + "\u00A0₽.",
-                        )
+                        KitLabel("Введите остаток и ставку: покажу месяц закрытия и переплату.")
+                    }
+
+                    LoanField("Исходная сумма кредита, можно пусто", amountText, "loan-amount") { amountText = it }
+                    if (old?.closedOn != null) LoanField("Дата закрытия из старой версии", closedText, "loan-closed") { closedText = it }
+                    if (old?.closedOn != null) KitLabel("Если кредит действует, очистите дату закрытия.")
+
+                    if (restNow != null && amountNow != null) {
+                        if (restNow > amountNow) {
+                            Text(
+                                "Остаток больше исходной суммы. Проверьте числа: возможно, сумма введена с ошибкой.",
+                                Modifier.fillMaxWidth().testTag("loan-check-hint"),
+                                color = Kit.Warn,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        } else {
+                            KitLabel(
+                                "Выплачено " + rubText(amountNow - restNow) + "\u00A0₽ из " + rubText(amountNow) + "\u00A0₽.",
+                            )
+                        }
                     }
                 }
-
                 error?.let {
                     Text(
                         it,
@@ -803,238 +801,226 @@ private fun LoanForm(
                 ) { save() }
 
                 if (old != null) {
-                    KitTitle("История условий")
-                    KitRow(
-                        "с начала учёта",
-                        value = termLine(old.rateBp, old.payment, old.kind),
-                    )
-                    old.terms.sortedBy { it.from }.forEach { term ->
+                    com.wolfpaw.consigliere.ui.kit.RevealSection("Ставка и платёж с даты", "loan-more-terms", initial = false) {
                         KitRow(
-                            "с " + dateText(term.from),
-                            Modifier.testTag("loan-term-" + dateText(term.from)),
-                            value = termLine(term.rateBp, term.payment, old.kind),
+                            "с начала учёта",
+                            value = termLine(old.rateBp, old.payment, old.kind),
                         )
-                    }
-                    KitLabel(
-                        "История только дописывается: запись действует со своей даты, прошлые месяцы " +
-                            "не пересчитываются.",
-                    )
-                    LoanField("С какой даты", termsDate, "loan-terms-date") { termsDate = it }
-                    if (old.kind == PaymentKind.DIFFERENTIATED) {
-                        LoanField("Ставка, %", termsRate, "loan-terms-rate") { termsRate = it }
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            LoanField("Ставка, %", termsRate, "loan-terms-rate", Modifier.weight(1f)) { termsRate = it }
-                            LoanField("Платёж", termsPayment, "loan-terms-payment", Modifier.weight(1f)) {
-                                termsPayment = it
-                            }
-                        }
-                    }
-                    termsMessage?.let {
-                        Text(
-                            it,
-                            Modifier.fillMaxWidth().testTag("loan-terms-message"),
-                            color = if (termsOk) Kit.Green else Kit.Warn,
-                            fontSize = KitType.Label.sp,
-                            lineHeight = 18.sp,
-                        )
-                    }
-                    KitQuietButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add")) { addTerms() }
-
-                    KitTitle("История прочих условий с даты")
-                    KitLabel(
-                        "День платежа, вид платежа, срок, день и минимум досрочки, ипотека. " +
-                            "Ставка и платёж меняются записью выше. Пустое поле значит «не менять».",
-                    )
-                    old.changes.sortedBy { it.from }.forEach { ch ->
-                        val parts = ArrayList<String>()
-                        ch.day?.let { parts += "день платежа " + it }
-                        ch.kind?.let { parts += paymentKindLabel(it) }
-                        ch.termMonths?.let { parts += "срок " + it + " мес" }
-                        ch.prepayDay?.let { parts += "день досрочки " + it }
-                        ch.prepayMinimum?.let { parts += "минимум досрочки " + rubText(it) + " ₽" }
-                        ch.mortgage?.let { parts += if (it) "ипотека" else "не ипотека" }
-                        KitRow("с " + dateText(ch.from), value = parts.joinToString(", "))
-                    }
-                    LoanField("С какой даты", loanHistDate, "loan-hist-date") { loanHistDate = it }
-                    LoanField("Новый день платежа, можно пусто", loanHistDay, "loan-hist-day") { loanHistDay = it }
-                    ChoiceChips(
-                        options = listOf<PaymentKind?>(null, PaymentKind.ANNUITY, PaymentKind.DIFFERENTIATED),
-                        selected = loanHistKind,
-                        label = { it?.let { k -> paymentKindLabel(k) } ?: "Вид не менять" },
-                        tag = { "loan-hist-kind-" + (it?.name?.lowercase() ?: "keep") },
-                        onPick = { loanHistKind = it },
-                    )
-                    LoanField("Новый срок в месяцах, можно пусто", loanHistTerm, "loan-hist-term") { loanHistTerm = it }
-                    LoanField("Новый день досрочки, можно пусто", loanHistPrepayDay, "loan-hist-prepay-day") { loanHistPrepayDay = it }
-                    LoanField("Новый минимум досрочки, ₽, можно пусто", loanHistPrepayMin, "loan-hist-prepay-min") { loanHistPrepayMin = it }
-                    ChoiceChips(
-                        options = listOf<Boolean?>(null, true, false),
-                        selected = loanHistMortgage,
-                        label = { when (it) { null -> "Ипотека не менять"; true -> "Ипотека"; false -> "Не ипотека" } },
-                        tag = { "loan-hist-mortgage-" + (it?.toString() ?: "keep") },
-                        onPick = { loanHistMortgage = it },
-                    )
-                    loanHistMsg?.let {
-                        Text(
-                            it,
-                            Modifier.fillMaxWidth().testTag("loan-hist-msg"),
-                            color = if (loanHistOk) Kit.Green else Kit.Warn,
-                            fontSize = KitType.Label.sp,
-                            lineHeight = 18.sp,
-                        )
-                    }
-                    KitQuietButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-hist-save")) {
-                        val from = parseDateText(loanHistDate)
-                        val last = old.changes.maxOfOrNull { it.from } ?: old.issuedOn
-                        val any = loanHistDay.isNotBlank() || loanHistKind != null || loanHistTerm.isNotBlank() ||
-                            loanHistPrepayDay.isNotBlank() || loanHistPrepayMin.isNotBlank() || loanHistMortgage != null
-                        when {
-                            from == null -> {
-                                loanHistOk = false
-                                loanHistMsg = "Дата не распознана. Пишите так: 25.01.2027."
-                            }
-                            last != null && from <= last -> {
-                                loanHistOk = false
-                                loanHistMsg = "История только дописывается: дата должна быть позже " + dateText(last) + "."
-                            }
-                            !any -> {
-                                loanHistOk = false
-                                loanHistMsg = "Заполните хотя бы одно новое значение."
-                            }
-                            else -> {
-                                var problem: String? = null
-                                val dayV = if (loanHistDay.isBlank()) null else loanHistDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
-                                    if (it == null) problem = "День платежа от 1 до 31."
-                                }
-                                val termV = if (loanHistTerm.isBlank()) null else loanHistTerm.trim().toIntOrNull()?.takeIf { it in 1..600 }.also {
-                                    if (it == null) problem = "Срок от 1 до 600 месяцев."
-                                }
-                                val prepayDayV = if (loanHistPrepayDay.isBlank()) null else loanHistPrepayDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
-                                    if (it == null) problem = "День досрочки от 1 до 31."
-                                }
-                                val prepayMinV = if (loanHistPrepayMin.isBlank()) null else parseRubText(loanHistPrepayMin).also {
-                                    if (it == null) problem = "Минимальная досрочка не разобрана."
-                                }
-                                if (problem != null) {
-                                    loanHistOk = false
-                                    loanHistMsg = problem
-                                } else {
-                                    val change = LoanChange(
-                                        from = from, day = dayV, kind = loanHistKind, termMonths = termV,
-                                        prepayDay = prepayDayV, prepayMinimum = prepayMinV, mortgage = loanHistMortgage,
-                                    )
-                                    state.edit { p ->
-                                        p.copy(loans = p.loans.map { l -> if (l.id == old.id) l.withLoanChange(change) else l })
-                                    }
-                                    loanHistDate = ""
-                                    loanHistDay = ""
-                                    loanHistKind = null
-                                    loanHistTerm = ""
-                                    loanHistPrepayDay = ""
-                                    loanHistPrepayMin = ""
-                                    loanHistMortgage = null
-                                    loanHistOk = true
-                                    loanHistMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
-                                }
-                            }
-                        }
-                    }
-
-                    KitTitle("Отсрочка платежа")
-                    KitLabel(skipMonthRule(loanPaymentNow(old, state.asOf)))
-                    old.skipMonths.sorted().forEach { month ->
-                        val past = month < state.asOf.ym
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        old.terms.sortedBy { it.from }.forEach { term ->
                             KitRow(
-                                skipMonthTitle(month),
-                                Modifier.weight(1f).testTag("loan-skip-" + month.y + "-" + month.m),
-                                value = if (past) "прожитый месяц" else null,
+                                "с " + dateText(term.from),
+                                Modifier.testTag("loan-term-" + dateText(term.from)),
+                                value = termLine(term.rateBp, term.payment, old.kind),
                             )
-                            if (!past) {
-                                KitButton(
-                                    "Убрать",
-                                    Modifier.testTag("loan-skip-remove-" + month.y + "-" + month.m),
-                                    secondary = true,
-                                    small = true,
-                                ) { removeSkip(month) }
+                        }
+                        KitLabel(
+                            "История только дописывается: запись действует со своей даты, прошлые месяцы " +
+                                "не пересчитываются.",
+                        )
+                        LoanField("С какой даты", termsDate, "loan-terms-date") { termsDate = it }
+                        if (old.kind == PaymentKind.DIFFERENTIATED) {
+                            LoanField("Ставка, %", termsRate, "loan-terms-rate") { termsRate = it }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                LoanField("Ставка, %", termsRate, "loan-terms-rate", Modifier.weight(1f)) { termsRate = it }
+                                LoanField("Платёж", termsPayment, "loan-terms-payment", Modifier.weight(1f)) {
+                                    termsPayment = it
+                                }
+                            }
+                        }
+                        termsMessage?.let {
+                            Text(
+                                it,
+                                Modifier.fillMaxWidth().testTag("loan-terms-message"),
+                                color = if (termsOk) Kit.Green else Kit.Warn,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                        KitQuietButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-terms-add")) { addTerms() }
+                    }
+                    com.wolfpaw.consigliere.ui.kit.RevealSection("Изменения договора", "loan-more-history", initial = false) {
+                        KitLabel(
+                            "Заполните только изменившиеся поля. " +
+                                "Ставка и платёж меняются отдельно.",
+                        )
+                        old.changes.sortedBy { it.from }.forEach { ch ->
+                            val parts = ArrayList<String>()
+                            ch.day?.let { parts += "день платежа " + it }
+                            ch.kind?.let { parts += paymentKindLabel(it) }
+                            ch.termMonths?.let { parts += "срок " + it + " мес" }
+                            ch.prepayDay?.let { parts += "день досрочки " + it }
+                            ch.prepayMinimum?.let { parts += "минимум досрочки " + rubText(it) + " ₽" }
+                            ch.mortgage?.let { parts += if (it) "ипотека" else "не ипотека" }
+                            KitRow("с " + dateText(ch.from), value = parts.joinToString(", "))
+                        }
+                        LoanField("С какой даты", loanHistDate, "loan-hist-date") { loanHistDate = it }
+                        LoanField("Новый день платежа", loanHistDay, "loan-hist-day") { loanHistDay = it }
+                        LoanField("Новый день досрочки, можно пусто", loanHistPrepayDay, "loan-hist-prepay-day") { loanHistPrepayDay = it }
+                        LoanField("Новый минимум досрочки, ₽, можно пусто", loanHistPrepayMin, "loan-hist-prepay-min") { loanHistPrepayMin = it }
+                        ChoiceChips(
+                            options = listOf<Boolean?>(null, true, false),
+                            selected = loanHistMortgage,
+                            label = { when (it) { null -> "Ипотека не менять"; true -> "Ипотека"; false -> "Не ипотека" } },
+                            tag = { "loan-hist-mortgage-" + (it?.toString() ?: "keep") },
+                            onPick = { loanHistMortgage = it },
+                        )
+                        loanHistMsg?.let {
+                            Text(
+                                it,
+                                Modifier.fillMaxWidth().testTag("loan-hist-msg"),
+                                color = if (loanHistOk) Kit.Green else Kit.Warn,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                        KitQuietButton("Добавить запись", Modifier.fillMaxWidth().testTag("loan-hist-save")) {
+                            val from = parseDateText(loanHistDate)
+                            val last = old.changes.maxOfOrNull { it.from } ?: old.issuedOn
+                            val any = loanHistDay.isNotBlank() ||
+                                loanHistPrepayDay.isNotBlank() || loanHistPrepayMin.isNotBlank() || loanHistMortgage != null
+                            when {
+                                from == null -> {
+                                    loanHistOk = false
+                                    loanHistMsg = "Дата не распознана. Пишите так: 25.01.2027."
+                                }
+                                last != null && from <= last -> {
+                                    loanHistOk = false
+                                    loanHistMsg = "История только дописывается: дата должна быть позже " + dateText(last) + "."
+                                }
+                                !any -> {
+                                    loanHistOk = false
+                                    loanHistMsg = "Заполните хотя бы одно новое значение."
+                                }
+                                else -> {
+                                    var problem: String? = null
+                                    val dayV = if (loanHistDay.isBlank()) null else loanHistDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
+                                        if (it == null) problem = "День платежа от 1 до 31."
+                                    }
+                                    val prepayDayV = if (loanHistPrepayDay.isBlank()) null else loanHistPrepayDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
+                                        if (it == null) problem = "День досрочки от 1 до 31."
+                                    }
+                                    val prepayMinV = if (loanHistPrepayMin.isBlank()) null else parseRubText(loanHistPrepayMin).also {
+                                        if (it == null) problem = "Минимальная досрочка не разобрана."
+                                    }
+                                    if (problem != null) {
+                                        loanHistOk = false
+                                        loanHistMsg = problem
+                                    } else {
+                                        val change = LoanChange(
+                                            from = from, day = dayV,
+                                            prepayDay = prepayDayV, prepayMinimum = prepayMinV, mortgage = loanHistMortgage,
+                                        )
+                                        state.edit { p ->
+                                            p.copy(loans = p.loans.map { l -> if (l.id == old.id) l.withLoanChange(change) else l })
+                                        }
+                                        loanHistDate = ""
+                                        loanHistDay = ""
+                                        loanHistPrepayDay = ""
+                                        loanHistPrepayMin = ""
+                                        loanHistMortgage = null
+                                        loanHistOk = true
+                                        loanHistMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                    }
+                                }
                             }
                         }
                     }
-                    LoanField("Месяц отсрочки, например 03.2027", skipText, "loan-skip-month") { skipText = it }
-                    KitQuietButton("Добавить месяц", Modifier.fillMaxWidth().testTag("loan-skip-add")) { addSkip() }
-                    skipMessage?.let {
-                        Text(
-                            it,
-                            Modifier.fillMaxWidth().testTag("loan-skip-message"),
-                            color = if (skipOk) Kit.Green else Kit.Warn,
-                            fontSize = KitType.Label.sp,
-                            lineHeight = 18.sp,
-                        )
-                    }
-
-                    // Льготный период, он же кредитные каникулы (решение владельца 28.11, `B-38`).
-                    // Начало и срок задаёт человек: по закону кредитные каникулы бывают до 36 месяцев,
-                    // поэтому срок ограничен, а не бесконечен.
-                    KitTitle("Льготный период")
-                    KitLabel(graceRule())
-                    val graceFrom = old.graceFrom
-                    val graceLen = old.graceMonths
-                    if (graceFrom != null && graceLen >= 1) {
-                        val graceOver = graceLastOf(graceFrom, graceLen) < state.asOf.ym
-                        KitLabel(
-                            graceLine(graceFrom, graceLen) + if (graceOver) " · прошёл" else "",
-                            Modifier.testTag("loan-grace-saved"),
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (!graceOver && graceFrom <= state.asOf.ym) {
-                                Box(Modifier.weight(1f)) {
-                                    KitButton(
-                                        "Закончить",
-                                        Modifier.testTag("loan-grace-end"),
-                                        secondary = true,
-                                        small = true,
-                                        fullWidth = true,
-                                    ) { endGrace() }
-                                }
-                            }
-                            if (graceFrom > state.asOf.ym) {
-                                Box(Modifier.weight(1f)) {
+                    com.wolfpaw.consigliere.ui.kit.RevealSection("Пропустить платёж", "loan-more-skip", initial = false) {
+                        KitLabel(skipMonthRule(loanPaymentNow(old, state.asOf)))
+                        old.skipMonths.sorted().forEach { month ->
+                            val past = month < state.asOf.ym
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KitRow(
+                                    skipMonthTitle(month),
+                                    Modifier.weight(1f).testTag("loan-skip-" + month.y + "-" + month.m),
+                                    value = if (past) "прожитый месяц" else null,
+                                )
+                                if (!past) {
                                     KitButton(
                                         "Убрать",
-                                        Modifier.testTag("loan-grace-remove"),
+                                        Modifier.testTag("loan-skip-remove-" + month.y + "-" + month.m),
                                         secondary = true,
                                         small = true,
-                                        fullWidth = true,
-                                    ) { removeGrace() }
+                                    ) { removeSkip(month) }
                                 }
                             }
                         }
-                    }
-                    LoanField("С какого месяца, например 03.2027", graceFromText, "loan-grace-from") {
-                        graceFromText = it
-                    }
-                    LoanField("Сколько месяцев", graceLenText, "loan-grace-months") { graceLenText = it }
-                    KitQuietButton("Записать период", Modifier.fillMaxWidth().testTag("loan-grace-add")) { setGrace() }
-                    graceMessage?.let {
-                        Text(
-                            it,
-                            Modifier.fillMaxWidth().testTag("loan-grace-message"),
-                            color = if (graceOk) Kit.Green else Kit.Warn,
-                            fontSize = KitType.Label.sp,
-                            lineHeight = 18.sp,
-                        )
-                    }
+                        LoanField("Месяц отсрочки, например 03.2027", skipText, "loan-skip-month") { skipText = it }
+                        KitQuietButton("Добавить месяц", Modifier.fillMaxWidth().testTag("loan-skip-add")) { addSkip() }
+                        skipMessage?.let {
+                            Text(
+                                it,
+                                Modifier.fillMaxWidth().testTag("loan-skip-message"),
+                                color = if (skipOk) Kit.Green else Kit.Warn,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
 
+                        // Льготный период, он же кредитные каникулы (решение владельца 28.11, `B-38`).
+                        // Начало и срок задаёт человек: по закону кредитные каникулы бывают до 36 месяцев,
+                        // поэтому срок ограничен, а не бесконечен.
+                    }
+                    com.wolfpaw.consigliere.ui.kit.RevealSection("Кредитные каникулы", "loan-more-grace", initial = false) {
+                        KitLabel(graceRule())
+                        val graceFrom = old.graceFrom
+                        val graceLen = old.graceMonths
+                        if (graceFrom != null && graceLen >= 1) {
+                            val graceOver = graceLastOf(graceFrom, graceLen) < state.asOf.ym
+                            KitLabel(
+                                graceLine(graceFrom, graceLen) + if (graceOver) " · прошёл" else "",
+                                Modifier.testTag("loan-grace-saved"),
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (!graceOver && graceFrom <= state.asOf.ym) {
+                                    Box(Modifier.weight(1f)) {
+                                        KitButton(
+                                            "Закончить",
+                                            Modifier.testTag("loan-grace-end"),
+                                            secondary = true,
+                                            small = true,
+                                            fullWidth = true,
+                                        ) { endGrace() }
+                                    }
+                                }
+                                if (graceFrom > state.asOf.ym) {
+                                    Box(Modifier.weight(1f)) {
+                                        KitButton(
+                                            "Убрать",
+                                            Modifier.testTag("loan-grace-remove"),
+                                            secondary = true,
+                                            small = true,
+                                            fullWidth = true,
+                                        ) { removeGrace() }
+                                    }
+                                }
+                            }
+                        }
+                        LoanField("С какого месяца, например 03.2027", graceFromText, "loan-grace-from") {
+                            graceFromText = it
+                        }
+                        LoanField("Сколько месяцев", graceLenText, "loan-grace-months") { graceLenText = it }
+                        KitQuietButton("Записать период", Modifier.fillMaxWidth().testTag("loan-grace-add")) { setGrace() }
+                        graceMessage?.let {
+                            Text(
+                                it,
+                                Modifier.fillMaxWidth().testTag("loan-grace-message"),
+                                color = if (graceOk) Kit.Green else Kit.Warn,
+                                fontSize = KitType.Label.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                    }
                     if (prepayLinks > 0) {
                         KitLabel(
                             "Кредит нельзя удалить: по нему запланировано разовых досрочек: " + prepayLinks +
@@ -1109,23 +1095,14 @@ internal fun payoffHint(
     if (kind == PaymentKind.DIFFERENTIATED && termMonths < 1) {
         return PayoffHint(null, Kop(0), "Введите срок: без него дифференцированный платёж не считается.")
     }
-    val graceEnd = if (graceFrom != null && graceMonths >= 1) graceLastOf(graceFrom, graceMonths) else null
-    val paused = skipMonths.any { it >= from } || (graceEnd != null && graceEnd >= from)
-    if (paused) {
-        return PayoffHint(
-            end = null,
-            over = Kop(0),
-            problem = "Отсрочка платежа и льготный период не входят в чистый расчёт: " +
-                "срок и переплата не показаны.",
-        )
-    }
     if (balance.v <= 0L) {
         return PayoffHint(monthTitle(from.m) + " " + from.y, Kop(0), null, payment, payment)
     }
     val probe = com.wolfpaw.consigliere.core.finance.financeLoanProbe(
         Loan(id = com.wolfpaw.consigliere.core.model.LoanId("probe"), name = "Проба",
             balance = balance, rateBp = rateBp, payment = payment, day = day.coerceIn(1, 31),
-            termMonths = termMonths, kind = kind, startsOn = startsOn),
+            termMonths = termMonths, kind = kind, startsOn = startsOn,
+            skipMonths = skipMonths, graceFrom = graceFrom, graceMonths = graceMonths),
         from,
     )
     val monthInterest = probe.firstInterest

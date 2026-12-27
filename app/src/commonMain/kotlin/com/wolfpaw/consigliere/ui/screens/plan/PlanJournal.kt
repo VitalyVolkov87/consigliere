@@ -166,9 +166,9 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                KitButton("‹", enabled = index > 0 && cell == null, description = "Предыдущий месяц") { onSelect(ym.prev()) }
+                KitButton("‹", secondary = true, enabled = index > 0 && cell == null, description = "Предыдущий месяц") { onSelect(ym.prev()) }
                 KitTitle(monthTitle(ym.m).replaceFirstChar { it.uppercase() } + " " + ym.y)
-                KitButton("›", enabled = index < base.months.lastIndex && cell == null, description = "Следующий месяц") { onSelect(ym.next()) }
+                KitButton("›", secondary = true, enabled = index < base.months.lastIndex && cell == null, description = "Следующий месяц") { onSelect(ym.next()) }
             }
             key(ym, cell, changes) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding(),
@@ -180,6 +180,7 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
                         if (index > 0) KitButton("Текущий месяц", secondary = true, small = true) {
                             onSelect(base.months.first().ym)
                         }
+                        base.notices.forEach { KitLabel(it, color = Kit.Warn) }
                         JournalOverview(base, index, onSelect, changes) { changes = !changes }
                         if (changes) {
                             val cells = remember(base, profile, ym) { journalCells(profile, base, ym) }
@@ -226,18 +227,24 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
                                 }
                             }
                         }
-                        KitTitle("По дням")
+                        com.wolfpaw.consigliere.ui.kit.RevealSection("Платежи по дням", "journal-days") {
                         base.calendar.ofMonth(ym).filter { it.amount.v != 0L }.sortedBy { it.date }.forEach {
                             JournalLine(it.date.d.toString() + " · " + it.title.ifBlank {
                                 if (it.amount.v < 0) "Списание" else "Поступление"
                             }, it.amount)
                         }
-                        base.months[index].journal.loans.forEach { loan ->
+                        }
+                        val loans = base.months[index].journal.loans
+                        if (loans.isNotEmpty()) com.wolfpaw.consigliere.ui.kit.RevealSection(
+                            "График кредитов", "journal-contracts", loans.size.toString()
+                        ) {
+                        loans.forEach { loan ->
                             KitTitle(loan.name)
                             JournalLine("Платёж", loan.payment)
                             JournalLine("Из него проценты", loan.interest)
                             JournalLine("Досрочно", loan.early)
                             JournalLine("Долг на конец", loan.closing)
+                        }
                         }
                     }
                     Spacer(Modifier.height(32.dp))
@@ -290,7 +297,7 @@ private fun JournalOverview(s: FinanceSnapshot, index: Int, onSelect: (YearMonth
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KitButton("Все месяцы", Modifier.weight(1f).testTag("journal-months"), small = true, secondary = true) { all = true }
-        KitButton(if (changes) "Свернуть" else "Правки", Modifier.weight(1f).testTag("journal-edit"), small = true) { showChanges() }
+        KitButton(if (changes) "Свернуть" else "Изменить месяц", Modifier.weight(1f).testTag("journal-edit"), small = true) { showChanges() }
     }
 }
 
@@ -336,7 +343,19 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
     val f = r.flows
     val j = month.journal
     var details by remember(month.ym) { mutableStateOf(false) }
+    com.wolfpaw.consigliere.ui.kit.OverviewPanel("На конец месяца", rubAmount(r.closing),
+        "На начало " + rubAmount(r.opening) + "  ·  Изменение " +
+            (if (r.delta.v > 0) "+" else "") + rubAmount(r.delta), r.closing.v < 0L)
     KitCard {
+        JournalLine("Доходы", r.income)
+        JournalLine("Платежи", r.payments)
+        JournalLine("На жизнь со своих счетов", r.cashForLife)
+        if (r.over.v > 0L) KitLabel("Бюджет превышен на " + rubAmount(r.over) + ". Это уже учтено в остатке.", color = Kit.Warn)
+        if (r.correction.v != 0L) JournalLine("Поправка по сверке", r.correction)
+        if (r.borrowed.v != 0L) JournalLine("Получено в долг", r.borrowed)
+        if (r.savingsTransfer.v != 0L) JournalLine("Переводы по накоплениям", r.savingsTransfer)
+    }
+    com.wolfpaw.consigliere.ui.kit.RevealSection("Из чего сложился остаток", "journal-equation") {
         JournalLine("На начало", r.opening)
         if (f.salary.v > 0) JournalLine("+ Выплаты по работе", f.salary)
         if (f.other.v > 0) JournalLine("+ Другие доходы", f.other)
@@ -364,20 +383,21 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
         }
     }
     KitCard {
-        JournalLine("На жизнь выделено", r.cap)
+        KitTitle("Бюджет на жизнь")
+        JournalLine("Выделено", r.cap)
         JournalLine("Потрачено", j.spent)
         if (j.planned.v != 0L) JournalLine("Занято по плану", j.planned)
         if (r.financed.v > 0L) JournalLine("В том числе в долг", r.financed)
         val routed = if (index == 0) snapshot.cardAllowances() else emptyMap()
         if (routed.isNotEmpty()) {
-            JournalLine("Другими способами за месяц", r.left)
+            JournalLine("Со своих счетов", r.left)
             for (card in snapshot.cards) {
                 val amount = routed[card.id] ?: continue
                 JournalLine("Карта «" + card.name + "»", amount)
             }
         }
         JournalLine("Осталось на жизнь", if (index == 0) snapshot.monthForPurchases ?: r.left else r.left, true)
-        KitRow("Как рассчитано", value = if (details) "Свернуть" else "Подробнее",
+        KitRow("Как рассчитано",
             expanded = details, onClick = { details = !details })
         if (details) {
             val b = r.bound

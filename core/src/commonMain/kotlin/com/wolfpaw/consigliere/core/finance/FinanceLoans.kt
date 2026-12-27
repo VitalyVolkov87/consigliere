@@ -160,13 +160,10 @@ internal fun profileLoans(
         }
         if (loan.terms.any { it.payment.v < 0L }) bad("отрицательный платёж в истории")
         if (loan.terms.any { it.rateBp.v < 0 }) bad("отрицательная ставка в истории")
-        if (loan.skipMonths.isNotEmpty()) bad("отсрочка платежа не входит в срез")
-        if (loan.graceFrom != null || loan.graceMonths != 0) bad("кредитные каникулы не входят в срез")
         if (loan.closedOn != null) bad("закрытие рефинансированием не входит в срез")
         for (change in loan.changes) {
-            val other = change.day != null || change.kind != null || change.termMonths != null ||
-                change.graceFrom != null || change.graceMonths != null || change.prepayEffect != null ||
-                change.mortgage != null || change.view != null || change.skipMonths != null
+            if (change.day != null && change.day !in 1..31) bad("день платежа от 1 до 31")
+            val other = change.kind != null || change.termMonths != null || change.prepayEffect != null
             if (other) bad("история изменений условий не входит в срез")
             if (change.prepayDay != null && change.prepayDay !in 0..31) {
                 bad("история изменений: свой день досрочки вне месяца")

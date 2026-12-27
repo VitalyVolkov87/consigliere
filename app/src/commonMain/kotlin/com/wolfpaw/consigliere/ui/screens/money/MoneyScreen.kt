@@ -472,6 +472,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 item { CopyNotice(name) { state.promoteBackup() } }
             }
             item {
+                snapshot?.notices?.forEach { note ->
+                    KitCard { KitLabel(note, color = Kit.Warn) }
+                }
                 LifeCard(
                     now = now,
                     sel = sel,
@@ -2238,40 +2241,7 @@ private fun PlanBoundaryLine() {
 
 @Composable
 private fun EmptyMoney(state: AppState, snapshot: com.wolfpaw.consigliere.core.finance.FinanceSnapshot?, ym: com.wolfpaw.consigliere.core.YearMonth) {
-    val blocked = snapshot?.gaps?.firstOrNull { it.blocking }
-    val reason = blocked?.detail?.takeIf { it.isNotBlank() }?.replace('\u2014', '-')
-        ?: blocked?.code?.name
-    Column(Modifier.fillMaxSize().padding(Kit.ScreenPad), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-        KitTitle("Пока нечего считать")
-        if (!state.hasProfile) {
-            KitLabel("Задайте точку отсчёта и сколько денег сейчас: остальное приложение посчитает само.")
-            KitButton("Настроить", Modifier.testTag("money-setup")) { state.openWizard() }
-        } else if (reason != null) {
-            KitLabel("Профиль на месте, расчёт недоступен: " + reason)
-            KitLabel("Поправьте данные профиля: мастер настройки их не чинит и не заменяет.")
-            KitButton(
-                "Открыть Данные",
-                Modifier.fillMaxWidth().testTag("money-empty-data"),
-                fullWidth = true,
-            ) { state.tab = Tab.DATA }
-        } else {
-            KitLabel("В расчётном окне " + monthTitle(ym.m) + " " + ym.y + " нет данных. Профиль на месте.")
-            KitButton(
-                "Сегодня",
-                Modifier.fillMaxWidth().testTag("money-empty-today"),
-                fullWidth = true,
-            ) {
-                state.monthShift = 0
-                state.moneyPart = null
-            }
-            KitButton(
-                "Открыть Данные",
-                Modifier.fillMaxWidth().testTag("money-empty-data"),
-                secondary = true,
-                fullWidth = true,
-            ) { state.tab = Tab.DATA }
-        }
-    }
+    com.wolfpaw.consigliere.ui.screens.data.ProfileReview(state, snapshot, ym)
 }
 
 /**

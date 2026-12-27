@@ -1155,7 +1155,10 @@ internal fun projectFinance(
             val moved = FinanceLedger.movesIn(movesByAccount[a.id.v].orEmpty(), last.date, day)
             return Kop(last.balance.v + moved)
         }
-        if (!allowOpeningBalance) return null
+        val autoCash = a.id == com.wolfpaw.consigliere.core.model.CASH_ACCOUNT_ID &&
+            profile.observations.none { it.account == a.id }
+        if (!allowOpeningBalance && !autoCash && a.openedOn == null) return null
+        if (!allowOpeningBalance && !autoCash && a.openedOn?.let { it < walkStart.first } == true) return null
         val base = when {
             !singleAccount -> a.balance.v
             a.savings -> if (a.balance.v != 0L) a.balance.v else profile.startMoney.v
@@ -1214,10 +1217,8 @@ internal fun projectFinance(
     // как покупка без счёта внутри окна уменьшает покупку месяца.
     val opening = Kop(openingSum + pastUnbound.sumOf { it.amount.v })
     val onAccounts = Kop(onSum)
-    if (onAccounts.v < 0L) {
-        gap(FinanceGapCode.ON_ACCOUNTS_NEGATIVE, "свои деньги на $asOf: ${onAccounts.v}")
-    }
-    if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
+    // Отрицательный остаток известен. Он уменьшает доступность и переходит
+    // в следующие месяцы так же, как любой другой остаток.
 
     val plannedSpends = HashMap<YearMonth, List<FinancePlannedSpend>>()
     for ((ym, list) in oneOffs.filter { it.kind == OneOffKind.SPEND }.groupBy { it.date.ym }) {

@@ -17,6 +17,7 @@ import com.wolfpaw.consigliere.core.model.PrepayEffect
  */
 internal fun financeLoanRule(loan: Loan): FinanceCalendarLoan = FinanceCalendarLoan(
     id = loan.id.v,
+    contract = loan,
     balance = loan.balance,
     rateBp = loan.rateBp.v,
     payment = loan.payment,

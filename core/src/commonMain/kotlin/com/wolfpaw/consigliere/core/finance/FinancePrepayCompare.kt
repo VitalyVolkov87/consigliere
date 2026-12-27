@@ -88,9 +88,9 @@ fun financePrepayOutcome(snapshot: FinanceSnapshot): FinancePrepayOutcome {
  */
 fun financePrepayCompare(profile: Profile, asOf: Date): FinancePrepayCompare? {
     if (profile.loans.isEmpty()) return null
-    val engine = FinanceEngine(FinanceWindow(months = FINANCE_PREPAY_COMPARE_MONTHS))
     fun outcome(p: Profile): FinancePrepayOutcome? {
-        val snapshot = engine.calculate(p, asOf)
+        val snapshot = FinanceBook.calculate(p, asOf).full
+        if (snapshot.window.months != FINANCE_PREPAY_COMPARE_MONTHS) return null
         return if (snapshot.blocked) null else financePrepayOutcome(snapshot)
     }
     val now = outcome(profile) ?: return null

@@ -245,8 +245,9 @@ internal fun MonthMoneyCard(
     val first = plan.firstOrNull { it >= nowYm } ?: plan.first()
     val last = plan.last()
 
+    var editing by remember(month.ym) { mutableStateOf(false) }
     KitCard(Modifier.testTag("goals-month-money")) {
-        BlockHead("Деньги месяца", KitIcon.CASH)
+
 
         // Месяц выбирается шагами: текст «03.2027» человек разбирал с ошибками (слова владельца 09.12).
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -270,12 +271,21 @@ internal fun MonthMoneyCard(
             ) { onMonth(stepMonth(plan, nowYm, month.ym, 1)) }
         }
 
+        val row = month.row
+        val goals = row.flows.early + row.flows.goals
+        com.wolfpaw.consigliere.ui.kit.OverviewPanel(
+            "На цели и досрочные платежи", rubText(goals) + " ₽",
+            "На жизнь в этом месяце  " + rubText(row.cap) + " ₽")
+        if (row.flows.early.v > 0) KitRow("Досрочно", value = rubText(row.flows.early) + " ₽")
+        if (row.flows.goals.v > 0) KitRow("Другие цели", value = rubText(row.flows.goals) + " ₽")
+        KitRow("Изменить распределение", expanded = editing, onClick = { editing = !editing })
+        if (editing) {
         KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + "\u00A0₽")
         KitRow("Обязательные", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + "\u00A0₽")
-        KitRow("До жизни и целей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + "\u00A0₽")
-        KitLabel("Свободно это доходы минус обязательные. Взносы в цели сюда не входят: это и есть распределение.")
+        KitRow("После обязательных платежей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + "\u00A0₽")
+        KitLabel("Это разница доходов и обязательных платежей за месяц. Бюджет учитывает также остаток и будущие платежи.")
 
-        KitLabel("Закреплено одно число, второе меняется по месяцам.", color = Kit.Text)
+        KitLabel("Выберите, какую сумму задать вручную. Вторую рассчитает приложение.", color = Kit.Text)
         KitChipFlow(Modifier.testTag("goals-pin-side")) {
             PinnedSide.entries.forEach { entry ->
                 KitChip(
@@ -353,6 +363,7 @@ internal fun MonthMoneyCard(
             secondary = true,
             fullWidth = true,
         ) { onStrategy() }
-        KitRow("Что делать с освободившимися деньгами", onClick = onRemainder)
+        KitRow("Куда направить остаток", onClick = onRemainder)
+        }
     }
 }

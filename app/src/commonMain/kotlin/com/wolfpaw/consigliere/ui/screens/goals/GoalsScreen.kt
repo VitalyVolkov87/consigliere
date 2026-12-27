@@ -119,9 +119,9 @@ fun GoalsScreen(state: AppState) {
         return
     }
     // Договор кредита открывается из дороги (3.13) и ведёт в рефинансирование с уже выбранным кредитом.
-    var refinance by remember { mutableStateOf<LoanId?>(null) }
-    if (refinance != null) {
-        RefinanceSheet(state, refinance) { refinance = null }
+    var contractId by remember { mutableStateOf<LoanId?>(null) }
+    if (contractId != null) {
+        com.wolfpaw.consigliere.ui.screens.data.LoansSheet(state, { contractId = null }, contractId?.v)
         return
     }
     val profile = state.profile
@@ -180,8 +180,8 @@ fun GoalsScreen(state: AppState) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Kit.ScreenPad),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
     ) {
-        CapitalCard(capital, nowYm)
-        ForecastCard(capital)
+        KitTitle("Цели")
+        snapshot.notices.forEach { KitLabel(it, color = Kit.Warn) }
         MonthMoneyCard(
             state = state,
             nowYm = nowYm,
@@ -192,17 +192,17 @@ fun GoalsScreen(state: AppState) {
         )
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel("Порядок целей", Modifier.weight(1f))
+            SectionLabel("Приоритеты", Modifier.weight(1f))
             KitQuietButton(
                 "Изменить",
                 Modifier.testTag("goals-order-open"),
-                description = "Порядок целей: поднять и опустить ступени, убрать из ленты",
+                description = "Изменить порядок распределения денег",
             ) { orderSheet = true }
         }
         if (road.isEmpty()) {
             KitCard(Modifier.testTag("goals-road-empty")) {
-                KitLabel("На дороге пока пусто.")
-                KitLabel("Добавьте цель кнопкой ниже: активные цели идут по порядку ленты.")
+                KitTitle("На что копить?")
+                KitLabel("Сначала деньги идут на первую цель. Когда она достигнута, остаток переходит к следующей.")
             }
         }
         road.forEach { item ->
@@ -230,7 +230,7 @@ fun GoalsScreen(state: AppState) {
                         prepayMonth = prepayMonth,
                         on = state.asOf,
                         schedule = remember(snapshot) { snapshot.loanExecution() },
-                        onRefinance = { refinance = it },
+                        onContract = { contractId = it },
                         onOpen = { queueSheet = item.queue },
                     )
                 }
@@ -264,12 +264,16 @@ fun GoalsScreen(state: AppState) {
         // Настроенные или готовые к настройке цели, которых нет в ленте (схема 59).
         val hasInactive = cushionInactive || savingsInactive || inactiveQueues.isNotEmpty() ||
             inactiveGoals.isNotEmpty() || unqueued.isNotEmpty()
-        if (hasInactive) {
-            SectionLabel("Не в ленте")
+        AddGoalButton { addSheet = true }
+        var inactiveOpen by remember { mutableStateOf(false) }
+        if (hasInactive) KitCard {
+            KitRow("Вне плана", expanded = inactiveOpen, onClick = { inactiveOpen = !inactiveOpen })
+        }
+        if (hasInactive && inactiveOpen) {
             if (cushionInactive) {
                 InactiveRow(
                     title = "Подушка на " + profile.cushionMonths + " " + goalMonthsWord(profile.cushionMonths),
-                    subtitle = "обязательные и жизнь за срок, открыть и добавить в ленту",
+                    subtitle = "обязательные и жизнь за срок, включить в план",
                     tag = "inactive-cushion",
                 ) { cushionSheet = true }
             }
@@ -277,21 +281,21 @@ fun GoalsScreen(state: AppState) {
                 InactiveRow(
                     title = q.name,
                     subtitle = "досрочное погашение, " + q.loans.size + " " + loansWord(q.loans.size) +
-                        ", открыть и добавить в ленту",
+                        ", включить в план",
                     tag = "inactive-queue-" + q.id,
                 ) { queueSheet = q }
             }
             inactiveGoals.forEach { g ->
                 InactiveRow(
                     title = g.name,
-                    subtitle = "цель на деньги, открыть и добавить в ленту",
+                    subtitle = "цель на деньги, включить в план",
                     tag = "inactive-goal-" + g.id.v,
                 ) { openGoal(g) }
             }
             if (savingsInactive) {
                 InactiveRow(
                     title = "Накопления",
-                    subtitle = "счета с галочкой, цель и срок, открыть и добавить в ленту",
+                    subtitle = "отдельные счета и срок, включить в план",
                     tag = "inactive-savings",
                 ) { savingsSheet = true }
             }
@@ -304,7 +308,15 @@ fun GoalsScreen(state: AppState) {
             }
         }
 
-        AddGoalButton { addSheet = true }
+        var forecast by remember { mutableStateOf(false) }
+        KitCard {
+            KitRow("Капитал и прогноз", expanded = forecast, onClick = { forecast = !forecast })
+        }
+        if (forecast) {
+            CapitalCard(capital, nowYm)
+            ForecastCard(capital)
+        }
+
     }
 
     if (goalsSheet) GoalsSheet(
@@ -363,7 +375,7 @@ fun GoalsScreen(state: AppState) {
             prepayMonth = prepayMonth,
             schedule = remember(snapshot) { snapshot.loanExecution() },
             onOpen = { debtsSheet = false; prepay = true },
-            onRefinance = { debtsSheet = false; refinance = it },
+            onContract = { debtsSheet = false; contractId = it },
             title = "Кредиты вне целей",
             noteOverride = "в цели досрочного погашения не входят: деньги целей сюда не идут, платежи по графику",
         )
@@ -408,10 +420,10 @@ private fun AddGoalSheet(
 ) {
     ExplainSheet("Добавить цель", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            KitLabel("Выберите, какую цель добавить в ленту.")
+            KitLabel("Куда направить деньги?")
             InactiveRow(
                 "Цель на деньги",
-                "сумма и срок, копит из суммы на цели по порядку ленты",
+                "задайте сумму и срок",
                 "add-goal-money",
             ) { onMoney() }
             InactiveRow(
@@ -426,7 +438,7 @@ private fun AddGoalSheet(
             ) { onCushion() }
             InactiveRow(
                 "Накопления",
-                "счета с галочкой, цель и срок",
+                "отдельные счета и срок",
                 "add-goal-savings",
             ) { onSavings() }
         }
@@ -436,27 +448,7 @@ private fun AddGoalSheet(
 /** Профиля нет или плана нет: говорим об этом словами и даём один путь дальше. */
 @Composable
 private fun GoalsEmpty(state: AppState, snapshot: FinanceSnapshot? = null) {
-    Column(
-        Modifier.fillMaxSize().padding(Kit.ScreenPad),
-        verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
-    ) {
-        KitTitle("Пока нечего считать")
-        val reason = snapshot?.gaps?.firstOrNull()?.detail
-            ?.takeIf { it.isNotBlank() }?.replace('\u2014', '-')
-        if (state.hasProfile) {
-            KitLabel(
-                if (reason != null) "Профиль на месте, снимок не посчитан: " + reason
-                else "Дорога целей появится, когда будет точка отсчёта и деньги на начало. Профиль на месте.",
-            )
-            KitButton("Открыть Данные", Modifier.testTag("goals-setup"), fullWidth = true) { state.openDataTab() }
-        } else {
-            KitLabel(
-                if (reason != null) "Снимок не посчитан: " + reason
-                else "Дорога целей появится, когда будет точка отсчёта и деньги на начало.",
-            )
-            KitButton("Настроить", Modifier.testTag("goals-setup")) { state.openWizard() }
-        }
-    }
+    com.wolfpaw.consigliere.ui.screens.data.ProfileReview(state, snapshot)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -671,7 +663,7 @@ private fun QueueBlock(
     prepayMonth: Map<LoanId, Kop>,
     on: Date,
     schedule: List<FinanceLoanScheduleRow>,
-    onRefinance: (LoanId) -> Unit,
+    onContract: (LoanId) -> Unit,
     onOpen: () -> Unit,
 ) {
     // Раскрыт один договор за раз, как в общей карточке долгов: строка кредита открывает
@@ -713,7 +705,7 @@ private fun QueueBlock(
                 onClick = { openKey = if (open) null else line.key },
             )
             if (open) {
-                DebtDetail(line, on, schedule, onRefinance = onRefinance)
+                DebtDetail(line, on, schedule, onContract = onContract)
             }
         }
         MoneyRow(
@@ -749,7 +741,7 @@ private fun DebtsBlock(
     prepayMonth: Map<LoanId, Kop>,
     schedule: List<FinanceLoanScheduleRow>,
     onOpen: () -> Unit,
-    onRefinance: (LoanId) -> Unit,
+    onContract: (LoanId) -> Unit,
     /** Заголовок и подпись меняются, когда карточка показывает только кредиты вне групп (`B-403`). */
     title: String = "Погасить кредиты",
     noteOverride: String? = null,
@@ -837,7 +829,7 @@ private fun DebtsBlock(
                 onClick = { openKey = if (open) null else line.key },
             )
             if (open) {
-                DebtDetail(line, on, schedule, onRefinance = onRefinance)
+                DebtDetail(line, on, schedule, onContract = onContract)
             }
         }
         if (lines.size > 1) {
@@ -1022,7 +1014,7 @@ private fun DebtDetail(
     line: DebtLine,
     on: Date,
     schedule: List<FinanceLoanScheduleRow>,
-    onRefinance: (LoanId) -> Unit,
+    onContract: (LoanId) -> Unit,
 ) {
     Column(
         Modifier
@@ -1056,8 +1048,8 @@ private fun DebtDetail(
         val payments = line.loan?.let { id -> remember(schedule, id) { loanPayments(schedule, id) } }
         if (line.loan != null) {
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                KitButton("Рефинансировать", Modifier.testTag("goals-debt-refi-" + line.key)) {
-                    line.loan?.let(onRefinance)
+                KitButton("Открыть договор", Modifier.testTag("goals-debt-contract-" + line.key)) {
+                    line.loan?.let(onContract)
                 }
             }
         }

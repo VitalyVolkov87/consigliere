@@ -585,7 +585,7 @@ private fun JobForm(
                 if (profile.accounts.isEmpty()) {
                     EditNote(noAccountsHint())
                 } else {
-                    val accountChoices: List<AccountId?> = accountIdsOf(profile.accountsInDisplayOrder())
+                    val accountChoices: List<AccountId?> = accountIdsOf(profile.accountsInDisplayOrder().filter { !it.savings && it.kind != Account.Kind.CREDIT_CARD })
                     ChoiceChips(
                         options = accountChoices,
                         selected = account,
@@ -632,22 +632,27 @@ private fun JobForm(
                         numeric = true,
                     ) { salary = moneyInput(it) }
                 }
-                JobField(
-                    "Районный коэффициент",
-                    district,
-                    "job-district",
-                    "Районный коэффициент, множитель",
-                    numeric = true,
-                ) { district = numberInput(it) }
-                EditNote("Множитель: 1,2 значит надбавка 20% к начислению.")
-                JobField(
-                    "Северная надбавка, %",
-                    north,
-                    "job-north",
-                    "Северная надбавка, процентов",
-                    numeric = true,
-                ) { north = numberInput(it) }
+                JobField("Начало работы", started, "job-started", "Дата начала работы") { started = dateInput(it) }
+                JobField("Окончание, если уволились", ended, "job-ended", "Дата окончания работы") { ended = dateInput(it) }
+                EditNote("Пусто в окончании: работа ещё идёт. Законченная работа остаётся в истории с датой.")
 
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Районные и северные надбавки", "job-options-region", initial = false) {
+                    JobField(
+                        "Районный коэффициент",
+                        district,
+                        "job-district",
+                        "Районный коэффициент, множитель",
+                        numeric = true,
+                    ) { district = numberInput(it) }
+                    EditNote("Множитель: 1,2 значит надбавка 20% к начислению.")
+                    JobField(
+                        "Северная надбавка, %",
+                        north,
+                        "job-north",
+                        "Северная надбавка, процентов",
+                        numeric = true,
+                    ) { north = numberInput(it) }
+                }
                 EditLabel("Дни выплат")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f)) {
@@ -661,266 +666,262 @@ private fun JobForm(
                         }
                     }
                 }
-                JobToggle(
-                    text = "Переносить с выходного",
-                    checked = shiftPayday,
-                    tag = "job-shift-payday",
-                ) { shiftPayday = it }
-                EditNote("Если день выплаты выходной, деньги придут в рабочий день до него.")
-                JobToggle(
-                    text = DEC_SALARY_TITLE,
-                    checked = decSalary,
-                    tag = "job-dec-salary",
-                ) { decSalary = it }
-                if (decSalary) {
-                    JobField(DEC_SALARY_DAY_LABEL, decSalaryDay, "job-dec-day", DEC_SALARY_DAY_HINT, numeric = true) {
-                        decSalaryDay = digitsInput(it)
-                    }
-                }
-                EditNote(
-                    parseDecSalaryDay(decSalaryDay)?.takeIf { decSalary }?.let { decSalaryWords(it) } ?: DEC_SALARY_RULE,
-                )
-
-                EditLabel("Как считается аванс")
-                KitChipFlow {
-                    JobChip(
-                        text = "За отработанные дни",
-                        selected = !advanceByPercent,
-                        tag = "job-advance-worked",
-                        description = "Аванс за отработанные дни",
-                    ) { advanceByPercent = false }
-                    JobChip(
-                        text = "Доля оклада, %",
-                        selected = advanceByPercent,
-                        tag = "job-advance-percent",
-                        description = "Аванс долей оклада",
-                    ) { advanceByPercent = true }
-                }
-                if (advanceByPercent) {
-                    JobField(
-                        "Доля оклада, %",
-                        advancePct,
-                        "job-advance-pct",
-                        "Доля аванса в процентах",
-                        numeric = true,
-                    ) { advancePct = numberInput(it) }
-                }
-                EditNote(
-                    if (advanceByPercent) {
-                        "Аванс это доля оклада без премий."
-                    } else {
-                        "Аванс это оклад за отработанные дни первой половины месяца с коэффициентами."
-                    },
-                )
-
-                EditLabel("Режим работы")
-                KitChipFlow {
-                    JobChip("Пятидневка", mode == WorkMode.FIVE, "job-mode-five", "Режим пятидневка") {
-                        mode = WorkMode.FIVE
-                    }
-                    JobChip("Шестидневка", mode == WorkMode.SIX, "job-mode-six", "Режим шестидневка") {
-                        mode = WorkMode.SIX
-                    }
-                    JobChip("Сменный", mode == WorkMode.SHIFT, "job-mode-shift", "Режим сменный") {
-                        mode = WorkMode.SHIFT
-                    }
-                    JobChip("Вахта", mode == WorkMode.WATCH, "job-mode-watch", "Режим вахта") {
-                        mode = WorkMode.WATCH
-                    }
-                }
-                if (mode == WorkMode.SHIFT || mode == WorkMode.WATCH) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) {
-                            JobField("Рабочих дней", cycleOn, "job-cycle-on", "Рабочих дней в цикле", numeric = true) {
-                                cycleOn = digitsInput(it)
-                            }
-                        }
-                        Box(Modifier.weight(1f)) {
-                            JobField("Выходных дней", cycleOff, "job-cycle-off", "Выходных дней в цикле", numeric = true) {
-                                cycleOff = digitsInput(it)
-                            }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Выходные и декабрь", "job-options-calendar", initial = false) {
+                    JobToggle(
+                        text = "Переносить с выходного",
+                        checked = shiftPayday,
+                        tag = "job-shift-payday",
+                    ) { shiftPayday = it }
+                    EditNote("Если день выплаты выходной, деньги придут в рабочий день до него.")
+                    JobToggle(
+                        text = DEC_SALARY_TITLE,
+                        checked = decSalary,
+                        tag = "job-dec-salary",
+                    ) { decSalary = it }
+                    if (decSalary) {
+                        JobField(DEC_SALARY_DAY_LABEL, decSalaryDay, "job-dec-day", DEC_SALARY_DAY_HINT, numeric = true) {
+                            decSalaryDay = digitsInput(it)
                         }
                     }
-                    JobField("Начало цикла", cycleStart, "job-cycle-start", "Дата начала цикла") {
-                        cycleStart = dateInput(it)
-                    }
-                    EditNote("Цикл повторяется: рабочие дни подряд, потом выходные.")
-                }
-                if (job != null) {
-                    val effective = YearMonth(asOf.y, asOf.m).next().first
                     EditNote(
-                        "Новый режим, оплата по часам или цикл начнут действовать с " +
-                            longDate(effective) + ": прошлые месяцы останутся прежними.",
+                        parseDecSalaryDay(decSalaryDay)?.takeIf { decSalary }?.let { decSalaryWords(it) } ?: DEC_SALARY_RULE,
                     )
                 }
-
-                EditLabel("Начало и окончание")
-                JobField("Начало работы", started, "job-started", "Дата начала работы") { started = dateInput(it) }
-                JobField("Окончание", ended, "job-ended", "Дата окончания работы") { ended = dateInput(it) }
-                EditNote("Пусто в окончании: работа ещё идёт. Законченная работа остаётся в истории с датой.")
-
-                EditLabel("Стаж для больничного")
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        JobField("Полных лет", seniorityYears, "job-seniority-years", "Полных лет стажа", numeric = true) {
-                            seniorityYears = digitsInput(it)
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        JobField(
-                            "Месяцев сверх того",
-                            seniorityExtraMonths,
-                            "job-seniority-months",
-                            "Месяцев стажа сверх полных лет",
-                            numeric = true,
-                        ) { seniorityExtraMonths = digitsInput(it) }
-                    }
-                }
-                EditNote("До 5 лет больничный платят 60 процентов, до 8 лет 80, дальше 100. Пусто значит стаж неизвестен, считаем 60 процентов.")
-
-                EditLabel("Премии")
-                if (bonuses.isEmpty()) {
-                    EditNote("Премий нет. Это обычное дело: оклад и надбавки.")
-                }
-                bonuses.forEachIndexed { index, draft ->
-                    BonusCard(
-                        index = index,
-                        draft = draft,
-                        onChange = { changedDraft ->
-                            bonuses = bonuses.toMutableList().also { it[index] = changedDraft }
-                        },
-                        onRemove = { bonuses = bonuses.filterIndexed { i, _ -> i != index } },
-                    )
-                }
-                JobLink("Добавить премию", "job-bonus-add") {
-                    bonuses = bonuses + BonusDraft(
-                        name = "",
-                        sum = false,
-                        value = "",
-                        onWorked = false,
-                        notGuaranteed = false,
-                        months = emptySet(),
-                    )
-                }
-
-                EditLabel("Отпуска")
-                vacations.forEachIndexed { index, draft ->
-                    PeriodCard(
-                        title = "Отпуск " + (index + 1),
-                        prefix = "job-vacation-" + index,
-                        hint = "Отпуск",
-                        draft = draft,
-                        onChange = { changedDraft ->
-                            vacations = vacations.toMutableList().also { it[index] = changedDraft }
-                        },
-                        onRemove = { vacations = vacations.filterIndexed { i, _ -> i != index } },
-                    )
-                }
-                JobLink("Добавить отпуск", "job-vacation-add") {
-                    vacations = vacations + PeriodDraft("", "")
-                }
-
-                EditLabel("Больничные")
-                sick.forEachIndexed { index, draft ->
-                    PeriodCard(
-                        title = "Больничный " + (index + 1),
-                        prefix = "job-sick-" + index,
-                        hint = "Больничный",
-                        draft = draft,
-                        onChange = { changedDraft ->
-                            sick = sick.toMutableList().also { it[index] = changedDraft }
-                        },
-                        onRemove = { sick = sick.filterIndexed { i, _ -> i != index } },
-                    )
-                }
-                JobLink("Добавить больничный", "job-sick-add") {
-                    sick = sick + PeriodDraft("", "")
-                }
-
-                EditLabel("Работа в выходные")
-                EditNote("По ст. 153 ТК оплачивается вдвое или один раз с отгулом.")
-                weekend.forEachIndexed { index, w ->
-                    MoneyRow(
-                        label = longDate(w.date) + " · " + if (w.pay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE) "вдвое" else "с отгулом",
-                        value = "убрать",
-                        tag = "job-weekend-" + index,
-                        onClick = { weekend = weekend.filterIndexed { i, _ -> i != index } },
-                    )
-                }
-                JobField(
-                    label = "Дата выходного",
-                    value = weekendDate,
-                    tag = "job-weekend-date",
-                    description = "Дата работы в выходной",
-                ) { weekendDate = it }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    JobChip("Вдвое", weekendPay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE, "job-weekend-double", "Оплата вдвое") {
-                        weekendPay = com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE
-                    }
-                    JobChip("С отгулом", weekendPay == com.wolfpaw.consigliere.core.model.WeekendPay.DAY_OFF, "job-weekend-off", "Оплата с отгулом") {
-                        weekendPay = com.wolfpaw.consigliere.core.model.WeekendPay.DAY_OFF
-                    }
-                }
-                JobLink("Добавить выходной", "job-weekend-add") {
-                    val d = com.wolfpaw.consigliere.ui.screens.money.parseDateText(weekendDate)
-                    if (d != null) {
-                        weekend = weekend + com.wolfpaw.consigliere.core.model.WeekendWork(d, weekendPay)
-                        weekendDate = ""
-                    }
-                }
-
-                EditLabel("История условий")
-                EditNote("Каждое изменение действует с даты, прошлое не переписывается.")
-                val shownTerms = job?.terms.orEmpty()
-                if (shownTerms.isEmpty()) {
-                    EditNote("У новой работы будет одно условие, с даты начала.")
-                }
-                shownTerms.sortedByDescending { it.from }.forEachIndexed { index, term ->
-                    TermRow(
-                        title = "с " + longDate(term.from) + (if (term.from > asOf) ", будет" else "") +
-                            indexHistoryMark(term.raiseForAll, term.raiseBp.v),
-                        value = termsLine(term),
-                        tag = "job-terms-" + index,
-                    )
-                }
-                if (!isNew) {
-                    EditLabel(RAISE_LABEL)
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Размер аванса", "job-options-advance", initial = false) {
                     KitChipFlow {
-                        JobChip(RAISE_BY_SUM, !raiseByPercent, "job-raise-sum", RAISE_BY_SUM) { raiseByPercent = false }
                         JobChip(
-                            RAISE_BY_PERCENT,
-                            raiseByPercent,
-                            "job-raise-percent",
-                            RAISE_BY_PERCENT,
-                        ) { raiseByPercent = true }
+                            text = "За отработанные дни",
+                            selected = !advanceByPercent,
+                            tag = "job-advance-worked",
+                            description = "Аванс за отработанные дни",
+                        ) { advanceByPercent = false }
+                        JobChip(
+                            text = "Доля оклада, %",
+                            selected = advanceByPercent,
+                            tag = "job-advance-percent",
+                            description = "Аванс долей оклада",
+                        ) { advanceByPercent = true }
                     }
-                    EditNote(RAISE_RULE)
-                    if (!raiseByPercent) {
-                        JobField("Новая ставка с даты", newFrom, "job-terms-from", "Дата новых условий") {
-                            newFrom = dateInput(it)
+                    if (advanceByPercent) {
+                        JobField(
+                            "Доля оклада, %",
+                            advancePct,
+                            "job-advance-pct",
+                            "Доля аванса в процентах",
+                            numeric = true,
+                        ) { advancePct = numberInput(it) }
+                    }
+                    EditNote(
+                        if (advanceByPercent) {
+                            "Аванс это доля оклада без премий."
+                        } else {
+                            "Аванс это оклад за отработанные дни первой половины месяца с коэффициентами."
+                        },
+                    )
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("График работы", "job-options-schedule", initial = false) {
+                    KitChipFlow {
+                        JobChip("Пятидневка", mode == WorkMode.FIVE, "job-mode-five", "Режим пятидневка") {
+                            mode = WorkMode.FIVE
                         }
-                        EditNote("Пусто: условия не меняются. Новое условие дописывается, прошлое остаётся.")
-                    } else {
+                        JobChip("Шестидневка", mode == WorkMode.SIX, "job-mode-six", "Режим шестидневка") {
+                            mode = WorkMode.SIX
+                        }
+                        JobChip("Сменный", mode == WorkMode.SHIFT, "job-mode-shift", "Режим сменный") {
+                            mode = WorkMode.SHIFT
+                        }
+                        JobChip("Вахта", mode == WorkMode.WATCH, "job-mode-watch", "Режим вахта") {
+                            mode = WorkMode.WATCH
+                        }
+                    }
+                    if (mode == WorkMode.SHIFT || mode == WorkMode.WATCH) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.weight(1f)) {
-                                JobField(
-                                    INDEX_PERCENT_LABEL,
-                                    indexPct,
-                                    "job-index-pct",
-                                    INDEX_PERCENT_HINT,
-                                    numeric = true,
-                                ) { indexPct = numberInput(it) }
+                                JobField("Рабочих дней", cycleOn, "job-cycle-on", "Рабочих дней в цикле", numeric = true) {
+                                    cycleOn = digitsInput(it)
+                                }
                             }
                             Box(Modifier.weight(1f)) {
-                                JobField(INDEX_MONTH_LABEL, indexMonth, "job-index-month", INDEX_MONTH_HINT) {
-                                    indexMonth = monthInput(it)
+                                JobField("Выходных дней", cycleOff, "job-cycle-off", "Выходных дней в цикле", numeric = true) {
+                                    cycleOff = digitsInput(it)
                                 }
                             }
                         }
-                        EditNote(indexPreview(job, indexPct, indexMonth, asOf) ?: indexMonthRuleWords(last?.from ?: asOf))
+                        JobField("Начало цикла", cycleStart, "job-cycle-start", "Дата начала цикла") {
+                            cycleStart = dateInput(it)
+                        }
+                        EditNote("Цикл повторяется: рабочие дни подряд, потом выходные.")
+                    }
+                    if (job != null) {
+                        val effective = YearMonth(asOf.y, asOf.m).next().first
+                        EditNote(
+                            "Новый режим, оплата по часам или цикл начнут действовать с " +
+                                longDate(effective) + ": прошлые месяцы останутся прежними.",
+                        )
                     }
                 }
-
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Стаж для больничного", "job-options-seniority", initial = false) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            JobField("Полных лет", seniorityYears, "job-seniority-years", "Полных лет стажа", numeric = true) {
+                                seniorityYears = digitsInput(it)
+                            }
+                        }
+                        Box(Modifier.weight(1f)) {
+                            JobField(
+                                "Месяцев сверх того",
+                                seniorityExtraMonths,
+                                "job-seniority-months",
+                                "Месяцев стажа сверх полных лет",
+                                numeric = true,
+                            ) { seniorityExtraMonths = digitsInput(it) }
+                        }
+                    }
+                    EditNote("До 5 лет больничный платят 60 процентов, до 8 лет 80, дальше 100. Пусто значит стаж неизвестен, считаем 60 процентов.")
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Премии", "job-options-bonus", initial = false) {
+                    if (bonuses.isEmpty()) {
+                        EditNote("Премий нет. Это обычное дело: оклад и надбавки.")
+                    }
+                    bonuses.forEachIndexed { index, draft ->
+                        BonusCard(
+                            index = index,
+                            draft = draft,
+                            onChange = { changedDraft ->
+                                bonuses = bonuses.toMutableList().also { it[index] = changedDraft }
+                            },
+                            onRemove = { bonuses = bonuses.filterIndexed { i, _ -> i != index } },
+                        )
+                    }
+                    JobLink("Добавить премию", "job-bonus-add") {
+                        bonuses = bonuses + BonusDraft(
+                            name = "",
+                            sum = false,
+                            value = "",
+                            onWorked = false,
+                            notGuaranteed = false,
+                            months = emptySet(),
+                        )
+                    }
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Отпуска", "job-options-vacation", initial = false) {
+                    vacations.forEachIndexed { index, draft ->
+                        PeriodCard(
+                            title = "Отпуск " + (index + 1),
+                            prefix = "job-vacation-" + index,
+                            hint = "Отпуск",
+                            draft = draft,
+                            onChange = { changedDraft ->
+                                vacations = vacations.toMutableList().also { it[index] = changedDraft }
+                            },
+                            onRemove = { vacations = vacations.filterIndexed { i, _ -> i != index } },
+                        )
+                    }
+                    JobLink("Добавить отпуск", "job-vacation-add") {
+                        vacations = vacations + PeriodDraft("", "")
+                    }
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Больничные", "job-options-sick", initial = false) {
+                    sick.forEachIndexed { index, draft ->
+                        PeriodCard(
+                            title = "Больничный " + (index + 1),
+                            prefix = "job-sick-" + index,
+                            hint = "Больничный",
+                            draft = draft,
+                            onChange = { changedDraft ->
+                                sick = sick.toMutableList().also { it[index] = changedDraft }
+                            },
+                            onRemove = { sick = sick.filterIndexed { i, _ -> i != index } },
+                        )
+                    }
+                    JobLink("Добавить больничный", "job-sick-add") {
+                        sick = sick + PeriodDraft("", "")
+                    }
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Работа в выходные", "job-options-weekend", initial = false) {
+                    EditNote("По ст. 153 ТК оплачивается вдвое или один раз с отгулом.")
+                    weekend.forEachIndexed { index, w ->
+                        MoneyRow(
+                            label = longDate(w.date) + " · " + if (w.pay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE) "вдвое" else "с отгулом",
+                            value = "убрать",
+                            tag = "job-weekend-" + index,
+                            onClick = { weekend = weekend.filterIndexed { i, _ -> i != index } },
+                        )
+                    }
+                    JobField(
+                        label = "Дата выходного",
+                        value = weekendDate,
+                        tag = "job-weekend-date",
+                        description = "Дата работы в выходной",
+                    ) { weekendDate = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        JobChip("Вдвое", weekendPay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE, "job-weekend-double", "Оплата вдвое") {
+                            weekendPay = com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE
+                        }
+                        JobChip("С отгулом", weekendPay == com.wolfpaw.consigliere.core.model.WeekendPay.DAY_OFF, "job-weekend-off", "Оплата с отгулом") {
+                            weekendPay = com.wolfpaw.consigliere.core.model.WeekendPay.DAY_OFF
+                        }
+                    }
+                    JobLink("Добавить выходной", "job-weekend-add") {
+                        val d = com.wolfpaw.consigliere.ui.screens.money.parseDateText(weekendDate)
+                        if (d != null) {
+                            weekend = weekend + com.wolfpaw.consigliere.core.model.WeekendWork(d, weekendPay)
+                            weekendDate = ""
+                        }
+                    }
+                }
+                com.wolfpaw.consigliere.ui.kit.RevealSection("Изменение зарплаты и история", "job-options-history", initial = false) {
+                    EditNote("Каждое изменение действует с даты, прошлое не переписывается.")
+                    val shownTerms = job?.terms.orEmpty()
+                    if (shownTerms.isEmpty()) {
+                        EditNote("У новой работы будет одно условие, с даты начала.")
+                    }
+                    shownTerms.sortedByDescending { it.from }.forEachIndexed { index, term ->
+                        TermRow(
+                            title = "с " + longDate(term.from) + (if (term.from > asOf) ", будет" else "") +
+                                indexHistoryMark(term.raiseForAll, term.raiseBp.v),
+                            value = termsLine(term),
+                            tag = "job-terms-" + index,
+                        )
+                    }
+                    if (!isNew) {
+                        EditLabel(RAISE_LABEL)
+                        KitChipFlow {
+                            JobChip(RAISE_BY_SUM, !raiseByPercent, "job-raise-sum", RAISE_BY_SUM) { raiseByPercent = false }
+                            JobChip(
+                                RAISE_BY_PERCENT,
+                                raiseByPercent,
+                                "job-raise-percent",
+                                RAISE_BY_PERCENT,
+                            ) { raiseByPercent = true }
+                        }
+                        EditNote(RAISE_RULE)
+                        if (!raiseByPercent) {
+                            JobField("Новая ставка с даты", newFrom, "job-terms-from", "Дата новых условий") {
+                                newFrom = dateInput(it)
+                            }
+                            EditNote("Пусто: условия не меняются. Новое условие дописывается, прошлое остаётся.")
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) {
+                                    JobField(
+                                        INDEX_PERCENT_LABEL,
+                                        indexPct,
+                                        "job-index-pct",
+                                        INDEX_PERCENT_HINT,
+                                        numeric = true,
+                                    ) { indexPct = numberInput(it) }
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    JobField(INDEX_MONTH_LABEL, indexMonth, "job-index-month", INDEX_MONTH_HINT) {
+                                        indexMonth = monthInput(it)
+                                    }
+                                }
+                            }
+                            EditNote(indexPreview(job, indexPct, indexMonth, asOf) ?: indexMonthRuleWords(last?.from ?: asOf))
+                        }
+                    }
+                }
                 error?.let { text ->
                     Text(
                         text,

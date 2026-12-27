@@ -396,23 +396,7 @@ internal fun planTurnsLandscape(full: Boolean, setId: String): Boolean = full &&
 /** Переключатель строки настройки: дорожка 40 на 22 dp и бегунок 18 dp, состояние видно по цвету. */
 @Composable
 private fun PlanEmpty(state: AppState, snapshot: FinanceSnapshot?) {
-    val blocked = snapshot?.gaps?.firstOrNull { it.blocking }
-    val reason = blocked?.let { gap -> gap.detail.ifBlank { gap.code.name } }
-    Column(
-        Modifier.fillMaxSize().padding(Kit.ScreenPad),
-        verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
-    ) {
-        KitTitle("Пока нечего считать")
-        if (state.hasProfile) {
-            if (reason != null) KitLabel("Профиль на месте, расчёт недоступен: " + reason.replace('\u2014', '-'))
-            else KitLabel("План появится, когда будет точка отсчёта и деньги на начало. Профиль на месте.")
-            KitButton("Открыть Данные", Modifier.testTag("plan-setup"), fullWidth = true) { state.tab = Tab.DATA }
-        } else {
-            if (reason != null) KitLabel("Расчёт недоступен: " + reason.replace('\u2014', '-'))
-            else KitLabel("План появится, когда будет точка отсчёта и деньги на начало.")
-            KitButton("Настроить", Modifier.testTag("plan-setup")) { state.openWizard() }
-        }
-    }
+    com.wolfpaw.consigliere.ui.screens.data.ProfileReview(state, snapshot)
 }
 
 /**
