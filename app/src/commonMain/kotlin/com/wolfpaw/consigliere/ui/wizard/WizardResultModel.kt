@@ -1,5 +1,8 @@
 package com.wolfpaw.consigliere.ui.wizard
 
+import com.wolfpaw.consigliere.core.finance.spendingOn
+import com.wolfpaw.consigliere.core.finance.availableForPurchases
+import com.wolfpaw.consigliere.core.finance.monthForPurchases
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
@@ -63,18 +66,18 @@ internal fun wizardResultModel(snapshot: FinanceSnapshot, asOf: Date): WizardRes
     if (snapshot.availability == null) return null
     val row = month.row
     // Обязательства не покрываются даже при нулевых тратах: доходы и вход месяца меньше платежей.
-    val x = row.opening.v + row.income.v + row.otherCash.v - row.payments.v
+    val x = row.beforeLife.v
     val shortage = if (row.cap.v == 0L && x < 0L) Kop(-x) else Kop(0)
     return WizardResultModel(
         until = spendableUntil(snapshot, month, asOf),
-        spendable = com.wolfpaw.consigliere.ui.screens.money.spendableToday(snapshot),
+        spendable = snapshot.availableForPurchases,
         over = row.over,
         nextMoney = nextMoney(snapshot.calendar.entries, asOf),
         hasAnyIncome = snapshot.calendar.entries.any { it.isIncome && wizardIncomeRef(it.ref) },
         cardClose = cardCloseMonth(snapshot.cards, snapshot.cardSchedule),
         thinMonth = thinMonth(snapshot.months, asOf.ym),
         monthCap = row.cap,
-        monthLeft = row.left,
+        monthLeft = snapshot.monthForPurchases ?: row.left,
         monthPayments = row.payments,
         monthUsed = row.used,
         shortage = shortage,
@@ -86,17 +89,8 @@ internal fun wizardResultModel(snapshot: FinanceSnapshot, asOf: Date): WizardRes
  * расчёта, иначе любой будущий доход, иначе конец текущей части месяца.
  */
 internal fun spendableUntil(snapshot: FinanceSnapshot, month: FinanceMonth, asOf: Date): Date {
-    val future = snapshot.calendar.entries.filter { it.date > asOf && it.isIncome }
-    val payday = future
-        .filter { it.ref.startsWith("advance:") || it.ref.startsWith("salary:") }
-        .minOfOrNull { it.date }
-    if (payday != null) return payday
-    val income = future.minOfOrNull { it.date }
-    if (income != null) return income
-    val part = month.parts.firstOrNull { asOf >= it.start && asOf <= it.end }
-        ?: month.parts.firstOrNull { it.end >= asOf }
-    if (part != null) return part.end
-    return asOf
+    return snapshot.spendingOn(asOf)?.until ?: month.ym.last
+
 }
 
 /** Первая положительная строка календаря после [asOf]: дата, название и сумма как в снимке. */

@@ -1,5 +1,7 @@
 package com.wolfpaw.consigliere.ui
 
+import com.wolfpaw.consigliere.core.finance.FinanceBook
+import com.wolfpaw.consigliere.core.finance.monthForPurchases
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +41,6 @@ import com.wolfpaw.consigliere.core.finance.FinanceEngine
 import com.wolfpaw.consigliere.core.finance.FinanceOptionStatus
 import com.wolfpaw.consigliere.core.finance.FinancePrepayCompare
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
-import com.wolfpaw.consigliere.core.finance.FinanceWindow
 import com.wolfpaw.consigliere.core.finance.FinanceTransferOption
 import com.wolfpaw.consigliere.core.finance.financePrepayCompare
 import com.wolfpaw.consigliere.ui.screens.data.Section
@@ -278,73 +279,51 @@ class AppState(
      * Последний чистый снимок и профиль, для которого он посчитан. Ключ это сам объект профиля:
      * каждая правка создаёт новую копию, поэтому старый снимок не выдаётся за новый.
      */
-    private var snapshotCache: Pair<Profile, FinanceSnapshot>? = null
-    private var planSnapshotCache: Pair<Profile, FinanceSnapshot>? = null
+    private var currentBook: Pair<Profile, FinanceBook>? = null
+    private var previewBook: Pair<Profile, FinanceBook>? = null
+    private var planProfile: Profile? = null
     /** Меняется после фонового прогрева полного плана: экраны видят готовый снимок и перерисовываются. */
     private var planReadyEpoch by mutableStateOf(0)
 
     /** Последнее сравнение досрочки и профиль, для которого оно посчитано. */
     private var prepayCompareCache: Pair<Profile, FinancePrepayCompare?>? = null
 
-    /**
-     * Единственный чистый расчёт приложения 1.0 на пару «профиль + asOf»: [FinanceEngine.calculate].
-     * Пока профиль тот же, повторные чтения получают тот же неизменяемый снимок, поэтому карточка,
-     * таблица и объяснение не могут разойтись. После любой правки профиля (новый объект) снимок
-     * считается заново. У заблокированного снимка [FinanceSnapshot.remaining] и
-     * [FinanceSnapshot.availableNow] равны null: подменять неизвестное нулём нельзя.
-     * Старый [engine] остаётся для ещё не переведённых экранов и этим снимком не используется.
-     */
-    val financeSnapshot: FinanceSnapshot?
-        get() = profile?.let { snapshotFor(it) }
-
-    /**
-     * Чистый снимок для конкретного профиля на дату [asOf]. Кэш хранит только последнюю пару
-     * «профиль + снимок»: для текущего профиля повторное чтение возвращает тот же объект, а
-     * журнал главного числа получает снимок правленого профиля до его сохранения в [profile].
-     */
-    /**
-     * Пробный снимок для ещё не записанной правки: считает тот же движок, профиль на диске
-     * и в памяти не меняется. Нужен форме, чтобы не сохранить серию, которая ничего не переведёт.
-     */
-    fun previewSnapshot(next: Profile): FinanceSnapshot? = runCatching { snapshotFor(next) }.getOrNull()
-
-    private fun snapshotFor(p: Profile): FinanceSnapshot {
-        val kept = snapshotCache
-        if (kept != null && kept.first === p) return kept.second
-        val fresh = FinanceEngine().calculate(p, asOf)
-        // Пробный снимок чужой копии профиля (журнал главного числа до сохранения) не вытесняет
-        // снимок текущего профиля: после отказа записи экран получает тот же объект.
-        if (profile === p) snapshotCache = p to fresh
+    /** Одна книга на дату. У короткого списка и полного плана общие строки. */
+    private fun bookFor(p: Profile): FinanceBook {
+        currentBook?.let { if (it.first === p) return it.second }
+        val fresh = previewBook?.takeIf { it.first === p }?.second ?: FinanceBook.calculate(p, asOf)
+        if (profile === p) {
+            currentBook = p to fresh
+            previewBook = null
+        }
         return fresh
     }
 
-    /**
-     * Полный план на горизонт профиля: не меньше двадцати лет (240 месяцев), как старый план,
-     * и не меньше выбранного человеком [Profile.planHorizonMonths]. Нужен «Плану», отчёту за год
-     * и капиталу на 20 лет; главный экран продолжает читать короткий снимок на 13 месяцев.
-     */
+    private fun snapshotFor(p: Profile): FinanceSnapshot = bookFor(p).overview
+    val financeSnapshot: FinanceSnapshot? get() = profile?.let { snapshotFor(it) }
+
+    fun previewSnapshot(next: Profile): FinanceSnapshot? = runCatching { snapshotFor(next) }.getOrNull()
+
+    fun previewPlan(next: Profile): FinanceSnapshot {
+        val book = bookFor(next)
+        if (profile !== next) previewBook = next to book
+        return book.full
+    }
+
     val financePlanSnapshot: FinanceSnapshot?
         get() {
             val p = profile ?: return null
-            val kept = planSnapshotCache
-            if (kept != null && kept.first === p) return kept.second
-            val months = maxOf(240, p.planHorizonMonths)
-            val fresh = FinanceEngine(FinanceWindow(months = months, span = 12)).calculate(p, asOf)
-            planSnapshotCache = p to fresh
-            return fresh
+            val result = bookFor(p).full
+            if (profile === p) planProfile = p
+            return result
         }
 
-    /**
-     * Уже посчитанный полный план для текущего профиля или null, пока фоновый прогрев не закончен.
-     * Экран «План» читает это свойство и не запускает тяжёлый расчёт на главном потоке: иначе
-     * на медленном устройстве первое нажатие вкладки замораживало интерфейс до ANR.
-     */
     val financePlanReady: FinanceSnapshot?
         get() {
             planReadyEpoch
             val p = profile ?: return null
-            val kept = planSnapshotCache
-            return if (kept != null && kept.first === p) kept.second else null
+            if (p !== planProfile) return null
+            return currentBook?.takeIf { it.first === p }?.second?.full
         }
 
     /**
@@ -710,15 +689,19 @@ class AppState(
      * Главное число месяца: остаток бюджета чистого снимка ([FinanceSnapshot.remaining], это
      * cap минус уже занятое). У заблокированного снимка его нет: null, а не ноль и не старый расчёт.
      */
-    private fun mainNumber(p: Profile): com.wolfpaw.consigliere.core.Kop? = snapshotFor(p).remaining
+    private fun mainNumber(p: Profile): com.wolfpaw.consigliere.core.Kop? = snapshotFor(p).monthForPurchases
 
     private fun recordMainChange(old: Profile, next: Profile, reason: String): Profile {
         if (old == next) return next
         val was = mainNumber(old) ?: return next
-        val became = mainNumber(next) ?: return next
+        val proposed = bookFor(next)
+        previewBook = next to proposed
+        val became = proposed.overview.monthForPurchases ?: return next
         if (was == became) return next
         val change = com.wolfpaw.consigliere.core.model.MainChange(asOf, was, became, reason)
-        return next.copy(mainChanges = (next.mainChanges + change).takeLast(20))
+        return next.copy(mainChanges = (next.mainChanges + change).takeLast(20)).also {
+            previewBook = it to proposed
+        }
     }
 
     /**

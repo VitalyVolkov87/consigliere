@@ -74,6 +74,7 @@ import com.wolfpaw.consigliere.ui.kit.rateText
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.title
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
+import com.wolfpaw.consigliere.ui.screens.money.parseBpText
 import com.wolfpaw.consigliere.ui.screens.money.bpText
 import com.wolfpaw.consigliere.ui.screens.money.CARD_AVAILABLE_LABEL
 import com.wolfpaw.consigliere.ui.screens.money.cardLimitLabel
@@ -110,12 +111,16 @@ fun AccountsSheet(
 
     if (editing != null || adding) {
         val current = profile.accounts.firstOrNull { it.id.v == editing }
+        if (onlyKind == Account.Kind.CREDIT_CARD && current != null) {
+            CardSheet(state, current.id.v) { editing = null }
+            return
+        }
         AccountForm(
             state = state,
             account = current,
             initialError = if (adding) reuseProblem else null,
             initialKind = onlyKind ?: Account.Kind.ACCOUNT,
-            onClose = { editing = null; adding = false; reuseProblem = null },
+            onClose = { if (openId != null) onClose() else { editing = null; adding = false; reuseProblem = null } },
             onDelete = { acc ->
                 val problem = usageOf(profile, acc.id)
                 if (problem != null) {
@@ -351,9 +356,26 @@ internal fun AccountForm(
         day = parseCashbackDay(cashbackDay) ?: 10,
     )
 
+    var section by remember { mutableStateOf("") }
+    val statement = remember(account?.id) { StatementEditor(state.asOf, account, cardSnapshot) }
+
     fun build(): Account? {
         val title = name.trim()
-        if (title.isEmpty()) return null
+        if (title.isEmpty()) { error = "Введите название счёта"; return null }
+        if (listOf(balance, debt, limit, minFixed, cashFeeMin, cashbackLimit).any { it.isNotBlank() && parseRubText(it) == null }) {
+            error = "Проверьте суммы в полях счёта"
+            return null
+        }
+        if (kind == Account.Kind.CREDIT_CARD) {
+            if (statement.error != null) { error = statement.error; section = "bill"; return null }
+            if (debt.contains('-') || limit.contains('-') || minFixed.contains('-') ||
+                listOf(minPct, rate, cashRate, cashFeePct).any { it.isNotBlank() && (it.contains('-') || parseBpText(it) == null) } ||
+                (parseBpText(minPct)?.v ?: 0) > 10000 || minDay.toIntOrNull() !in 1..31 ||
+                statementDay.toIntOrNull() !in 1..31 || (grace.isNotBlank() && grace.toIntOrNull() !in 0..120)) {
+                error = "Проверьте условия карты. Дни от 1 до 31, минимум от 0 до 100%, суммы без минуса."
+                return null
+            }
+        }
         val bal = parseRubText(balance) ?: Kop(0)
         val opened = parseDateText(openedText)
         if (opened == null) {
@@ -387,6 +409,7 @@ internal fun AccountForm(
                 penaltyBp = base?.penaltyBp ?: Bp(0),
                 onMiss = base?.onMiss ?: "all",
                 changes = base?.changes ?: emptyList(),
+                statements = statement.entries(account),
             )
         } else {
             null
@@ -418,13 +441,16 @@ internal fun AccountForm(
         )
     }
 
+    if (statement.calendar) {
+        StatementCalendar(statement)
+        return
+    }
     ExplainSheet(if (isNew) "Новый счёт" else "Счёт", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             Field("Название", name, "account-name") { name = it }
-            Field("Банк", bank, "account-bank") { bank = it }
-            AccountColorRow(colorIndex) { colorIndex = it }
-            KitLabel("Банк и цвет нужны только списку счетов: буква банка в кружке цвета. На расчёт не влияет.")
-
+            val creditCard = kind == Account.Kind.CREDIT_CARD
+            fun toggle(key: String) { section = if (section == key) "" else key }
+            if (isNew && initialKind != Account.Kind.CREDIT_CARD) {
             Text("Вид счёта", color = Kit.Muted, fontSize = KitType.Label.sp)
             accountKinds.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -434,51 +460,15 @@ internal fun AccountForm(
                     repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            if (kind == Account.Kind.DEPOSIT) {
-                KitLabel("Срок вклада в модели не задаётся: ставка действует, пока вы её не измените.")
             }
-
-            CheckToggle("Накопления", savings, "account-savings") { savings = it }
-            if (savings) {
-                KitLabel("Счёт защищён: жизнь его не трогает, платить с него нельзя, только переводить.")
-            }
-
-            // Для рубля список валют свёрнут: это обычный случай. Счёт в чужой валюте открывается развёрнутым.
-            CurrencyPick(currency, startOpen = account?.currency?.let { !isRouble(it) } ?: false, "account-currency") {
-                currency = it
-            }
-            KitLabel("Суммы счёта в валюте счёта: остаток, долг и лимит.")
-
-            // У карты остаток это переплата сверх долга, а не лимит минус долг. Лимит показан
-            // ниже строкой «Доступно по картам»: это разные числа, и путать их нельзя.
-            Field("Дата открытия", openedText, "account-opened") { openedText = it }
-            KitLabel("Дата открытия счёта: она хранится в профиле и показывается в списке счетов.")
-            Field(
-                if (kind == Account.Kind.CREDIT_CARD) "Свои деньги (переплата)" else "Остаток своих денег",
-                balance,
-                "account-balance",
-            ) { balance = it }
-            if (kind == Account.Kind.CREDIT_CARD) {
-                KitLabel(
-                    "Обычно здесь 0. Это только сумма сверх долга, а не то, что доступно по картам. " +
-                        CARD_AVAILABLE_LABEL + " считается как лимит минус долг.",
-                )
-            }
-            Field("Ставка на остаток, % годовых", savedRate, "account-rate") { savedRate = it }
-            KitLabel(
-                "Проценты приходят доходом последнего дня месяца: остаток × ставка × дни месяца / дни года. " +
-                    "Движения по плану остаток не меняют, сверка остатка меняет его с первого числа следующего месяца. " +
-                    "Ноль значит без процентов.",
-            )
-
-            if (kind == Account.Kind.CREDIT_CARD) {
+            if (creditCard) {
                 // Переплата это свои деньги карты: излишек погашения не сгорает и не становится долгом.
                 val existing = if (isNew) null else account
                 // Долг и доступный лимит приходят из снимка на дату расчёта, а не считаются здесь.
                 if (existing != null && cardNumbers != null) {
                     KitLabel(cardLimitLabel(cardNumbers.available, existing.currency))
                 }
-                Field("Долг по карте", debt, "account-debt") { debt = it }
+                Field(if (isNew) "Долг по карте" else "Записанный долг", debt, "account-debt") { debt = it }
                 // Поле хранит то, что записано, а карточка и главный показывают долг по плану на сегодня.
                 // Когда числа разные, человек видит оба и не думает, что одно из них ошибка (`B-475`).
                 if (existing != null && cardNumbers != null) {
@@ -500,7 +490,27 @@ internal fun AccountForm(
                     }
                 }
                 Field("Лимит карты", limit, "account-limit") { limit = it }
-                KitTitle("Условия карты")
+                KitRow("Платёж по выписке", value = statement.due?.let { dateText(it) } ?: "Указать",
+                    expanded = section == "bill", onClick = { toggle("bill") })
+                if (section == "bill") StatementFields(statement)
+            } else {
+                Field("Остаток своих денег", balance, "account-balance") { balance = it }
+                Field("Ставка на остаток, % годовых", savedRate, "account-rate") { savedRate = it }
+            }
+            if (creditCard) {
+                KitRow("Прогноз минимума", value = if ((parseBpText(minPct)?.v ?: 0) == 0 &&
+                    (parseRubText(minFixed)?.v ?: 0L) == 0L) "Выкл." else "до " + minDay + " числа",
+                    expanded = section == "forecast", onClick = { toggle("forecast") })
+                if (section == "forecast") {
+                    KitLabel("Для месяцев без выписки. Оставьте оба значения нулевыми, если банк сам сообщает сумму.")
+                    Field("Доля долга, %", minPct, "card-min-pct") { minPct = it }
+                    Field("Не меньше, ₽", minFixed, "card-min-fixed") { minFixed = it }
+                    Field("День выписки", statementDay, "card-statement-day") { statementDay = it }
+                    Field("День платежа", minDay, "card-min-day") { minDay = it }
+                    KitLabel("Берём большее из доли и нижней границы, добавляем проценты и вычитаем пополнения после выписки.")
+                }
+                KitRow("Льгота и проценты", expanded = section == "grace", onClick = { toggle("grace") })
+                if (section == "grace") {
                 Field("Ставка после льготы, % годовых", rate, "card-rate") { rate = it }
                 Field("Льгота, месяцев", grace, "card-grace") { grace = it }
                 KitLabel("Как считается льгота")
@@ -512,36 +522,54 @@ internal fun AccountForm(
                         graceMode = GraceMode.MONTH_FIRST
                     }
                 }
-                KitLabel(
-                    "От даты покупки: 25 декабря и льгота 3 месяца это 25 марта. " +
-                        "Месяц покупки первый: льгота кончается 28 февраля.",
-                )
-                Field("Минимум, % от долга", minPct, "card-min-pct") { minPct = it }
-                Field("Не ниже суммы, ₽", minFixed, "card-min-fixed") { minFixed = it }
-                KitLabel(
-                    "Минимальный платёж это процент от долга, но не ниже суммы. Оба поля пусты: " +
-                        "платёж не считается, долг не уменьшается.",
-                )
-                Field("День выписки", statementDay, "card-statement-day") { statementDay = it }
-                Field("День платежа", minDay, "card-min-day") { minDay = it }
-                KitLabel("Проценты считаются по дням от долга. Пока идёт льгота, процентов нет.")
-                KitTitle("Условия снятия")
+                KitLabel("25 декабря и льгота 3 месяца это 25 марта от даты покупки или конец февраля с учётом месяца покупки. Минимум учитывается и во время льготы.")
+                }
+                KitRow("Снятие наличных", expanded = section == "cash", onClick = { toggle("cash") })
+                if (section == "cash") {
                 Field("Ставка снятия, % годовых", cashRate, "card-cash-rate") { cashRate = it }
                 Field("Комиссия снятия, % от суммы", cashFeePct, "card-cash-fee") { cashFeePct = it }
                 Field("Комиссия снятия, минимум", cashFeeMin, "card-cash-fee-min") { cashFeeMin = it }
                 CheckToggle("Льгота на снятие", cashGrace, "card-cash-grace") { cashGrace = it }
-                KitLabel(
-                    "Комиссия это большее из процента и минимума. Она увеличивает долг карты, " +
-                        "а снятая сумма доходом не становится: деньги заняты у банка. " +
-                        "Ставка снятия идёт на всю занятую сумму, то есть на снятое вместе с комиссией, " +
-                        "с дня снятия до погашения, а с льготой на снятие проценты начинаются после льготы карты.",
-                )
+                KitLabel("Комиссия увеличивает долг. Снятые деньги не входят в доход.")
+                }
+            }
+            KitRow("Сведения о счёте", value = kind.title, expanded = section == "account", onClick = { toggle("account") })
+            if (section == "account") {
+            Field("Банк", bank, "account-bank") { bank = it }
+            AccountColorRow(colorIndex) { colorIndex = it }
+            if (!isNew || initialKind == Account.Kind.CREDIT_CARD) {
+            Text("Вид счёта", color = Kit.Muted, fontSize = KitType.Label.sp)
+            accountKinds.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { k ->
+                        KindChip(k.title, kind == k, "account-kind-" + k.name.lowercase(), Modifier.weight(1f)) { kind = k }
+                    }
+                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            }
+            CheckToggle("Накопления", savings, "account-savings") { savings = it }
+            if (savings) {
+                KitLabel("Счёт защищён: жизнь его не трогает, платить с него нельзя, только переводить.")
             }
 
+            // Для рубля список валют свёрнут: это обычный случай. Счёт в чужой валюте открывается развёрнутым.
+            CurrencyPick(currency, startOpen = account?.currency?.let { !isRouble(it) } ?: false, "account-currency") {
+                currency = it
+            }
+            Field("Дата открытия", openedText, "account-opened") { openedText = it }
+            if (creditCard) {
+                Field("Свои деньги сверх долга", balance, "account-balance") { balance = it }
+                KitLabel("Обычно 0. Укажите только переплату, без доступного кредитного лимита.")
+                Field("Ставка на остаток, % годовых", savedRate, "account-rate") { savedRate = it }
+            }
+            }
             if (kind == Account.Kind.CREDIT_CARD || kind == Account.Kind.DEBIT_CARD) {
+                KitRow("Кэшбэк", expanded = section == "cashback", onClick = { toggle("cashback") })
+            }
+            if ((creditCard || kind == Account.Kind.DEBIT_CARD) && section == "cashback") {
                 val categories = defaultCategories(profile)
                 val names = categories.associate { it.id to it.name }
-                KitTitle("Кэшбэк")
                 Field("Кэшбэк, % с покупок", cashbackRate, "cashback-rate") { cashbackRate = it }
                 Field("Лимит кэшбэка в месяц", cashbackLimit, "cashback-limit") { cashbackLimit = it }
                 Field("День выплаты", cashbackDay, "cashback-day") { cashbackDay = it }
@@ -572,7 +600,8 @@ internal fun AccountForm(
                 if (kind == Account.Kind.CREDIT_CARD) KitLabel(CASHBACK_DEBT_HINT)
             }
 
-            if (!isNew) {
+            if (!isNew) KitRow("История условий", expanded = section == "history", onClick = { toggle("history") })
+            if (!isNew && section == "history") {
                 val current = account!!
                 KitCard(Modifier.fillMaxWidth().testTag("account-history")) {
                     KitTitle("История изменений с даты")
@@ -762,7 +791,7 @@ internal fun AccountForm(
                 Text(it, Modifier.fillMaxWidth().testTag("account-error"), color = Kit.Danger, fontSize = KitType.Label.sp, lineHeight = 18.sp)
             }
 
-            if (!isNew) {
+            if (!isNew && section == "account") {
                 // Сверка открывается из карточки этого счёта, а не только с главного.
                 KitButton(
                     "Сверить остаток",
@@ -781,20 +810,22 @@ internal fun AccountForm(
                 if (cardKind && parseCashbackDay(cashbackDay) == null) {
                     error = "День выплаты кэшбэка это число от 1 до 31, а не «" + cashbackDay.trim() + "»"
                 } else {
+                    error = null
                     val acc = build()
                     if (acc == null) {
-                        error = "Проверьте название и суммы: пустое название, кривое число или долг у счёта без кредитной карты"
+                        if (error == null) error = "Проверьте сумму долга и вид счёта"
                     } else {
                         // Правка остатка это факт: она становится наблюдением на сегодня, иначе
                         // «Свои деньги» её не увидят (решение владельца 11.12, `B-440`).
                         state.edit { p ->
-                            p.withAccountAndFact(acc, state.asOf) { state.newObservationId() }
+                            val next = p.withAccountAndFact(acc, state.asOf) { state.newObservationId() }
+                            if (acc.card == null) next else statement.update(next, acc)
                         }
                         onClose()
                     }
                 }
             }
-            if (!isNew) {
+            if (!isNew && section == "account") {
                 // «Наличные» создаются автоматически и не удаляются (слова владельца 04.12).
                 if (account!!.kind == Account.Kind.CASH) {
                     KitLabel("Счёт «Наличные» создаётся автоматически и не удаляется: без него трата не к чему привязать.")

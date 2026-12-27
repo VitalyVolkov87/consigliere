@@ -850,48 +850,21 @@ internal fun chartContent(
 internal fun waterfallOf(plan: List<PlanMonthData>, selected: YearMonth, partIndex: Int?): Waterfall? {
     val month = plan.firstOrNull { it.ym == selected } ?: return null
     val part = partIndex?.let { month.parts.getOrNull(it) }
-    // Строки сверки живут в checks: в календаре есть только положительная разница, и она
-    // не доход, а поправка к плану.
-    val flowEntries = month.entries.filterNot { it.ref.startsWith("financecheck:") }
-    val checksTotal = month.checks.sumOf { it.diff.v }
-    val allottedTotal = month.parts.sumOf { it.allotted.v }
-    val totalCorrection = month.closing.v - month.opening.v - flowEntries.sumOf { it.amount.v } +
-        if (month.parts.isEmpty()) month.life.v else allottedTotal
-    val before = if (part == null) emptyList() else month.parts.takeWhile { it.start < part.start }
-    val entriesBefore = if (part == null) 0L else flowEntries.filter { it.date < part.start }.sumOf { it.amount.v }
-    val checksBefore = if (part == null) 0L else month.checks.filter { it.date < part.start }.sumOf { it.diff.v }
-    val allottedBefore = if (part == null) 0L else before.sumOf { it.allotted.v }
-    // Деньги к началу периода: все, что было в месяце до него, включая сверки своим днем.
-    val moneyBefore = month.opening.v + entriesBefore - allottedBefore + checksBefore
-    val entriesIn = if (part == null) flowEntries else flowEntries.filter { part.contains(it.date) }
-    val incomes = entriesIn.filter { it.isIncome && !it.ref.startsWith("remainder:") }
-    val negatives = entriesIn.filter { it.isPayment && !it.ref.startsWith("remainder:") }
-    val life = if (part == null) month.life.v else part.allotted.v
-    val incomeTotal = incomes.sumOf { it.amount.v }
-    var loans = 0L
-    var bills = 0L
-    var prepay = 0L
-    var goals = 0L
-    val borrowed = entriesIn.filter { it.ref.startsWith("cardcash:") }.sumOf { it.amount.v }
-    val transfer = entriesIn.filter { it.ref.startsWith("remainder:") || it.ref.startsWith("owntransfer:") }.sumOf { it.amount.v }
-    var other = 0L
-    negatives.forEach { entry ->
-        val amount = entry.amount.v
-        when {
-            entry.ref.startsWith("loan:") -> loans += amount
-            entry.ref.startsWith("bill:") || entry.ref.startsWith("series:") -> bills += amount
-            entry.ref.startsWith("prepay:") || entry.ref.startsWith("loanprepay:") -> prepay += amount
-            entry.ref.startsWith("goal:") -> goals += amount
-            else -> other += amount
-        }
-    }
-    val corrections = if (part == null) {
-        totalCorrection
-    } else {
-        val inPart = month.checks.filter { part.contains(it.date) }.sumOf { it.diff.v }
-        val residual = totalCorrection - checksTotal
-        inPart + if (part === month.parts.last()) residual else 0L
-    }
+    val movement = partIndex?.let { month.periods.getOrNull(it) } ?: month.movement
+    val f = movement.flows
+    val moneyBefore = movement.opening.v
+    val life = movement.life.v
+    val remainderIn = f.otherEvents.filter { it.ref.startsWith("remainder:") }.sumOf { it.amount.v }
+    val remainderOut = f.goalEvents.filter { it.ref.startsWith("remainder:") }.sumOf { it.amount.v }
+    val incomeTotal = f.income.v - remainderIn
+    val transfer = f.transfer.v + remainderIn + remainderOut
+    val borrowed = f.borrowing.v
+    val loans = -f.loans.v
+    val bills = -f.bills.v
+    val prepay = -f.early.v
+    val goals = -f.goals.v - remainderOut
+    val other = -f.reserved.v - f.cards.v
+    val corrections = movement.correction.v
     val steps = listOfNotNull(
         step("Кредиты", loans, Kit.Danger),
         step("Платежи", bills, Kit.Muted),
@@ -903,6 +876,7 @@ internal fun waterfallOf(plan: List<PlanMonthData>, selected: YearMonth, partInd
         step("Переводы", transfer, Kit.Muted),
         step("В долг", borrowed, Kit.Warn),
         step("Сверка", corrections, Kit.Accent),
+        step("К бюджету", movement.difference.v, Kit.Warn),
     )
     val start = moneyBefore + incomeTotal
     // Резерв это отложенное месяца: конец минус начало месяца, то есть деньги, которые

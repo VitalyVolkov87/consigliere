@@ -252,6 +252,7 @@ data class FinancePart(
     val working: FinanceWorkingPartResult,
     /** Выплата, с которой начинается часть; null у начала месяца, начала плана и закрытых частей. */
     val opener: FinancePartOpener? = null,
+    val cashForLife: Kop? = null,
 )
 
 /** Запланированная разовая покупка месяца (OneOffKind.SPEND). */
@@ -328,7 +329,10 @@ data class FinancePayslip(
     val gross: Kop,
     val ndfl: Kop,
     val pays: List<FinancePayslipPay> = emptyList(),
-)
+) {
+    val net: Kop get() = gross - ndfl
+    val paid: Kop get() = Kop(pays.sumOf { it.amount.v })
+}
 
 /** Свой рублёвый счёт на конец дня [FinanceSnapshot.asOf]; долгов в срезе нет. */
 data class FinanceSnapshotAccount(
@@ -363,9 +367,11 @@ data class FinanceLoanScheduleRow(
      * всех кредитов месяца: это применённая сумма остатка, а не доля одного кредита.
      */
     val policy: Kop = Kop(0),
+    val debits: List<LoanDebit> = emptyList(),
 ) {
-    /** На конец договорного месяца тело отложенного платежа ещё не списано. */
-    val debtAtMonthEnd: Kop get() = if (date.ym > ym) closing + principal else closing
+    val lastMonth: YearMonth get() = maxOf(ym, debits.maxOfOrNull { it.date.ym } ?: date.ym)
+    val debtAtMonthEnd: Kop get() = closing + Kop(debits.filter { it.date.ym > ym }.sumOf { it.reduction.v })
+
 }
 
 /** Итоги кредита по строкам показанного графика: от [opening] до [closing]. */
@@ -395,6 +401,7 @@ data class FinanceLoanSummary(
     val kind: FinanceCalendarLoanKind,
     val closedOn: YearMonth? = null,
     val totals: FinanceLoanTotals = FinanceLoanTotals(),
+    val startsOn: Date? = null,
 )
 
 /**
@@ -416,6 +423,18 @@ data class FinanceCardBudget(
     val availableToday: Kop,
 )
 
+data class CardMinimumPlan(
+    val date: Date,
+    val since: Date,
+    val bank: Boolean,
+    val requested: Kop,
+    val credited: Kop,
+    val planned: Kop,
+    val left: Kop,
+    val basis: Kop? = null,
+    val interest: Kop = Kop(0),
+)
+
 data class FinanceCardSummary(
     val id: AccountId,
     val name: String,
@@ -430,6 +449,7 @@ data class FinanceCardSummary(
     val graceAmount: FinanceCreditAmount = FinanceCreditAmount(amount = Kop(0)),
     val graceShortfall: FinanceCreditShortfall = FinanceCreditShortfall(),
     val budget: FinanceCardBudget? = null,
+    val nextMinimum: CardMinimumPlan? = null,
 ) {
     /** Минимум по долгу выписки [statementDebt] по условиям карты: максимум из процента и минимума. */
     fun minimumPayment(statementDebt: Kop): FinanceCreditAmount {

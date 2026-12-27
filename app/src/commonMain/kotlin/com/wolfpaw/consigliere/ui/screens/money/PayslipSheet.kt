@@ -69,7 +69,11 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
             KitTitle("Удержано")
             Row2("НДФЛ", rub(slip.ndfl), "payslip-ndfl")
             // НДФЛ листка уже равен сумме НДФЛ его выплат: на руки это начислено минус он.
-            Row2("На руки", rub(com.wolfpaw.consigliere.core.Kop(slip.gross.v - slip.ndfl.v)), "payslip-net", strong = true)
+            Row2("По начислению", rub(slip.net), "payslip-net", strong = true)
+            if (slip.paid != slip.net) {
+                Row2("Выплаты по журналу", rub(slip.paid), "payslip-paid", strong = true)
+                Row2("Разница", rub(slip.paid - slip.net), "payslip-difference")
+            }
         }
         KitCard {
             KitTitle("Как приходит")

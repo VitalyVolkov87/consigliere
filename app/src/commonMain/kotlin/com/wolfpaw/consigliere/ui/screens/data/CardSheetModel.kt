@@ -5,6 +5,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.finance.FinanceCardGraceDue
 import com.wolfpaw.consigliere.core.finance.FinanceCreditUnknown
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.finance.cardAllowances
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Profile
 
@@ -35,6 +36,8 @@ data class CardSheetModel(
     val minimumUnknown: FinanceCreditUnknown?,
     val nextPayment: CardSheetPayment?,
     val graceDeadline: FinanceCardGraceDue?,
+    val minimumPlan: com.wolfpaw.consigliere.core.finance.CardMinimumPlan? = null,
+    val budget: com.wolfpaw.consigliere.core.finance.FinanceCardBudget? = null,
 )
 
 /**
@@ -59,7 +62,9 @@ fun cardSheetModel(snapshot: FinanceSnapshot, profile: Profile, cardId: AccountI
         available = card.available,
         own = card.own,
         limit = card.limit,
-        minimumMissing = cardMinimumMissing(terms, card.debt, snapshot.asOf),
+        minimumPlan = card.nextMinimum,
+        budget = card.budget?.copy(availableToday = snapshot.cardAllowances()[card.id] ?: Kop(0)),
+        minimumMissing = card.nextMinimum == null && cardMinimumMissing(terms, card.debt, snapshot.asOf),
         minimumUnknown = card.minimum.unknown,
         nextPayment = next?.let { CardSheetPayment(it.date, it.amount, it.full) },
         graceDeadline = snapshot.cardGraceDeadlines.firstOrNull { it.id == cardId },

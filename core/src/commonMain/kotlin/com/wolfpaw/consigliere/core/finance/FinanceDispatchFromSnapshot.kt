@@ -97,12 +97,15 @@ fun financeDispatchPlanFromSnapshot(
 }
 
 /** Счёт строки календаря по ссылке: те же правила, что у модели экрана. */
-internal fun dispatchAccountOf(profile: Profile, ref: String): AccountId? {
+fun dispatchAccountOf(profile: Profile, ref: String): AccountId? {
     val parts = ref.split(':')
     val head = parts.firstOrNull().orEmpty()
     val id = parts.getOrNull(1).orEmpty()
     return when {
         head == "bill" -> profile.bills.firstOrNull { it.id.v == id }?.account
+        head == "loanprepay" && parts.getOrNull(3) == "once" ->
+            profile.oneOffs.firstOrNull { it.id.v == parts.getOrNull(4) }?.account
+                ?: profile.loans.firstOrNull { it.id.v == id }?.account
         head == "loan" || head == "loanprepay" || head == "prepay" ->
             profile.loans.firstOrNull { it.id.v == id }?.account
         head == "salary" || head == "advance" || head == "bonus" || head == "vacation" || head == "sick" ->
@@ -112,7 +115,7 @@ internal fun dispatchAccountOf(profile: Profile, ref: String): AccountId? {
             if (head == "oneoff" && id == "op") {
                 profile.ops.firstOrNull { it.id.v == raw }?.account
             } else {
-                profile.oneOffs.firstOrNull { it.id.v == raw }?.account
+                profile.oneOffs.firstOrNull { it.id.v == raw }?.let { it.account ?: it.to }
             }
         }
         head == "series" -> profile.seriesVersions.firstOrNull { it.seriesId.v == id }?.accountId

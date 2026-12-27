@@ -108,6 +108,7 @@ private fun DataSettingsScreen(
                 state = state,
                 onClose = onClose,
                 onProfiles = onProfiles,
+                onCard = { id -> onOpen(if (id == null) Section.CARDS else Section.Card(id)) },
                 onLevel = { onOpen(Section.LEVEL) },
                 onRemainder = { onOpen(Section.REMAINDER) },
                 onFinance = { onOpen(Section.Finance) },
@@ -218,10 +219,10 @@ private fun DataPartScreen(state: AppState, jump: DataJump, onClose: () -> Unit,
                 // «Обязательства» это всё, что надо платить каждый месяц: постоянные расходы,
                 // удержания, кредиты и карты.
                 DataJump.DEBTS -> {
+                    CardsCard(state, p) { open(it) }
+                    LoansCard(state, p) { open(it) }
                     SeriesCard(state, p) { open(it) }
                     WithholdsCard(state, p) { open(it) }
-                    LoansCard(state, p) { open(it) }
-                    CardsCard(state, p) { open(it) }
                 }
                 DataJump.ACCOUNTS -> {
                     AccountsCard(state, p) { open(it) }
@@ -387,7 +388,7 @@ private fun LoansCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                         l.name,
                         // Платёж из снимка: у дифференцированного это строка графика, а не поле профиля.
                         value = if (payment != null) {
-                            rubText(payment) + "\u00A0₽ в месяц" + leftWords
+                            rubText(payment) + "\u00A0₽ за месяц" + leftWords
                         } else {
                             "сумма не рассчитана"
                         },
@@ -419,11 +420,13 @@ private fun CardsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                     reorderDisplayList(state, DisplayList.ACCOUNTS, allIds, index, delta, subsetIds = cardIds)
                 }) {
                     val money = model?.cardNumbers(c.id)
+                    val bill = snapshot?.cards?.find { it.id == c.id }?.nextMinimum
                     KitRow(
                         c.name,
                         // То же число, что в карточке карты и на главном, названное коротко тем же словом.
                         value = if (money != null) {
-                            "долг " + rubText(money.debt) + "\u00A0₽, доступно " + rubText(money.available) + "\u00A0₽"
+                            (bill?.let { (if (it.bank) "По банку " else "В плане ") + rubText(it.left) +
+                                " ₽ до " + it.date.d + "." + it.date.m + "\n" } ?: "") + "долг " + rubText(money.debt) + "\u00A0₽, доступно " + rubText(money.available) + "\u00A0₽"
                         } else {
                             "сумма не рассчитана"
                         },

@@ -6,7 +6,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
-import com.wolfpaw.consigliere.core.model.PaymentKind
+import com.wolfpaw.consigliere.core.model.OneOffKind
 import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.core.model.Profile
 
@@ -47,21 +47,11 @@ private val bankWords = Regex("[^а-яёa-z0-9]+")
 fun loanWorkdayDefault(name: String): Boolean = name.lowercase().split(bankWords).any { it in rollingBanks }
 
 /** Федеральный календарь банка не зависит от личного рабочего графика. */
-fun loanDebitDate(contract: Date, shift: Boolean, calendar: ProductionCalendar = ProductionCalendar.russia()): Date {
+fun loanDebitDate(contract: Date, shift: Boolean, calendar: ProductionCalendar = bankCalendar): Date {
     if (!shift) return contract
     var date = contract
     while (!calendar.isWorkday(date)) date = date.plusDays(1L)
     return date
-}
-
-/** Остаток тела кредита на конец дня [date] по строкам графика из [FinanceCalendarDebt]. */
-private fun loanBalanceOn(loan: Loan, rows: List<FinanceCalendarLoanMonth>, date: Date): Kop {
-    val opened = loan.startsOn
-    if (opened != null && date < opened) return Kop(0)
-    val last = rows.lastOrNull { it.date <= date }
-    if (last != null) return last.closing
-    if (rows.isEmpty()) return loan.balance
-    return rows.first().opening
 }
 
 /**
@@ -117,6 +107,7 @@ internal fun profileLoans(
     prepayCap: Map<YearMonth, Kop> = emptyMap(),
     /** Остаток месяца политики PREPAY: отдельный бюджет досрочки месяца (FinanceRemainder). */
     remainder: Map<YearMonth, Kop> = emptyMap(),
+    resolved: List<FinanceResolvedFact> = FinanceFacts.resolve(profile, planStart, calcLast),
 ): FinanceProfileLoans {
     if (profile.loans.isEmpty()) return FinanceProfileLoans()
     val gaps = ArrayList<FinanceGap>()
@@ -132,6 +123,14 @@ internal fun profileLoans(
 
     val accountIds = profile.accounts.mapTo(HashSet()) { it.id.v }
     val seen = HashSet<String>()
+    val loanFacts = resolved.filter { it.ref.startsWith("loan:") || it.ref.startsWith("loanprepay:") }
+    val facts = loanFacts.associateBy { it.ref }
+    if (facts.size != loanFacts.size) gap("Для одного взноса записано несколько поправок")
+    fun overrides(prefix: String) = loanFacts.filter { it.ref.substringBeforeLast(':') == prefix }
+        .associate { fact ->
+            val ym = runCatching { Date.parse(fact.ref.substringAfterLast(':') + "-01").ym }.getOrNull()
+            (ym ?: fact.date.ym) to Kop(kotlin.math.abs(fact.amount.v))
+        }
     val rules = ArrayList<FinanceCalendarLoan>()
     val accountsByLoan = HashMap<String, String>()
     val sourceByLoan = HashMap<String, Loan>()
@@ -179,34 +178,9 @@ internal fun profileLoans(
         if (loan.prepayMinimum.v < 0L) bad("минимальная досрочка отрицательная")
         if (loan.prepayDay !in 0..31) bad("свой день досрочки вне месяца")
         if (!ok || account == null) continue
-        val kind = when (loan.kind) {
-            PaymentKind.ANNUITY -> FinanceCalendarLoanKind.ANNUITY
-            PaymentKind.DIFFERENTIATED -> FinanceCalendarLoanKind.DIFFERENTIATED
-        }
-        rules += FinanceCalendarLoan(
-            id = key,
-            balance = loan.balance,
-            rateBp = loan.rateBp.v,
-            payment = loan.payment,
-            day = loan.day,
-            termMonths = loan.termMonths,
-            kind = kind,
-            startsOn = loan.startsOn,
-            rates = loan.terms.sortedBy { it.from }.map { FinanceCalendarRateTerm(it.from, it.rateBp.v) },
-            payments = loan.terms.sortedBy { it.from }.map { FinanceCalendarPaymentTerm(it.from, it.payment) },
-            prepayMinimum = loan.prepayMinimum,
-            prepayDay = loan.prepayDay,
-            prepayEffect = when (loan.prepayEffect) {
-                null -> null
-                PrepayEffect.TERM -> FinanceCalendarPrepayEffect.TERM
-                PrepayEffect.PAYMENT -> FinanceCalendarPrepayEffect.PAYMENT
-            },
-            prepayMinimums = loan.changes
-                .mapNotNull { change -> change.prepayMinimum?.let { FinanceCalendarPrepayMinimumTerm(change.from, it) } }
-                .sortedBy { it.from },
-            prepayDays = loan.changes
-                .mapNotNull { change -> change.prepayDay?.let { FinanceCalendarPrepayDayTerm(change.from, it) } }
-                .sortedBy { it.from },
+        rules += financeLoanRule(loan).copy(
+            actualPayments = overrides("loan:$key"),
+            actualEarly = overrides("loanprepay:$key"),
         )
         accountsByLoan[key] = account.v
         sourceByLoan[key] = loan
@@ -270,21 +244,29 @@ internal fun profileLoans(
             prepayDay = profile.prepayDay,
         )
     }
-    val run = FinanceCalendarDebt.run(rules, planStart, horizon, plan)
+    val once = profile.oneOffs.filter { it.kind == OneOffKind.PREPAY && it.date.ym in planStart..calcLast }
+        .map { o ->
+            FinanceCalendarOncePrepay(o.id.v, o.date, requireNotNull(o.loan).v, o.amount, o.full,
+                if (o.effect == PrepayEffect.PAYMENT) FinanceCalendarPrepayEffect.PAYMENT
+                else FinanceCalendarPrepayEffect.TERM, o.account?.v)
+        }
+    val run = FinanceCalendarDebt.run(rules, planStart, horizon, plan.copy(once = once))
     // Проценты и разбивку платежа оставляем на договорном графике. Меняется только
     // исполнение платежа. Ключ и месяц договора сохраняются и после перехода года.
     val calendar = bankCalendar
     val rolling = profile.loans.filter { it.nextWorkday ?: loanWorkdayDefault(it.name) }
         .mapTo(HashSet()) { it.id.v }
-    val facts = FinanceFacts.resolve(profile, planStart, calcLast).filter { it.ref.startsWith("loan:") }
-        .associateBy { it.ref }
     val paymentRows = run.rows.map { row ->
-        if (row.payment.v <= 0L) return@map row
+
         val fact = facts["loan:${row.loanId}:${row.ym}"]
+        if (fact != null && kotlin.math.abs(fact.amount.v) != row.payment.v) {
+            gap("Платёж по кредиту превышает долг с процентами")
+        }
         val debit = fact?.newDate ?: loanDebitDate(row.date, row.loanId in rolling, calendar)
         if (debit == row.date) row else row.copy(date = debit)
     }
 
+    val debits = HashMap<Pair<String, YearMonth>, List<LoanDebit>>()
     val entries = ArrayList<FinanceCalendarEntry>()
     val operations = ArrayList<FinanceOperation>()
     for ((index, row) in paymentRows.withIndex()) {
@@ -307,25 +289,36 @@ internal fun profileLoans(
                 entries += FinanceCalendarEntry(row.date, Kop(-row.payment.v), ref, row.ym, title)
             }
         }
-        if (row.prepay.v > 0L) {
-            // Разовых досрочек в срезе нет: остаток строки это досрочка снежного кома в общий день.
-            val ownDay = rules.first { it.id == row.loanId }.prepayDayOn(row.ym.first)
-            val day = if (ownDay in 1..31) ownDay else profile.prepayDay
-            val date = row.ym.day(day)
-            val ref = "loanprepay:${row.loanId}:${row.ym}"
-            val title = "Досрочно: ${loan.name}"
-            operations += FinanceOperation(
-                id = ref,
-                kind = FinanceOperationKind.EXPENSE,
-                date = date,
-                postings = listOf(FinancePosting(account, own = Kop(-row.prepay.v))),
-                purpose = title,
-            )
-            if (row.ym >= walkStart) {
-                entries += FinanceCalendarEntry(date, Kop(-row.prepay.v), ref, row.ym, title)
+        val events = mutableListOf<LoanDebit>()
+        val regularReduction = row.opening.v - row.closing.v - row.prepay.v
+        val earlyOnly = row.payment.v == 0L && row.closed && row.once.isNotEmpty()
+        if (!earlyOnly) events += LoanDebit(row.date, row.payment, Kop(regularReduction), false)
+        fun early(date: Date, amount: Kop, ref: String, from: String, reduction: Kop) {
+            val title = "Досрочно: " + loan.name
+            operations += FinanceOperation(id = ref, kind = FinanceOperationKind.EXPENSE, date = date,
+                postings = listOf(FinancePosting(from, own = -amount)), purpose = title)
+            if (date.ym in walkStart..calcLast) {
+                entries += FinanceCalendarEntry(date, -amount, ref, row.ym, title)
             }
+            events += LoanDebit(date, amount, reduction, true)
         }
+        for ((n, paid) in row.once.withIndex()) {
+            val ref = "loanprepay:" + row.loanId + ":" + row.ym + ":once:" + paid.id + ":" + n
+            val reduction = if (earlyOnly && n == row.once.lastIndex) paid.amount + Kop(regularReduction) else paid.amount
+            early(paid.date, paid.amount, ref, paid.account ?: account, reduction)
+        }
+        val extra = row.prepay - Kop(row.once.sumOf { it.amount.v })
+        val ref = "loanprepay:" + row.loanId + ":" + row.ym
+        val fact = facts[ref]
+        if (fact != null && kotlin.math.abs(fact.amount.v) != extra.v) gap("Досрочка превышает остаток долга")
+        if (extra.v > 0L) {
+            val ownDay = rules.first { it.id == row.loanId }.prepayDayOn(row.ym.first)
+            val date = fact?.newDate ?: row.ym.day(if (ownDay in 1..31) ownDay else profile.prepayDay)
+            early(date, extra, ref, account, extra)
+        }
+        debits[row.loanId to row.ym] = events.sortedBy { it.date }
     }
+    if (gaps.isNotEmpty()) return FinanceProfileLoans(gaps = gaps)
     entries.sortWith(compareBy({ it.date }, { it.ref }))
 
     fun scheduleRow(row: FinanceCalendarLoanMonth): FinanceLoanScheduleRow =
@@ -343,12 +336,13 @@ internal fun profileLoans(
             uncovered = row.uncovered,
             queueLeft = row.queueLeft,
             policy = row.policy,
+            debits = debits.getValue(row.loanId to row.ym),
         )
     val allSchedule = paymentRows.map { scheduleRow(it) }
     // Для повторного расчёта очереди нужны и предыдущие месяцы, иначе уже назначенная
     // досрочка исчезает из остатка тела долга на границе месяца.
     val queueStart = profile.goalsFrom?.let { maxOf(profile.startMonth, it) } ?: walkStart
-    val schedule = allSchedule.filter { maxOf(it.ym, it.date.ym) >= minOf(walkStart, queueStart) }
+    val schedule = allSchedule.filter { it.lastMonth >= minOf(walkStart, queueStart) }
     val scheduleByLoan = schedule.groupBy { it.loanId.v }
     val summaries = rules.map { rule ->
         val loan = sourceByLoan.getValue(rule.id)
@@ -369,12 +363,14 @@ internal fun profileLoans(
         FinanceLoanSummary(
             id = loan.id,
             name = loan.name,
-            balanceOn = loanBalanceOn(loan, paymentRows.filter { it.loanId == rule.id }, asOf),
+            balanceOn = if (loan.startsOn?.let { it > asOf } == true) Kop(0)
+                else loanBalanceAt(rows, asOf) ?: if (allSchedule.any { it.loanId == loan.id }) Kop(0) else loan.balance,
+            startsOn = loan.startsOn,
             rateBp = rule.rateOn(asOf),
             payment = rule.paymentOn(asOf),
             day = loan.day,
             kind = rule.kind,
-            closedOn = paymentRows.firstOrNull { it.loanId == rule.id && it.closed }?.let { maxOf(it.ym, it.date.ym) },
+            closedOn = allSchedule.firstOrNull { it.loanId == loan.id && it.closed }?.lastMonth,
             totals = totals,
         )
     }

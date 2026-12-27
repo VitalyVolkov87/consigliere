@@ -34,6 +34,7 @@ internal data class FinanceProfileCards(
     val spent: Map<YearMonth, Kop> = emptyMap(),
     /** Полная стоимость покупок, включая заёмную часть. Погашение не повторяет расход. */
     val spentByDate: Map<Date, Kop> = emptyMap(),
+    val financedByDate: Map<Date, Kop> = emptyMap(),
     val reserved: List<FinancePlannedSpend> = emptyList(),
     val routed: Map<YearMonth, Kop> = emptyMap(),
     val cashReserves: List<FinanceMove> = emptyList(),
@@ -56,27 +57,11 @@ internal fun financeCardMinimumSource(profile: Profile, cardId: AccountId): Acco
     return profile.accountsInDisplayOrder().firstOrNull(::eligible)?.id
 }
 
-/** Минимальный платёж по условиям карты на дату: максимум доли и фиксированной части плюс проценты. */
-private fun financeCardAutomaticMinimum(
-    state: FinanceCreditState,
-    card: CardTerms,
-    date: Date,
-    graceFrom: Date,
-): Kop {
-    val graceEnd = cardPurchaseDeadline(card, graceFrom)
-    if (graceEnd != null && date <= graceEnd) return Kop(0)
-    val groups = state.groups.filter { g ->
-        !(g.graceEligible && g.dueOn != null && date < g.dueOn)
-    }
-    val interest = groups.filter { it.kind == FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
-    val principal = groups.filter { it.kind != FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
-    if (principal <= 0L && interest <= 0L) return Kop(0)
-    val percent = roundMulDiv(principal, card.minPctOn(date).v.toLong(), 10_000L)
-    val base = maxOf(card.minFixedOn(date).v, percent)
-    if (base <= 0L) return Kop(0)
-    val total = FinanceCredit.totalDebt(state).v
-    val due = minOf(total, base + interest)
-    return if (due > 0L) Kop(due) else Kop(0)
+// День платежа может быть раньше числа выписки, тогда берём выписку прошлого месяца.
+private fun statementFor(card: CardTerms, due: Date): Date {
+    val day = card.statementDayOn(due)
+    val d = due.ym.day(day)
+    return if (d < due) d else due.ym.prev().day(day)
 }
 
 /** Операция карты до проведения через FinanceCredit: дата, вид, сумма и стабильный ключ. */
@@ -202,6 +187,8 @@ internal fun profileCreditCards(
             if (change.grace != null && change.grace < 0) bad("отрицательная льгота с ${change.from}")
             if (change.cashRateBp != null && change.cashRateBp.v < 0) bad("отрицательная ставка снятия с ${change.from}")
         }
+        if (card.statements.any { it.remaining.v < 0L || it.checked > it.due } ||
+            card.statements.distinctBy { it.due.ym }.size != card.statements.size) bad("проверьте сроки и суммы выписок")
         if (card.lines.isNotEmpty() || card.linesAt != null) bad("строки банка и выписка вне среза")
         if (card.cashRateBp.v < 0 || card.cashCommissionBp.v < 0 || card.cashCommissionMin.v < 0L) {
             bad("отрицательные условия снятия")
@@ -318,6 +305,7 @@ internal fun profileCreditCards(
     val cashbackRows = ArrayList<FinanceCardCashback>()
     val spent = HashMap<YearMonth, Long>()
     val spentDate = HashMap<Date, Long>()
+    val financedDate = HashMap<Date, Long>()
     val reserved = ArrayList<FinancePlannedSpend>()
     val routed = HashMap<YearMonth, Long>()
     val cashReserves = ArrayList<FinanceMove>()
@@ -456,12 +444,16 @@ internal fun profileCreditCards(
             boundarySet += month.first
             month = month.next()
         }
+        val statements = card.statements.associateBy { it.due.ym }
         var minMonth = planStart
         while (minMonth <= calcLast) {
-            val minDate = minMonth.day(card.minDayOn(minMonth.first))
-            if (minDate >= profile.startDate &&
-                (card.minPctOn(minDate).v > 0 || card.minFixedOn(minDate).v > 0L)
+            val bank = statements[minMonth]
+            val minDate = bank?.due ?: minMonth.day(card.minDayOn(minMonth.first))
+            val covered = bank == null && card.statements.any { minDate in it.checked..it.due }
+            if (!covered && minDate >= profile.startDate &&
+                (bank != null || card.minPctOn(minDate).v > 0 || card.minFixedOn(minDate).v > 0L)
             ) {
+                if (bank == null) boundarySet += statementFor(card, minDate)
                 minimumDates += minDate
                 boundarySet += minDate
             }
@@ -513,6 +505,8 @@ internal fun profileCreditCards(
             val change = outstanding.values.sum() - previous
             if (change != 0L) cashReserves += FinanceMove(date, Kop(change), ref)
         }
+        var nextMinimum: CardMinimumPlan? = null
+        var lastMinimum: Date? = null
         var failed = false
 
         for (boundary in boundaries) {
@@ -596,10 +590,42 @@ internal fun profileCreditCards(
             // и видны уже на следующей границе, то есть в конце своего дня.
             trackCash(boundary, "cardbalance:$key:$boundary")
             stateAt[boundary] = state
-            val sameDayPayment = eventsAt[boundary].orEmpty().any { it.kind == FinanceCardEventKind.PAYMENT }
             for (due in dueAt[boundary].orEmpty()) {
-                if (!due.fact && sameDayPayment) continue
-                val minimum = due.amount ?: financeCardAutomaticMinimum(state, card, boundary, profile.startDate)
+                val bank = statements[due.planDate.ym]
+                val from = bank?.checked ?: maxOf(planStart.first, statementFor(card, due.planDate))
+                // При сверке без выписки банк сообщает более свежую базу долга.
+                // Если уже было погашение, нельзя одновременно уменьшить базу и вычесть его.
+                val baseDay = if (bank != null || evs.any { it.kind == FinanceCardEventKind.PAYMENT && it.date in from..boundary })
+                    from else latestObservations.lastOrNull { it.date in from..boundary }?.date ?: from
+                val opening = stateAt[baseDay] ?: state
+                val principal = opening.groups.filter { it.kind != FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
+                val interest = state.groups.filter { it.kind == FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
+                val debt = FinanceCredit.totalDebt(state).v
+                val estimate = if (principal == 0L) interest else
+                    minOf(principal, maxOf(card.minFixedOn(boundary).v,
+                        roundMulDiv(principal, card.minPctOn(boundary).v.toLong(), 10_000L))) + interest
+                val requested = due.amount ?: bank?.remaining ?: Kop(estimate)
+                var credited = 0L
+                var planned = 0L
+                // Перевод до выписки не оплачивает следующую. В день срока резервируем
+                // только разницу, сами переводы ниже проводятся единожды.
+                if (!due.fact) for (pay in evs) {
+                    if (pay.kind != FinanceCardEventKind.PAYMENT || pay.date !in from..boundary ||
+                        (lastMinimum?.let { pay.date <= it } == true) ||
+                        (bank != null && pay.date == from && pay.ref in bank.included)) continue
+                    val value = if (pay.date == boundary) {
+                        if (pay.full) debt else pay.amount.v
+                    } else paymentAmount[pay.ref] ?: 0L
+                    if (pay.date <= asOf) credited += value else planned += value
+                }
+                lastMinimum = boundary
+                val rest = (requested.v - credited - planned).coerceAtLeast(0L)
+                val minimum = due.amount ?: if (bank != null) Kop(rest) else Kop(minOf(rest, debt))
+                if (boundary >= asOf && nextMinimum == null && (bank != null || requested.v > 0L)) {
+                    nextMinimum = CardMinimumPlan(boundary, baseDay, bank != null && !due.fact, requested,
+                        Kop(credited), Kop(planned), minimum,
+                        if (bank == null && !due.fact) Kop(principal) else null, Kop(interest))
+                }
                 if (minimum.v > 0L) {
                     val result = FinanceCredit.apply(
                         state,
@@ -617,6 +643,7 @@ internal fun profileCreditCards(
                         failed = true
                         break
                     }
+                    val excess = result.state.own.v - state.own.v
                     state = result.state
                     val ref = "cardmin:$key:${due.planDate}"
                     trackCash(boundary, ref)
@@ -631,14 +658,17 @@ internal fun profileCreditCards(
                         ref = ref,
                         source = source,
                         automatic = true,
-                        needsConsent = !due.fact,
+                        needsConsent = !due.fact && bank == null,
                     )
                     if (source != null) {
                         operations += FinanceOperation(
                             id = ref,
                             kind = FinanceOperationKind.PAYMENT,
                             date = due.planDate,
-                            postings = listOf(FinancePosting(source.v, own = Kop(-minimum.v))),
+                            postings = buildList {
+                                add(FinancePosting(source.v, own = Kop(-minimum.v)))
+                                if (excess > 0L) add(FinancePosting(key, own = Kop(excess)))
+                            },
                             purpose = title,
                         )
                     }
@@ -721,6 +751,7 @@ internal fun profileCreditCards(
                     FinanceCardEventKind.PURCHASE -> {
                         monthPurchases[ev.date.ym] = (monthPurchases[ev.date.ym] ?: 0L) + ev.amount.v
                         val usedOwn = before.own.v - state.own.v
+                        financedDate[ev.date] = (financedDate[ev.date] ?: 0L) + ev.amount.v - usedOwn
                         if (usedOwn > 0L) spent[ev.date.ym] = (spent[ev.date.ym] ?: 0L) + usedOwn
                         if (estimate == null) consume(ev.date, ev.amount.v, usedOwn, ev.ref)
                         else routedById[estimate.id] = routedById.getValue(estimate.id) + ev.amount.v - usedOwn
@@ -779,7 +810,9 @@ internal fun profileCreditCards(
             own = at.own,
             available = available,
             rateBp = rate,
-            minimum = FinanceCreditAmount(unknown = FinanceCreditUnknown.STATEMENT_UNKNOWN),
+            nextMinimum = nextMinimum,
+            minimum = nextMinimum?.takeIf { it.bank }?.let { FinanceCreditAmount(it.left, it.date) }
+                ?: FinanceCreditAmount(unknown = FinanceCreditUnknown.STATEMENT_UNKNOWN),
             graceAmount = FinanceCredit.graceAmount(at, asOf),
             graceShortfall = FinanceCredit.firstGraceShortfall(at, emptyList()),
             budget = plans.firstOrNull { asOf in it.date..requireNotNull(it.cardBudget).through }?.let { item ->
@@ -947,6 +980,7 @@ internal fun profileCreditCards(
         cashback = cashbackRows,
         spent = spent.mapValues { Kop(it.value) },
         spentByDate = spentDate.mapValues { Kop(it.value) },
+        financedByDate = financedDate.mapValues { Kop(it.value) },
         reserved = reserved,
         routed = routed.mapValues { Kop(it.value) },
         cashReserves = cashReserves,

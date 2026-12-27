@@ -36,6 +36,7 @@ internal data class FinanceProfileProjection(
     val checks: List<FinanceCheckRow> = emptyList(),
     val spentByMonth: Map<YearMonth, Kop> = emptyMap(),
     val financedByMonth: Map<YearMonth, Kop> = emptyMap(),
+    val financedByDate: Map<Date, Kop> = emptyMap(),
     val routedByMonth: Map<YearMonth, Kop> = emptyMap(),
     val cashReserves: List<FinanceMove> = emptyList(),
     val buysByMonth: Map<YearMonth, Kop> = emptyMap(),
@@ -476,7 +477,7 @@ internal fun projectFinance(
     val oneOffIds = HashSet<String>()
     for (o in oneOffs) {
         if (!oneOffIds.add(o.id.v)) gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "повтор id ${o.id.v}")
-        if (o.amount.v < 0L || (o.amount.v == 0L && !(o.kind == OneOffKind.CARD_PAY && o.full))) {
+        if (o.amount.v < 0L || (o.amount.v == 0L && !o.full)) {
             gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "oneoff ${o.id.v}: сумма")
         }
         if (o.date > calcLast.last) gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "oneoff ${o.id.v}: дата ${o.date}")
@@ -514,7 +515,10 @@ internal fun projectFinance(
                 }
             }
             OneOffKind.PREPAY -> {
-                gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "oneoff ${o.id.v}: вид PREPAY не входит в срез")
+                if (profile.loans.none { it.id == o.loan } || o.card != null || o.to != null ||
+                    (o.account != null && accounts.none { it.id == o.account && it.holdsFreeMoney })) {
+                    gap(FinanceGapCode.ONEOFF_OUT_OF_SLICE, "PREPAY: для досрочки нужен кредит и платёжный счёт")
+                }
             }
         }
     }
@@ -702,6 +706,7 @@ internal fun projectFinance(
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     val loanResult = profileLoans(
         profile, planStart, walkStart, asOf, calcLast,
+        resolved = facts,
         mode = queueMode,
         assigned = queueAssigned,
         prepayCap = if (queueMode == FinanceLoanMode.NORMAL) prepayCap else emptyMap(),
@@ -1104,9 +1109,12 @@ internal fun projectFinance(
         }
     }
 
+    val fixedMonths = entries.asSequence().filterNot {
+        it.ref.startsWith("oneoff:op:") || it.ref.startsWith("financebuy:")
+    }.map { it.date.ym }.toSet()
     var month = walkStart
     while (month <= calcLast) {
-        if (FinanceBalance.fixedMonth(entries.map { it.move() }, month).isEmpty()) {
+        if (month !in fixedMonths) {
             entries += FinanceCalendarEntry(month.last, Kop(0), "finance:empty:$month", month, "")
         }
         month = month.next()
@@ -1277,9 +1285,9 @@ internal fun projectFinance(
         spentByMonth = spent.mapValues { Kop(it.value) },
         routedByMonth = cardResult.routed,
         cashReserves = cardResult.cashReserves,
-        financedByMonth = cardResult.schedule.groupBy { it.ym }.mapValues { (ym, cards) ->
-            Kop(cards.sumOf { it.purchases.v } - (cardResult.spent[ym]?.v ?: 0L))
-        },
+        financedByDate = cardResult.financedByDate,
+        financedByMonth = cardResult.financedByDate.entries.groupBy { it.key.ym }
+            .mapValues { (_, rows) -> Kop(rows.sumOf { it.value.v }) },
         buysByMonth = buys.mapValues { Kop(it.value) },
         spentByDate = spentDate.mapValues { Kop(it.value) },
         closedPartsByMonth = closedPartsByMonth.mapValues { it.value.sortedBy { c -> c.start } },
@@ -1287,8 +1295,8 @@ internal fun projectFinance(
         onAccounts = onAccounts,
         accounts = accountLines,
         plannedSpends = plannedSpends,
-        salaryPayments = FinanceFacts.adjustedPayments(work.payments, facts, matchedFacts),
-        payslips = work.payslips,
+        salaryPayments = adjustedSalary,
+        payslips = journalPayslips(work, adjustedSalary),
         loans = loanResult.loans,
         loanSchedule = loanResult.schedule,
         cards = cardResult.cards,

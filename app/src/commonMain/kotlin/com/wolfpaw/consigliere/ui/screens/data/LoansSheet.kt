@@ -35,9 +35,6 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.finance.FinanceCalendarDebt
-import com.wolfpaw.consigliere.core.finance.FinanceCalendarLoan
-import com.wolfpaw.consigliere.core.finance.FinanceCalendarLoanKind
 import com.wolfpaw.consigliere.core.finance.financeLoanPayments
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -76,7 +73,7 @@ import com.wolfpaw.consigliere.ui.screens.money.parseRubText
  * Кредиты (4.19, 3.19, 3.20, п. 8): список, добавление, правка, история условий и удаление.
  *
  * Экран не считает деньги сам. Месяц закрытия и переплату считает чистый график
- * ([FinanceCalendarDebt.run]), тот же, что строит снимок, поэтому подсказка в карточке и месяцы
+ * ([com.wolfpaw.consigliere.core.finance.financeLoanProbe]), тот же, что строит снимок, поэтому подсказка в карточке и месяцы
  * плана не могут разойтись.
  *
  * История условий только дописывается: запись «с даты» действует со своей даты, а прошлые месяцы
@@ -121,21 +118,21 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
             } else if (profile.loans.isEmpty()) {
                 KitLabel("Кредитов нет. Платежи по ним не отнимают деньги на жизнь.")
             } else {
-                val monthly = loans.monthly
+                val monthly = loans.paidInMonth
                 KitCard {
                     KitTitle("Мои кредиты")
                     KitRow(
                         "итого",
                         Modifier.testTag("loans-total"),
-                        value = loanCount(loans.openCount) + " · " + rubText(monthly) + "\u00A0₽ в месяц",
+                        value = loanCount(loans.openCount) + " · " + rubText(monthly) + "\u00A0₽ за месяц",
                     )
                 }
                 KitButton("Добавить кредит", Modifier.fillMaxWidth().testTag("loans-add"), fullWidth = true) { adding = true }
                 profile.loansInDisplayOrder().forEach { loan ->
                     // Остаток на сегодня, а не сумма из профиля: тот же расчёт, что в «Обязательствах»
                     // и в карточке кредита, иначе два экрана называют разные числа про один долг.
-                    val left = loans.numbersOf(loan.id)?.balanceOn
-                    LoanCard(loan, state.asOf, left, profile.accounts) { editing = loan.id.v }
+                    val numbers = loans.numbersOf(loan.id)
+                    LoanCard(loan, state.asOf, numbers, profile.accounts) { editing = loan.id.v }
                 }
             }
             KitLabel(
@@ -151,9 +148,9 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
  * Нажатие открывает карточку на правку.
  */
 @Composable
-private fun LoanCard(loan: Loan, asOf: Date, left: Kop?, accounts: List<Account>, onOpen: () -> Unit) {
+private fun LoanCard(loan: Loan, asOf: Date, numbers: LoanSheetNumbers?, accounts: List<Account>, onOpen: () -> Unit) {
     val rate = loan.rateOn(asOf)
-    val payment = loan.paymentOn(asOf)
+    val left = numbers?.balanceOn
     val account = accounts.firstOrNull { it.id == loan.account }?.let { "списание: " + it.name } ?: "без счёта списания"
     KitCard(
         modifier = Modifier.testTag("loan-card-" + loan.id.v),
@@ -165,19 +162,11 @@ private fun LoanCard(loan: Loan, asOf: Date, left: Kop?, accounts: List<Account>
             Modifier.testTag("loan-rest-" + loan.id.v),
             value = if (left == null) "сумма не рассчитана" else rubText(left) + "\u00A0₽",
         )
-        val hint = payoffHint(
-            loan.balance, rate, payment, loan.day, asOf.ym, loan.skipMonthsFrom(asOf.ym),
-            loan.kind, loan.termMonths, loan.graceFrom, loan.graceMonths,
-            startsOn = loan.startsOn,
-        )
-        KitLabel(paymentLine(loan, rate, asOf))
-        if (loan.kind == PaymentKind.DIFFERENTIATED) {
-            val diffLine = if (hint.first.v > 0L || hint.last.v > 0L) {
-                diffPaymentsLine(hint.first, hint.last)
-            } else {
-                "платёж не рассчитан"
-            }
-            KitLabel(diffLine, Modifier.testTag("loan-first-last-" + loan.id.v))
+        KitLabel(bpText(rate) + "% годовых · по договору " + loan.day + " числа")
+        if (numbers != null) {
+            KitRow("Платежи за месяц", value = rubText(numbers.payment) + "\u00A0₽")
+            if (numbers.dates.isNotEmpty()) KitLabel("Списание " + numbers.dates.joinToString(", ") { dateText(it) })
+            if (numbers.early.v > 0L) KitRow("Досрочно", value = rubText(numbers.early) + "\u00A0₽")
         }
         KitLabel(account)
         if (loan.mortgage) {
@@ -197,7 +186,9 @@ private fun LoanCard(loan: Loan, asOf: Date, left: Kop?, accounts: List<Account>
         if (skips.isNotEmpty()) KitLabel(skips, Modifier.testTag("loan-skips-" + loan.id.v))
         val grace = graceLine(loan.graceFrom, loan.graceMonths)
         if (grace.isNotEmpty()) KitLabel(grace, Modifier.testTag("loan-grace-" + loan.id.v))
-        KitLabel(closeLine(loan, asOf, hint), color = Kit.Faint)
+        numbers?.closedOn?.let { end ->
+            KitLabel("Закрытие · " + monthTitle(end.m) + " " + end.y, color = Kit.Faint)
+        }
     }
 }
 
@@ -217,14 +208,6 @@ internal fun paymentLine(loan: Loan, rate: Bp, asOf: Date): String = when (loan.
 internal fun diffPaymentsLine(first: Kop, last: Kop): String =
     "платёж " + rubText(first) + "\u00A0₽ в первый месяц, " + rubText(last) + "\u00A0₽ в последний"
 
-/** Срок кредита словами: явная дата закрытия, расчётный месяц или отказ словами. */
-private fun closeLine(loan: Loan, asOf: Date, hint: PayoffHint): String {
-    val closed: Date? = loan.closedOn
-    if (closed != null) return (if (closed > asOf) "закроется " else "закрыт ") + dateText(closed)
-    val end = hint.end
-    if (end != null) return "закроется примерно в " + end
-    return hint.problem ?: "дата закрытия неизвестна"
-}
 
 /**
  * Карточка кредита: числа, счёт списания, даты, расчётная подсказка, история условий и удаление.
@@ -715,6 +698,7 @@ private fun LoanForm(
                 prepayMinimumHint(minimumNow ?: Kop(0))?.let { KitLabel(it) }
 
                 val shown = hint
+                if (shown != null) KitLabel("Условия договора без будущих досрочек. План с досрочками виден в журнале.")
                 if (shown != null) {
                     val end = shown.end
                     if (end != null) {
@@ -1138,22 +1122,13 @@ internal fun payoffHint(
     if (balance.v <= 0L) {
         return PayoffHint(monthTitle(from.m) + " " + from.y, Kop(0), null, payment, payment)
     }
-    val rule = FinanceCalendarLoan(
-        id = "probe",
-        balance = balance,
-        rateBp = rateBp.v,
-        payment = payment,
-        day = day.coerceIn(1, 31),
-        termMonths = termMonths,
-        kind = if (kind == PaymentKind.ANNUITY) {
-            FinanceCalendarLoanKind.ANNUITY
-        } else {
-            FinanceCalendarLoanKind.DIFFERENTIATED
-        },
-        startsOn = startsOn,
+    val probe = com.wolfpaw.consigliere.core.finance.financeLoanProbe(
+        Loan(id = com.wolfpaw.consigliere.core.model.LoanId("probe"), name = "Проба",
+            balance = balance, rateBp = rateBp, payment = payment, day = day.coerceIn(1, 31),
+            termMonths = termMonths, kind = kind, startsOn = startsOn),
+        from,
     )
-    // Проценты месяца берутся у чистого графика: у кредита, открытого не в день платежа, они по дням (`B-485`).
-    val monthInterest = probeMonthInterest(rule, from)
+    val monthInterest = probe.firstInterest
     if (kind == PaymentKind.ANNUITY && payment.v <= monthInterest.v) {
         return PayoffHint(
             end = null,
@@ -1162,22 +1137,10 @@ internal fun payoffHint(
                 "\u00A0₽. С таким платежом остаток не уменьшается, кредит не закроется.",
         )
     }
-    val run = FinanceCalendarDebt.run(listOf(rule), from, 600)
-    val paid = run.rows.map { it.payment }.filter { it.v > 0L }
-    val first = paid.firstOrNull() ?: payment
-    val last = paid.lastOrNull() ?: payment
-    val end = run.rows.firstOrNull { it.closed }?.ym
-        ?: return PayoffHint(
-            null, run.interest, "За 50 лет кредит не закроется. Проверьте платёж.", first, last,
-        )
-    return PayoffHint(monthTitle(end.m) + " " + end.y, run.interest, null, first, last)
-}
-
-/** Проценты месяца [from] по чистому графику, без ставок и истории: только текущие условия пробы. */
-private fun probeMonthInterest(rule: FinanceCalendarLoan, from: YearMonth): Kop {
-    val first = rule.firstPayMonth()
-    val ready = if (first != null && from < first) rule.copy(startsOn = null) else rule
-    return FinanceCalendarDebt.run(listOf(ready), from, 1).rows.firstOrNull()?.interest ?: Kop(0)
+    val end = probe.end ?: return PayoffHint(
+        null, probe.interest, "За 50 лет кредит не закроется. Проверьте платёж.", probe.first, probe.last,
+    )
+    return PayoffHint(monthTitle(end.m) + " " + end.y, probe.interest, null, probe.first, probe.last)
 }
 
 /** Платёж кредита в месяц даты [asOf]: у аннуитета договорный, у дифференцированного первый. */

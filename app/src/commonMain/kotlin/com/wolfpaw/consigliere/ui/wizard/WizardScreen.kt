@@ -563,7 +563,11 @@ private fun AccountCard(index: Int, account: DraftAccount, removable: Boolean) {
             if (parseKop(account.debt).v > parseKop(account.limit).v && parseKop(account.limit).v > 0L) {
                 WizardNote("Долг больше лимита: проверьте числа из приложения банка.", color = Kit.Warn)
             }
-            KitLabel("Условия карты")
+            val details = remember(index) { mutableStateOf(false) }
+            WizardNote("Сумму и дату платежа из банка можно указать в карточке после создания профиля.")
+            com.wolfpaw.consigliere.ui.kit.KitRow("Льгота и прогноз", expanded = details.value,
+                onClick = { details.value = !details.value })
+            if (details.value) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 WizardField(
                     label = "Ставка после льготы, %",
@@ -619,7 +623,8 @@ private fun AccountCard(index: Int, account: DraftAccount, removable: Boolean) {
                     modifier = Modifier.weight(1f),
                 ) { v -> WizardDraftStore.change { d -> d.withAccount(index) { it.copy(minDay = dayInput(v)) } } }
             }
-            WizardNote("Минимальный платёж входит в обязательства месяца, а проценты считаются по ставке после льготы.")
+            WizardNote("Выписка банка заменит прогноз. Пополнения уменьшают оставшийся платёж.")
+            }
         }
     }
 }

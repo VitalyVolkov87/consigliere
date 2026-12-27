@@ -271,6 +271,7 @@ object Kit {
      * зелёной подложке обычный текст тёмной темы не читается в светлой.
      */
     val PeriodBg: Color get() = palette.periodBg
+    val PeriodEnd: Color get() = Color(0xFF125B53)
     val PeriodText: Color get() = palette.periodText
     val PeriodMuted: Color get() = palette.periodMuted
     val PeriodLine: Color get() = palette.periodLine

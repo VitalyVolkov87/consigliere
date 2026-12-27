@@ -19,8 +19,12 @@ data class JournalFlows(
     val correction: Kop = Kop(0),
 ) {
     val salary = Kop(salaryEvents.sumOf { it.amount.v })
+    val advance = Kop(salaryEvents.sumOf { if (it.ref.startsWith("advance:")) it.amount.v else 0L })
+    val salaryWithoutAdvance = salary - advance
+    val loans = Kop(-requiredEvents.sumOf { if (it.ref.startsWith("loan:")) it.amount.v else 0L })
     val other = Kop(otherEvents.sumOf { it.amount.v })
     val required = Kop(-requiredEvents.sumOf { it.amount.v })
+    val bills = required - loans
     val reserved = Kop(-reservedEvents.sumOf { it.amount.v })
     val cards = Kop(-cardEvents.sumOf { it.amount.v })
     val early = Kop(-earlyEvents.sumOf { it.amount.v })

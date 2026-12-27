@@ -12,7 +12,7 @@ data class JournalCheck(val day: Date, val accounts: List<JournalAccount>) {
 
 /** AB–AD. Кредиты не смешиваются с долгом по картам. */
 data class JournalLoan(val id: LoanId, val name: String, val payment: Kop, val interest: Kop,
-                       val early: Kop, val closing: Kop, val closed: Boolean)
+                       val early: Kop, val closing: Kop, val closed: Boolean, val debits: List<LoanDebit> = emptyList())
 
 /** K, R–AD. Неполная сверка не создаёт «факт за месяц». */
 data class JournalDetails(
@@ -33,8 +33,7 @@ data class JournalDetails(
 
 internal class JournalDetailsIndex(profile: Profile, projection: FinanceProfileProjection, asOf: Date, road: FinanceGoalRoad) {
     private val targets = road.months.associateBy { it.ym }
-    private val names = profile.loans.associate { it.id to it.name }
-    private val loans = projection.loanSchedule.groupBy { it.ym }
+    private val loans = journalLoans(projection, asOf.ym)
     private val cards = projection.cardSchedule.groupBy { it.ym }
     private val accounts = profile.accounts.filter { !it.savings && it.currency == "RUB" }
     private val ids = accounts.mapTo(mutableSetOf()) { it.id }
@@ -56,10 +55,7 @@ internal class JournalDetailsIndex(profile: Profile, projection: FinanceProfileP
             strategy = targets[ym]?.budget,
             check = check,
             cardDebt = Kop(cards[ym].orEmpty().sumOf { it.closing.v }),
-            loans = loans[ym].orEmpty().map {
-                JournalLoan(it.loanId, names[it.loanId] ?: "Кредит", it.payment, it.interest,
-                    it.prepaid, it.debtAtMonthEnd, it.closed && it.opening.v > 0L && it.date.ym <= ym)
-            },
+            loans = loans[ym].orEmpty(),
             spent = spent, planned = planned, actual = actual,
             variance = actual?.let { row.cap + row.flows.reserved - it },
         )

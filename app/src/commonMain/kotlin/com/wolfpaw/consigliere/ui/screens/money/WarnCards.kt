@@ -71,12 +71,12 @@ internal sealed interface WarnCard {
         override val talk: String get() = title + ". " + value + ". Открыть"
     }
 
-    /** Автоматический минимальный платёж карты ждёт согласия человека перед списанием. */
+    /** Без банковской выписки показываем оценку остатка минимума. */
     data class CardMin(val item: CardMinConsent) : WarnCard {
         override val title: String get() = "Минимальный платёж «" + item.cardName + "»"
         override val value: String
-            get() = "спишется автоматически " + rubText(item.payment.amount) + "\u00A0₽ " +
-                dayMonth(item.payment.date) + ". Нужно согласие"
+            get() = "По прогнозу " + rubText(item.payment.amount) + "\u00A0₽ " +
+                dayMonth(item.payment.date) + ". Сверить с банком"
         override val talk: String get() = title + ". " + value + ". Открыть"
     }
 

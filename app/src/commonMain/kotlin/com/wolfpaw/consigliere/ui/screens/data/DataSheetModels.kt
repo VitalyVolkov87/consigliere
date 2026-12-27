@@ -50,7 +50,10 @@ fun periodsSheetModel(snapshot: FinanceSnapshot, month: YearMonth): PeriodsSheet
 }
 
 /** Числа кредита из снимка: остаток тела на дату расчёта и действующий договорный платёж. */
-data class LoanSheetNumbers(val balanceOn: Kop, val payment: Kop)
+data class LoanSheetNumbers(
+    val balanceOn: Kop, val payment: Kop, val closedOn: YearMonth? = null,
+    val dates: List<Date> = emptyList(), val early: Kop = Kop(0),
+)
 
 /**
  * Список кредитов из снимка: сколько кредитов ещё открыто, их общий платёж в месяц и числа
@@ -61,6 +64,7 @@ data class LoansSheetModel(
     val openCount: Int,
     val monthly: Kop,
     val numbers: Map<LoanId, LoanSheetNumbers>,
+    val paidInMonth: Kop = monthly,
 ) {
     fun numbersOf(id: LoanId): LoanSheetNumbers? = numbers[id]
 }
@@ -73,7 +77,13 @@ fun loansSheetModel(snapshot: FinanceSnapshot): LoansSheetModel? {
     val open = snapshot.loans.filter { it.balanceOn.v > 0L }
     return LoansSheetModel(
         openCount = open.size,
-        monthly = Kop(open.sumOf { it.payment.v }),
-        numbers = snapshot.loans.associate { it.id to LoanSheetNumbers(it.balanceOn, it.payment) },
+        monthly = Kop(open.sumOf { loanMonthlyPayment(snapshot, it).v }),
+        paidInMonth = snapshot.months.firstOrNull()?.row?.flows?.loans ?: Kop(0),
+        numbers = snapshot.loans.associate { loan ->
+            val item = snapshot.months.firstOrNull()?.journal?.loans?.firstOrNull { it.id == loan.id }
+            loan.id to LoanSheetNumbers(loan.balanceOn, item?.payment ?: Kop(0), loan.closedOn,
+                item?.debits.orEmpty().filter { !it.early && it.amount.v > 0 }.map { it.date },
+                item?.early ?: Kop(0))
+        },
     )
 }

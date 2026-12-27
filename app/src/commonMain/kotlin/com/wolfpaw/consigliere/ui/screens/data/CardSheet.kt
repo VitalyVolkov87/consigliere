@@ -39,7 +39,7 @@ internal fun cardMinimumMissing(terms: CardTerms?, debt: Kop, at: Date): Boolean
 
 /** Слова предупреждения: почему долг стоит и куда идти за правкой. */
 internal const val CARD_NO_MINIMUM_NOTE =
-    "Долг не уменьшается: минимальный платёж пуст. Укажите процент от долга или сумму в условиях карты."
+    "Минимум неизвестен. Перенесите сумму и дату из банка, чтобы учесть платёж в бюджете."
 
 /**
  * Карточка кредитки по одному номеру счёта: из «Долгов» и из «Счетов» человек попадает
@@ -62,6 +62,28 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
     val model = remember(snapshot) { snapshot?.let { cardSheetModel(it, profile, card.id) } }
     var paying by remember { mutableStateOf(false) }
     var configuring by remember { mutableStateOf(false) }
+    var entering by remember { mutableStateOf(false) }
+    if (entering) {
+        val edit = remember { StatementEditor(state.asOf, card, snapshot) }
+        if (edit.calendar) {
+            StatementCalendar(edit)
+            return
+        }
+        ExplainSheet("Платёж по выписке", { entering = false }) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+                KitTitle(card.name)
+                StatementFields(edit)
+                KitButton("Сохранить", Modifier.fillMaxWidth().testTag("statement-save"), fullWidth = true) {
+                    if (edit.error == null && (edit.amount.isNotBlank() || edit.current != null)) {
+                        val terms = (card.card ?: CardTerms()).copy(statements = edit.entries(card))
+                        state.edit { p -> edit.update(p, card.copy(card = terms)) }
+                        entering = false
+                    } else edit.submitted = true
+                }
+            }
+        }
+        return
+    }
     if (configuring) {
         AccountsSheet(state, onClose = { configuring = false }, openId = card.id.v)
         return
@@ -72,6 +94,7 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
             asOf = state.asOf,
             startType = OpType.CARD_PAY,
             startCard = card.id,
+            startAmount = model?.minimumPlan?.left?.takeIf { it.v > 0L },
             onClose = { paying = false },
         )
         return
@@ -79,7 +102,35 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
     ExplainSheet(card.name, onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
-                KitTitle(card.name)
+                val bill = model?.minimumPlan
+                KitTitle(when {
+                    bill == null -> "Обязательный платёж"
+                    bill.bank -> "По данным банка"
+                    bill.basis == null -> "По правке в плане"
+                    else -> "Прогноз минимума"
+                })
+                if (bill != null) {
+                    KitRow("До " + dateText(bill.date), value = if (bill.left.v == 0L) "Покрыто" else rubText(bill.left) + " ₽",
+                        valueColor = if (bill.left.v == 0L) Kit.Green else Kit.Text)
+                    if (bill.basis != null) {
+                        val terms = card.card ?: CardTerms()
+                        KitLabel("На " + dateText(bill.since) + " долг без процентов " + rubText(requireNotNull(bill.basis)) +
+                            " ₽. Берём " + com.wolfpaw.consigliere.ui.screens.money.bpText(terms.minPctOn(bill.date)) +
+                            "%, минимум " + rubText(terms.minFixedOn(bill.date)) + " ₽ в пределах долга. Проценты " +
+                            rubText(bill.interest) + " ₽. Проверьте сумму в банке.")
+                    }
+                    if (bill.credited.v + bill.planned.v > 0) {
+                        KitRow("Было к оплате", value = rubText(bill.requested) + " ₽")
+                        KitRow("Учтено по сегодня", value = rubText(bill.credited) + " ₽")
+                        if (bill.planned.v > 0) KitRow("Будут пополнения", value = rubText(bill.planned) + " ₽")
+                    }
+                } else if (model?.minimumMissing == true) {
+                    KitLabel(CARD_NO_MINIMUM_NOTE, Modifier.testTag("card-no-minimum"), color = Kit.Warn)
+                } else KitLabel("В плане нет ближайшего минимума.")
+                KitButton(if (bill?.bank == true) "Обновить выписку" else "Указать минимум",
+                    Modifier.fillMaxWidth().testTag("card-statement"), fullWidth = true) { entering = true }
+            }
+            KitCard {
                 if (model == null) {
                     KitLabel(
                         "Расчёт неполный: числа карты не показаны, пока причина не устранена.",
@@ -104,33 +155,22 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
                         Modifier.testTag("card-own"),
                         value = rubText(model.own) + "\u00A0₽",
                     )
-                    val next = model.nextPayment
-                    KitRow(
-                        "Ближайший платёж",
-                        Modifier.testTag("card-next-payment"),
-                        value = when {
-                            next != null -> dateText(next.date) + " · " +
-                                (if (next.full) "весь долг" else rubText(next.amount) + "\u00A0₽")
-                            model.minimumUnknown != null -> financeCreditUnknownText(model.minimumUnknown)
-                            else -> "нет"
-                        },
-                    )
-                    // Срок льготы по покупкам: платёж к сроку в обязательства месяца не входит,
-                    // потому что трата была в день покупки, и без этой строки его нигде не видно (`B-535`).
-                    model.graceDeadline?.let { due ->
+                    model.budget?.let { b ->
+                    KitRow("На покупки до " + dateText(b.through), value = rubText(b.availableToday) + " ₽", valueColor = Kit.Green)
+                }
+                val next = model.nextPayment
+                if (next != null && next.date != model.minimumPlan?.date) {
+                    KitRow("Пополнение в плане", Modifier.testTag("card-next-payment"),
+                        value = dateText(next.date) + " · " + rubText(next.amount) + " ₽", wide = true)
+                }
+                model.graceDeadline?.let { due ->
                         KitRow(
                             "Погасить к сроку льготы",
                             Modifier.testTag("card-grace-deadline"),
                             value = graceDeadlineLine(listOf(due)),
                         )
                     }
-                    KitLabel("Лимит карты " + rubText(model.limit) + "\u00A0₽. " + CARD_AVAILABLE_LABEL + " это лимит минус долг.")
-                    KitLabel("Свои деньги это переплата сверх долга. Она не уменьшает долг и не входит в лимит.")
-                }
-            }
-            if (model?.minimumMissing == true) {
-                KitCard(Modifier.testTag("card-no-minimum")) {
-                    KitLabel(CARD_NO_MINIMUM_NOTE, color = Kit.Warn)
+                    KitLabel("Лимит " + rubText(model.limit) + " ₽. Доступный кредит не входит в бюджет покупок.")
                 }
             }
             if (card.id in profile.cardOwnSuspects()) {
@@ -153,7 +193,7 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
                     }
                 }
             }
-            KitButton("Погасить", Modifier.fillMaxWidth().testTag("card-pay"), fullWidth = true) { paying = true }
+            KitButton("Пополнить", Modifier.fillMaxWidth().testTag("card-pay"), secondary = true, fullWidth = true) { paying = true }
             KitButton(
                 "Сверить",
                 Modifier.fillMaxWidth().testTag("card-reconcile"),
@@ -166,7 +206,7 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
                 onClose()
             }
             KitButton(
-                "Настроить",
+                "Условия карты",
                 Modifier.fillMaxWidth().testTag("card-setup"),
                 secondary = true,
                 fullWidth = true,

@@ -714,36 +714,11 @@ internal class PartSums(
  * Считается один раз и для таблицы, и для проверки: конец последней части обязан совпасть
  * с деньгами на конец месяца (`B-499`).
  */
-internal fun partSums(month: PlanMonthData): List<PartSums> {
-    if (month.parts.isEmpty()) return emptyList()
-    var balance = month.opening.v
-    val entriesTotal = month.entries.sumOf { it.amount.v }
-    val negChecks = month.checks.filter { it.diff.v < 0L }
-    val checksTotal = negChecks.sumOf { it.diff.v }
-    val allottedTotal = month.parts.sumOf { it.allotted.v }
-    // Остаток поправок, не привязанных к дате сверки, стоит в последней части: иначе конец
-    // последней части не сойдётся с концом месяца из строки снимка.
-    val residual = month.closing.v - month.opening.v - entriesTotal - checksTotal + allottedTotal
-    val last = month.parts.last()
-    return month.parts.map { part ->
-        val entries = month.entries.filter { part.contains(it.date) }
-        val positive = entries.filter { it.isIncome }
-        val negative = entries.filter { it.isPayment }
-        fun absSum(vararg prefixes: String) = negative.filter { e ->
-            prefixes.any { prefix -> e.ref.startsWith(prefix) }
-        }.sumOf { -it.amount.v }
-        val income = positive.sumOf { it.amount.v }
-        val loans = absSum("loan:")
-        val bills = absSum("bill:", "series:")
-        val prepay = absSum("prepay:", "loanprepay:")
-        val goals = absSum("goal:")
-        val checksIn = negChecks.filter { part.contains(it.date) }.sumOf { it.diff.v }
-        val correction = checksIn + if (part === last) residual else 0L
-        val delta = entries.sumOf { it.amount.v } + correction - part.allotted.v
-        balance += delta
-        PartSums(income, loans, bills, prepay, goals, part.allotted.v, delta, balance)
-    }
+internal fun partSums(month: PlanMonthData): List<PartSums> = month.periods.map {
+    val f = it.flows
+    PartSums(f.income.v, f.loans.v, f.bills.v, f.early.v, f.goals.v, it.life.v, it.delta.v, it.closing.v)
 }
+
 
 private fun partLines(row: PlanRow, today: Date): List<PartLine> {
     val month = row.month

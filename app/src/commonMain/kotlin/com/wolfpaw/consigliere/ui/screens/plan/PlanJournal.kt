@@ -232,11 +232,11 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
                                 if (it.amount.v < 0) "Списание" else "Поступление"
                             }, it.amount)
                         }
-                        base.loanSchedule.filter { it.ym == ym }.forEach { loan ->
-                            KitTitle(profile.loans.firstOrNull { it.id == loan.loanId }?.name ?: "Кредит")
+                        base.months[index].journal.loans.forEach { loan ->
+                            KitTitle(loan.name)
                             JournalLine("Платёж", loan.payment)
                             JournalLine("Из него проценты", loan.interest)
-                            JournalLine("Досрочно", loan.prepaid)
+                            JournalLine("Досрочно", loan.early)
                             JournalLine("Долг на конец", loan.closing)
                         }
                     }
@@ -376,7 +376,7 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
                 JournalLine("Карта «" + card.name + "»", amount)
             }
         }
-        JournalLine("Осталось на жизнь", r.left + Kop(routed.values.sumOf { it.v }), true)
+        JournalLine("Осталось на жизнь", if (index == 0) snapshot.monthForPurchases ?: r.left else r.left, true)
         KitRow("Как рассчитано", value = if (details) "Свернуть" else "Подробнее",
             expanded = details, onClick = { details = !details })
         if (details) {
@@ -458,7 +458,7 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
         if (draft != null && draft != p) {
             delay(240)
             try {
-                preview = withContext(Dispatchers.Default) { FinanceEngine(base.window).calculate(draft, base.asOf) }
+                preview = withContext(Dispatchers.Default) { state.previewPlan(draft) }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "Проверьте введённые данные" }
         }

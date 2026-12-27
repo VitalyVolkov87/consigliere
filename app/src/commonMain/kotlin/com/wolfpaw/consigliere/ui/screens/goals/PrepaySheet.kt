@@ -332,7 +332,7 @@ internal fun prepayRoomNumbers(snapshot: FinanceSnapshot?): PrepayRoomNumbers? {
     if (snapshot == null || snapshot.blocked) return null
     val month = snapshot.months.firstOrNull { it.ym == snapshot.asOf.ym } ?: return null
     val free = snapshot.remainder?.freeOn(month.ym) ?: return null
-    val debt = Kop(snapshot.loanSchedule.filter { it.ym == month.ym }.sumOf { it.closing.v })
+    val debt = month.journal.loanDebt
     return PrepayRoomNumbers(level = month.row.cap, free = free, debt = debt)
 }
 

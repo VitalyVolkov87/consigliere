@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.wizard
 
+import com.wolfpaw.consigliere.core.finance.FinanceBook
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.screens.money.dateText
 import androidx.compose.foundation.background
@@ -798,7 +799,7 @@ internal fun PayslipStep(draft: WizardDraft, asOf: Date, index: Int) {
     if (inProfile == null) {
         WizardNote("Листка пока нет: впишите оклад или ставку в час на прошлых шагах ветки.")
     } else {
-        val snapshot = remember(profile, asOf) { FinanceEngine().calculate(profile, asOf) }
+        val snapshot = remember(profile, asOf) { FinanceBook.calculate(profile, asOf).overview }
         // Листок можно посмотреть за любой месяц условий оклада (слова владельца 05.12, `B-317`).
         // По умолчанию открыт текущий месяц: ответ владельца 05.12.
         var month by remember(jobId, asOf.y, asOf.m) { mutableStateOf(asOf.ym) }

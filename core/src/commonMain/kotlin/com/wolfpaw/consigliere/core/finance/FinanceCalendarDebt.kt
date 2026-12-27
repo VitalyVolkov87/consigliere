@@ -85,6 +85,8 @@ data class FinanceCalendarLoan(
     val prepayEffect: FinanceCalendarPrepayEffect? = null,
     val prepayMinimums: List<FinanceCalendarPrepayMinimumTerm> = emptyList(),
     val prepayDays: List<FinanceCalendarPrepayDayTerm> = emptyList(),
+    val actualPayments: Map<YearMonth, Kop> = emptyMap(),
+    val actualEarly: Map<YearMonth, Kop> = emptyMap(),
 ) {
     init {
         require(id.isNotBlank()) { "у кредита нет идентификатора" }
@@ -298,7 +300,7 @@ object FinanceCalendarDebt {
         fun naturalEndOf(j: Int): YearMonth? {
             if (!naturalDone[j]) {
                 naturalDone[j] = true
-                naturalEnd[j] = run(listOf(loans[j]), from, months).endOf(loans[j].id)
+                naturalEnd[j] = run(listOf(loans[j]), from, maxOf(600, months)).endOf(loans[j].id)
             }
             return naturalEnd[j]
         }
@@ -456,7 +458,7 @@ object FinanceCalendarDebt {
                         }
                     }
                 }
-                val payNow = when (loan.kind) {
+                val payNow = loan.actualPayments[ym]?.let { minOf(it.v, need) } ?: when (loan.kind) {
                     FinanceCalendarLoanKind.ANNUITY -> minOf(payment[j], opening + int)
                     FinanceCalendarLoanKind.DIFFERENTIATED -> {
                         val share = when {
@@ -574,10 +576,27 @@ object FinanceCalendarDebt {
             }
 
             val prepaid = LongArray(n)
+            // Замена конкретной досрочки действует до распределения автоматического бюджета.
+            var assignedByOwner = 0L
+            for (j in openIdx) {
+                val amount = loans[j].actualEarly[ym] ?: continue
+                if (closedNow[j]) continue
+                val paid = minOf(amount.v, balance[j])
+                prepaid[j] = paid
+                balance[j] -= paid
+                assignedByOwner += paid
+                queueCarry.remove(loans[j].id)
+                if (balance[j] == 0L) {
+                    closedNow[j] = true
+                    closeLoan(loans[j], payment[j], lastPayment[j], ym, freed, closed, j)
+                } else if (paid > 0L && prepayEffectOf(loans[j], prepay) == FinanceCalendarPrepayEffect.PAYMENT) {
+                    pendingPayment[j] = true
+                }
+            }
             // Назначения идут только своему кредиту и ждут его минимум отдельно от общего бюджета.
             prepay.assigned[ym].orEmpty().forEach { (id, amount) ->
                 val j = loans.indexOfFirst { it.id == id }
-                if (j < 0) return@forEach
+                if (j < 0 || ym in loans[j].actualEarly) return@forEach
                 val first = loans[j].firstPayMonth()
                 if (first != null && ym < first) return@forEach
                 val queued = amount.v + (queueCarry[id] ?: 0L)
@@ -617,8 +636,9 @@ object FinanceCalendarDebt {
             if (!skipped) budget += carry
             prepay.cap[ym]?.let { budget = minOf(budget, it.v) }
 
+            budget = (budget - assignedByOwner).coerceAtLeast(0L)
             if (budget > 0L) {
-                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L }
+                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L && ym !in loans[it].actualEarly }
                     .sortedWith(debtOrder(loans, prepay, ym))
                 for (j in order) {
                     if (budget <= 0L) break
@@ -666,7 +686,7 @@ object FinanceCalendarDebt {
             }
             carry = when {
                 skipped -> carry
-                budget > 0L && balance.any { it > 0L } -> budget
+                budget > 0L && balance.any { it > 0L } && openIdx.none { ym in loans[it].actualEarly } -> budget
                 else -> 0L
             }
             carryOver[ym] = Kop(carry)
@@ -675,7 +695,7 @@ object FinanceCalendarDebt {
             val wanted = prepay.remainder[ym]?.v ?: 0L
             var remainderLeft = wanted
             if (wanted > 0L) {
-                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L }
+                val order = openIdx.filter { !closedNow[it] && balance[it] > 0L && ym !in loans[it].actualEarly }
                     .sortedWith(debtOrder(loans, prepay, ym))
                 for (j in order) {
                     if (remainderLeft <= 0L) break
@@ -711,7 +731,49 @@ object FinanceCalendarDebt {
                 }
                 if (correction != 0L) {
                     interests[j] += correction
-                    balance[j] = maxOf(0L, balance[j] + correction)
+                    var corrected = balance[j] + correction
+                    if (corrected > 0L && closedNow[j] && budget > 0L && ym !in loans[j].actualEarly) {
+                        val extra = minOf(budget, corrected)
+                        budget -= extra
+                        carry = minOf(carry, budget)
+                        carryOver[ym] = Kop(carry)
+                        prepaid[j] += extra
+                        corrected -= extra
+                    }
+                    if (corrected < 0L) {
+                        // При досрочке до даты платежа экономия процентов уменьшает
+                        // сам последний взнос. Нельзя списывать больше суммы к закрытию.
+                        var refund = -corrected
+                        // Сначала проходит досрочка. Экономия уменьшает следующий
+                        // договорный платёж, заданный вручную факт сохраняем.
+                        if (ym !in loans[j].actualPayments && (loans[j].id in prepay.assigned[ym].orEmpty() || ym in loans[j].actualEarly)) {
+                            val cut = minOf(refund, regular[j])
+                            regular[j] -= cut
+                            refund -= cut
+                            principals[j] = (regular[j] - interests[j]).coerceAtLeast(0L)
+                            uncovered[j] = (interests[j] - regular[j]).coerceAtLeast(0L)
+                        }
+                        val fromPlan = minOf(refund, prepaid[j])
+                        prepaid[j] -= fromPlan
+                        refund -= fromPlan
+                        for (k in onceDetails[j].indices.reversed()) {
+                            if (refund == 0L) break
+                            val event = onceDetails[j][k]
+                            val cut = minOf(refund, event.amount.v)
+                            if (cut == event.amount.v) onceDetails[j].removeAt(k)
+                            else onceDetails[j][k] = event.copy(amount = Kop(event.amount.v - cut))
+                            oncePaid[j] -= cut
+                            refund -= cut
+                        }
+                    }
+                    balance[j] = maxOf(0L, corrected)
+                    if (balance[j] > 0L && closedNow[j]) {
+                        // Между регулярным списанием и досрочкой успели начислиться
+                        // проценты. Остаток переходит в график, взнос ещё не освободился.
+                        closed[j] = false
+                        closedNow[j] = false
+                        freed.removeAll { it.loanId == loans[j].id && it.from == ym.next() }
+                    }
                     if (balance[j] == 0L && !closedNow[j]) {
                         closedNow[j] = true
                         closeLoan(loans[j], payment[j], lastPayment[j], ym, freed, closed, j)

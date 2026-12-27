@@ -15,7 +15,7 @@ import com.wolfpaw.consigliere.core.model.PrepayEffect
  * вид платежа, день, срок, история ставок и платежа и свой день/схема досрочки. Досрочек и
  * счетов у такого кредита нет, поэтому в график идёт только регулярный платёж.
  */
-private fun financeLoanRule(loan: Loan): FinanceCalendarLoan = FinanceCalendarLoan(
+internal fun financeLoanRule(loan: Loan): FinanceCalendarLoan = FinanceCalendarLoan(
     id = loan.id.v,
     balance = loan.balance,
     rateBp = loan.rateBp.v,
@@ -29,6 +29,12 @@ private fun financeLoanRule(loan: Loan): FinanceCalendarLoan = FinanceCalendarLo
     startsOn = loan.startsOn,
     rates = loan.terms.sortedBy { it.from }.map { FinanceCalendarRateTerm(it.from, it.rateBp.v) },
     payments = loan.terms.sortedBy { it.from }.map { FinanceCalendarPaymentTerm(it.from, it.payment) },
+    prepayMinimums = loan.changes.mapNotNull { c ->
+        c.prepayMinimum?.let { FinanceCalendarPrepayMinimumTerm(c.from, it) }
+    }.sortedBy { it.from },
+    prepayDays = loan.changes.mapNotNull { c ->
+        c.prepayDay?.let { FinanceCalendarPrepayDayTerm(c.from, it) }
+    }.sortedBy { it.from },
     prepayMinimum = loan.prepayMinimum,
     prepayDay = loan.prepayDay,
     prepayEffect = when (loan.prepayEffect) {
@@ -61,7 +67,9 @@ fun financeLoanSettled(loan: Loan, issuedOn: Date, planStart: YearMonth): Loan {
 fun financeLoanPayments(loan: Loan, from: YearMonth, months: Int): List<Kop> {
     require(months >= 1) { "горизонт должен быть не меньше месяца: $months" }
     val run = FinanceCalendarDebt.run(listOf(financeLoanRule(loan)), from, months)
-    val byMonth = run.rows.associate { it.ym to it.payment }
+    val shift = loan.nextWorkday ?: loanWorkdayDefault(loan.name)
+    val byMonth = run.rows.groupBy { loanDebitDate(it.date, shift).ym }
+        .mapValues { (_, rows) -> Kop(rows.sumOf { it.payment.v }) }
     val out = ArrayList<Kop>(months)
     var ym = from
     repeat(months) {
@@ -69,4 +77,18 @@ fun financeLoanPayments(loan: Loan, from: YearMonth, months: Int): List<Kop> {
         ym = ym.next()
     }
     return out
+}
+
+/** Проба несохранённого договора. Карточка существующего кредита читает журнал. */
+data class FinanceLoanProbe(val firstInterest: Kop, val first: Kop, val last: Kop,
+                            val interest: Kop, val end: YearMonth?)
+
+fun financeLoanProbe(loan: Loan, from: YearMonth): FinanceLoanProbe {
+    val rule = financeLoanRule(loan)
+    val book = FinanceCalendarDebt.run(listOf(rule), from, 600)
+    val paid = book.rows.filter { it.payment.v > 0 }
+    val end = book.rows.firstOrNull { it.closed }?.date
+    return FinanceLoanProbe(book.rows.firstOrNull()?.interest ?: Kop(0),
+        paid.firstOrNull()?.payment ?: loan.payment, paid.lastOrNull()?.payment ?: loan.payment,
+        book.interest, end?.let { loanDebitDate(it, loan.nextWorkday ?: loanWorkdayDefault(loan.name)).ym })
 }

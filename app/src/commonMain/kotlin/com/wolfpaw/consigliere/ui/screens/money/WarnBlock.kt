@@ -186,8 +186,6 @@ internal fun WarnPage(
     onTransfer: (AccountShort) -> Unit,
     onSetAside: () -> Unit,
     onAttach: () -> Unit,
-    onCardMinPaid: (CardMinConsent) -> Unit = {},
-    onCardMinAgree: (CardMinConsent) -> Unit = {},
     onCardMinOpen: (CardMinConsent) -> Unit = {},
     onClose: () -> Unit,
 ) {
@@ -257,35 +255,11 @@ internal fun WarnPage(
             )
         }
         is WarnCard.CardMin -> ExplainSheet(card.title, onClose) {
-            KitLabel(
-                card.value + ". Если минимум уже погашен в этом месяце, отметьте «Уже оплатил»: платёж " +
-                    "снимется из плана. Если платёж нужен, согласитесь на списание или откройте его: там " +
-                    "дата переносится, а сумма 0 отменяет платёж месяца.",
-            )
-            card.item.sourceName?.let { source ->
-                KitLabel("Счёт списания: " + source)
-            }
+            KitLabel(card.value + ". Сумма уже учтена в бюджете. Приложение не переводит деньги в банк.")
+            card.item.sourceName?.let { source -> KitLabel("В плане со счёта «" + source + "».") }
             KitButton(
-                "Уже оплатил",
-                Modifier.fillMaxWidth().testTag("warn-cardmin-paid"),
-                fullWidth = true,
-            ) {
-                onCardMinPaid(card.item)
-                onClose()
-            }
-            KitButton(
-                "Согласен",
-                Modifier.fillMaxWidth().testTag("warn-cardmin-agree"),
-                secondary = true,
-                fullWidth = true,
-            ) {
-                onCardMinAgree(card.item)
-                onClose()
-            }
-            KitButton(
-                "Открыть платёж",
+                "Открыть карту",
                 Modifier.fillMaxWidth().testTag("warn-cardmin-open"),
-                secondary = true,
                 fullWidth = true,
             ) {
                 onCardMinOpen(card.item)

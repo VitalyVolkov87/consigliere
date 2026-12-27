@@ -1,5 +1,8 @@
 package com.wolfpaw.consigliere.ui.widget
 
+import com.wolfpaw.consigliere.core.finance.FinanceBook
+import com.wolfpaw.consigliere.core.finance.availableForPurchases
+import com.wolfpaw.consigliere.core.finance.monthForPurchases
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.finance.FinanceEngine
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
@@ -29,7 +32,7 @@ data class WidgetLines(
  */
 fun widgetLines(profile: Profile, asOf: Date): WidgetLines {
     val snapshot = try {
-        FinanceEngine().calculate(profile, asOf)
+        FinanceBook.calculate(profile, asOf).overview
     } catch (error: IllegalArgumentException) {
         return widgetBlockedLines()
     }
@@ -50,11 +53,11 @@ fun widgetLines(snapshot: FinanceSnapshot): WidgetLines {
     val part = month.parts[index]
     return WidgetLines(
         partLabel = "На жизнь до " + part.end.d + " " + monthName(part.end.m),
-        part = rubRoundText(com.wolfpaw.consigliere.ui.screens.money.spendableToday(snapshot)) + "\u00A0₽",
+        part = rubRoundText(snapshot.availableForPurchases) + "\u00A0₽",
         // Спецификация называет второе число «на месяц»: это остаток на месяц, а не сумма,
         // которой можно расплатиться. Путать их нельзя: числа разные.
         secondLabel = "На месяц",
-        second = rubRoundText(month.row.left) + "\u00A0₽",
+        second = rubRoundText(snapshot.monthForPurchases ?: month.row.left) + "\u00A0₽",
     )
 }
 

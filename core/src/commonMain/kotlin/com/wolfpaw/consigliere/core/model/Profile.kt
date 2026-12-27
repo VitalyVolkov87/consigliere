@@ -260,6 +260,16 @@ data class CardChange(
     val cashback: Cashback? = null,
 )
 
+/** Осталось внести по данным банка на дату проверки. Уже учтённые
+ * пополнения за этот день повторно из суммы банка не вычитаются. */
+@Serializable
+data class CardStatement(
+    val checked: Date,
+    val due: Date,
+    val remaining: Kop,
+    val included: List<String> = emptyList(),
+)
+
 /** Условия кредитки. */
 @Serializable
 data class CardTerms(
@@ -288,6 +298,7 @@ data class CardTerms(
     val onMiss: String = "all",
     /** Смена условий с даты. */
     val changes: List<CardChange> = emptyList(),
+    val statements: List<CardStatement> = emptyList(),
 ) {
     init {
         require(grace >= 0) { "льгота не может быть отрицательной" }
@@ -295,9 +306,9 @@ data class CardTerms(
     }
 
     /** Действующие ставка и минимум на день с учётом истории изменений. */
-    fun rateOn(d: Date): Bp = changes.lastOrNull { it.from <= d }?.rateBp ?: rateBp
-    fun minPctOn(d: Date): Bp = changes.lastOrNull { it.from <= d }?.minPctBp ?: minPctBp
-    fun minFixedOn(d: Date): Kop = changes.lastOrNull { it.from <= d }?.minFixed ?: minFixed
+    fun rateOn(d: Date): Bp = changes.lastOrNull { it.from <= d && it.rateBp != null }?.rateBp ?: rateBp
+    fun minPctOn(d: Date): Bp = changes.lastOrNull { it.from <= d && it.minPctBp != null }?.minPctBp ?: minPctBp
+    fun minFixedOn(d: Date): Kop = changes.lastOrNull { it.from <= d && it.minFixed != null }?.minFixed ?: minFixed
     fun cashRateOn(d: Date): Bp = changes.lastOrNull { it.from <= d }?.cashRateBp ?: cashRateBp
     fun graceOn(d: Date): Int = changes.lastOrNull { it.from <= d && it.grace != null }?.grace ?: grace
     fun modeOn(d: Date): GraceMode = changes.lastOrNull { it.from <= d && it.mode != null }?.mode ?: mode

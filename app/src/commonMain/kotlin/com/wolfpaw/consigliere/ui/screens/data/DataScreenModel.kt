@@ -35,20 +35,10 @@ data class DataScreenModel(
     fun accountOwn(id: AccountId): Kop? = accounts[id]
 }
 
-/**
- * Платёж кредита в месяц из снимка. У аннуитета это договорный платёж на дату расчёта
- * (`FinanceLoanSummary.payment`); у дифференцированного договорного платежа нет, поэтому
- * берётся первая строка его графика в снимке (ближайший месяц, он же самый большой из
- * оставшихся), а после закрытия кредита платить нечего: 0.
- *
- * Раньше карточка «Кредиты» считала это число старым `monthlyPaymentAt` по полю баланса
- * из профиля, и оно могло разойтись с графиком снимка.
- */
-internal fun loanMonthlyPayment(snapshot: FinanceSnapshot, summary: FinanceLoanSummary): Kop {
-    if (summary.kind != FinanceCalendarLoanKind.DIFFERENTIATED) return summary.payment
-    val first = snapshot.loanSchedule.firstOrNull { it.loanId == summary.id } ?: return Kop(0)
-    return first.payment
-}
+/** По календарю списаний. Последний взнос может быть меньше договорного. */
+internal fun loanMonthlyPayment(snapshot: FinanceSnapshot, summary: FinanceLoanSummary): Kop =
+    snapshot.months.firstOrNull()?.journal?.loans?.firstOrNull { it.id == summary.id }?.payment ?: Kop(0)
+
 
 /**
  * Почасовая ли работа на дату: последняя запись графика не позже даты, до первой действует

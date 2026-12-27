@@ -1,5 +1,10 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.core.finance.loanBalanceAt
+import com.wolfpaw.consigliere.core.finance.spendingOn
+import com.wolfpaw.consigliere.core.finance.availableFromOwn
+import com.wolfpaw.consigliere.core.finance.cardBudgetLeft
+import com.wolfpaw.consigliere.core.finance.FinanceBook
 import com.wolfpaw.consigliere.core.Currencies
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.finance.cardAllowances
@@ -736,33 +741,9 @@ internal fun seriesTransferFlows(
 }
 
 /** Счёт строки календаря по ссылке, если его можно назвать из профиля. */
-internal fun entryAccount(profile: Profile, ref: String): AccountId? {
-    val parts = ref.split(':')
-    val head = parts.firstOrNull().orEmpty()
-    val id = parts.getOrNull(1).orEmpty()
-    return when {
-        head == "bill" -> profile.bills.firstOrNull { it.id.v == id }?.account
-        head == "loan" || head == "loanprepay" || head == "prepay" ->
-            profile.loans.firstOrNull { it.id.v == id }?.account
-        head == "salary" || head == "advance" || head == "bonus" || head == "vacation" || head == "sick" ->
-            profile.jobs.firstOrNull { it.id.v == id }?.account
-        head == "oneoff" || head == "financecardpay" || head == "financebuy" -> {
-            val raw = if (head == "oneoff" && id == "op") parts.getOrNull(2).orEmpty() else id
-            if (head == "oneoff" && id == "op") {
-                profile.ops.firstOrNull { it.id.v == raw }?.account
-            } else {
-                profile.oneOffs.firstOrNull { it.id.v == raw }?.account
-            }
-        }
-        head == "series" -> profile.seriesVersions.firstOrNull { it.seriesId.v == id }?.accountId
-        head == "income" -> profile.incomes.firstOrNull { it.id.v == id }?.account
-        head == "pension" -> profile.pensions.firstOrNull { it.id.v == id }?.account
-        head == "goal" -> profile.goals.firstOrNull { it.id.v == id }?.account
-        head == "cardmin" || head == "financecheck" || head == "remainder" || head == "savings" ||
-            head == "cushion" -> null
-        else -> null
-    }
-}
+internal fun entryAccount(profile: Profile, ref: String): AccountId? =
+    com.wolfpaw.consigliere.core.finance.dispatchAccountOf(profile, ref)
+
 
 /** Заголовок строки календаря, если генератор не дал своего. */
 internal fun entryTitle(profile: Profile, ref: String, stored: String): String {
@@ -1301,12 +1282,8 @@ internal fun cardFullPayOn(snapshot: FinanceSnapshot?, profile: Profile?, accoun
 /** Сумма закрытия кредита на дату по снимку. null значит, что снимок этого не знает. */
 internal fun closeSumOn(snapshot: FinanceSnapshot?, loanId: com.wolfpaw.consigliere.core.model.LoanId, day: Date): Kop? {
     if (snapshot == null || snapshot.blocked) return null
-    val loan = snapshot.loans.firstOrNull { it.id == loanId } ?: return null
-    if (day == snapshot.asOf) return loan.balanceOn
-    val row = snapshot.loanSchedule
-        .filter { it.loanId == loanId && it.ym <= day.ym }
-        .maxByOrNull { it.ym }
-    return row?.closing ?: loan.balanceOn
+    return snapshot.loanBalanceAt(loanId, day)
+
 }
 
 /** Подбор суммы на цели, при которой жизнь месяца [ym] закрывается уровнем [level]. */
@@ -1315,7 +1292,7 @@ internal fun goalCutToClose(ym: YearMonth, level: Kop, profile: Profile, asOf: D
     if (monthly <= 0L) return Kop(0)
     fun capacity(cut: Kop): Long {
         val test = profile.withGoalCut(ym, cut)
-        val snap = FinanceEngine(FinanceWindow(months = 13, span = 12)).calculate(test, asOf)
+        val snap = FinanceBook.calculate(test, asOf).full
         return snap.months.firstOrNull { it.ym == ym }?.row?.cap?.v ?: 0L
     }
     val start = capacity(Kop(0))
@@ -1337,81 +1314,24 @@ internal fun cardNames(profile: Profile?): Map<String, String> =
 /** Минимум своих денег до следующей выплаты. Сегодняшний календарь уже проведён.
  * В следующий день банк может списать платёж до поступления зарплаты.
  */
-private fun cashFloor(s: FinanceSnapshot, day: Date, until: Date, opening: Long): Long {
-    var cash = opening
-    var low = cash
-    val days = s.calendar.entries.filter { it.date > day && it.date <= until && !it.ref.startsWith("financecheck:") }
-        .groupBy { it.date }.entries.sortedBy { it.key }
-    for ((_, events) in days) {
-        cash += events.filter { it.amount.v < 0L }.sumOf { it.amount.v }
-        low = minOf(low, cash)
-        cash += events.filter { it.amount.v > 0L }.sumOf { it.amount.v }
-    }
-    return low
-}
+internal fun spendableToday(s: FinanceSnapshot): Kop = s.availableFromOwn
 
-internal fun spendableToday(s: FinanceSnapshot): Kop {
-    val today = s.asOf
-    val month = s.months.firstOrNull() ?: return Kop(0)
-    val part = month.parts.firstOrNull { today >= it.start && today <= it.end } ?: return Kop(0)
-    val own = s.availability?.onAccounts?.v ?: return Kop(0)
-    val until = com.wolfpaw.consigliere.ui.wizard.spendableUntil(s, month, today)
-    return Kop(minOf(part.working.working.v, month.row.left.v, cashFloor(s, today, until, own)).coerceAtLeast(0L))
-}
-
-/** Доступность и свои деньги по снимку на дату [day]. */
 internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Date): Spendable? {
     if (snapshot == null || profile == null || snapshot.blocked) return null
     val view = moneyViewOf(snapshot, profile, snapshot.asOf, day.ym) ?: return null
     val today = day
     val own = snapshot.availability?.onAccounts ?: view.ownMoney
     val cards = view.freeCredit
-    val entries = snapshot.calendar.entries.filter { (it.isIncome || it.isPayment) }
-    val futurePositive = entries.filter { it.isIncome && it.date > today }
-    val payday = futurePositive
-        .filter { it.ref.startsWith("salary:") || it.ref.startsWith("advance:") }
-        .minOfOrNull { it.date }
-    val anyIncome = futurePositive.minOfOrNull { it.date }
+    val daily = snapshot.spendingOn(day) ?: return null
     val selected = view.parts.indexOfFirst { it.contains(day) }.takeIf { it >= 0 } ?: view.partIndex
     val part = view.parts.getOrNull(selected)
-    val partEnd = part?.end ?: today.ym.last
-    val until = payday ?: anyIncome ?: partEnd
-    val horizon = when (until) {
-        payday -> SpendableHorizon.PAYDAY
-        anyIncome -> SpendableHorizon.INCOME
-        else -> SpendableHorizon.PERIOD_END
-    }
-    val strictlyBefore: (Date) -> Boolean = if (horizon == SpendableHorizon.PERIOD_END) {
-        { d -> d > today && d <= until }
-    } else {
-        { d -> d > today && d < until }
-    }
-    fun positives(range: (Date) -> Boolean): Long =
-        entries.filter { it.isIncome && range(it.date) }.sumOf { it.amount.v }
-    fun negatives(range: (Date) -> Boolean): Long =
-        entries.filter { it.isPayment && range(it.date) }.sumOf { -it.amount.v }
-    val dayIncome = if (horizon == SpendableHorizon.PERIOD_END) Kop(0) else Kop(positives { it == until })
-    val dayPayments = if (horizon == SpendableHorizon.PERIOD_END) Kop(0) else Kop(negatives { it == until })
-    val incomes = positives(strictlyBefore)
-    val payments = negatives(strictlyBefore) + dayPayments.v
-    val projected = if (day > snapshot.asOf) {
-        val points = snapshot.availability?.points.orEmpty()
-        val point = points.firstOrNull { it.date == day }
-        if (point == null) own else point.reserve + point.guideShare
-    } else own
-    val beforeTarget = cashFloor(snapshot, today, until, projected.v)
-    val freeOwn = projected
-    val available = Kop(beforeTarget)
-    val monthEnd = today.ym.last
-    val monthIncomes = positives { it > today && it <= monthEnd }
-    val monthObligations = negatives { it > today && it <= monthEnd }
-    val monthAvailable = Kop(projected.v + monthIncomes - monthObligations)
+    val available = daily.floor
+    val monthAvailable = daily.monthAvailable
     val monthPlanLeft = view.monthLeft
     val monthSafe = Kop(minOf(monthPlanLeft.v.coerceAtLeast(0L), monthAvailable.v.coerceAtLeast(0L)))
-    val planLeft = Kop(minOf(view.left(selected).v, view.monthLeft.v).coerceAtLeast(0L))
-    val amount = if (day == snapshot.asOf) spendableToday(snapshot)
-        else Kop(minOf(available.v.coerceAtLeast(0L), planLeft.v))
-    val shortfall = Kop((-beforeTarget).coerceAtLeast(0L))
+    val planLeft = daily.plan
+    val amount = daily.amount
+    val shortfall = daily.shortfall
     val periodLife = if (part != null && view.ym.days > 0) {
         divRound(view.month.level.v * part.days.toLong(), view.ym.days.toLong())
     } else 0L
@@ -1436,14 +1356,14 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
     }
     return Spendable(
         today = today,
-        until = until,
-        horizon = horizon,
+        until = daily.until,
+        horizon = SpendableHorizon.valueOf(daily.horizon.name),
         own = own,
         cards = cards,
-        incomesBefore = Kop(incomes),
-        payments = Kop(payments),
-        dayIncome = dayIncome,
-        dayPayments = dayPayments,
+        incomesBefore = daily.before,
+        payments = daily.payments,
+        dayIncome = daily.dayIncome,
+        dayPayments = daily.dayPayments,
         available = available,
         planLeft = planLeft,
         budgetLeft = planLeft,
@@ -1455,11 +1375,11 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
         monthAvailable = monthAvailable,
         monthPlanLeft = monthPlanLeft,
         monthSafe = monthSafe,
-        freeOwn = freeOwn,
+        freeOwn = daily.opening,
         reserved = Kop(0),
         reservedNames = emptyList(),
         shortAccounts = emptyList(),
-        byCard = if (day == snapshot.asOf) Kop(view.financeCreditCards.sumOf { it.forPurchases.v }) else Kop(0),
+        byCard = if (day == snapshot.asOf) snapshot.cardBudgetLeft else Kop(0),
     )
 }
 

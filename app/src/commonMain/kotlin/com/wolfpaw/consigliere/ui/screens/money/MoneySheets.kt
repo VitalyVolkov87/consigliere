@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.core.finance.FinanceBook
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.moneyTyping
@@ -2208,7 +2209,7 @@ internal fun afterCardPurchase(
             kind = OpKind.SPEND, recordedAt = day, source = OpSource.USER, category = category,
             categoryId = categoryIdFor(profile, category), inBalance = false, ratePpm = rate)
         val draft = profile.copy(ops = profile.ops + op)
-        val snapshot = FinanceEngine().calculate(draft, day)
+        val snapshot = FinanceBook.calculate(draft, day).overview
         spendableOn(snapshot, draft, day)
     } catch (e: IllegalArgumentException) {
         null

@@ -465,6 +465,12 @@ class FinanceEngine private constructor(
                         purchase = Kop(purchase[i]),
                         working = working.parts[i],
                         opener = openers[p.start],
+                        cashForLife = Kop(spent[i] + purchase[i] + working.parts[i].working.v +
+                            (if (i == plans.lastIndex) working.onAccounts.v else 0L) -
+                            projection.financedByDate.entries.sumOf { (date, amount) ->
+                                if (date in p.start..p.end) amount.v else 0L
+                            }),
+
                     )
                 },
                 working = working,
@@ -517,7 +523,7 @@ class FinanceEngine private constructor(
             salaryPayments = projection.salaryPayments,
             payslips = projection.payslips,
             loans = projection.loans,
-            loanSchedule = projection.loanSchedule.filter { maxOf(it.ym, it.date.ym) >= asOf.ym },
+            loanSchedule = projection.loanSchedule.filter { it.lastMonth >= asOf.ym },
             cards = projection.cards,
             cardSchedule = projection.cardSchedule,
             cardGraceDue = projection.cardGraceDue,
@@ -615,13 +621,9 @@ class FinanceEngine private constructor(
         months: List<FinanceMonth>,
         projection: FinanceProfileProjection,
     ): List<FinanceCapitalMonth> {
-        val loanDebt = projection.loanSchedule.groupBy { it.ym }
-            .mapValues { (_, rows) -> rows.sumOf { it.debtAtMonthEnd.v } }
-        val cardDebt = projection.cardSchedule.groupBy { it.ym }
-            .mapValues { (_, rows) -> rows.sumOf { it.closing.v } }
         return months.map { month ->
             val own = projection.capitalOwn[month.ym] ?: (Kop(0) to Kop(0))
-            val debt = (loanDebt[month.ym] ?: 0L) + (cardDebt[month.ym] ?: 0L)
+            val debt = month.journal.loanDebt.v + month.journal.cardDebt.v
             FinanceCapitalMonth(
                 ym = month.ym,
                 free = own.first,

@@ -218,7 +218,7 @@ internal fun MonthMoneyCard(
     onStrategy: () -> Unit,
     onRemainder: () -> Unit,
 ) {
-    val snapshot = state.financeSnapshot?.takeIf { !it.blocked } ?: return
+    val snapshot = (state.financePlanReady ?: state.financeSnapshot)?.takeIf { !it.blocked } ?: return
     val profile = state.profile ?: return
     val months = snapshot.months
     if (months.isEmpty()) return
@@ -272,7 +272,7 @@ internal fun MonthMoneyCard(
 
         KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + "\u00A0₽")
         KitRow("Обязательные", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + "\u00A0₽")
-        KitRow("Свободно", Modifier.testTag("goals-month-free"), value = rubText(money.free) + "\u00A0₽")
+        KitRow("До жизни и целей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + "\u00A0₽")
         KitLabel("Свободно это доходы минус обязательные. Взносы в цели сюда не входят: это и есть распределение.")
 
         KitLabel("Закреплено одно число, второе меняется по месяцам.", color = Kit.Text)

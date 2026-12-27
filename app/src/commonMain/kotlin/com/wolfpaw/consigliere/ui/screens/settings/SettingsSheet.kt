@@ -82,6 +82,7 @@ fun SettingsSheet(
     onLevel: () -> Unit = {},
     onRemainder: () -> Unit = {},
     onFinance: () -> Unit = {},
+    onCard: (String?) -> Unit = {},
     /**
      * Заголовок с кнопкой назад. У вкладки «Настройки» его нет: вкладки это верхний уровень,
      * полоса разделов уже показывает, где человек, а назад ведут нижние вкладки и системная кнопка.
@@ -108,34 +109,36 @@ fun SettingsSheet(
 
     ExplainSheet("Настройки", onClose, compact = !showHeader) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            KitCard {
-                KitRow("Профили", onClick = onProfiles)
-                KitLabel("Создать профиль или переключиться между профилями.")
+            var panel by remember { mutableStateOf("") }
+            fun toggle(key: String) { panel = if (panel == key) "" else key }
+            val calculationOpen = panel == "budget"
+            val economicsOpen = panel == "economics"
+            val theme = state.profile?.theme ?: ThemeKind.SYSTEM
+            val cards = state.profile?.accounts.orEmpty().filter {
+                it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD
             }
-            // Свободные траты живут в настройках: в «Обязательствах» им не место, а второе место
-            // у одного числа заводить нельзя (слова владельца 09.12, `B-415`). Закрепление решает
-            // карточка «Деньги месяца» на «Целях».
-            var calculationOpen by remember { mutableStateOf(false) }
+            val mainCard = cards.singleOrNull()
+            val bill = state.financeSnapshot?.cards?.find { it.id == mainCard?.id }?.nextMinimum
             KitCard {
+                KitTitle("Мои деньги")
+                KitRow("Кредитные карты", Modifier.testTag("settings-cards"),
+                    value = mainCard?.name ?: if (cards.isEmpty()) "Добавить" else cards.size.toString(),
+                    onClick = { onCard(mainCard?.id?.v) })
+                if (bill != null) KitLabel((if (bill.bank) "По банку " else "В плане ") +
+                    rubText(bill.left) + " ₽ до " + dateText(bill.date))
+                KitRow("Расчёт месяца", Modifier.testTag("finance-open"), onClick = onFinance)
                 KitRow("Правила бюджета", expanded = calculationOpen,
-                    modifier = Modifier.testTag("settings-budget"), onClick = { calculationOpen = !calculationOpen })
-                KitLabel("Выравнивание, минимум на жизнь, остаток и начало расчёта")
+                    modifier = Modifier.testTag("settings-budget"), onClick = { toggle("budget") })
             }
             if (calculationOpen) {
                 LevelCard(state, onLevel, onRemainder)
                 StartDateCard(state, onConfirmEarlier = { startAsk = it })
             }
             KitCard {
-                KitRow("Расчёт месяца", Modifier.testTag("finance-open"), onClick = onFinance)
-                KitLabel("Обычные траты можно не записывать. Сверьте остатки, когда удобно. Для разовой правки откройте «План» и выберите «Журнал».")
-            }
-            KitCard {
-                KitTitle("Тема")
-                val theme = state.profile?.theme ?: ThemeKind.SYSTEM
-                KitLabel(
-                    "Светлая тема для солнца и дневного света, тёмная для вечера. " +
-                        "«Как в системе» повторяет настройку телефона. Тема это только вид: числа не меняются.",
-                )
+                KitTitle("Приложение")
+                KitRow("Профили", onClick = onProfiles)
+                KitRow("Тема", value = themeTitle(theme), expanded = panel == "theme", onClick = { toggle("theme") })
+                if (panel == "theme") {
                 ChoiceChips(
                     options = listOf(ThemeKind.SYSTEM, ThemeKind.LIGHT, ThemeKind.DARK),
                     selected = theme,
@@ -143,13 +146,86 @@ fun SettingsSheet(
                     tag = { "theme-" + it },
                     onPick = { kind -> state.edit { p -> p.copy(theme = kind) } },
                 )
+                }
+                KitRow("Напоминания", value = if (ReminderSettings.enabled) reminderTimeWord(ReminderSettings.minuteOfDay) else "Выкл.",
+                    expanded = panel == "reminders", onClick = { toggle("reminders") })
+                KitRow("Код входа", value = if (com.wolfpaw.consigliere.ui.AppLock.enabled) "Вкл." else "Выкл.",
+                    expanded = panel == "lock", onClick = { toggle("lock") })
+            }
+            if (panel == "lock") KitCard {
+                KitTitle("Блокировка входа")
+                if (com.wolfpaw.consigliere.ui.AppLock.enabled) {
+                    KitLabel("При запуске приложение спрашивает код из четырёх цифр.")
+                    KitRow("Выключить блокировку", onClick = { lockAsk = "off" })
+                } else {
+                    KitLabel("Код из четырёх цифр защитит суммы от чужого взгляда. Забытый код не восстановить.")
+                    KitRow("Включить блокировку", onClick = { lockAsk = "on" })
+                }
             }
 
-            var economicsOpen by remember { mutableStateOf(false) }
+            (com.wolfpaw.consigliere.ui.FileTransfer.message ?: note)?.let {
+                Text(it, Modifier.fillMaxWidth().testTag("settings-note"), color = Kit.Muted, fontSize = KitType.Label.sp, lineHeight = 18.sp)
+            }
+
+            if (panel == "reminders") KitCard {
+                KitTitle("Напоминания")
+                KitLabel("Платежи, поступления и сверка остатков.")
+                KitSwitchRow(
+                    "Напоминать",
+                    ReminderSettings.enabled,
+                    Modifier.testTag("reminders-enabled"),
+                ) { ReminderSettings.set(it) }
+                // Разрешение системы спрашивается здесь, по кнопке: на входе диалог закрывал бы
+                // первый экран. Без разрешения будильник срабатывает, а уведомление не показывается,
+                // и человек видит молчание, хотя напоминания включены.
+                if (ReminderSettings.enabled && !Notifications.allowed) {
+                    KitRow("Разрешить уведомления", onClick = { Notifications.request() })
+                    KitLabel(
+                        if (Notifications.asked) {
+                            "Разрешение выдаётся в настройках Android: Приложения, Консильери, Уведомления. " +
+                                "Окно запроса второй раз может не появиться."
+                        } else {
+                            "Система пока не показывает уведомления приложения. Без разрешения напоминания молчат."
+                        },
+                    )
+                }
+                if (ReminderSettings.enabled) {
+                    KitSwitchRow(
+                        "Показывать суммы",
+                        ReminderSettings.showAmounts,
+                        Modifier.testTag("reminders-amounts"),
+                    ) { ReminderSettings.setAmounts(it) }
+                    KitLabel(
+                        if (ReminderSettings.showAmounts) {
+                            "Суммы видны и на экране блокировки."
+                        } else {
+                            "На экране блокировки только вид и название, без денег."
+                        },
+                    )
+                    KitLabel("Время")
+                    ChoiceChips(
+                        options = ReminderSettings.TIMES,
+                        selected = ReminderSettings.minuteOfDay,
+                        label = { reminderTimeWord(it) },
+                        tag = { "reminder-time-" + it },
+                        onPick = { ReminderSettings.chooseTime(it) },
+                    )
+                    KitLabel("Сверка остатков: напомнить, если не сверялись дольше")
+                    ChoiceChips(
+                        options = listOf(3, 7, 14, 30),
+                        selected = ReminderSettings.days,
+                        label = { reminderDaysWord(it) },
+                        tag = { "reminder-days-" + it },
+                        onPick = { ReminderSettings.chooseDays(it) },
+                    )
+                    KitLabel("Вопрос об остатках не задваивается: в последний день периода приходит он, а не сверка.")
+                }
+            }
+
             KitCard {
-                KitRow("Налоги и инфляция", expanded = economicsOpen, onClick = { economicsOpen = !economicsOpen },
+                KitRow("Налоги и инфляция", expanded = economicsOpen, onClick = { toggle("economics") },
                     modifier = Modifier.testTag("settings-economics"))
-                KitLabel("Ставка для процентов, инфляция и ипотечный вычет")
+                KitRow("Обучение и виджет", expanded = panel == "help", onClick = { toggle("help") })
             }
             if (economicsOpen) {
                 KitCard {
@@ -423,81 +499,7 @@ fun SettingsSheet(
                 }
 
             }
-            KitCard {
-                KitTitle("Блокировка входа")
-                if (com.wolfpaw.consigliere.ui.AppLock.enabled) {
-                    KitLabel("При запуске приложение спрашивает код из четырёх цифр.")
-                    KitRow("Выключить блокировку", onClick = { lockAsk = "off" })
-                } else {
-                    KitLabel("Код из четырёх цифр защитит суммы от чужого взгляда. Забытый код не восстановить.")
-                    KitRow("Включить блокировку", onClick = { lockAsk = "on" })
-                }
-            }
-
-            (com.wolfpaw.consigliere.ui.FileTransfer.message ?: note)?.let {
-                Text(it, Modifier.fillMaxWidth().testTag("settings-note"), color = Kit.Muted, fontSize = KitType.Label.sp, lineHeight = 18.sp)
-            }
-
-            KitCard {
-                KitTitle("Напоминания")
-                // Время одно на все напоминания: человек выбирает, когда ему удобно смотреть на телефон.
-                KitLabel(
-                    "В выбранное время приложение смотрит план: платёж завтра, поступление сегодня, " +
-                        "последний день периода. Суммы называются с копейками. " +
-                        "Пока напоминания выключены, приложение молчит.",
-                )
-                KitSwitchRow(
-                    "Напоминать",
-                    ReminderSettings.enabled,
-                    Modifier.testTag("reminders-enabled"),
-                ) { ReminderSettings.set(it) }
-                // Разрешение системы спрашивается здесь, по кнопке: на входе диалог закрывал бы
-                // первый экран. Без разрешения будильник срабатывает, а уведомление не показывается,
-                // и человек видит молчание, хотя напоминания включены.
-                if (ReminderSettings.enabled && !Notifications.allowed) {
-                    KitRow("Разрешить уведомления", onClick = { Notifications.request() })
-                    KitLabel(
-                        if (Notifications.asked) {
-                            "Разрешение выдаётся в настройках Android: Приложения, Консильери, Уведомления. " +
-                                "Окно запроса второй раз может не появиться."
-                        } else {
-                            "Система пока не показывает уведомления приложения. Без разрешения напоминания молчат."
-                        },
-                    )
-                }
-                if (ReminderSettings.enabled) {
-                    KitSwitchRow(
-                        "Показывать суммы",
-                        ReminderSettings.showAmounts,
-                        Modifier.testTag("reminders-amounts"),
-                    ) { ReminderSettings.setAmounts(it) }
-                    KitLabel(
-                        if (ReminderSettings.showAmounts) {
-                            "Суммы видны и на экране блокировки."
-                        } else {
-                            "На экране блокировки только вид и название, без денег."
-                        },
-                    )
-                    KitLabel("Время")
-                    ChoiceChips(
-                        options = ReminderSettings.TIMES,
-                        selected = ReminderSettings.minuteOfDay,
-                        label = { reminderTimeWord(it) },
-                        tag = { "reminder-time-" + it },
-                        onPick = { ReminderSettings.chooseTime(it) },
-                    )
-                    KitLabel("Сверка остатков: напомнить, если не сверялись дольше")
-                    ChoiceChips(
-                        options = listOf(3, 7, 14, 30),
-                        selected = ReminderSettings.days,
-                        label = { reminderDaysWord(it) },
-                        tag = { "reminder-days-" + it },
-                        onPick = { ReminderSettings.chooseDays(it) },
-                    )
-                    KitLabel("Вопрос об остатках не задваивается: в последний день периода приходит он, а не сверка.")
-                }
-            }
-
+            if (panel == "help") {
             if (!state.demoMode) {
                 KitCard {
                     KitRow("Учебный пример", onClick = { state.openDemo() })
@@ -512,6 +514,7 @@ fun SettingsSheet(
                         "Если профиль не прочитался, виджет так и пишет, а не показывает ноль.",
                 )
                 KitLabel("Добавить: долгое нажатие на свободном месте рабочего стола, «Виджеты», «Консильери».")
+            }
             }
             if (state.financeMigrationAllowed) {
                 FinanceMigrationCard(state, onAsk = { financeConfirm = true })

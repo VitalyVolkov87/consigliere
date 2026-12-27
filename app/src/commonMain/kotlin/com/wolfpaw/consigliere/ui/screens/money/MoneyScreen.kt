@@ -182,6 +182,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     var repayOpen by remember { mutableStateOf(false) }
     // Нехватка на счёте (B-52): лист с шагами расчёта и готовый перевод из него.
     // Открытое дело ленты предупреждений (решение владельца 02.12, пункт 6): null значит «закрыто».
+    var minimumCard by remember { mutableStateOf<String?>(null) }
     var warnCard by remember { mutableStateOf<WarnCard?>(null) }
     // Экран привязки записей к счёту: одна дверь для «дохода не привязан» и «записей без счёта».
     var attachOpen by remember { mutableStateOf(false) }
@@ -500,7 +501,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     val due = incomeTopUps.filter { it.immediate && !it.unfunded }
                     if (due.isNotEmpty()) {
                         val sum = Kop(due.sumOf { it.amount.v })
-                        Text("Перевести сегодня  " + rubAmount(sum), color = Kit.Text,
+                        Text("Перевести сегодня  " + rubAmount(sum), color = Kit.Accent,
                             fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(vertical = 6.dp).testTag("transfers-today"))
                     }
@@ -674,6 +675,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         ) { repayOpen = false }
     }
     if (setAsideOpen) SetAsideSheet(snapshotMonths, now.ym) { setAsideOpen = false }
+    minimumCard?.let { id ->
+        com.wolfpaw.consigliere.ui.screens.data.CardSheet(state, id) { minimumCard = null }
+    }
     warnCard?.let { card ->
         WarnPage(
             card = card,
@@ -692,46 +696,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 warnCard = null
                 attachOpen = true
             },
-            onCardMinPaid = { consent ->
-                val pay = consent.payment
-                // Минимум уже погашен в этом месяце: плановое списание снимается, деньги уже ушли
-                // раньше и сидят в сверках. Нулевой факт убирает строку из календаря и графика.
-                state.edit { p ->
-                    p.copy(
-                        facts = p.facts.filterNot { it.ref == pay.ref && it.date == pay.date } +
-                            com.wolfpaw.consigliere.core.model.Fact(
-                                ref = pay.ref,
-                                date = pay.date,
-                                amount = Kop(0),
-                                note = "Минимальный платёж уже погашен",
-                                recordedAt = state.asOf,
-                            ),
-                    )
-                }
-                warnCard = null
-            },
-            onCardMinAgree = { consent ->
-                val pay = consent.payment
-                state.edit { p ->
-                    p.copy(
-                        facts = p.facts.filterNot { it.ref == pay.ref && it.date == pay.date } +
-                            com.wolfpaw.consigliere.core.model.Fact(
-                                ref = pay.ref,
-                                date = pay.date,
-                                amount = pay.amount,
-                                note = "Минимальный платёж: согласен на списание",
-                                recordedAt = state.asOf,
-                            ),
-                    )
-                }
-                warnCard = null
-            },
-            onCardMinOpen = { consent ->
-                warnCard = null
-                val pay = consent.payment
-                flowInfo = now.flows.firstOrNull { it.ref == pay.ref && it.date == pay.date }
-                    ?: now.flows.firstOrNull { it.ref == pay.ref }
-            },
+            onCardMinOpen = { item -> minimumCard = item.payment.cardId.v },
             onClose = { warnCard = null },
         )
     }
@@ -996,6 +961,11 @@ private fun LifeCard(
             Box(infoTarget, contentAlignment = Alignment.Center) { KitIconView(KitIcon.INFO, Kit.Accent, 18.dp) }
         }
         LifeColumns(now, shownPart, showPart, spendable, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
+        if (now.finance && now.partResult(shownPart).v < 0L) {
+            val excess = Kop(-now.partResult(shownPart).v)
+            Text("Перерасход периода " + rubAmount(excess) + ". Уже учтён в остатке месяца.",
+                Modifier.testTag("now-period-over"), color = Kit.Danger, fontSize = KitType.Label.sp)
+        }
         if (currentMonth && shownPart == now.partIndex && spendable != null) {
             val assigned = now.financeCreditCards.filter { it.budget != null }
             if (assigned.isNotEmpty()) {
@@ -1003,8 +973,7 @@ private fun LifeCard(
                 for (card in assigned) {
                     val plan = requireNotNull(card.budget)
                     MoneyRow("Карта «" + card.name + "»", rubAmount(card.forPurchases),
-                        caption = "Выделено " + rubAmount(plan.assigned) + " до " + dayMonth(plan.through) +
-                            ". Изменить остаток можно в журнале.", tag = "now-budget-card-" + card.account.v)
+                        caption = "Из " + rubAmount(plan.assigned) + " до " + dayMonth(plan.through), tag = "now-budget-card-" + card.account.v)
                 }
             }
         }
@@ -1115,6 +1084,7 @@ private fun LifeColumns(
     val partCell: @Composable (Modifier) -> Unit = { m ->
         MoneyColumn(
             modifier = m,
+            single = true,
             title = partTitle(part, now.parts.getOrNull(shownPart + 1), now.closed(shownPart)),
             left = shownPartSafe,
             spent = now.paidInPeriod(shownPart),
@@ -1154,26 +1124,21 @@ private fun LifeColumns(
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 350.dp) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                monthCell(Modifier.fillMaxWidth())
-                if (!showPart) hint(Modifier.fillMaxWidth())
-                if (showPart) partCell(Modifier.fillMaxWidth())
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // Слова владельца 09.12 (`B-394`): две карточки всегда одной высоты, и все строки
-                // блоков стоят на одной линии, даже когда одна подпись переносится на две строки.
-                // Высоту задаёт высокая карточка, вторая тянется за ней, а полоса лимита упирается в низ.
-                monthCell(Modifier.weight(1f).fillMaxHeight())
-                if (!showPart) hint(Modifier.weight(1f).fillMaxHeight())
-                if (showPart) partCell(Modifier.weight(1f).fillMaxHeight())
-            }
+    if (showPart) {
+        partCell(Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().heightIn(min = Kit.Touch).testTag("now-month-column")
+            .accessibleClick(onPickMonth, "Весь месяц, " + rubAmount(monthSafe)).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (now.isPast) "Итог месяца" else if (monthSafe.v < 0) "Перерасход за месяц" else "На весь месяц",
+                Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
+            Text(rubAmount(monthSafe), Modifier.clickable { onExplain(ExplainTarget.MONTH) },
+                color = if (monthSafe.v < 0L) Kit.Danger else Kit.Text,
+                fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.SemiBold)
+            KitIconView(KitIcon.INFO, Kit.Accent, 18.dp)
         }
+    } else {
+        monthCell(Modifier.fillMaxWidth())
+        hint(Modifier.fillMaxWidth())
     }
 }
 
@@ -1201,7 +1166,7 @@ private fun MoneyColumn(
     finance: Boolean = false,
     single: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(Kit.RadiusSmall)
+    val shape = RoundedCornerShape(Kit.RadiusBig)
     val onPanel = selected && current
     val labelColor = when {
         onPanel -> Kit.PeriodMuted
@@ -1227,9 +1192,11 @@ private fun MoneyColumn(
     val talk = title + ". " + shownLabel + " " + rubAmountRound(shownValue) + ". " + spentText(spent, budget)
     Column(
         modifier
-            .background(periodSurface(selected, current), shape)
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(
+                if (onPanel) listOf(Kit.PeriodBg, Kit.PeriodEnd)
+                else listOf(periodSurface(selected, current), periodSurface(selected, current))), shape)
             .accessibleClick(onClick, talk)
-            .padding(10.dp)
+            .padding(if (onPanel) 18.dp else 12.dp)
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1252,8 +1219,8 @@ private fun MoneyColumn(
             if (single) rubAmount(shownValue) else rubAmountRound(shownValue),
             // Нажатие на само число открывает расчёт: так обещает учебная подсказка 1.08.
             modifier = if (onAmountClick != null) Modifier.clickable(onClick = onAmountClick) else Modifier,
-            color = amountColor,
-            fontSize = com.wolfpaw.consigliere.ui.kit.moneyAmountSp(26f, scale).sp,
+            color = if (onPanel && !overrun && left.v >= 0L) Kit.OnPeriodGood else amountColor,
+            fontSize = com.wolfpaw.consigliere.ui.kit.moneyAmountSp(if (onPanel && rubAmount(shownValue).length <= 14) 34f else 26f, scale).sp,
             fontWeight = FontWeight.ExtraBold,
             maxLines = 2,
         )

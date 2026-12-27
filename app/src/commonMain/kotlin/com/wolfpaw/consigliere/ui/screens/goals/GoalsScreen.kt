@@ -54,12 +54,13 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.finance.FinanceCalendarLoanKind
+import com.wolfpaw.consigliere.core.finance.loanExecution
 import com.wolfpaw.consigliere.core.finance.FinanceCapitalMonth
 import com.wolfpaw.consigliere.core.finance.FinanceCushionMonth
 import com.wolfpaw.consigliere.core.finance.FinanceGoalStepResult
 import com.wolfpaw.consigliere.core.finance.FinanceLoanScheduleRow
 import com.wolfpaw.consigliere.core.finance.FinanceLoanSummary
+import com.wolfpaw.consigliere.core.finance.loanBalanceAt
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.finance.financeSavingsSaved
 import com.wolfpaw.consigliere.core.model.goalOrderOn
@@ -228,7 +229,7 @@ fun GoalsScreen(state: AppState) {
                         prepayDay = profile.prepayDay,
                         prepayMonth = prepayMonth,
                         on = state.asOf,
-                        schedule = snapshot.loanSchedule,
+                        schedule = remember(snapshot) { snapshot.loanExecution() },
                         onRefinance = { refinance = it },
                         onOpen = { queueSheet = item.queue },
                     )
@@ -360,7 +361,7 @@ fun GoalsScreen(state: AppState) {
             on = state.asOf,
             viewYm = viewYm,
             prepayMonth = prepayMonth,
-            schedule = snapshot.loanSchedule,
+            schedule = remember(snapshot) { snapshot.loanExecution() },
             onOpen = { debtsSheet = false; prepay = true },
             onRefinance = { debtsSheet = false; refinance = it },
             title = "Кредиты вне целей",
@@ -1034,7 +1035,7 @@ private fun DebtDetail(
         KitRow("ставка", value = rateText(line.rate))
         KitRow(
             if (line.loan != null) "платёж" else "минимальный платёж",
-            value = if (line.payment.v > 0L) rubText(line.payment) + "\u00A0₽ в месяц" else "по условиям карты",
+            value = if (line.loan != null || line.payment.v > 0L) rubText(line.payment) + "\u00A0₽ за месяц" else "по условиям карты",
         )
         KitRow("остаток на " + dayMonth(on), value = rubText(line.debt) + "\u00A0₽")
         // Банк не принял часть суммы: деньги ждут этот кредит, а не уходят другому (`B-478`).
@@ -1327,15 +1328,7 @@ private fun debtRanks(profile: Profile?, loans: List<FinanceLoanSummary>): Map<L
 }
 
 /** Остаток тела кредита на день [on]: до платежа месяца остаток прошлого месяца, после платежа новый. */
-private fun loanBalanceOn(
-    summary: FinanceLoanSummary,
-    rows: List<FinanceLoanScheduleRow>,
-    on: Date,
-): Kop {
-    if (rows.isEmpty()) return summary.balanceOn
-    val last = rows.lastOrNull { it.date <= on }
-    return last?.closing ?: rows.first().opening
-}
+
 
 /**
  * Долги профиля на выбранную дату [on]: только кредиты из снимка. Кредитная карта
@@ -1353,15 +1346,12 @@ internal fun debtLines(snapshot: FinanceSnapshot, profile: Profile?, on: Date): 
     val rowsByLoan = snapshot.loanSchedule.groupBy { it.loanId }
     val loans = snapshot.loans.map { summary ->
         val rows = rowsByLoan[summary.id].orEmpty().sortedBy { it.ym }
-        val payment = if (summary.kind == FinanceCalendarLoanKind.DIFFERENTIATED) {
-            rows.firstOrNull()?.payment ?: Kop(0)
-        } else {
-            summary.payment
-        }
+        val payment = snapshot.months.firstOrNull { it.ym == on.ym }?.journal?.loans
+            ?.firstOrNull { it.id == summary.id }?.payment ?: Kop(0)
         DebtLine(
             key = "loan-" + summary.id.v,
             name = summary.name,
-            debt = loanBalanceOn(summary, rows, on),
+            debt = snapshot.loanBalanceAt(summary.id, on) ?: summary.balanceOn,
             from = if (rows.isEmpty()) summary.totals.opening else rows.first().opening,
             closeAt = summary.closedOn,
             rank = rank[summary.id] ?: snapshot.loans.size,
@@ -1384,7 +1374,7 @@ internal fun debtLines(snapshot: FinanceSnapshot, profile: Profile?, on: Date): 
 /** Досрочка кредита [id] за месяц [ym] из графика снимка: второго расчёта нет. */
 internal fun prepayOf(snapshot: FinanceSnapshot, ym: YearMonth, id: LoanId?): Kop =
     if (id == null) Kop(0)
-    else snapshot.loanSchedule.firstOrNull { it.ym == ym && it.loanId == id }?.prepaid ?: Kop(0)
+    else snapshot.months.firstOrNull { it.ym == ym }?.journal?.loans?.firstOrNull { it.id == id }?.early ?: Kop(0)
 
 /** Досрочка каждого кредита за месяц [ym]: числа из графика снимка, второго расчёта нет. */
 internal fun prepayByLoan(snapshot: FinanceSnapshot, ym: YearMonth): Map<LoanId, Kop> =

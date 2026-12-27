@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.plan
 
+import com.wolfpaw.consigliere.core.finance.*
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
@@ -18,6 +19,7 @@ data class PlanPart(
     val allotted: Kop,
     val spent: Kop = Kop(0),
     val purchase: Kop = Kop(0),
+    val cash: Kop? = null,
 ) {
     val days: Int get() = (end.epochDay - start.epochDay + 1).toInt()
     fun contains(d: Date): Boolean = d >= start && d <= end
@@ -44,36 +46,23 @@ data class PlanMonthData(
     val parts: List<PlanPart> = emptyList(),
     val entries: List<FinanceCalendarEntry> = emptyList(),
     val checks: List<PlanCheck> = emptyList(),
+    val source: FinanceMonthRow? = null,
 ) {
-    /** Сколько уже занято сверх лимита: та же формула, что у строки бюджета снимка. */
-    val left: Kop get() = Kop(maxOf(0L, cap.v - used.v))
-    val over: Kop get() = Kop(maxOf(0L, used.v - cap.v))
+    val left: Kop get() = source?.left ?: Kop(maxOf(0L, cap.v - used.v))
+    val over: Kop get() = source?.over ?: Kop(maxOf(0L, used.v - cap.v))
+    val life: Kop get() = source?.cap ?: if (parts.isEmpty()) cap else Kop(parts.sumOf { it.allotted.v })
+    val delta: Kop get() = source?.delta ?: closing - opening
+    val flows: JournalFlows by lazy { source?.flows ?: journalFlowsOf(entries) }
+    val short: Boolean get() = cap.v == 0L && (source?.beforeLife ?: (opening + income - payments + flows.otherCash)).v < 0L
+    val salaryIncome: Kop get() = flows.salaryWithoutAdvance
+    val advanceIncome: Kop get() = flows.advance
+    val otherIncome: Kop get() = income - flows.salary
+    val movement by lazy { journalMovement(opening, closing, flows, life, source?.cashForLife, checks.map { it.date to it.diff }) }
+    val periods by lazy {
+        journalPeriods(opening, closing, entries, parts.map { JournalSegment(it.start, it.end, it.allotted, it.cash) },
+            checks.map { it.date to it.diff })
+    }
 
-    /** Жизнь месяца: сумма лимитов частей, а без частей предел строки. */
-    val life: Kop get() = if (parts.isEmpty()) cap else Kop(parts.sumOf { it.allotted.v })
-
-    /** Изменение денег месяца: конец минус начало. */
-    val delta: Kop get() = Kop(closing.v - opening.v)
-
-    /** Нехватка: предел месяца нулевой, а обязательства больше входа с доходом. */
-    val short: Boolean get() = cap.v == 0L && opening.v + income.v - payments.v +
-        entries.filterNot { it.isIncome || it.isPayment }.sumOf { it.amount.v } < 0L
-
-    val salaryIncome: Kop
-        get() = Kop(
-            entries.filter { it.isIncome }.filter {
-                it.ref.startsWith("salary:") || it.ref.startsWith("vacation:")
-            }.sumOf { it.amount.v },
-        )
-
-    val advanceIncome: Kop
-        get() = Kop(
-            entries.filter { it.isIncome && it.ref.startsWith("advance:") }
-                .sumOf { it.amount.v },
-        )
-
-    val otherIncome: Kop
-        get() = Kop(income.v - salaryIncome.v - advanceIncome.v)
 }
 
 /** Месяц снимка в строку экрана плана: календарь и сверки берутся из того же снимка. */
@@ -83,6 +72,7 @@ internal fun planMonthOf(
     checks: List<FinanceCheckRow>,
 ): PlanMonthData = PlanMonthData(
     ym = month.ym,
+    source = month.row,
     opening = month.row.opening,
     income = month.row.income,
     payments = month.row.payments,
@@ -97,6 +87,7 @@ internal fun planMonthOf(
             allotted = part.allotted,
             spent = part.spent,
             purchase = part.purchase,
+            cash = part.cashForLife,
         )
     },
     entries = entries,
@@ -116,17 +107,10 @@ internal fun planMonthsOf(snapshot: FinanceSnapshot): List<PlanMonthData> {
 }
 
 /** Сумма отрицательных строк месяца по началу ссылки. */
-internal fun PlanMonthData.negativeSum(vararg prefixes: String): Kop = Kop(
-    entries.filter { entry ->
-        entry.amount.v < 0L && prefixes.any { prefix -> entry.ref.startsWith(prefix) }
-    }.sumOf { -it.amount.v },
-)
+internal fun PlanMonthData.loansSum(): Kop = flows.loans
+internal fun PlanMonthData.billsSum(): Kop = flows.bills
+internal fun PlanMonthData.prepaySum(): Kop = flows.early
+internal fun PlanMonthData.goalsSum(): Kop = flows.goals
 
-internal fun PlanMonthData.loansSum(): Kop = negativeSum("loan:")
-internal fun PlanMonthData.billsSum(): Kop = negativeSum("bill:", "series:")
-internal fun PlanMonthData.prepaySum(): Kop = negativeSum("prepay:", "loanprepay:")
-internal fun PlanMonthData.goalsSum(): Kop = negativeSum("goal:")
-
-/** Полный снимок плана: капитал месяца по месяцам. */
 internal fun planCapitalOf(snapshot: FinanceSnapshot): Map<YearMonth, FinanceCapitalMonth> =
     snapshot.capital.associateBy { it.ym }

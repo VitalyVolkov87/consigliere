@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.wizard
 
+import com.wolfpaw.consigliere.core.finance.FinanceBook
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -92,7 +93,7 @@ fun WizardResult(
     onOpen: () -> Unit,
 ) {
     // Один снимок на экран: тот же FinanceEngine считает и «Деньги» после «Открыть».
-    val snapshot = remember(profile, asOf) { FinanceEngine().calculate(profile, asOf) }
+    val snapshot = remember(profile, asOf) { FinanceBook.calculate(profile, asOf).overview }
     val model = remember(snapshot, asOf) { wizardResultModel(snapshot, asOf) }
 
     Column(Modifier.fillMaxSize().padding(horizontal = Kit.ScreenPad).testTag(TAG_ROOT)) {
