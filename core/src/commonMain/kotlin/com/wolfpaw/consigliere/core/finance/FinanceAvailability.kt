@@ -8,7 +8,7 @@ import com.wolfpaw.consigliere.core.roundMulDiv
  * Банковское событие будущего дня (ТЗ 2.0, 7.4 п. 5): доход положительный, обязательство
  * отрицательное. События датой сегодня и раньше уже должны быть учтены в остатке на счетах.
  */
-data class FinanceAvailabilityEvent(val date: Date, val amount: Kop)
+data class FinanceAvailabilityEvent(val date: Date, val amount: Kop, val income: Boolean = amount.v > 0L)
 
 /**
  * Защищённое назначение: сумма уже закреплена за покупкой на [date] и не входит в [FinanceAvailability.guide]
@@ -254,7 +254,7 @@ object FinanceAvailability {
             val i = index[e.date] ?: throw IllegalArgumentException("событие ${e.date} вне оставшихся дней периода")
             require(e.date > today) { "события на сегодня и раньше должны быть уже учтены в остатке на счетах" }
             eventByDay[i] += e.amount.v
-            if (e.amount.v > 0L) incomeByDay[i] += e.amount.v
+            if (e.income && e.amount.v > 0L) incomeByDay[i] += e.amount.v
         }
         val assignedByDay = LongArray(days.size)
         for (a in assignments) {

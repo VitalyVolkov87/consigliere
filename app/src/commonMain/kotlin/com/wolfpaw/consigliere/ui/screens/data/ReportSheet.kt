@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.finance.FinanceMonth
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.imports.OpsCsv
 import com.wolfpaw.consigliere.core.rubEquivalent
@@ -83,50 +82,32 @@ state: AppState, onClose: () -> Unit) {
                 return@ExplainSheet
             }
 
-            // Факт и план разведены: до сегодняшнего месяца это записанное и прожитое,
-            // после него прогноз. Сумма двух частей равна прежнему итогу года.
-            fun totals(list: List<FinanceMonth>): List<Kop> {
-                var income = 0L
-                var obligations = 0L
-                var life = 0L
-                var big = 0L
-                list.forEach { m ->
-                    income += m.row.income.v
-                    obligations += m.row.payments.v
-                    life += m.row.cap.v
-                    // Крупные траты и досрочки уже входят в обязательства месяца: отдельно только показываем.
-                    big += bigOf(snapshot, m.ym)
-                }
-                return listOf(Kop(income), Kop(obligations), Kop(big), Kop(life))
-            }
-
-            val factMonths = months.filter { it.ym <= state.asOf.ym }
-            val planMonths = months.filter { it.ym > state.asOf.ym }
-            val fact = totals(factMonths)
-            val plan = totals(planMonths)
-
             KitCard {
                 KitTitle("Итог за " + year)
-                if (factMonths.isNotEmpty()) {
-                    KitLabel(
-                        "Факт: месяцы с начала года по " + monthTitle(state.asOf.m) + " " + state.asOf.y,
-                        Modifier.testTag("report-fact-period"),
-                    )
-                    Line("Доходы", money(fact[0]), "report-fact-income")
-                    Line("Обязательные платежи и кредиты", money(fact[1]), "report-fact-obligations")
-                    Line("Крупные траты и досрочки", money(fact[2]), "report-fact-big")
-                    Line("Жизнь", money(fact[3]), "report-fact-life")
-                }
-                if (planMonths.isNotEmpty()) {
-                    KitLabel(
-                        "План: с " + monthTitle(planMonths.first().ym.m) + " " + planMonths.first().ym.y +
-                            " по " + monthTitle(planMonths.last().ym.m) + " " + planMonths.last().ym.y,
-                        Modifier.testTag("report-plan-period"),
-                    )
-                    Line("Доходы", money(plan[0]), "report-plan-income")
-                    Line("Обязательные платежи и кредиты", money(plan[1]), "report-plan-obligations")
-                    Line("Крупные траты и досрочки", money(plan[2]), "report-plan-big")
-                    Line("Жизнь", money(plan[3]), "report-plan-life")
+                for ((period, group) in months.groupBy { reportPeriod(it.ym, state.asOf.ym) }) {
+                    val t = annualTotals(snapshot, group)
+                    val from = monthTitle(group.first().ym.m)
+                    val to = monthTitle(group.last().ym.m)
+                    val tag = "report-" + group.first().ym.m + "-"
+                    val periodTag = when (period) {
+                        "план" -> "report-plan-period"
+                        "текущий" -> "report-current-period"
+                        else -> "report-fact-period"
+                    }
+                    KitLabel(if (period == "текущий") "Текущий месяц · прогноз до конца месяца"
+                        else "Расчёт · " + from + if (to == from) "" else " – " + to, Modifier.testTag(periodTag))
+                    Line("На начало", money(t.opening), tag + "start")
+                    Line("Доходы", money(t.income), tag + "income")
+                    if (t.correction.v != 0L) Line("Разница сверки", money(t.correction), tag + "check")
+                    if (t.transfers.v != 0L) Line(if (t.transfers.v > 0L) "Из накоплений" else "В накопления",
+                        money(t.transfers), tag + "savings")
+                    if (t.borrowed.v != 0L) Line("Получено в долг", money(t.borrowed), tag + "borrowed")
+                    Line("Платежи", money(-t.payments), tag + "obligations")
+                    Line("На жизнь со счетов", money(-t.cashForLife), tag + "life")
+                    Line("На конец", money(t.closing), tag + "end")
+                    if (t.big.v > 0L || t.financed.v > 0L) KitLabel("Справочно · повторно не вычитать")
+                    if (t.big.v > 0L) Line("Крупные траты и досрочки", money(t.big), tag + "big")
+                    if (t.financed.v > 0L) Line("Покупки в долг", money(t.financed), tag + "credit")
                 }
             }
 
@@ -136,12 +117,14 @@ state: AppState, onClose: () -> Unit) {
                     // Месяц и его строки на разных строках: на узком экране они иначе слипаются.
                     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("report-month-" + m.ym.m)) {
                         Text(
-                            (if (m.ym <= state.asOf.ym) "факт · " else "план · ") + monthTitle(m.ym.m),
+                            monthTitle(m.ym.m) + " · " + reportPeriod(m.ym, state.asOf.ym),
                             color = Kit.Muted,
                             fontSize = KitType.Small.sp,
                         )
                         Text(
-                            "пришло " + rubText(m.row.income) + ", ушло " + rubText(Kop(m.row.payments.v + m.row.cap.v)) +
+                            "Доход " + rubText(m.row.income) +
+                                (if (m.row.otherCash.v == 0L) "" else ", прочие движения " + rubText(m.row.otherCash)) +
+                                ", со счетов " + rubText(m.row.payments + m.row.cashForLife) +
                                 ", остаток " + rubText(m.row.closing),
                             color = Kit.Text,
                             fontSize = KitType.Label.sp,
@@ -150,7 +133,7 @@ state: AppState, onClose: () -> Unit) {
                 }
             }
 
-            val ops = profile.ops.filter { it.date.y == year && it.kind == OpKind.SPEND }
+            val ops = profile.ops.filter { it.date.y == year && it.date <= state.asOf && it.kind == OpKind.SPEND }
             if (ops.isNotEmpty()) {
                 KitCard {
                     KitTitle("Записи по категориям")

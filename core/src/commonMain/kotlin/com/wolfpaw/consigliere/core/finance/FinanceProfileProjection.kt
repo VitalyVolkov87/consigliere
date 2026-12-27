@@ -37,6 +37,7 @@ internal data class FinanceProfileProjection(
     val spentByMonth: Map<YearMonth, Kop> = emptyMap(),
     val financedByMonth: Map<YearMonth, Kop> = emptyMap(),
     val routedByMonth: Map<YearMonth, Kop> = emptyMap(),
+    val cashReserves: List<FinanceMove> = emptyList(),
     val buysByMonth: Map<YearMonth, Kop> = emptyMap(),
     /** Траты по дням: чтобы разнести потраченное по частям закрытого месяца. */
     val spentByDate: Map<Date, Kop> = emptyMap(),
@@ -1003,6 +1004,21 @@ internal fun projectFinance(
         seriesEntriesApplied
     }
 
+    // Обычный перевод даёт ноль. Когда одна сторона в накоплениях, меняется только
+    // платёжный остаток. Готовые строки целей и автоматических накоплений не повторяем.
+    if (savingsIds.isNotEmpty()) {
+        val represented = entries.mapTo(HashSet()) { it.ref }
+        for (op in allOps) {
+            if (op.kind != FinanceOperationKind.TRANSFER || op.date.ym < walkStart ||
+                op.date.ym > calcLast || op.id in represented ||
+                !(op.id.startsWith("financeop:") || op.id.startsWith("series:") || op.id.startsWith("cover:series:"))) continue
+            val change = op.postings.filterNot { it.account in savingsIds }.sumOf { it.own.v }
+            if (change == 0L) continue
+            entries += FinanceCalendarEntry(op.date, Kop(change), "owntransfer:" + op.id, op.date.ym,
+                if (change > 0L) "Из накоплений" else "В накопления")
+        }
+    }
+
     val movesByAccount = HashMap<String, MutableList<FinanceMove>>()
     for (op in allOps) {
         if (op.kind == FinanceOperationKind.MONEY_CHECK || op.kind == FinanceOperationKind.DEBT_CHECK) continue
@@ -1144,7 +1160,7 @@ internal fun projectFinance(
     }
 
     val fromLedgerIds = allOps.mapTo(HashSet()) { it.id }
-    val noPostingEntries = entries.filter { it.ref !in fromLedgerIds }.sortedBy { it.date }
+    val noPostingEntries = entries.filter { it.ref.removePrefix("owntransfer:") !in fromLedgerIds }.sortedBy { it.date }
     val capitalOwn = LinkedHashMap<YearMonth, Pair<Kop, Kop>>()
     var capitalMonth = walkStart
     while (capitalMonth <= calcLast) {
@@ -1262,6 +1278,7 @@ internal fun projectFinance(
         checks = checks,
         spentByMonth = spent.mapValues { Kop(it.value) },
         routedByMonth = cardResult.routed,
+        cashReserves = cardResult.cashReserves,
         financedByMonth = cardResult.schedule.groupBy { it.ym }.mapValues { (ym, cards) ->
             Kop(cards.sumOf { it.purchases.v } - (cardResult.spent[ym]?.v ?: 0L))
         },

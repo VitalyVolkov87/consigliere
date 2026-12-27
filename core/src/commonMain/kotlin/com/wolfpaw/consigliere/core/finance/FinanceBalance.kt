@@ -51,7 +51,11 @@ data class FinanceMonthRow(
     val firstGap: Kop = Kop(0),
     /** Часть покупок в долг. Занимает бюджет, но не снимает деньги со своих счетов. */
     val financed: Kop = Kop(0),
+    val savingsTransfer: Kop = Kop(0),
+    val borrowed: Kop = Kop(0),
+    val correction: Kop = Kop(0),
 ) {
+    val otherCash: Kop get() = savingsTransfer + borrowed + correction
     val cashForLife: Kop get() = ordinary - financed
     /** Осталось по бюджету: max(0, L - U - P). */
     val left: Kop get() = Kop(maxOf(0L, cap.v - used.v))
@@ -171,9 +175,22 @@ object FinanceBalance {
         levelByMonth: Map<YearMonth, Kop> = emptyMap(),
         financedByMonth: Map<YearMonth, Kop> = emptyMap(),
         routedByMonth: Map<YearMonth, Kop> = emptyMap(),
+        cashReserves: List<FinanceMove> = emptyList(),
     ): List<FinanceMonthRow> {
         val out = ArrayList<FinanceMonthRow>(months)
         var balance = opening.v
+        // Деньги на счёте увеличиваются при снятии и уменьшаются при погашении.
+        // Бюджет исключает непогашенное тело в обе стороны. Комиссии и проценты остаются.
+        val changes = cashReserves.filter { it.date.ym >= startMonth }.associateBy { it.ref }.toMutableMap()
+        val budgetMoves = if (changes.isEmpty()) moves else buildList {
+            for (move in moves) {
+                val reserve = changes.remove(move.ref)
+                add(if (reserve == null) move else move.copy(amount = move.amount - reserve.amount))
+            }
+            // Погашение по сверке или кешбэком может не иметь строки платёжного счёта.
+            for (reserve in changes.values) add(reserve.copy(amount = -reserve.amount))
+        }
+        var cashAdvance = cashReserves.filter { it.date.ym < startMonth }.sumOf { it.amount.v }
         for (i in 0 until months) {
             val ym = startMonth.shift(i)
             val aligned = alignment.lastOrNull { it.from <= ym }?.align != false
@@ -183,12 +200,12 @@ object FinanceBalance {
             val recorded = levelByMonth[ym]?.v
             // Взнос под покупки уже попал в платежи. Для лимита нейтрализуем только
             // его часть, заменившую расход со своего счёта. Деньги и долг идут как есть.
-            val capacity = Kop(balance + (routedByMonth[ym]?.v ?: 0L))
+            val capacity = Kop(balance - cashAdvance + (routedByMonth[ym]?.v ?: 0L))
             if (aligned) {
-                top = ceiling(moves, ym, capacity, span)
+                top = ceiling(budgetMoves, ym, capacity, span)
                 cap = capWithLevel(base = maxOf(0L, top.limit.v), floor = floor, recorded = recorded)
             } else {
-                val limit = unalignedLimit(moves, ym, capacity, span)
+                val limit = unalignedLimit(budgetMoves, ym, capacity, span)
                 cap = capWithLevel(base = maxOf(0L, limit.v), floor = floor, recorded = recorded)
                 top = FinanceBound(
                     limit = limit,
@@ -201,13 +218,24 @@ object FinanceBalance {
             val fixed = fixedMonth(moves, ym)
             var income = 0L
             var payments = 0L
+            var savingsTransfer = 0L
+            var borrowed = 0L
+            var correction = 0L
             for (event in fixed) {
-                if (event.amount.v > 0L) income += event.amount.v else payments -= event.amount.v
+                when (financeFlowOf(event.ref, event.amount)) {
+                    FinanceCalendarFlow.INCOME -> income += event.amount.v
+                    FinanceCalendarFlow.PAYMENT -> payments -= event.amount.v
+                    FinanceCalendarFlow.TRANSFER -> savingsTransfer += event.amount.v
+                    FinanceCalendarFlow.BORROWING -> borrowed += event.amount.v
+                    FinanceCalendarFlow.CORRECTION -> correction += event.amount.v
+                    FinanceCalendarFlow.EMPTY -> Unit
+                }
             }
+            cashAdvance += cashReserves.filter { it.date.ym == ym }.sumOf { it.amount.v }
             val used = (spentByMonth[ym]?.v ?: 0L) + (buysByMonth[ym]?.v ?: 0L)
             val ordinary = maxOf(used, cap)
             val financed = financedByMonth[ym]?.v ?: 0L
-            val end = balance + income - payments - ordinary + financed
+            val end = balance + income + savingsTransfer + borrowed + correction - payments - ordinary + financed
             var walk = balance
             var lowest = balance
             if (i == 0) {
@@ -224,6 +252,9 @@ object FinanceBalance {
                 cap = Kop(cap),
                 ordinary = Kop(ordinary),
                 financed = Kop(financed),
+                savingsTransfer = Kop(savingsTransfer),
+                borrowed = Kop(borrowed),
+                correction = Kop(correction),
                 closing = Kop(end),
                 bound = top,
                 used = Kop(used),

@@ -32,7 +32,7 @@ internal fun annualReportHtml(profile: Profile, snapshot: FinanceSnapshot, year:
     )
     html.append("<h1>Консильери. Отчёт за ").append(year).append(" год</h1>")
     html.append("<p>Старт: ").append(dateText(profile.startDate)).append("</p>")
-    html.append("<p>Составлен ").append(dateText(asOf)).append(". Месяцы до этой даты это факт, после неё прогноз.</p>")
+    html.append("<p>Составлен ").append(dateText(asOf)).append(". Текущий месяц включает прогноз до конца месяца.</p>")
 
     if (snapshot.blocked) {
         html.append("<p>Расчёт недоступен: ").append(escape(blockedReason(snapshot))).append(".</p>")
@@ -40,48 +40,33 @@ internal fun annualReportHtml(profile: Profile, snapshot: FinanceSnapshot, year:
     } else if (months.isEmpty()) {
         html.append("<p>За этот год плана нет.</p>")
     } else {
-        html.append("<h2>Месяцы</h2><table><tr><th>Месяц</th><th>Вид</th><th>Начало</th><th>Доходы</th>")
-        html.append("<th>Обязательства</th><th>Жизнь</th><th>Конец</th></tr>")
-        // Итоги раздельные: сложить факт с планом значило бы выдать прогноз за уже случившееся,
-        // а на экране отчёта и в выгрузке эти два итога стоят отдельно (`B-476`).
-        var factStart = 0L
-        var factIncome = 0L
-        var factObligations = 0L
-        var factLife = 0L
-        var factEnd = 0L
-        var planStart = 0L
-        var planIncome = 0L
-        var planObligations = 0L
-        var planLife = 0L
-        var planEnd = 0L
-        months.forEach { m ->
-            if (m.ym <= asOf.ym) {
-                factStart += m.row.opening.v
-                factIncome += m.row.income.v
-                factObligations += m.row.payments.v
-                factLife += m.row.cap.v
-                factEnd += m.row.closing.v
-            } else {
-                planStart += m.row.opening.v
-                planIncome += m.row.income.v
-                planObligations += m.row.payments.v
-                planLife += m.row.cap.v
-                planEnd += m.row.closing.v
-            }
-            html.append("<tr><td>").append(cap(monthTitle(m.ym.m))).append(" ").append(m.ym.y).append("</td>")
-            html.append("<td>").append(if (m.ym <= asOf.ym) "факт" else "план").append("</td>")
-            html.append(moneyCell(m.row.opening)).append(moneyCell(m.row.income))
-            html.append(moneyCell(m.row.payments)).append(moneyCell(m.row.cap)).append(moneyCell(m.row.closing))
+        html.append("<h2>Месяцы</h2><table><tr><th>Месяц</th><th>Начало</th><th>Доходы</th>")
+        html.append("<th>Прочие движения</th><th>Платежи</th><th>На жизнь со счетов</th><th>Конец</th></tr>")
+        fun line(title: String, t: AnnualTotals, total: Boolean = false) {
+            html.append(if (total) "<tr class='total'><td>" else "<tr><td>").append(title).append("</td>")
+            html.append(moneyCell(t.opening)).append(moneyCell(t.income))
+            html.append(moneyCell(t.transfers + t.correction + t.borrowed))
+            html.append(moneyCell(t.payments)).append(moneyCell(t.cashForLife)).append(moneyCell(t.closing))
             html.append("</tr>")
         }
-        html.append("<tr class=\"total\"><td>Итого факт</td>")
-        html.append(moneyCell(Kop(factStart))).append(moneyCell(Kop(factIncome)))
-        html.append(moneyCell(Kop(factObligations))).append(moneyCell(Kop(factLife))).append(moneyCell(Kop(factEnd)))
-        html.append("</tr>")
-        html.append("<tr class=\"total\"><td>Итого план</td>")
-        html.append(moneyCell(Kop(planStart))).append(moneyCell(Kop(planIncome)))
-        html.append(moneyCell(Kop(planObligations))).append(moneyCell(Kop(planLife))).append(moneyCell(Kop(planEnd)))
-        html.append("</tr></table>")
+        val rows = months.map { it to annualTotals(snapshot, listOf(it)) }
+        for ((m, row) in rows) {
+            line(cap(monthTitle(m.ym.m)) + " " + m.ym.y + " · " + reportPeriod(m.ym, asOf.ym), row)
+        }
+        for ((period, group) in months.groupBy { reportPeriod(it.ym, asOf.ym) }) {
+            line("Итого " + period, annualTotals(snapshot, group), true)
+        }
+        html.append("</table>")
+        html.append("<h2>Прочие движения и покупки в долг</h2>")
+        html.append("<p>В прочие движения входят сверка, переводы между накоплениями и платёжными счетами и полученные в долг деньги. Покупки в долг показаны справочно.</p>")
+        html.append("<table><tr><th>Месяц</th><th>Сверка</th><th>Из накоплений (+) / в накопления (−)</th>")
+        html.append("<th>Получено в долг</th><th>Покупки в долг</th></tr>")
+        for ((m, row) in rows) {
+            html.append("<tr><td>").append(cap(monthTitle(m.ym.m))).append("</td>")
+            html.append(moneyCell(row.correction)).append(moneyCell(row.transfers))
+            html.append(moneyCell(row.borrowed)).append(moneyCell(row.financed)).append("</tr>")
+        }
+        html.append("</table>")
     }
 
     val categories = categoryTotals(profile, year, asOf)

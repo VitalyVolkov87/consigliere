@@ -33,7 +33,7 @@ fun financeDispatchPlanFromSnapshot(
     val cardMinSource = snapshot.cardPayments.filter { it.automatic }
         .mapNotNull { p -> p.source?.let { p.ref to it } }.toMap()
     for (entry in snapshot.calendar.entries) {
-        if (entry.date <= on || entry.amount.v == 0L) continue
+        if (entry.date <= on || (!entry.isIncome && !entry.isPayment)) continue
         val account = if (entry.ref.startsWith("cardmin:")) {
             cardMinSource[entry.ref]
         } else {

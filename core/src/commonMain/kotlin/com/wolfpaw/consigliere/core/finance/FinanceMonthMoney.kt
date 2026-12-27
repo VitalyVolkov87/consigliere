@@ -55,8 +55,8 @@ fun financeMonthMoney(snapshot: FinanceSnapshot, ym: YearMonth): FinanceMonthMon
     if (snapshot.blocked) return null
     val month = snapshot.months.firstOrNull { it.ym == ym } ?: return null
     val entries = snapshot.calendar.ofMonth(ym)
-    val income = entries.sumOf { if (it.amount.v > 0L && financeMonthIncomeRef(it.ref)) it.amount.v else 0L }
-    val mustPay = entries.sumOf { if (it.amount.v < 0L && financeMonthMustPayRef(it.ref)) -it.amount.v else 0L }
+    val income = entries.sumOf { if (it.isIncome && financeMonthIncomeRef(it.ref)) it.amount.v else 0L }
+    val mustPay = entries.sumOf { if (it.isPayment && financeMonthMustPayRef(it.ref)) -it.amount.v else 0L }
     return FinanceMonthMoney(
         ym = ym,
         income = Kop(income),

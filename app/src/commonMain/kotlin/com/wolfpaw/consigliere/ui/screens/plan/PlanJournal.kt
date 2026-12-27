@@ -289,6 +289,10 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
     KitCard {
         JournalLine("На начало", r.opening)
         JournalLine("+ Доход", r.income)
+        if (r.correction.v != 0L) JournalLine("Сверка", r.correction)
+        if (r.savingsTransfer.v > 0L) JournalLine("+ Из накоплений", r.savingsTransfer)
+        if (r.savingsTransfer.v < 0L) JournalLine("− В накопления", -r.savingsTransfer)
+        if (r.borrowed.v > 0L) JournalLine("+ Получено в долг", r.borrowed)
         JournalLine("− Платежи и цели", r.payments)
         JournalLine("− На жизнь со своих счетов", r.cashForLife)
         Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))

@@ -172,10 +172,10 @@ internal fun cardLimitLabel(available: Kop, currency: String): String =
     CARD_AVAILABLE_LABEL + " " + moneyText(available.v, currency)
 
 /**
- * «Можно потратить с карты 105 471 ₽, из них кредит 100 000 ₽»: свои деньги кредитом не считаются.
+ * «Банковский остаток по карте 105 471 ₽, из них кредит 100 000 ₽»: свои деньги кредитом не считаются.
  * Это не лимит карты (`B-529`, ответ владельца 13.12, вариант Б): лимит называется «Доступно по картам».
  */
-internal const val CARD_SPENDABLE_LABEL: String = "Можно потратить с карты"
+internal const val CARD_SPENDABLE_LABEL: String = "Банковский остаток по карте"
 
 internal fun cardAvailableLabel(money: CardMoney, currency: String): String =
     CARD_SPENDABLE_LABEL + " " + moneyText(money.available.v, currency) +
@@ -199,7 +199,7 @@ internal fun cardSpendLabel(money: CardMoney, amount: Kop, currency: String): St
     return "Из " + moneyText(amount.v, currency) +
         ": свои " + moneyText(money.own.v - after.own.v, currency) +
         ", в долг " + moneyText(after.debt.v - money.debt.v, currency) +
-        ". Деньги уходят один раз: платёж по этой трате в план не входит."
+        ". В бюджете покупка учитывается один раз. Погашение уменьшит долг."
 }
 
 /**

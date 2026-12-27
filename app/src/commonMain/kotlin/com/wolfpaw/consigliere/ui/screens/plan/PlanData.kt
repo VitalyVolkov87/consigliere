@@ -56,18 +56,19 @@ data class PlanMonthData(
     val delta: Kop get() = Kop(closing.v - opening.v)
 
     /** Нехватка: предел месяца нулевой, а обязательства больше входа с доходом. */
-    val short: Boolean get() = cap.v == 0L && opening.v + income.v - payments.v < 0L
+    val short: Boolean get() = cap.v == 0L && opening.v + income.v - payments.v +
+        entries.filterNot { it.isIncome || it.isPayment }.sumOf { it.amount.v } < 0L
 
     val salaryIncome: Kop
         get() = Kop(
-            entries.filter { it.amount.v > 0L }.filter {
+            entries.filter { it.isIncome }.filter {
                 it.ref.startsWith("salary:") || it.ref.startsWith("vacation:")
             }.sumOf { it.amount.v },
         )
 
     val advanceIncome: Kop
         get() = Kop(
-            entries.filter { it.amount.v > 0L && it.ref.startsWith("advance:") }
+            entries.filter { it.isIncome && it.ref.startsWith("advance:") }
                 .sumOf { it.amount.v },
         )
 

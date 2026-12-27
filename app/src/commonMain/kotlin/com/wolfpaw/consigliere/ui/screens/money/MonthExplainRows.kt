@@ -15,6 +15,16 @@ internal data class MonthExtra(val label: String, val amount: Kop)
 
 /** Подписи статей по-русски: переводы, свои деньги, сверка и покупки внутри лимита (B-613). */
 internal fun monthExtras(month: MonthBudget): List<MonthExtra> {
+    month.row?.let { row ->
+        return listOf(
+            MonthExtra(if (row.savingsTransfer.v > 0L) "из накоплений" else "в накопления", row.savingsTransfer),
+            MonthExtra("получено в долг", row.borrowed),
+            MonthExtra("уточнение по сверке", row.correction),
+            MonthExtra("покупки в долг", row.financed),
+            MonthExtra("сверх лимита", -row.over),
+            MonthExtra("покупки внутри лимита", month.obligationSum - row.payments),
+        ).filter { it.amount.v != 0L }
+    }
     val transfers = Kop(month.transfers.sumOf { it.free.v })
     val own = Kop(month.ownGains.sumOf { it.amount.v })
     val correction = month.moneyDelta

@@ -76,7 +76,7 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
     )
 
     val events = snapshot.calendar.entries
-        .filter { it.amount.v != 0L && it.date > on }
+        .filter { (it.isIncome || it.isPayment) && it.date > on }
         .mapNotNull { e ->
             val acc = accountOf(e)?.v ?: return@mapNotNull null
             if (acc !in checkedIds) return@mapNotNull null
@@ -112,7 +112,7 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
     val incomingTransfers = transferEvents.filter { it.amount > 0L }.mapTo(HashSet()) { it.ref }
     val allEvents = (events + transferEvents).sortedWith(compareBy({ it.date }, { -it.amount }))
     val anchors = snapshot.calendar.entries
-        .filter { it.amount.v > 0L && it.date >= on }
+        .filter { it.isIncome && it.date >= on }
         .mapNotNull { e ->
             val acc = accountOf(e)?.v ?: return@mapNotNull null
             if (acc !in checkedIds) return@mapNotNull null

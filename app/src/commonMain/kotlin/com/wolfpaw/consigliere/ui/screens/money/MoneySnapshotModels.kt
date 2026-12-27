@@ -260,6 +260,7 @@ data class MonthBudget(
     val ownGains: List<OwnGain> = emptyList(),
     val moneyDelta: Kop = Kop(0),
     val plannedSpends: List<Obligation> = emptyList(),
+    val row: com.wolfpaw.consigliere.core.finance.FinanceMonthRow? = null,
 ) {
     val plannedSpendSum: Kop get() = Kop(plannedSpends.sumOf { it.amount.v })
 
@@ -391,7 +392,9 @@ data class Spendable(
     val reserved: Kop = Kop(0),
     val reservedNames: List<String> = emptyList(),
     val shortAccounts: List<AccountShort> = emptyList(),
+    val byCard: Kop = Kop(0),
 ) {
+    val totalForPurchases: Kop get() = amount + byCard
     val isShort: Boolean get() = shortfall.v > 0L
     val isBorrowing: Boolean get() = borrow.v > 0L
 
@@ -432,6 +435,7 @@ class MoneyView(
     val financeCreditChecked: Boolean = false,
     val financeCreditAvailable: com.wolfpaw.consigliere.core.finance.FinanceCreditAmount? = null,
     val financeCreditCards: List<FinanceCreditCardView> = emptyList(),
+    val notYetPaid: List<Kop> = emptyList(),
 ) {
     val parts: List<MonthPart> get() = month.parts
     val isPast: Boolean get() = ym < today.ym
@@ -490,6 +494,9 @@ class MoneyView(
     val monthLife: Kop
         get() = if (finance) month.level else month.lifeLimit
 
+    /** Назначенные деньги уже заняты для расчёта остатка, но покупка ещё не состоялась. */
+    fun paidInPeriod(i: Int): Kop = spent(i) - (notYetPaid.getOrNull(i) ?: Kop(0))
+    val paidInMonth: Kop get() = Kop(parts.indices.sumOf { paidInPeriod(it).v })
     val spentMonth: Kop get() = Kop(parts.indices.sumOf { spent(it).v })
 
     val monthLeft: Kop get() = Kop(monthLife.v - spentMonth.v)
@@ -860,7 +867,7 @@ private fun pendingFactRef(ref: String): Boolean =
 private fun pendingFlowsOf(snapshot: FinanceSnapshot, profile: Profile, today: Date): List<Flow> {
     if (today.ym != snapshot.asOf.ym && today != snapshot.asOf) return emptyList()
     return snapshot.calendar.on(today)
-        .filter { it.amount.v != 0L && !it.ref.startsWith("financecheck:") && !it.ref.startsWith("oneoff:op:") && pendingFactRef(it.ref) }
+        .filter { (it.isIncome || it.isPayment) && !it.ref.startsWith("oneoff:op:") && pendingFactRef(it.ref) }
         .filter { !factCovers(profile, it.ref, it.date) }
         .map { entryFlow(profile, it.date, it.amount, it.ref, it.title) }
         .sortedWith(compareBy({ if (it.kind == FlowKind.INCOME) 0 else 1 }, { it.date }, { it.ref }))
@@ -874,28 +881,24 @@ private fun partOpener(opener: FinancePartOpener?): PartOpener? = when (opener) 
 
 private fun monthBudgetOf(month: FinanceMonth, snapshot: FinanceSnapshot, profile: Profile): MonthBudget {
     val entries = snapshot.calendar.ofMonth(month.ym)
-    val incomes = entries.filter { it.amount.v > 0L }.map { entry ->
+    val incomes = entries.filter { it.isIncome }.map { entry ->
         Income(entry.date, entryTitle(profile, entry.ref, entry.title), entry.amount, entry.ref, entryAccount(profile, entry.ref)?.v)
     }
-    val obligations = entries.filter { it.amount.v < 0L }.map { entry ->
+    val obligations = entries.filter { it.isPayment }.map { entry ->
         Obligation(entry.date, entryTitle(profile, entry.ref, entry.title), Kop(-entry.amount.v), entry.ref, entryAccount(profile, entry.ref))
     }
     val parts = month.parts.map { p: FinancePart ->
         MonthPart(p.start, p.end, p.allotted, partOpener(p.opener))
     }
     val row = month.row
-    val x = row.opening.v + row.income.v - row.payments.v
+    val x = row.opening.v + row.income.v + row.otherCash.v - row.payments.v
     val short = row.cap.v == 0L && x < 0L
     val capacity = if (short) Kop(x) else row.cap
     val planned = month.plannedSpends.map { s ->
         Obligation(s.date, s.title.ifBlank { "Крупная трата" }, s.amount, "oneoff:" + s.id)
     }
-    val plannedSum = Kop(planned.sumOf { it.amount.v })
     val transfers = transferMovesOf(profile).filter { it.date.ym == month.ym } +
         seriesTransferMoves(snapshot, profile, month.ym)
-    val transferSum = Kop(transfers.sumOf { it.free.v })
-    val covered = minOf(plannedSum.v, row.cap.v)
-    val delta = Kop(row.cap.v - row.ordinary.v - transferSum.v - covered)
     val plan = PlanMonth(
         moneyStart = row.opening,
         remainder = Kop(row.closing.v - row.opening.v + row.cap.v),
@@ -913,7 +916,8 @@ private fun monthBudgetOf(month: FinanceMonth, snapshot: FinanceSnapshot, profil
         capacityKop = capacity,
         transfers = transfers,
         ownGains = emptyList(),
-        moneyDelta = delta,
+        moneyDelta = row.correction,
+        row = row,
         plannedSpends = planned,
     )
 }
@@ -1009,7 +1013,7 @@ internal fun moneyViewOf(
     val pendingToday = pendingFlowsOf(snapshot, profile, asOf)
     val pendingKeys = if (month.ym == asOf.ym) pendingToday.mapTo(HashSet()) { it.ref to it.date } else emptySet()
     val flows = (entries
-        .filter { it.amount.v != 0L && !it.ref.startsWith("financecheck:") }
+        .filter { (it.isIncome || it.isPayment) }
         // Записанная заранее трата уже показана строкой записи с категорией; её строка
         // календаря нужна бюджету месяца, но второй строкой с подписью «разово» в ленте не идёт.
         .filter { !it.ref.startsWith("oneoff:op:") }
@@ -1093,6 +1097,10 @@ internal fun moneyViewOf(
                 append("До сверки учтены расчётные траты прошлых месяцев " + rubAmount(snapshot.priorEstimate) + ". ")
             }
             append("На начало " + rubAmount(row.opening) + ", доход " + rubAmount(row.income))
+            if (row.correction.v != 0L) append(", сверка " + rubAmount(row.correction))
+            if (row.savingsTransfer.v > 0L) append(", из накоплений " + rubAmount(row.savingsTransfer))
+            if (row.savingsTransfer.v < 0L) append(", в накопления " + rubAmount(-row.savingsTransfer))
+            if (row.borrowed.v > 0L) append(", получено в долг " + rubAmount(row.borrowed))
             append(", платежи " + rubAmount(row.payments) + ", со своих на жизнь " + rubAmount(row.cashForLife))
             if (row.financed.v > 0L) append(". В бюджет уже входят покупки в долг на " + rubAmount(row.financed))
             append(". На конец месяца " + rubAmount(row.closing) + ".")
@@ -1103,6 +1111,12 @@ internal fun moneyViewOf(
         financeCreditChecked = current,
         financeCreditAvailable = creditAvailable,
         financeCreditCards = creditCards,
+        notYetPaid = month.parts.map { part ->
+            Kop(month.plannedSpends.filter { spend ->
+                spend.date in part.start..part.end &&
+                    (spend.date > asOf || (spend.date == asOf && spend.id.startsWith("cardplan:")))
+            }.sumOf { it.amount.v })
+        },
     )
 }
 
@@ -1181,7 +1195,7 @@ internal fun fundedAccountsOf(snapshot: FinanceSnapshot?, profile: Profile?, asO
     val endYm = asOf.ym.next().next()
     val end = endYm.last
     val income = snapshot.calendar.entries
-        .filter { it.amount.v > 0L && it.date >= asOf && it.date <= end }
+        .filter { it.isIncome && it.date >= asOf && it.date <= end }
         .mapNotNull { entryAccount(profile, it.ref) }
         .toSet()
     val transfers = transferMovesOf(profile)
@@ -1195,7 +1209,7 @@ internal fun monthPaymentsByAccount(snapshot: FinanceSnapshot?, profile: Profile
     if (snapshot == null || profile == null || snapshot.blocked) return emptyMap()
     val out = LinkedHashMap<AccountId, Long>()
     for (entry in snapshot.calendar.ofMonth(ym)) {
-        if (entry.amount.v >= 0L) continue
+        if (!entry.isPayment) continue
         val account = entryAccount(profile, entry.ref) ?: continue
         out[account] = (out[account] ?: 0L) - entry.amount.v
     }
@@ -1352,8 +1366,8 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
     val today = day
     val own = snapshot.availability?.onAccounts ?: view.ownMoney
     val cards = view.freeCredit
-    val entries = snapshot.calendar.entries.filter { it.amount.v != 0L && !it.ref.startsWith("financecheck:") }
-    val futurePositive = entries.filter { it.amount.v > 0L && it.date > today }
+    val entries = snapshot.calendar.entries.filter { (it.isIncome || it.isPayment) }
+    val futurePositive = entries.filter { it.isIncome && it.date > today }
     val payday = futurePositive
         .filter { it.ref.startsWith("salary:") || it.ref.startsWith("advance:") }
         .minOfOrNull { it.date }
@@ -1373,9 +1387,9 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
         { d -> d > today && d < until }
     }
     fun positives(range: (Date) -> Boolean): Long =
-        entries.filter { it.amount.v > 0L && range(it.date) }.sumOf { it.amount.v }
+        entries.filter { it.isIncome && range(it.date) }.sumOf { it.amount.v }
     fun negatives(range: (Date) -> Boolean): Long =
-        entries.filter { it.amount.v < 0L && range(it.date) }.sumOf { -it.amount.v }
+        entries.filter { it.isPayment && range(it.date) }.sumOf { -it.amount.v }
     val dayIncome = if (horizon == SpendableHorizon.PERIOD_END) Kop(0) else Kop(positives { it == until })
     val dayPayments = if (horizon == SpendableHorizon.PERIOD_END) Kop(0) else Kop(negatives { it == until })
     val incomes = positives(strictlyBefore)
@@ -1445,6 +1459,7 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
         reserved = Kop(0),
         reservedNames = emptyList(),
         shortAccounts = emptyList(),
+        byCard = if (day == snapshot.asOf) Kop(view.financeCreditCards.sumOf { it.forPurchases.v }) else Kop(0),
     )
 }
 
@@ -1455,8 +1470,8 @@ private fun fatPeriodsOf(snapshot: FinanceSnapshot, profile: Profile, from: Date
         val entries = snapshot.calendar.ofMonth(month.ym)
         for (part in month.parts) {
             if (part.end < from) continue
-            val income = entries.filter { it.amount.v > 0L && it.date in part.start..part.end }.sumOf { it.amount.v }
-            val obligations = entries.filter { it.amount.v < 0L && it.date in part.start..part.end }.sumOf { -it.amount.v }
+            val income = entries.filter { it.isIncome && it.date in part.start..part.end }.sumOf { it.amount.v }
+            val obligations = entries.filter { it.isPayment && it.date in part.start..part.end }.sumOf { -it.amount.v }
             val coveredSpend = minOf(part.purchase.v, part.allotted.v)
             val surplus = income - obligations - part.allotted.v + coveredSpend
             out += part.end to surplus

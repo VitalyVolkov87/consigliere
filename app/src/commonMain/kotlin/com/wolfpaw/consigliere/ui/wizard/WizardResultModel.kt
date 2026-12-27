@@ -63,14 +63,14 @@ internal fun wizardResultModel(snapshot: FinanceSnapshot, asOf: Date): WizardRes
     if (snapshot.availability == null) return null
     val row = month.row
     // Обязательства не покрываются даже при нулевых тратах: доходы и вход месяца меньше платежей.
-    val x = row.opening.v + row.income.v - row.payments.v
+    val x = row.opening.v + row.income.v + row.otherCash.v - row.payments.v
     val shortage = if (row.cap.v == 0L && x < 0L) Kop(-x) else Kop(0)
     return WizardResultModel(
         until = spendableUntil(snapshot, month, asOf),
         spendable = com.wolfpaw.consigliere.ui.screens.money.spendableToday(snapshot),
         over = row.over,
         nextMoney = nextMoney(snapshot.calendar.entries, asOf),
-        hasAnyIncome = snapshot.calendar.entries.any { it.amount.v > 0L && wizardIncomeRef(it.ref) },
+        hasAnyIncome = snapshot.calendar.entries.any { it.isIncome && wizardIncomeRef(it.ref) },
         cardClose = cardCloseMonth(snapshot.cards, snapshot.cardSchedule),
         thinMonth = thinMonth(snapshot.months, asOf.ym),
         monthCap = row.cap,
@@ -86,7 +86,7 @@ internal fun wizardResultModel(snapshot: FinanceSnapshot, asOf: Date): WizardRes
  * расчёта, иначе любой будущий доход, иначе конец текущей части месяца.
  */
 internal fun spendableUntil(snapshot: FinanceSnapshot, month: FinanceMonth, asOf: Date): Date {
-    val future = snapshot.calendar.entries.filter { it.date > asOf && it.amount.v > 0L }
+    val future = snapshot.calendar.entries.filter { it.date > asOf && it.isIncome }
     val payday = future
         .filter { it.ref.startsWith("advance:") || it.ref.startsWith("salary:") }
         .minOfOrNull { it.date }
@@ -102,7 +102,7 @@ internal fun spendableUntil(snapshot: FinanceSnapshot, month: FinanceMonth, asOf
 /** Первая положительная строка календаря после [asOf]: дата, название и сумма как в снимке. */
 internal fun nextMoney(entries: List<FinanceCalendarEntry>, asOf: Date): WizardNextMoney? {
     val entry = entries
-        .filter { it.date > asOf && it.amount.v > 0L && wizardIncomeRef(it.ref) }
+        .filter { it.date > asOf && it.isIncome && wizardIncomeRef(it.ref) }
         .minByOrNull { it.date }
         ?: return null
     return WizardNextMoney(entry.date, entry.title, entry.amount)

@@ -488,7 +488,7 @@ class FinanceEngine private constructor(
         val events = projection.calendar.entries.asSequence()
             .filter { it.date > asOf && it.date <= lastDay }
             .filterNot { it.ref.startsWith("oneoff:op:") || it.ref.startsWith("financebuy:") }
-            .map { FinanceAvailabilityEvent(it.date, it.amount) }.toList()
+            .map { FinanceAvailabilityEvent(it.date, it.amount, it.isIncome) }.toList()
         val assignments = protectedMonths.flatMap { it.plannedSpends }
             // Перевод уже уменьшил платёжный остаток. Бюджет на карту занят в P,
             // повторно защищать его на дебетовом счёте не требуется.
@@ -599,6 +599,7 @@ class FinanceEngine private constructor(
             spentByMonth = spending,
             financedByMonth = projection.financedByMonth,
             routedByMonth = projection.routedByMonth,
+            cashReserves = projection.cashReserves,
             buysByMonth = projection.buysByMonth,
             span = window.span,
             months = window.months,

@@ -23,7 +23,17 @@ object FinanceCalendarRules {
             ?: error("нет условия на $date")
 }
 
-enum class FinanceCalendarFlow { INCOME, PAYMENT }
+enum class FinanceCalendarFlow { INCOME, PAYMENT, TRANSFER, BORROWING, CORRECTION, EMPTY }
+
+/** Знак показывает движение платёжных денег, но не его источник. */
+internal fun financeFlowOf(ref: String, amount: Kop): FinanceCalendarFlow = when {
+    amount.v == 0L -> FinanceCalendarFlow.EMPTY
+    ref.startsWith("owntransfer:") -> FinanceCalendarFlow.TRANSFER
+    ref.startsWith("cardcash:") && amount.v > 0L -> FinanceCalendarFlow.BORROWING
+    ref.startsWith("financecheck:") -> FinanceCalendarFlow.CORRECTION
+    amount.v > 0L -> FinanceCalendarFlow.INCOME
+    else -> FinanceCalendarFlow.PAYMENT
+}
 
 /**
  * Строка единого календаря. [date] - день денег на счёте, [ym] - расчётный месяц (за какой месяц
@@ -37,7 +47,9 @@ data class FinanceCalendarEntry(
     val ym: YearMonth,
     val title: String = "",
 ) {
-    val flow: FinanceCalendarFlow get() = if (amount.v >= 0L) FinanceCalendarFlow.INCOME else FinanceCalendarFlow.PAYMENT
+    val flow: FinanceCalendarFlow get() = financeFlowOf(ref, amount)
+    val isIncome: Boolean get() = flow == FinanceCalendarFlow.INCOME
+    val isPayment: Boolean get() = flow == FinanceCalendarFlow.PAYMENT
     fun move(): FinanceMove = FinanceMove(date, amount, ref)
 }
 

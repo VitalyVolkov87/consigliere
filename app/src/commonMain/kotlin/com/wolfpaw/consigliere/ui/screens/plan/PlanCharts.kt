@@ -864,15 +864,16 @@ internal fun waterfallOf(plan: List<PlanMonthData>, selected: YearMonth, partInd
     // Деньги к началу периода: все, что было в месяце до него, включая сверки своим днем.
     val moneyBefore = month.opening.v + entriesBefore - allottedBefore + checksBefore
     val entriesIn = if (part == null) flowEntries else flowEntries.filter { part.contains(it.date) }
-    val incomes = entriesIn.filter { it.amount.v > 0L && !it.ref.startsWith("remainder:") }
-    val negatives = entriesIn.filter { it.amount.v < 0L && !it.ref.startsWith("remainder:") }
+    val incomes = entriesIn.filter { it.isIncome && !it.ref.startsWith("remainder:") }
+    val negatives = entriesIn.filter { it.isPayment && !it.ref.startsWith("remainder:") }
     val life = if (part == null) month.life.v else part.allotted.v
     val incomeTotal = incomes.sumOf { it.amount.v }
     var loans = 0L
     var bills = 0L
     var prepay = 0L
     var goals = 0L
-    val transfer = entriesIn.filter { it.ref.startsWith("remainder:") }.sumOf { it.amount.v }
+    val borrowed = entriesIn.filter { it.ref.startsWith("cardcash:") }.sumOf { it.amount.v }
+    val transfer = entriesIn.filter { it.ref.startsWith("remainder:") || it.ref.startsWith("owntransfer:") }.sumOf { it.amount.v }
     var other = 0L
     negatives.forEach { entry ->
         val amount = entry.amount.v
@@ -900,6 +901,7 @@ internal fun waterfallOf(plan: List<PlanMonthData>, selected: YearMonth, partInd
         // Перевод между своими счетами и поправка сверки идут со своим знаком: минус у ухода
         // в накопления и у списания, плюс у возврата и у поправки в сторону денег.
         step("Переводы", transfer, Kit.Muted),
+        step("В долг", borrowed, Kit.Warn),
         step("Сверка", corrections, Kit.Accent),
     )
     val start = moneyBefore + incomeTotal

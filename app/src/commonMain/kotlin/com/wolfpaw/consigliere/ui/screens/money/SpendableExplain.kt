@@ -88,13 +88,17 @@ internal fun SpendableExplain(s: Spendable) {
     } else {
         MoneyRow(
             "можно потратить до $until",
-            rubText(s.amount) + "\u00A0₽",
+            rubText(s.totalForPurchases) + "\u00A0₽",
             tag = "explain-now-amount",
-            valueColor = if (s.amount.v > 0L) Kit.Text else Kit.Muted,
+            valueColor = if (s.totalForPurchases.v > 0L) Kit.Text else Kit.Muted,
         )
     }
+    if (s.byCard.v > 0L) {
+        MoneyRow("со своих счетов", rubText(s.amount) + " ₽", tag = "explain-budget-own")
+        MoneyRow("с кредитной карты из бюджета", rubText(s.byCard) + " ₽", tag = "explain-budget-card")
+    }
     MoneyRow(
-        "остаток периода по плану",
+        if (s.byCard.v > 0L) "по плану без карты" else "остаток периода по плану",
         rubText(s.planLeft) + "\u00A0₽",
         tag = "explain-now-plan-left",
     )

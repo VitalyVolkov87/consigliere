@@ -727,8 +727,8 @@ internal fun partSums(month: PlanMonthData): List<PartSums> {
     val last = month.parts.last()
     return month.parts.map { part ->
         val entries = month.entries.filter { part.contains(it.date) }
-        val positive = entries.filter { it.amount.v > 0L }
-        val negative = entries.filter { it.amount.v < 0L }
+        val positive = entries.filter { it.isIncome }
+        val negative = entries.filter { it.isPayment }
         fun absSum(vararg prefixes: String) = negative.filter { e ->
             prefixes.any { prefix -> e.ref.startsWith(prefix) }
         }.sumOf { -it.amount.v }

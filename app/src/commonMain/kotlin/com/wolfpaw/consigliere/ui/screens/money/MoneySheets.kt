@@ -35,7 +35,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import com.wolfpaw.consigliere.ui.kit.KitLabel
 import androidx.compose.runtime.LaunchedEffect
+import com.wolfpaw.consigliere.core.finance.FinanceEngine
+import com.wolfpaw.consigliere.core.finance.cardAllowances
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -189,12 +195,16 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     val part = now.parts[index]
     val itemized = now.recorded(index)
     val unknown = now.unknown(index)
-    val planned = now.plannedSpend(index)
-    val left = now.left(index)
+    val viaCard = if (now.containsToday(index)) Kop(now.financeCreditCards.sumOf { it.forPurchases.v }) else Kop(0)
+    val planned = now.plannedSpend(index) - viaCard
+    val left = now.left(index) + viaCard
     val closedResult = now.partResult(index)
     MoneyRow("какие дни", partLabel(part), tag = "explain-part-date")
     MoneyRow("можно потратить на период", rubText(part.allotted) + " ₽", tag = "explain-part-allotted")
     MoneyRow("записано трат", rubText(itemized) + " ₽", tag = "explain-part-itemized")
+    if (viaCard.v > 0L) {
+        MoneyRow("из остатка на покупки с карты", rubAmount(viaCard), tag = "explain-part-card")
+    }
     if (planned.v > 0L) {
         MoneyRow("запланированные траты", rubText(planned) + " ₽", tag = "explain-part-planned")
     }
@@ -472,6 +482,7 @@ fun OpSheet(
     } else {
         null
     }
+    val routed = remember(snapshot) { snapshot?.cardAllowances().orEmpty() }
     val spendMoney = spendCard?.let { card -> cardMoneyOn(snapshot, profile, card, day)?.let { card to it } }
     // Снятие наличных: столько на руки, столько комиссия и на столько вырастет долг (FIN-CARD-CASH).
     val cashTerms = if (type == OpType.CASH) cardTarget?.card else null
@@ -521,7 +532,31 @@ fun OpSheet(
                         // Сумма в валюте счёта переводится в рубли по курсу на день записи, как сама
                         // запись: доллар не вычитается из рублей один к одному (B-628).
                         val spendRub = rateFor(profile.rates, currency, day).rub(parsed)
-                        if (safe != null) {
+                        if (safe != null && day == asOf && parsed > 0L && (spendCard != null || routed.isNotEmpty())) {
+                            val source = account
+                            var preview by remember(profile, day, source, parsed, category) { mutableStateOf<Spendable?>(null) }
+                            var done by remember(profile, day, source, parsed, category) { mutableStateOf(false) }
+                            LaunchedEffect(profile, day, source, parsed, category) {
+                                delay(180)
+                                preview = withContext(Dispatchers.Default) {
+                                    afterCardPurchase(profile, day, source, Kop(parsed), category,
+                                        rateSnapshot(profile.rates, currency, day))
+                                }
+                                done = true
+                            }
+                            val after = preview
+                            val text = when {
+                                after != null -> "После покупки до " + dayMonth(after.until) + " останется " +
+                                    rubAmount(after.totalForPurchases) + if (after.byCard.v > 0L)
+                                    ", из них с карты " + rubAmount(after.byCard) else ""
+                                !done -> "Пересчитываю остаток…"
+                                else -> "Не удалось рассчитать остаток. Проверьте сумму и счёт."
+                            }
+                            KitText(text, Modifier.testTag("op-save-left"), color = if (done && after == null)
+                                Kit.Warn else Kit.Muted, size = KitType.Label, lineHeight = KitType.NoteLine)
+                            if (spendRub > safe.totalForPurchases) KitLabel(
+                                "Сверх бюджета на " + rubAmount(spendRub - safe.totalForPurchases), color = Kit.Warn)
+                        } else if (safe != null) {
                             val rest = safe.amount.v - spendRub.v
                             KitText(
                                 "Оценка на " + dateLabel(day),
@@ -923,6 +958,9 @@ fun OpSheet(
                             val (card, money) = onCard
                             cardOwnLabel(money, card.currency)?.let { OpInfo(it) }
                             OpInfo(cardAvailableLabel(money, card.currency))
+                            if (day == asOf) routed[card.id]?.let { allocated ->
+                                OpInfo("На покупки из бюджета выделено " + rubAmount(allocated))
+                            }
                             val sum = parsed
                             if (sum != null) OpInfo(cardSpendLabel(money, Kop(sum), card.currency))
                         }
@@ -2158,3 +2196,23 @@ internal fun nextCardFullId(profile: Profile): String {
 
 /** Счёт, к которому относится трата. Счёта нет, значит запись идёт в общую сумму. */
 internal fun firstAccount(profile: Profile): AccountId = profile.accounts.firstOrNull()?.id ?: AccountId("main")
+
+/** Предпросмотр повторяет реальную запись на копии. Оплата по назначению вытесняет
+ * расчётную покупку на ту же сумму, а не отнимается ещё раз от денег других счетов. */
+internal fun afterCardPurchase(
+    profile: Profile, day: Date, account: AccountId, amount: Kop, category: String, rate: Long,
+): Spendable? {
+    if (amount.v <= 0L) return null
+    return try {
+        val op = Op(id = nextOpId(profile), date = day, amount = -amount, account = account,
+            kind = OpKind.SPEND, recordedAt = day, source = OpSource.USER, category = category,
+            categoryId = categoryIdFor(profile, category), inBalance = false, ratePpm = rate)
+        val draft = profile.copy(ops = profile.ops + op)
+        val snapshot = FinanceEngine().calculate(draft, day)
+        spendableOn(snapshot, draft, day)
+    } catch (e: IllegalArgumentException) {
+        null
+    } catch (e: ArithmeticException) {
+        null
+    }
+}

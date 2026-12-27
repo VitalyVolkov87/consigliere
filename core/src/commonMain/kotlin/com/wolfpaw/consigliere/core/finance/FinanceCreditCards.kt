@@ -36,6 +36,7 @@ internal data class FinanceProfileCards(
     val spentByDate: Map<Date, Kop> = emptyMap(),
     val reserved: List<FinancePlannedSpend> = emptyList(),
     val routed: Map<YearMonth, Kop> = emptyMap(),
+    val cashReserves: List<FinanceMove> = emptyList(),
 )
 
 private enum class FinanceCardEventKind { PURCHASE, PAYMENT, CASH, CASHBACK }
@@ -319,6 +320,8 @@ internal fun profileCreditCards(
     val spentDate = HashMap<Date, Long>()
     val reserved = ArrayList<FinancePlannedSpend>()
     val routed = HashMap<YearMonth, Long>()
+    val cashReserves = ArrayList<FinanceMove>()
+    val savingsIds = profile.accounts.filter { it.savings }.mapTo(HashSet()) { it.id.v }
 
     for (a in cardAccounts) {
         if (a.id.v !in valid) continue
@@ -493,6 +496,22 @@ internal fun profileCreditCards(
         val monthPayments = HashMap<YearMonth, Long>()
         val paymentAmount = HashMap<String, Long>()
         val ownDelta = HashMap<String, Long>()
+        // Резервируем только зачисленную на платёжный счёт часть долга, без комиссии.
+        // Остаток каждой выдачи уменьшается в том же порядке, что и долг в FinanceCredit.
+        val outstanding = HashMap<Long, Long>()
+        fun trackCash(date: Date, ref: String, received: Long = 0L) {
+            if (outstanding.isEmpty() && received <= 0L) return
+            val previous = outstanding.values.sum()
+            val cash = state.groups.filter { it.kind == FinanceCreditDebtKind.CASH_WITHDRAWAL }
+            if (received > 0L) cash.lastOrNull()?.let { outstanding[it.id] = received }
+            for (id in outstanding.keys.toList()) {
+                val left = cash.firstOrNull { it.id == id }?.principal?.v ?: 0L
+                if (left == 0L) outstanding.remove(id)
+                else outstanding[id] = minOf(left, outstanding.getValue(id))
+            }
+            val change = outstanding.values.sum() - previous
+            if (change != 0L) cashReserves += FinanceMove(date, Kop(change), ref)
+        }
         var failed = false
 
         for (boundary in boundaries) {
@@ -574,6 +593,7 @@ internal fun profileCreditCards(
             // Граница это конец предыдущего дня / начало этого дня: состояние на границу
             // запоминается до операций этого дня. Операции дня применяются сразу после
             // и видны уже на следующей границе, то есть в конце своего дня.
+            trackCash(boundary, "cardbalance:$key:$boundary")
             stateAt[boundary] = state
             val sameDayPayment = eventsAt[boundary].orEmpty().any { it.kind == FinanceCardEventKind.PAYMENT }
             for (due in dueAt[boundary].orEmpty()) {
@@ -598,6 +618,7 @@ internal fun profileCreditCards(
                     }
                     state = result.state
                     val ref = "cardmin:$key:${due.planDate}"
+                    trackCash(boundary, ref)
                     val title = "Минимальный платёж: ${a.name}"
                     monthPayments[boundary.ym] = (monthPayments[boundary.ym] ?: 0L) + minimum.v
                     val source = financeCardMinimumSource(profile, a.id)
@@ -691,6 +712,10 @@ internal fun profileCreditCards(
                 }
                 state = result.state
                 ownDelta[ev.ref] = state.own.v - before.own.v
+                val received = if (ev.kind == FinanceCardEventKind.CASH && ev.receiver !in savingsIds) {
+                    (ev.credited.v + ownDelta.getValue(ev.ref)).coerceAtLeast(0L)
+                } else 0L
+                trackCash(ev.date, ev.ref, received)
                 when (ev.kind) {
                     FinanceCardEventKind.PURCHASE -> {
                         monthPurchases[ev.date.ym] = (monthPurchases[ev.date.ym] ?: 0L) + ev.amount.v
@@ -843,13 +868,17 @@ internal fun profileCreditCards(
                         id = ev.ref,
                         kind = FinanceOperationKind.OTHER,
                         date = ev.date,
-                        postings = listOf(FinancePosting(receiver, own = ev.credited)),
+                        postings = buildList {
+                            add(FinancePosting(receiver, own = ev.credited))
+                            if (delta != 0L) add(FinancePosting(key, own = Kop(delta)))
+                        },
                         purpose = ev.title,
                     )
-                    if (ev.date.ym >= walkStart) {
+                    val net = (if (receiver in savingsIds) 0L else ev.credited.v) + delta
+                    if (ev.date.ym >= walkStart && net != 0L) {
                         entries += FinanceCalendarEntry(
                             date = ev.date,
-                            amount = ev.credited,
+                            amount = Kop(net),
                             ref = ev.ref,
                             ym = ev.date.ym,
                             title = ev.title,
@@ -916,6 +945,7 @@ internal fun profileCreditCards(
         spentByDate = spentDate.mapValues { Kop(it.value) },
         reserved = reserved,
         routed = routed.mapValues { Kop(it.value) },
+        cashReserves = cashReserves,
     )
 }
 

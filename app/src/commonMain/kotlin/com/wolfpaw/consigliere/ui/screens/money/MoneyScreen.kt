@@ -999,8 +999,7 @@ private fun LifeCard(
         if (currentMonth && shownPart == now.partIndex && spendable != null) {
             val assigned = now.financeCreditCards.filter { it.budget != null }
             if (assigned.isNotEmpty()) {
-                val total = Kop(assigned.sumOf { it.forPurchases.v } + spendable.amount.v)
-                MoneyRow("Всего можно потратить", rubAmount(total), tag = "now-budget-combined")
+                MoneyRow("Со своих счетов", rubAmount(spendable.amount), tag = "now-budget-own")
                 for (card in assigned) {
                     val plan = requireNotNull(card.budget)
                     MoneyRow(card.name + " до " + dayMonth(plan.through), rubAmount(card.forPurchases),
@@ -1070,17 +1069,18 @@ private fun LifeColumns(
     val part = now.parts[shownPart]
     val current = now.ym == now.today.ym
     val selectedToday = shownPart == now.partIndex
-    val monthSafe = now.monthLeft
+    val viaCard = if (current && spendable != null) spendable.byCard else Kop(0)
+    val monthSafe = if (viaCard.v > 0) Kop(now.monthLeft.v.coerceAtLeast(0L)) + viaCard else now.monthLeft
     val monthBudget = now.monthLife
-    val shownPartSafe = if (current && selectedToday && spendable != null) spendable.amount else now.left(shownPart)
+    val shownPartSafe = if (current && selectedToday && spendable != null) spendable.totalForPurchases else now.left(shownPart)
     val partBudget = part.limit
-    val currentLabel = if (now.financeCreditCards.any { it.budget != null }) "Со своих счетов" else "Можно потратить"
+    val currentLabel = if (viaCard.v > 0L) "Всего можно потратить" else "Можно потратить"
     if (current && selectedToday && now.parts.size == 1 && spendable != null &&
         monthSafe.v == shownPartSafe.v && !spendable.isBorrowing) {
         MoneyColumn(
             modifier = Modifier.fillMaxWidth().testTag("now-month-column"),
             title = "До " + dayMonth(part.end) + " включительно",
-            left = shownPartSafe, spent = now.spentMonth, budget = monthBudget,
+            left = shownPartSafe, spent = now.paidInMonth, budget = monthBudget,
             label = currentLabel, selected = true, state = ColumnState.CURRENT,
             onClick = { onExplain(ExplainTarget.BOTH) }, tag = "now-part-column",
             current = true, finance = now.finance, single = true,
@@ -1097,7 +1097,7 @@ private fun LifeColumns(
                 "Свободные траты на " + monthTitle(now.ym.m).lowercase()
             },
             left = monthSafe,
-            spent = now.spentMonth,
+            spent = now.paidInMonth,
             budget = monthBudget,
             label = if (current && spendable != null) "По плану на " + monthTitle(now.ym.m).lowercase() else null,
             selected = false,
@@ -1117,7 +1117,7 @@ private fun LifeColumns(
             modifier = m,
             title = partTitle(part, now.parts.getOrNull(shownPart + 1), now.closed(shownPart)),
             left = shownPartSafe,
-            spent = now.spent(shownPart),
+            spent = now.paidInPeriod(shownPart),
             budget = partBudget,
             label = if (current && selectedToday && spendable != null) {
                 if (spendable.isBorrowing) "Своих до аванса" else currentLabel
@@ -1387,7 +1387,7 @@ private fun androidx.compose.foundation.layout.RowScope.Segment(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val spent = now.spent(i).v
+    val spent = now.paidInPeriod(i).v
     val norm = p.limit.v.coerceAtLeast(1L)
     val over = spent - norm
     val isOver = over > 0L
