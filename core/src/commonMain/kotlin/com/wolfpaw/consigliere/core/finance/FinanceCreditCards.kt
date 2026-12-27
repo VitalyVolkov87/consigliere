@@ -411,9 +411,10 @@ internal fun profileCreditCards(
         fun phase(e: FinanceCardEvent): Int = when {
             e.ref in estimates -> 3
             e.ref in payPlan -> 1
-            e.kind == FinanceCardEventKind.PURCHASE && plans.any { item ->
-                item.date == e.date && e.ref.removePrefix("cardbuy:") !in requireNotNull(item.cardBudget).earlierPurchases
-            } -> 2
+            (e.kind == FinanceCardEventKind.PURCHASE || e.kind == FinanceCardEventKind.CASH) &&
+                plans.any { item ->
+                    item.date == e.date && e.ref.substringAfter(':') !in requireNotNull(item.cardBudget).earlierPurchases
+                } -> 2
             else -> 0
         }
         val evs = (events[key].orEmpty() + cashbackEvents + scheduled)
@@ -746,7 +747,10 @@ internal fun profileCreditCards(
 
         for ((ref, item) in payPlan) {
             val paid = (paymentAmount[ref] ?: 0L) - (ownDelta[ref] ?: 0L)
-            val actual = minOf(paid, routedById.getValue(item.id)).coerceAtLeast(0L)
+            // Возврат снятого уже уменьшил резерв в budgetMoves. Одна и та же часть
+            // погашения не может ещё раз увеличить бюджет как взнос для покупок.
+            val released = cashReserves.firstOrNull { it.ref == ref }?.amount?.v?.let { -it } ?: 0L
+            val actual = minOf(paid - released, routedById.getValue(item.id)).coerceAtLeast(0L)
             routed[item.date.ym] = (routed[item.date.ym] ?: 0L) + actual
         }
         val at = beforeEstimate?.let { FinanceCredit.accrue(it, asOf.plusDays(1L)).state }

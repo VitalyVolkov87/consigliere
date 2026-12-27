@@ -129,7 +129,8 @@ internal fun journalChange(p: Profile, cell: JournalCell, today: Date, amount: K
             to = target.takeIf { cell.kind == OneOffKind.INCOME },
             cardBudget = through?.let { end ->
                 val earlier = cell.item?.cardBudget?.earlierPurchases ?: p.ops.filter {
-                    it.kind == OpKind.SPEND && it.account == cell.card && it.date == today
+                    it.account == cell.card && it.date == today &&
+                        (it.kind == OpKind.SPEND || it.kind == OpKind.CARD_CASH || it.kind == OpKind.TRANSFER)
                 }.map { it.id.v }
                 CardBudgetPlan(end, earlier)
             })

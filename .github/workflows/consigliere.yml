@@ -24,7 +24,7 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      VERSION_NAME: 1.0.13
+      VERSION_NAME: 1.0.14
       # Отпечаток сертификата WolfPaw: выпуск без него не публикуется.
       WOLFPAW_SHA256: fe96ce1beac2c1c9ff96a24ec6c3cf9ff1c6d1168a6b5a20b51b6eb9ab8739a4
     steps:
@@ -64,6 +64,10 @@ jobs:
           body: |
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
             Установите Consigliere.apk. Пакет com.wolfpaw.consigliere, ключ WolfPaw.
+
+            В сборке 1.0.14
+            - Если в день взноса для покупок перевести деньги с кредитки, сумма не попадёт в доход и не увеличит лимит повторно.
+            - Новые снятия и переводы используют восстановленный после взноса лимит. Ранее записанные операции сохраняют порядок при создании назначения.
 
             В сборке 1.0.13
             - Переводы между своими счетами, сверка и получение денег с кредитки отделены от дохода. Журнал показывает, за счёт чего изменился остаток.
