@@ -32,6 +32,7 @@ internal data class FinanceProfileProjection(
     val gaps: List<FinanceGap> = emptyList(),
     val calendar: FinanceCalendar = FinanceCalendar(emptyList()),
     val ledgerMoves: List<FinanceMove> = emptyList(),
+    val bankEvents: List<FinanceOperation> = emptyList(),
     val checkpoints: List<FinanceCheckpoint> = emptyList(),
     val checks: List<FinanceCheckRow> = emptyList(),
     val spentByMonth: Map<YearMonth, Kop> = emptyMap(),
@@ -441,7 +442,7 @@ internal fun projectFinance(
     // Сумму портфеля экран берёт из тех же счетов снимка.
     // В журнале граница остатка всегда на начало дня. Остаток после списаний D
     // относится к границе D+1, сама разница сверки принадлежит дню D.
-    val observations = profile.observations.map { it.forLedger() }
+    val observations = profile.observations.map { it.forLedger(it.account.v in cardAccountIds) }
     val closingDays = profile.observations.filter { it.afterPayments }
         .mapTo(mutableSetOf()) { it.date.plusDays(1L) }
     val morningDays = profile.observations.filterNot { it.afterPayments }.mapTo(mutableSetOf()) { it.date }
@@ -674,7 +675,13 @@ internal fun projectFinance(
         }
     }
     // Факты плановых строк: разбираем ключи до расчёта, применяем после сборки календаря и книги.
-    val facts = FinanceFacts.resolve(profile, planStart, calcLast)
+    val history = paymentHistory(profile.facts)
+    for (problem in history.conflicts) {
+        if (problem.choices.any { it.date.ym in planStart..calcLast }) {
+            gap(FinanceGapCode.LOAN_OUT_OF_SLICE, problem.description(profile) + ". Выберите одну поправку на экране «Деньги».")
+        }
+    }
+    val facts = FinanceFacts.resolve(profile, planStart, calcLast, history.facts)
     gaps += FinanceFacts.validate(facts, planStart, calcLast)
     val payslipFacts = ArrayList<FinancePayslipFact>(profile.payslipFacts.size)
     val payslipKeys = HashSet<Pair<String, YearMonth>>()
@@ -1028,6 +1035,13 @@ internal fun projectFinance(
         }
     }
 
+    // В сверке сохраняем обе стороны перевода как одну операцию. Для кредитки
+    // показываем изменение доступного лимита, включая покупки на заёмные средства.
+    val cardKeys = cardResult.operations.mapTo(hashSetOf()) { it.id }
+    val bankEvents = allOps.filter { o ->
+        o.date <= asOf && o.id !in cardKeys && o.kind != FinanceOperationKind.MONEY_CHECK &&
+            o.kind != FinanceOperationKind.DEBT_CHECK && o.postings.any { it.own.v != 0L || it.debt.v != 0L }
+    } + cardResult.bankEvents
     val movesByAccount = HashMap<String, MutableList<FinanceMove>>()
     for (op in allOps) {
         if (op.kind == FinanceOperationKind.MONEY_CHECK || op.kind == FinanceOperationKind.DEBT_CHECK) continue
@@ -1290,6 +1304,7 @@ internal fun projectFinance(
         gaps = emptyList(),
         calendar = calendar,
         ledgerMoves = freeMoves,
+        bankEvents = bankEvents,
         checkpoints = comparableChecks,
         checks = checks,
         spentByMonth = spent.mapValues { Kop(it.value) },
@@ -1329,5 +1344,12 @@ internal fun projectFinance(
 }
 
 /** Временная граница для расчёта. Исходная дата наблюдения остаётся в профиле. */
-internal fun Observation.forLedger(): Observation =
-    if (afterPayments) copy(date = date.plusDays(1L), afterPayments = false) else this
+internal fun Observation.forLedger(card: Boolean = false): Observation {
+    if (!afterPayments) return this
+    val delta = pendingMoves.values.sumOf { it.v }
+    val closing = copy(date = date.plusDays(1L), afterPayments = false, pendingMoves = emptyMap())
+    if (delta == 0L) return closing
+    if (!card) return closing.copy(balance = balance + Kop(delta))
+    val net = balance.v - debt.v + delta
+    return closing.copy(balance = Kop(net.coerceAtLeast(0L)), debt = Kop((-net).coerceAtLeast(0L)))
+}

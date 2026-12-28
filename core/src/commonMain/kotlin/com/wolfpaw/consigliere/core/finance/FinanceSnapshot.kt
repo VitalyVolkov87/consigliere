@@ -162,6 +162,8 @@ data class FinanceSnapshot(
     val cushion: FinanceCushion? = null,
     /** Капитал месяца по месяцам окна: свободные деньги плюс накопления минус долг. */
     val capital: List<FinanceCapitalMonth> = emptyList(),
+    /** Движения по счетам для проверки статусов на момент ввода остатков. */
+    val bankEvents: List<FinanceOperation> = emptyList(),
 ) {
     /** Есть ли причина не доверять пустым месяцам как посчитанному результату. */
     val blocked: Boolean get() = gaps.any { it.blocking }

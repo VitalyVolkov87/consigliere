@@ -75,12 +75,39 @@ internal fun ProfileReview(state: AppState, snapshot: FinanceSnapshot?, month: Y
         } else {
             KitTitle("Проверить данные")
             KitLabel("Профиль «" + state.profileName + "» открыт. Пока не удаётся определить свободную сумму.")
-            KitCard {
-                for (link in issues.map { issueLink(p,it) }.distinct()) {
+            val conflicts = remember(p.facts) { p.loanCorrectionConflicts() }
+            val remaining = issues.filterNot { gap -> conflicts.any { gap.detail.startsWith(it.description(p) + ".") } }
+            for (conflict in conflicts) {
+                var choice by remember(conflict) { mutableStateOf<com.wolfpaw.consigliere.core.model.Fact?>(null) }
+                var error by remember(conflict) { mutableStateOf<String?>(null) }
+                KitCard {
+                    KitTitle(conflict.description(p))
+                    KitLabel("У одного взноса разные поправки. Сравните с выпиской и выберите, какую оставить. Второго списания не будет.")
+                    for (item in conflict.choices) {
+                        val whenPaid = dateText(item.movedTo ?: item.date)
+                        val value = com.wolfpaw.consigliere.ui.screens.money.rubAmount(
+                            com.wolfpaw.consigliere.core.Kop(kotlin.math.abs(item.amount.v)))
+                        KitRow((if (choice == item) "✓ " else "") + whenPaid + " · " + value,
+                            value = "Записано " + dateText(item.recordedAt) + if (item.note.isBlank()) "" else " · " + item.note,
+                            wide = true, onClick = { choice = item })
+                    }
+                    choice?.let { selected ->
+                        KitButton("Оставить выбранную", fullWidth = true) {
+                            val result = state.edit { current ->
+                                current.changePayment(conflict.ref, selected.date, selected.copy(ref = conflict.ref))
+                            }
+                            if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = result.message
+                        }
+                    }
+                    error?.let { KitLabel(it, color = Kit.Danger) }
+                }
+            }
+            if (remaining.isNotEmpty()) KitCard {
+                for (link in remaining.map { issueLink(p,it) }.distinct()) {
                     KitRow(link.label, value = link.hint, wide = true, onClick = { open(link.page) })
                 }
                 KitRow("Подробности", expanded = details, onClick = { details = !details })
-                if (details) issues.map { it.detail }.distinct().forEach { KitLabel(it) }
+                if (details) remaining.map { it.detail }.distinct().forEach { KitLabel(it) }
             }
         }
         KitCard {

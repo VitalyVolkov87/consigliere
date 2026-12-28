@@ -516,6 +516,7 @@ class FinanceEngine private constructor(
             calendar = projection.calendar,
             months = months,
             checks = projection.checks,
+            bankEvents = projection.bankEvents,
             accounts = projection.accounts,
             priorEstimate = unverified,
             availability = availability,

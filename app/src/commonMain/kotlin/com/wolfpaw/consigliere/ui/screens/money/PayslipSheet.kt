@@ -38,6 +38,18 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
         // Если за месяц есть факт расчётного листка, показываем строки документа: командировки,
         // доплаты и годовая премия в общую формулу оклада не входят (B-680).
         if (fact != null) {
+            if (slip != null) {
+                val rows = compareAccruals(slip, fact)
+                if (rows.isNotEmpty()) KitCard {
+                    KitTitle("Сверка начислений")
+                    KitLabel("Сопоставлены одноимённые статьи. Суммы в листке показаны до удержаний.")
+                    for (row in rows) {
+                        Row2(row.title + " · " + differenceText(row.difference),
+                            "Расчёт " + rub(row.plan) + " · листок " + rub(row.actual), "pay-compare-" + row.title)
+                    }
+                    KitLabel("Отдельные выплаты и перерасчёты смотрите ниже. Они не входят в это сравнение.")
+                }
+            }
             PayslipFactBody(job?.name.orEmpty(), fact)
             return@ExplainSheet
         }
@@ -54,7 +66,7 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
         }
         KitCard {
             KitTitle("Начислено")
-            Row2("Оклад по дням", rub(slip.base), "payslip-base")
+            Row2("Оклад по расчёту", rub(slip.base), "payslip-base")
             slip.bonusLines.forEachIndexed { i, line ->
                 Row2("Премия: " + line.title, rub(line.amount), "payslip-bonus-" + i)
             }
@@ -94,7 +106,7 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
             }
         }
         Text(
-            "Числа совпадают с лентой месяца: это один и тот же расчёт.",
+            "Начисления относятся к месяцу работы. Зачисления попадают в журнал по дате выплаты.",
             Modifier.fillMaxWidth().padding(top = 4.dp),
             color = Kit.Muted,
             fontSize = KitType.Small.sp,
@@ -119,7 +131,7 @@ private fun PayslipFactBody(jobName: String, fact: FinancePayslipFact) {
     KitCard {
         KitTitle("Удержано")
         Row2("НДФЛ", rub(fact.ndfl), "payslip-ndfl")
-        Row2("На руки", rub(fact.net), "payslip-net", strong = true)
+        Row2("Начислено за вычетом НДФЛ", rub(fact.net), "payslip-net", strong = true)
     }
     if (fact.payments.isNotEmpty()) {
         KitCard {

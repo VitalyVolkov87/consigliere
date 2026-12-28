@@ -78,11 +78,11 @@ internal object FinanceFacts {
      * Факты прошлого до начала плана и дальше горизонта не входят: старый план прошлое не
      * переписывает. Нулевые факты не требуют строки, ненулевые требуют её на этапе применения.
      */
-    fun resolve(profile: Profile, planStart: YearMonth, calcLast: YearMonth): List<FinanceResolvedFact> {
+    fun resolve(profile: Profile, planStart: YearMonth, calcLast: YearMonth, input: List<Fact> = paymentHistory(profile.facts).facts): List<FinanceResolvedFact> {
         if (profile.facts.isEmpty()) return emptyList()
         val first = planStart.first
         val last = calcLast.last
-        return profile.facts.mapNotNull { fact ->
+        return input.mapNotNull { fact ->
             if (fact.date < first || fact.date > last) return@mapNotNull null
             FinanceResolvedFact(fact.ref, resolveRef(profile, fact), fact.date, fact.amount, fact.movedTo)
         }

@@ -129,7 +129,9 @@ internal fun profileLoans(
     val seen = HashSet<String>()
     val loanFacts = resolved.filter { it.ref.startsWith("loan:") || it.ref.startsWith("loanprepay:") }
     val facts = loanFacts.associateBy { it.ref }
-    if (facts.size != loanFacts.size) gap("Для одного взноса записано несколько поправок")
+    for ((ref, rows) in loanFacts.groupBy { it.ref }) {
+        if (rows.size > 1) gap("Повтор платежа $ref. Откройте «Деньги» и выберите одну поправку.")
+    }
     fun overrides(prefix: String) = loanFacts.filter { it.ref.substringBeforeLast(':') == prefix }
         .associate { fact ->
             val ym = runCatching { Date.parse(fact.ref.substringAfterLast(':') + "-01").ym }.getOrNull()

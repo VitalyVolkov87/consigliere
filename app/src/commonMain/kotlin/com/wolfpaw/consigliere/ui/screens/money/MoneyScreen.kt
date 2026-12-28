@@ -1,5 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
+import com.wolfpaw.consigliere.core.finance.changePayment
+import com.wolfpaw.consigliere.core.finance.matchesPayment
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
 import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.KitType
@@ -572,18 +574,15 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         accounts = state.profile?.accounts.orEmpty(),
                         onConfirm = { f ->
                             state.edit { p ->
-                                p.copy(
-                                    facts = p.facts.filterNot { it.ref == f.ref && it.date == f.date } +
-                                        pendingAllFacts(listOf(f), now.today),
-                                )
+                                val one = pendingAllFacts(listOf(f), now.today).singleOrNull()
+                                if (one == null) p else p.changePayment(one.ref, one.date, one)
                             }
                         },
                         onConfirmAll = { list ->
                             state.edit { p ->
-                                p.copy(
-                                    facts = p.facts.filterNot { fact -> list.any { it.ref == fact.ref && it.date == fact.date } } +
-                                        pendingAllFacts(list, now.today),
-                                )
+                                pendingAllFacts(list, now.today).fold(p) { q, one ->
+                                    q.changePayment(one.ref, one.date, one)
+                                }
                             }
                         },
                         onEdit = { f -> openFlowDetails(f) },
@@ -980,12 +979,20 @@ private fun LifeCard(
                 }
             }
         }
-        if (currentMonth && shownPart == now.partIndex && now.parts.size > 1) {
+        if (currentMonth && shownPart == now.partIndex && (now.parts.size > 1 || now.spentMonth > now.paidInMonth)) {
             val paid = now.paidInMonth
             val budget = now.monthLife
             Text("За месяц потрачено " + rubAmount(paid) + " из " + rubAmount(budget),
                 color = if (paid > budget) Kit.Danger else Kit.Muted, fontSize = KitType.Label.sp,
                 modifier = Modifier.testTag("now-month-progress"))
+            val pending = now.spentMonth - paid
+            if (pending.v > 0L) {
+                Text("Ещё запланировано " + rubAmount(pending) + ". " +
+                    if (now.monthLeft.v < 0L) "Сверх бюджета " + rubAmount(-now.monthLeft)
+                    else "Останется " + rubAmount(now.monthLeft),
+                    color = if (now.monthLeft.v < 0L) Kit.Danger else Kit.Muted, fontSize = KitType.Label.sp,
+                    modifier = Modifier.testTag("now-month-planned"))
+            }
         }
         if (now.parts.size > 1) MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
         if (now.finance && currentMonth) {
@@ -1868,9 +1875,9 @@ private fun FeedLineView(
         is FeedLine.Planned -> {
             val f = line.flow
             val future = f.date > now.today
-            if (f.kind == FlowKind.INCOME) {
-                // Доходная строка открывает тот же лист, что расходная: правятся одинаково (K12).
-                FlowLine(f, future, profile?.accounts.orEmpty(), onAttach) { onFlow(f) }
+            val transfer = if (f.kind == FlowKind.TRANSFER) now.transfers.firstOrNull { it.id.v == f.ref } else null
+            if (transfer != null) {
+                TransferLines(transfer, profile?.accounts.orEmpty(), f.amount, "flow-line-" + f.ref) { onFlow(f) }
             } else {
                 FlowLine(f, future, profile?.accounts.orEmpty(), onAttach) { onFlow(f) }
             }
@@ -1959,6 +1966,18 @@ internal fun incomeAccountMissing(accounts: List<Account>, account: String?): Bo
     account != null && accounts.none { it.id.v == account }
 
 /** Плановая строка: доход или обязательство. Знак суммы ставит только показ. */
+@Composable
+private fun TransferLines(move: TransferMove, accounts: List<Account>, amount: Kop, tag: String, onClick: () -> Unit) {
+    val from = accounts.firstOrNull { it.id == move.from }
+    val to = accounts.firstOrNull { it.id == move.to }
+    val source = from?.name ?: move.from.v
+    val target = to?.name ?: move.to.v
+    MoneyRow(source, "−" + moneyText(kotlin.math.abs(amount.v), from?.currency ?: "RUB"),
+        tag + "-out", caption = "Перевод на «" + target + "»", onClick = onClick)
+    MoneyRow(target, "+" + moneyText(move.creditedMinor.v, to?.currency ?: "RUB"),
+        tag + "-in", caption = "Перевод с «" + source + "»", onClick = onClick)
+}
+
 @Composable
 private fun FlowLine(
     f: Flow,
@@ -2075,6 +2094,10 @@ private fun OpLine(
     transfer: TransferMove?,
     onClick: () -> Unit,
 ) {
+    if (op.kind == OpKind.TRANSFER && transfer != null) {
+        TransferLines(transfer, profile?.accounts.orEmpty(), op.amount, "op-line-" + op.id.v, onClick)
+        return
+    }
     val category = profile?.let { com.wolfpaw.consigliere.core.model.categoryNameFor(it, op) } ?: op.category
     val positive = op.amount.v > 0
     val isTransfer = op.kind == OpKind.TRANSFER
@@ -2272,7 +2295,10 @@ private fun FlowDetails(
     } else {
         f.date
     }
-    val existing = profile?.facts?.firstOrNull { it.ref == f.ref && it.date == factDate }
+    val existing = profile?.facts?.lastOrNull { it.matchesPayment(f.ref, factDate) }
+    val originalDay = existing?.date ?: factDate
+    val payroll = state.financeSnapshot?.salaryPayments?.firstOrNull { it.ref == f.ref }
+    var explanation by remember(f.ref, existing) { mutableStateOf(existing?.note.orEmpty()) }
     // В поле сумма без знака: знак показывает подпись, а не ввод.
     var amountText by remember(f.ref, f.date) {
         mutableStateOf(rubText(factAmount(f.kind, existing?.amount ?: f.amount)))
@@ -2284,7 +2310,7 @@ private fun FlowDetails(
     // Если факт уже сдвинут, лист показывает его день, а не плановый: иначе человек не увидит,
     // куда он перенёс приход в прошлый раз.
     val actualDay = movedTo ?: existing?.movedTo
-    LaunchedEffect(amountText, actualDay) {
+    LaunchedEffect(amountText, actualDay, explanation) {
         saved = false
         error = null
     }
@@ -2322,10 +2348,15 @@ private fun FlowDetails(
             fontSize = KitType.Label.sp,
         )
     }
-    val loan = profile?.loans?.firstOrNull { f.ref == "loan:" + it.id || f.ref == "prepay:" + it.id }
+    val loanId = f.ref.substringAfter(':').substringBeforeLast(':')
+    val loan = profile?.loans?.firstOrNull {
+        f.ref.substringBefore(':') in listOf("loan", "prepay", "loanprepay") && it.id.v == loanId
+    }
     if (loan != null) {
         MoneyRow("кредит", loan.name, tag = "flow-info-loan")
-        MoneyRow("остаток долга", rubAmountRound(loan.balance), tag = "flow-info-balance")
+        state.financeSnapshot?.loans?.firstOrNull { it.id == loan.id }?.let {
+            MoneyRow("долг сегодня", rubAmount(it.balanceOn), tag = "flow-info-balance")
+        }
     }
 
     Text(
@@ -2350,6 +2381,7 @@ private fun FlowDetails(
             .testTag("flow-fact-amount")
             .semantics { contentDescription = "Сумма за этот день" },
     )
+    if (payroll != null) PayDifferenceEditor(payroll, parseRubText(amountText), explanation) { explanation = it }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KitButton(if (saved) "Сохранено" else "Сохранить сумму", Modifier.testTag("flow-fact-save")) {
             val value = if (cardMin) parseRubSumText(amountText) else parseRubText(amountText)
@@ -2361,14 +2393,14 @@ private fun FlowDetails(
             // В профиль идёт величина без знака: движок сам знает, что платёж уменьшает деньги (K12).
             val stored = factAmount(f.kind, value)
             val outcome = state.edit { p ->
-                p.copy(
-                    facts = p.facts.filterNot { it.ref == f.ref && it.date == factDate } +
+                p.changePayment(f.ref, factDate,
                         com.wolfpaw.consigliere.core.model.Fact(
                             ref = f.ref,
-                            date = factDate,
+                            date = originalDay,
                             amount = stored,
+                            note = explanation,
                             recordedAt = today,
-                            movedTo = (movedTo ?: existing?.movedTo)?.takeIf { it != factDate },
+                            movedTo = (movedTo ?: existing?.movedTo)?.takeIf { it != originalDay },
                     ),
                 )
             }
@@ -2383,7 +2415,7 @@ private fun FlowDetails(
         if (existing != null) {
             KitButton("Вернуть расчёт", Modifier.testTag("flow-fact-reset"), secondary = true) {
                 val outcome = state.edit { p ->
-                    p.copy(facts = p.facts.filterNot { it.ref == f.ref && it.date == factDate })
+                    p.changePayment(f.ref, factDate, null)
                 }
                 when (outcome) {
                     is com.wolfpaw.consigliere.data.SaveOutcome.Failed -> error = outcome.message

@@ -22,6 +22,7 @@ internal data class FinanceProfileCards(
     val gaps: List<FinanceGap> = emptyList(),
     val entries: List<FinanceCalendarEntry> = emptyList(),
     val operations: List<FinanceOperation> = emptyList(),
+    val bankEvents: List<FinanceOperation> = emptyList(),
     val cards: List<FinanceCardSummary> = emptyList(),
     val schedule: List<FinanceCardScheduleRow> = emptyList(),
     val graceDue: List<FinanceCardGraceDue> = emptyList(),
@@ -299,6 +300,7 @@ internal fun profileCreditCards(
 
     val entries = ArrayList<FinanceCalendarEntry>()
     val operations = ArrayList<FinanceOperation>()
+    val bankEvents = ArrayList<FinanceOperation>()
     val summaries = ArrayList<FinanceCardSummary>()
     val schedule = ArrayList<FinanceCardScheduleRow>()
     val payments = ArrayList<FinanceCardPayment>()
@@ -427,7 +429,7 @@ internal fun profileCreditCards(
         }
         val latestObservations = profile.observations
             .filter { it.account == a.id }
-            .map { it.forLedger() }
+            .map { it.forLedger(card = true) }
             .sortedWith(observationOrder)
             .associateBy { it.date }
             .values
@@ -761,6 +763,26 @@ internal fun profileCreditCards(
                 }
                 state = result.state
                 ownDelta[ev.ref] = state.own.v - before.own.v
+                // На карте сверяют доступный остаток. Покупка за счёт лимита тоже меняет его.
+                if (estimate == null && ev.date <= asOf) {
+                    val change = state.own - before.own - (FinanceCredit.totalDebt(state) - FinanceCredit.totalDebt(before))
+                    val postings = buildList {
+                        if (change.v != 0L) add(FinancePosting(key, own = change))
+                        if (ev.kind == FinanceCardEventKind.PAYMENT && ev.source != null) {
+                            val paid = usedAmount.v
+                            if (paid > 0) add(FinancePosting(ev.source, own = Kop(-paid)))
+                        }
+                        if (ev.kind == FinanceCardEventKind.CASH && ev.receiver != null && ev.credited.v > 0) {
+                            add(FinancePosting(ev.receiver, own = ev.credited))
+                        }
+                    }
+                    val kind = when (ev.kind) {
+                        FinanceCardEventKind.PAYMENT -> FinanceOperationKind.PAYMENT
+                        FinanceCardEventKind.PURCHASE -> FinanceOperationKind.PURCHASE
+                        else -> FinanceOperationKind.OTHER
+                    }
+                    if (postings.isNotEmpty()) bankEvents += FinanceOperation(ev.ref, kind, ev.date, postings = postings, purpose = ev.title)
+                }
                 val received = if (ev.kind == FinanceCardEventKind.CASH && ev.receiver !in savingsIds) {
                     (ev.credited.v + ownDelta.getValue(ev.ref)).coerceAtLeast(0L)
                 } else 0L
@@ -990,6 +1012,7 @@ internal fun profileCreditCards(
     return FinanceProfileCards(
         entries = entries,
         operations = operations,
+        bankEvents = bankEvents,
         cards = summaries,
         schedule = schedule,
         graceDue = graceDue,

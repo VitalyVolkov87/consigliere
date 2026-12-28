@@ -1134,6 +1134,8 @@ data class Observation(
     val recordedAt: Date,
     /** До схемы 71 сверка задавала начало дня. Новая сверка включает списания выбранного дня. */
     val afterPayments: Boolean = false,
+    /** Остаток введён в момент сверки. Только эти движения ещё не прошли в банке. */
+    val pendingMoves: Map<String, Kop> = emptyMap(),
 ) {
     init { require(debt.v >= 0L) { "долг не бывает отрицательным" } }
 }

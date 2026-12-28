@@ -83,8 +83,11 @@ fun AccountsListSheet(
     val estimates = remember(snapshot, profile, on) {
         accountEstimatesOn(snapshot, profile, on).associateBy { it.account }
     }
-    val rows = remember(profile.accounts, profile.observations, on, estimates) {
-        balanceRows(profile, on, estimates)
+    val checks = remember(profile, snapshot, on) { checksOnDay(snapshot, profile, on) }
+    val choices = remember(profile, on, checks) { mutableStateMapOf<String, Boolean>() }
+    val left = uncheckedCount(checks, choices)
+    val rows = remember(profile.accounts, profile.observations, on, estimates, choices.toMap()) {
+        balanceRows(profile, on, estimates).map { if (on == state.asOf) it.atBank(checks, choices) else it }
     }
     // Счёт с платежами без дохода и переводов: под оценкой стоит причина и кнопка перевода
     // (ответ владельца 05.12, пункт 5Б). Обеспеченность берётся из снимка.
@@ -97,11 +100,12 @@ fun AccountsListSheet(
             .mapValues { (_, objs) -> Kop(objs.sumOf { it.amount.v }) }
     }
     // Черновик живёт в листе: правки не попадают в профиль, пока человек не нажал «Сохранить остатки».
-    val draft = remember(profile.accounts, on) { draftOf(rows) }
+    val edits = remember(profile.accounts, on) { mutableStateMapOf<String, String>() }
+    val draft = remember(rows, edits.toMap()) { draftOf(rows).apply { putAll(edits) } }
     val touched = remember(profile.accounts, on) { mutableStateMapOf<String, Boolean>() }
     var hint by remember { mutableStateOf<String?>(null) }
     val unconfirmed = snapshot?.priorEstimate ?: Kop(0)
-    var confirmEstimate by remember(profile, on, draft.toMap()) { mutableStateOf(false) }
+    var confirmEstimate by remember(profile, on, draft.toMap(), choices.toMap()) { mutableStateOf(false) }
     var saved by remember { mutableStateOf<Reconciled?>(null) }
     // История остатков это тот же вход, а не второй экран с главного (`B-254`).
     var historyOpen by remember { mutableStateOf(false) }
@@ -112,6 +116,8 @@ fun AccountsListSheet(
         if (hint == null && day != null && day != on) {
             on = day
             hint = "Дата изменилась. Проверьте остатки на выбранный день и сохраните ещё раз."
+        } else if (hint == null && left > 0) {
+            hint = "Проверьте все операции за выбранный день."
         } else if (hint == null && day != null && unconfirmed.v > 0L && !confirmEstimate) {
             // До первой полной сверки сумма расходов известна только в целом.
             // Нельзя распределять её по счетам наугад и считать автоподстановку фактом.
@@ -119,7 +125,9 @@ fun AccountsListSheet(
         } else if (hint == null && day != null) {
             // Слова владельца 12.12: сохранение подтверждает значения всех счетов на странице,
             // даже если человек поменял только одно поле. На дату остаётся один набор.
-            val fresh = observationsForAll(rows, draft, day) { state.newObservationId() }
+            val fresh = observationsForAll(rows, draft, day) { state.newObservationId() }.map { item ->
+                item.copy(pendingMoves = waitingOn(checks, choices, item.account))
+            }
             // Курс, введённый в строке валютного счёта, ложится в историю на дату сверки тем же
             // сохранением (решение владельца 12.12, `B-463`).
             val changed = rateChanges(rows, draft, day)
@@ -184,7 +192,7 @@ fun AccountsListSheet(
         // Пока подробности закрыты, первым числом стоит то, чем можно расплатиться сегодня.
         // Три суммы видны сразу: свои деньги, доступно по картам и накопления это разные величины,
         // и человек не должен угадывать, что они спрятаны за строкой итога.
-        var summaryOpen by remember { mutableStateOf(true) }
+        var summaryOpen by remember { mutableStateOf(false) }
         KitCard {
             Row(
                 Modifier
@@ -192,7 +200,7 @@ fun AccountsListSheet(
                     .heightIn(min = Kit.Touch)
                     .accessibleClick(
                         { summaryOpen = !summaryOpen },
-                        RECONCILE_SUMMARY_TITLE + " " + rubText(now.ownMoney) + "\u00A0₽. " +
+                        "Свои к концу дня" + " " + rubText(now.ownMoney) + "\u00A0₽. " +
                             if (summaryOpen) "Свернуть подробности" else "Показать подробности",
                     )
                     .testTag("accounts-summary"),
@@ -200,7 +208,7 @@ fun AccountsListSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    RECONCILE_SUMMARY_TITLE,
+                    "Свои к концу дня",
                     Modifier.weight(1f),
                     color = Kit.Muted,
                     fontSize = KitType.Emphasis.sp,
@@ -231,12 +239,25 @@ fun AccountsListSheet(
         if (rows.isEmpty()) {
             KitCard { KitLabel("Ни одного счёта: деньги считаются общей суммой. Счёт заводится в «Данных».") }
         } else {
+            BalanceDateField(
+                dateValue,
+                onValueChange = { text ->
+                    dateValue = text
+                    parseDateText(text)?.let { if (it <= state.asOf) on = it }
+                    hint = null
+                },
+                onCalendar = { calendarOpen = true },
+            )
+            DayChecklist(profile, on, checks, choices) { id, posted ->
+                choices[id] = posted
+                hint = null
+            }
             if (unconfirmed.v > 0L) {
                 KitLabel("За прошлые месяцы в плане учтено " + rubAmount(unconfirmed) +
                     " расходов без сверки. Они не распределены по счетам. Введите фактические остатки из банка.",
                     color = Kit.Warn)
             } else {
-                KitLabel("Укажите остатки после платежей выбранного дня. Расчётные суммы можно оставить без изменений.")
+                KitLabel("Укажите остатки на момент сверки. Введённые суммы сохранятся при смене статуса.")
             }
             LastSeenLine(profile, on)
             if (profile.observations.isNotEmpty()) {
@@ -249,24 +270,15 @@ fun AccountsListSheet(
             }
             BalanceCards(
                 rows, draft, touched,
-                onEdit = { key, value -> draft[key] = value },
+                onEdit = { key, value -> edits[key] = value },
                 onTouch = { id -> touched[id.v] = true },
                 hintOf = { id -> monthlyWithoutIncome[id] },
                 onTransfer = onTransferTo,
                 onRate = { id, text ->
-                    draft[rateKey(id)] = text
+                    edits[rateKey(id)] = text
                     touched[id.v] = true
                     hint = null
                 },
-            )
-            BalanceDateField(
-                dateValue,
-                onValueChange = { text ->
-                    dateValue = text
-                    parseDateText(text)?.let { if (it <= state.asOf) on = it }
-                    hint = null
-                },
-                onCalendar = { calendarOpen = true },
             )
             // Одна строка вместо двух абзацев (решение владельца 02.12, пункт 8): порядок тот же,
             // объяснение короткое, счета и поля стоят выше.
@@ -278,6 +290,7 @@ fun AccountsListSheet(
             // Курс не блокирует сохранение: остаток пишется всё равно, а счёт без курса остаётся в валюте.
             rateProblem(rows, draft)?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
             hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
+            if (left > 0) KitLabel("Чтобы сохранить, отметьте оставшиеся операции вверху (" + left + ").", color = Kit.Warn)
             // Одна основная кнопка на всю ширину: ширину задаёт только fullWidth, модификатор
             // с fillMaxWidth кит намеренно не слушает.
             if (confirmEstimate) KitLabel(
@@ -287,6 +300,7 @@ fun AccountsListSheet(
             KitButton(
                 if (confirmEstimate) "Подтвердить суммы" else "Сохранить остатки",
                 Modifier.testTag("accounts-save"),
+                enabled = left == 0,
                 fullWidth = true,
                 onClick = save,
             )
