@@ -3,6 +3,7 @@ package com.wolfpaw.consigliere.ui.screens.money
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.model.Op
+import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.rubEquivalent
 
 /**
@@ -39,8 +40,7 @@ sealed interface FeedLine {
     data class RecordedCash(val op: Op, val line: CashLine, val first: Boolean) : FeedLine
 
     /**
-     * Граница между фактом и будущим планом. Стоит после всех строк по сегодняшний день
-     * и перед первым будущим днём: выше только то, что уже произошло, ниже только план.
+     * Граница только в текущем месяце. Выше отмеченные, ниже ожидаемые операции.
      */
     data object PlanBoundary : FeedLine
 
@@ -59,12 +59,13 @@ sealed interface FeedLine {
  * Список строится одним проходом по записям месяца: в месяце с тысячами записей дорога не сборка
  * строк, а их показ, и показ ограничен видимой частью экрана.
  */
-fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
+fun moneyFeed(now: MoneyView, pastOpen: Boolean, posted: Set<String> = emptySet()): List<FeedLine> {
+    val pending = now.pending.filter { it.date.ym == now.ym }
     val from = now.ym.first
     val to = now.ym.last
     // Месяц без записей и без плана говорит словами: заголовок сегодняшнего дня с чертой
     // и пустотой под ним ничего не объясняет (B-79).
-    if (now.ops.none { it.date in from..to } && now.flows.none { it.date in from..to } &&
+    if (pending.isEmpty() && now.ops.none { it.date in from..to } && now.flows.none { it.date in from..to } &&
         now.reconcileMoves.none { it.date in from..to }
     ) {
         return listOf(FeedLine.Nothing(nothingWords(now)))
@@ -73,7 +74,7 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
     // Цель линии факт/план знает [now.today], поэтому сам день в список не добавляется.
     val days = (
         now.ops.filter { it.date in from..to }.map { it.date } +
-            now.flows.filter { it.date in from..to }.map { it.date } +
+            now.flows.filter { it.date in from..to }.map { it.date } + pending.map { it.date } +
             now.reconcileMoves.filter { it.date in from..to }.map { it.date }
         ).distinct().sorted()
     // В прошедшем месяце сворачивать нечего: там вся история. В текущем сворачиваем до тех пор,
@@ -101,20 +102,36 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean): List<FeedLine> {
     if (!now.isPast && pastOpen && days.any { it < now.today }) lines += FeedLine.PastExpanded
     val shownDays = days.filter { it !in pastDays }
     var boundary = false
-    shownDays.forEach { d ->
-        // Черта ставится по дате, а не по виду строки: сегодняшняя сверка и сегодняшняя запись
-        // остаются в фактической части, а плановые строки следующих дней идут уже под чертой.
-        if (!boundary && d > now.today && lines.isNotEmpty()) {
+    fun divide() {
+        if (!boundary && now.today.ym == now.ym) {
             lines += FeedLine.PlanBoundary
             boundary = true
         }
+    }
+    for (d in shownDays) {
+        if (d > now.today && lines.isNotEmpty()) divide()
         lines += FeedLine.DayHead(d, d == now.today)
-        now.dayRows(d).forEach { row ->
+        val rows = now.dayRows(d) + pending.filter { it.date == d }.map { DayRow.Planned(it) }
+        fun emit(row: DayRow) {
             when (row) {
                 is DayRow.Planned -> lines += FeedLine.Planned(row.flow)
                 is DayRow.Recorded -> lines += recordLines(row.op)
                 is DayRow.Reconciled -> lines += FeedLine.Reconciled(row.date, row.amount)
             }
+        }
+        if (d != now.today) {
+            rows.forEach(::emit)
+        } else {
+            val (done, waiting) = rows.partition { row ->
+                when (row) {
+                    is DayRow.Planned -> row.flow.ref in posted
+                    is DayRow.Recorded -> row.op.kind == OpKind.RECONCILE || row.op.postingId in posted
+                    is DayRow.Reconciled -> true
+                }
+            }
+            done.forEach(::emit)
+            if (waiting.isNotEmpty()) divide()
+            waiting.forEach(::emit)
         }
     }
     return lines

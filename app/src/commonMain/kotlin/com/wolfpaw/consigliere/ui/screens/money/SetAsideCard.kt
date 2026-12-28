@@ -47,6 +47,11 @@ internal fun setAsideLineColor(m: SetAsideMonth) =
  */
 @Composable
 internal fun SetAsideLine(plan: List<MonthBudget>, ym: YearMonth, onOpen: () -> Unit) {
+    val row = plan.firstOrNull { it.ym == ym }?.row
+    if (row != null) {
+        KitRow("На конец месяца", Modifier.testTag("money-set-aside"), value = rubAmount(row.closing), onClick = onOpen)
+        return
+    }
     val view = remember(plan, ym) { setAsideView(plan, ym) } ?: return
     KitRow(
         setAsideRowLabel(view.month),
@@ -66,6 +71,27 @@ internal fun SetAsideLine(plan: List<MonthBudget>, ym: YearMonth, onOpen: () -> 
  */
 @Composable
 internal fun SetAsideSheet(plan: List<MonthBudget>, ym: YearMonth, onClose: () -> Unit) {
+    val rows = plan.filter { it.ym >= ym }.mapNotNull { it.row }.take(12)
+    if (rows.firstOrNull()?.ym == ym) {
+        ExplainSheet("Остатки по месяцам", onClose = onClose) {
+            for (r in rows) {
+                KitTitle(setAsideMonthName(r.ym))
+                KitCard {
+                    KitRow("В начале", value = rubAmount(r.opening))
+                    KitRow("Поступления", value = rubAmount(r.income))
+                    KitRow("Платежи", value = rubAmount(-r.payments))
+                    KitRow("Траты со своих счетов", value = rubAmount(-r.cashForLife))
+                    if (r.savingsTransfer.v != 0L) KitRow("Движение накоплений", value = rubAmount(r.savingsTransfer))
+                    if (r.borrowed.v != 0L) KitRow("Заёмные деньги", value = rubAmount(r.borrowed))
+                    if (r.correction.v != 0L) KitRow("Поправка по сверке", value = rubAmount(r.correction))
+                    KitRow("В конце", value = rubAmount(r.closing))
+                    if (r.delta.v < 0L) KitLabel("За месяц станет меньше на " + rubAmount(-r.delta))
+                    if (r.delta.v > 0L) KitLabel("За месяц станет больше на " + rubAmount(r.delta))
+                }
+            }
+        }
+        return
+    }
     val view = remember(plan, ym) { setAsideView(plan, ym) } ?: return
     ExplainSheet("Отложено и почему", onClose = onClose) {
         MonthSetAsideCard(view)

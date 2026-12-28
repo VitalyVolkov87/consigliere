@@ -331,9 +331,9 @@ fun PlanTable(
             )
             // Прокрутка вбок была и раньше, но её не было видно: справа число просто обрезалось.
             // Подсказка видна, пока таблицу не пролистали (ревью 20.12, B-696).
-            if (scroll.maxValue > 0 && scroll.value == 0) {
+            if (scroll.maxValue > 0) {
                 Text(
-                    "Таблицу можно листать вбок",
+                    "Таблицу можно листать вбок. Для смены месяца смахните дату.",
                     Modifier
                         .fillMaxWidth()
                         .padding(start = 14.dp, top = 2.dp, bottom = 2.dp)
@@ -344,8 +344,16 @@ fun PlanTable(
             }
             PlanHead(layout, scroll)
             Box(Modifier.weight(1f).fillMaxWidth()) {
+            val vertical = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(selected, byYears, showPast) {
+                val wanted = shown.indexOfFirst { if (byYears) it.month.ym.y == selected.y else it.month.ym == selected }
+                if (wanted >= 0 && vertical.layoutInfo.visibleItemsInfo.none { it.index == wanted }) {
+                    vertical.scrollToItem(wanted)
+                }
+            }
             LazyColumn(
                 Modifier.fillMaxSize(),
+                state = vertical,
                 contentPadding = PaddingValues(bottom = 10.dp),
             ) {
                 itemsIndexed(shown, key = { _, row -> monthKey(row.month.ym) }) { index, row ->

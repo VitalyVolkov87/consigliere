@@ -8,7 +8,9 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.finance.*
 import com.wolfpaw.consigliere.core.model.*
 import com.wolfpaw.consigliere.ui.kit.*
-import com.wolfpaw.consigliere.ui.screens.data.ChoiceChips
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Alignment
 
 /** Две стороны перевода имеют единый статус и один идентификатор. */
 internal data class BankItem(val id: String, val title: String, val amounts: Map<String, Kop>)
@@ -52,21 +54,22 @@ internal fun BalanceRow.atBank(items: List<BankItem>, choices: Map<String, Boole
 internal fun DayChecklist(p: Profile, day: Date, items: List<BankItem>, choices: Map<String, Boolean>,
                           onPick: (String, Boolean) -> Unit) {
     if (items.isEmpty()) return
-    val left = uncheckedCount(items, choices)
     KitCard {
-        KitTitle("Операции за " + dateText(day))
-        KitLabel("Что уже отражено в банке? Ожидаемые суммы останутся в плане до конца дня.")
+        KitTitle("Сегодня · " + dateText(day))
+        KitLabel("Галочки общие с лентой. Остальные операции пройдут позже.")
         for ((i, event) in items.withIndex()) {
-            KitLabel(event.title, modifier = Modifier.testTag("bank-item-$i"), color = Kit.Text)
-            for ((key, amount) in event.amounts.entries.sortedBy { it.value.v }) {
-                val acc = p.accounts.firstOrNull { it.id.v == key }
-                val sign = if (amount.v > 0) "+" else "−"
-                KitLabel((acc?.name ?: key) + "  " + sign + moneyText(kotlin.math.abs(amount.v), acc?.currency ?: "RUB"))
+            val posted = choices[event.id] == true
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                KitCheck(posted, "bank-$i", event.title) { onPick(event.id, !posted) }
+                Column(Modifier.weight(1f)) {
+                    KitLabel(event.title, modifier = Modifier.testTag("bank-item-$i"), color = Kit.Text)
+                    for ((key, amount) in event.amounts.entries.sortedBy { it.value.v }) {
+                        val acc = p.accounts.firstOrNull { it.id.v == key }
+                        val sign = if (amount.v > 0) "+" else "−"
+                        KitLabel((acc?.name ?: key) + "  " + sign + moneyText(kotlin.math.abs(amount.v), acc?.currency ?: "RUB"))
+                    }
+                }
             }
-            ChoiceChips(listOf(1, 0), when (choices[event.id]) { true -> 1; false -> 0; null -> -1 },
-                { if (it == 1) "Прошла" else "Ещё нет" }, { "bank-$i-$it" }, { onPick(event.id, it == 1) })
         }
-        KitLabel(if (left == 0) "Все операции проверены" else "Осталось проверить " + left + " из " + items.size,
-            color = if (left == 0) Kit.Green else Kit.Warn)
     }
 }

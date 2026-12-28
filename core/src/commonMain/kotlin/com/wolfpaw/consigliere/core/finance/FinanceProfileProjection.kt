@@ -756,6 +756,9 @@ internal fun projectFinance(
     // Расходы без счёта за месяцы до окна: их нет в проводках счетов, но деньги они потратили,
     // поэтому остаток на начало окна меньше на их сумму.
     val pastUnbound = ArrayList<FinanceMove>()
+    // Дату проводки переносим вместе со строкой календаря, в том числе из закрытого месяца.
+    val carried = facts.filter { it.date.ym < walkStart && it.newDate.ym in walkStart..calcLast }
+        .mapTo(hashSetOf()) { it.ref }
     for (bill: Bill in profile.bills) {
         val billAccount = bill.account?.v
         var month = planStart
@@ -776,7 +779,7 @@ internal fun projectFinance(
                             purpose = bill.name,
                         )
                     }
-                    if (month >= walkStart) {
+                    if (month >= walkStart || ref in carried) {
                         entries += FinanceCalendarEntry(date, Kop(-amount.v), ref, month, bill.name)
                     } else if (billAccount == null) {
                         pastUnbound += FinanceMove(date, Kop(-amount.v), ref)
@@ -799,7 +802,7 @@ internal fun projectFinance(
                 purpose = o.title,
             )
         }
-        if (o.date.ym >= walkStart) {
+        if (o.date.ym >= walkStart || ref in carried) {
             entries += FinanceCalendarEntry(o.date, Kop(-o.amount.v), ref, o.date.ym, o.title)
         } else if (account == null) {
             pastUnbound += FinanceMove(o.date, Kop(-o.amount.v), ref)
@@ -959,6 +962,16 @@ internal fun projectFinance(
     val rawOps = manual + calendarOps + legacyGoalOps + goalOps + savingsOps + snowballSavings + work.operations + loanResult.operations +
         cardResult.operations + receiptResult.operations + seriesResult.operations + deductionResult.operations +
         balanceInterest.operations
+    // Часть генераторов оставляет ранние операции только в книге счетов. Возвращаем
+    // исходную строку до применения поправок, чтобы и сумма, и дата изменились один раз.
+    if (carried.isNotEmpty()) {
+        val listed = entries.mapTo(hashSetOf()) { it.ref }
+        for (op in rawOps) {
+            if (op.id !in carried || op.id in listed || op.date.ym >= walkStart) continue
+            val amount = op.postings.sumOf { it.own.v }
+            if (amount != 0L) entries += FinanceCalendarEntry(op.date, Kop(amount), op.id, op.date.ym, op.purpose)
+        }
+    }
     val opsApplied = FinanceFacts.applyOperations(rawOps, facts)
     gaps += opsApplied.gaps
     val entriesApplied = FinanceFacts.applyEntries(entries, facts)

@@ -962,6 +962,18 @@ internal fun accountEstimatesOn(snapshot: FinanceSnapshot?, profile: Profile, on
     }
 }
 
+/** Тот же расчёт на конец выбранного месяца. Более поздние записи не являются
+ * движениями этого месяца. Переносы сохраняются, чтобы не возвращать старую дату. */
+internal fun historicalFeedSnapshot(profile: Profile, ym: YearMonth): FinanceSnapshot {
+    val end = ym.last
+    val slice = profile.copy(
+        observations = profile.observations.filter { it.date <= end },
+        ops = profile.ops.filter { it.date <= end },
+        closedParts = profile.closedParts.filter { it.end < end },
+    )
+    return com.wolfpaw.consigliere.core.finance.FinanceEngine().calculate(slice, end)
+}
+
 private fun shiftedYmOf(base: YearMonth, shift: Int): YearMonth {
     var ym = base
     repeat(kotlin.math.abs(shift)) { ym = if (shift > 0) ym.next() else ym.prev() }
@@ -999,6 +1011,8 @@ internal fun moneyViewOf(
         // календаря нужна бюджету месяца, но второй строкой с подписью «разово» в ленте не идёт.
         .filter { !it.ref.startsWith("oneoff:op:") }
         .filter { (it.ref to it.date) !in pendingKeys }
+        // Ручное поступление уже представлено записью с тем же идентификатором.
+        .filterNot { it.ref.startsWith("financeincome:") && profile.ops.any { op -> op.postingId == postingKey(it.ref) } }
         .map { entryFlow(profile, it.date, it.amount, it.ref, it.title) } +
         seriesTransferFlows(profile, snapshot, month.ym))
         .sortedBy { it.date }

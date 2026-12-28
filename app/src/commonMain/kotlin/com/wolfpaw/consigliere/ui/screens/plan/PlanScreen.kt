@@ -1,6 +1,8 @@
 package com.wolfpaw.consigliere.ui.screens.plan
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.wolfpaw.consigliere.ui.screens.money.MonthNavigation
+import com.wolfpaw.consigliere.ui.screens.money.monthGestures
 import com.wolfpaw.consigliere.core.YearMonth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -80,7 +82,7 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
  */
 @Composable
 fun PlanScreen(state: AppState) {
-    var journalOpen by rememberSaveable { mutableStateOf(true) }
+    var journalOpen by rememberSaveable { mutableStateOf(false) }
     val snapshot = state.financePlanReady
     val profile = state.profile
     if (snapshot == null) {
@@ -97,8 +99,8 @@ fun PlanScreen(state: AppState) {
         return
     }
     val horizon = profile.planHorizonMonths
-    val plan = remember(all, horizon) {
-        all.take(planShownCount(horizon, all.size))
+    val plan = remember(all, horizon, state.monthShift) {
+        all.take(maxOf(planShownCount(horizon, all.size), state.monthShift + 1))
     }
     val order = remember(profile.planOrder) { planOrder(profile.planOrder) }
     var currentId by remember(order) { mutableStateOf(order.firstOrNull()?.id ?: PlanSets.first().id) }
@@ -137,7 +139,7 @@ fun PlanScreen(state: AppState) {
     // это тот же расчёт на копии профиля, что и в листе «Что будет, если».
     // Свёрнутость диаграммы это вид экрана, а не данные профиля: переключение не должно
     // запускать пересчёт плана на полминуты.
-    var chartOpen by rememberSaveable { mutableStateOf(profile.planChartOpen) }
+    var chartOpen by rememberSaveable { mutableStateOf(false) }
     // Прошлые месяцы скрыты по умолчанию. Переключатель стоит в полоске над таблицей, когда там
     // есть место, и в настройке вида, когда его там нет: переменная одна на оба входа (`B-184`).
     var showPast by remember { mutableStateOf(false) }
@@ -195,14 +197,23 @@ fun PlanScreen(state: AppState) {
         return
     }
     val sheetOpen = settingsOpen || full
-    Column(Modifier.fillMaxSize().behindSheet(sheetOpen)) {
+    val position = plan.indexOfFirst { it.ym == selected }
+    fun browse(step: Int) {
+        val next = plan.getOrNull(position + step) ?: return
+        selectedPart = null
+        openKey = null
+        selectMonth(next.ym)
+    }
+    val gestures = if (sheetOpen) Modifier else Modifier.monthGestures(selected, ::browse)
+    Column(Modifier.fillMaxSize().behindSheet(sheetOpen).then(gestures)) {
         KitStrip {
-            // Столбец обязателен: KitStrip это Box, и два ребёнка легли бы друг на друга.
             Column(Modifier.fillMaxWidth()) {
-                KitButton("Открыть журнал", fullWidth = true,
-                    modifier = Modifier.padding(horizontal = Kit.ScreenPad).testTag("plan-journal"),
-                    small = true, secondary = true,
-                ) { journalOpen = true }
+                MonthNavigation(selected, selected != current, position > 0,
+                    position >= 0 && position < plan.lastIndex, ::browse) {
+                    selectedPart = null
+                    openKey = null
+                    selectMonth(current)
+                }
                 PlanSetRow(
                     modifier = Modifier.padding(
                         start = Kit.ScreenPad,
@@ -215,6 +226,14 @@ fun PlanScreen(state: AppState) {
                     onPick = { id -> currentId = id },
                     onSettings = { settingsOpen = true },
                 )
+                Row(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KitButton("Разбор месяца", Modifier.weight(1.3f).testTag("plan-journal"), small = true) { journalOpen = true }
+                    KitButton(if (chartOpen) "Без графика" else "График",
+                        Modifier.weight(1f).testTag("plan-chart-toggle"), small = true, secondary = true) {
+                        chartOpen = !chartOpen
+                    }
+                }
             }
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad)) {
@@ -229,7 +248,7 @@ fun PlanScreen(state: AppState) {
                 // оставлял под таблицей пустое место, когда верх был ниже своей доли (слова
                 // владельца 04.12: «таблицы обрезаются, остаётся промежуток до вкладок»).
                 // Таблица теперь забирает весь остаток высоты и доходит до нижней полосы.
-                Column(
+                if (chartOpen) Column(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = topLimit)

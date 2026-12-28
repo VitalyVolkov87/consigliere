@@ -83,9 +83,11 @@ fun AccountsListSheet(
     val estimates = remember(snapshot, profile, on) {
         accountEstimatesOn(snapshot, profile, on).associateBy { it.account }
     }
-    val checks = remember(profile, snapshot, on) { checksOnDay(snapshot, profile, on) }
-    val choices = remember(profile, on, checks) { mutableStateMapOf<String, Boolean>() }
-    val left = uncheckedCount(checks, choices)
+    val checks = remember(profile, snapshot, on) {
+        if (on == state.asOf) checksOnDay(snapshot, profile, on) else emptyList()
+    }
+    val postedToday = profile.postedOn(on)
+    val choices = checks.associate { it.id to (postingKey(it.id) in postedToday) }
     val rows = remember(profile.accounts, profile.observations, on, estimates, choices.toMap()) {
         balanceRows(profile, on, estimates).map { if (on == state.asOf) it.atBank(checks, choices) else it }
     }
@@ -116,8 +118,6 @@ fun AccountsListSheet(
         if (hint == null && day != null && day != on) {
             on = day
             hint = "Дата изменилась. Проверьте остатки на выбранный день и сохраните ещё раз."
-        } else if (hint == null && left > 0) {
-            hint = "Проверьте все операции за выбранный день."
         } else if (hint == null && day != null && unconfirmed.v > 0L && !confirmEstimate) {
             // До первой полной сверки сумма расходов известна только в целом.
             // Нельзя распределять её по счетам наугад и считать автоподстановку фактом.
@@ -249,7 +249,7 @@ fun AccountsListSheet(
                 onCalendar = { calendarOpen = true },
             )
             DayChecklist(profile, on, checks, choices) { id, posted ->
-                choices[id] = posted
+                state.markToday(postingKey(id), posted)
                 hint = null
             }
             if (unconfirmed.v > 0L) {
@@ -290,7 +290,6 @@ fun AccountsListSheet(
             // Курс не блокирует сохранение: остаток пишется всё равно, а счёт без курса остаётся в валюте.
             rateProblem(rows, draft)?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
             hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
-            if (left > 0) KitLabel("Чтобы сохранить, отметьте оставшиеся операции вверху (" + left + ").", color = Kit.Warn)
             // Одна основная кнопка на всю ширину: ширину задаёт только fullWidth, модификатор
             // с fillMaxWidth кит намеренно не слушает.
             if (confirmEstimate) KitLabel(
@@ -300,7 +299,6 @@ fun AccountsListSheet(
             KitButton(
                 if (confirmEstimate) "Подтвердить суммы" else "Сохранить остатки",
                 Modifier.testTag("accounts-save"),
-                enabled = left == 0,
                 fullWidth = true,
                 onClick = save,
             )

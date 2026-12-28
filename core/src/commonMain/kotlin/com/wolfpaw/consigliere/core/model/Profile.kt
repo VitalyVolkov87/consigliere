@@ -559,6 +559,10 @@ data class BillTerms(val from: Date, val amount: Kop)
  * деньги пришли или ушли на самом деле: если он пуст, факт относится к плановой дате.
  * Сдвиг даты не меняет правило: следующее вхождение снова считается по условиям.
  */
+/** Статус операции на дату. Перенос сохраняет и исходную дату. */
+@Serializable
+data class PostingMark(val id: String, val day: Date, val posted: Boolean, val from: Date? = null)
+
 @Serializable
 data class Fact(
     val ref: String,
@@ -2292,6 +2296,7 @@ data class Profile(
     val loans: List<Loan> = emptyList(),
     val goals: List<Goal> = emptyList(),
     val ops: List<Op> = emptyList(),
+    val postingMarks: List<PostingMark> = emptyList(),
     /** Ежемесячная досрочка. */
     val prepay: Kop = Kop(0),
     /** Факты по плановым строкам: реальные суммы вместо расчётных. */

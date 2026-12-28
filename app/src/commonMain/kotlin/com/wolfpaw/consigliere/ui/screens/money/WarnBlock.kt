@@ -34,6 +34,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitQuietButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
+import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
@@ -57,28 +58,12 @@ import kotlinx.coroutines.launch
  * при пороге 4,5 и не годится, `DangerDeep` даёт 4,59 в тёмной и 7,97 в светлой.
  */
 
-/**
- * Предупреждает только минус, которого не покрывают свои деньги.
- *
- * `[СЛОВА]` владелец 13.12 (`B-527`, вариант Б): «не показывать красное предупреждение, когда свои
- * деньги на счетах покрывают отложенное», красное только когда своих денег меньше отложенного.
- * Свои деньги это остатки свободных счетов и наличных без накоплений и кредитного лимита
- * ([MoneyView.ownMoney]): с защищённого счёта взять нельзя, и покрытием он не считается.
- * Ровно столько же это не «меньше»: красного нет.
- */
-internal fun setAsideWarns(setAside: Kop, ownMoney: Kop): Boolean =
-    setAside.v < 0L && ownMoney.v < -setAside.v
+/** Остаток на конец уже учитывает старт, план и выполненные движения. */
+internal fun warnCount(closing: Kop, shorts: List<AccountShort>, unbound: FinanceUnbound): Int =
+    (if (closing.v < 0L) 1 else 0) + shorts.size + (if (unbound.empty) 0 else 1)
 
-/**
- * Сколько предупреждений: минус отложенного, не покрытый своими деньгами, одно; каждый счёт
- * с нехваткой своё; записи без счёта ещё одно на все (решение владельца 30.11, `B-156`).
- */
-internal fun warnCount(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: FinanceUnbound): Int =
-    (if (setAsideWarns(setAside, ownMoney)) 1 else 0) + shorts.size + (if (unbound.empty) 0 else 1)
-
-/** Есть ли о чём предупреждать. */
-internal fun warnsExist(setAside: Kop, ownMoney: Kop, shorts: List<AccountShort>, unbound: FinanceUnbound): Boolean =
-    warnCount(setAside, ownMoney, shorts, unbound) > 0
+internal fun warnsExist(closing: Kop, shorts: List<AccountShort>, unbound: FinanceUnbound): Boolean =
+    warnCount(closing, shorts, unbound) > 0
 
 /** Название блока: число стоит справа числом, а не словом в названии (решение 01.12, `B-213`). */
 internal const val WARN_TITLE: String = "Предупреждения"
@@ -234,17 +219,17 @@ internal fun WarnPage(
                 else "У каждого счёта своя кнопка: откроется новая запись с готовым переводом.",
             )
         }
-        is WarnCard.SetAside -> ExplainSheet("Отложенное в минусе", onClose) {
-            KitLabel(
-                "Обязательные платежи и желаемое отложить больше, чем есть: не хватает " +
-                    rubText(Kop(-card.need.v)) + "\u00A0₽.",
-            )
-            SetAsideLine(plan, ym) { }
-            KitButton(
-                "Открыть расчёт",
-                Modifier.fillMaxWidth().testTag("warn-set-aside-open"),
-                fullWidth = true,
-            ) { onSetAside() }
+        is WarnCard.EndShortage -> ExplainSheet("Не хватит к концу месяца", onClose) {
+            val row = plan.firstOrNull { it.ym == ym }?.row
+            KitTitle(rubAmount(card.missing))
+            KitLabel("По плану на " + monthTitle(ym.m).lowercase() + " расходы превысят деньги на начало месяца и поступления.")
+            if (row != null) {
+                MoneyRow("На начало", rubAmount(row.opening), "shortage-start")
+                MoneyRow("За месяц", rubAmount(row.delta), "shortage-delta")
+                MoneyRow("На конец", rubAmount(row.closing), "shortage-close")
+            }
+            KitLabel("Проверьте запланированные покупки и досрочные платежи. Даты списаний видны в разборе месяца на вкладке «План».")
+            KitButton("По месяцам", Modifier.testTag("warn-set-aside-open"), fullWidth = true) { onSetAside() }
         }
         is WarnCard.BelowMin -> ExplainSheet(card.title, onClose) {
             KitLabel(

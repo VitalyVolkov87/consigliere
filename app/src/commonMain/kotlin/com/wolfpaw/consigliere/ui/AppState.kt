@@ -1,5 +1,8 @@
 package com.wolfpaw.consigliere.ui
 
+import com.wolfpaw.consigliere.ui.screens.money.PostingTarget
+import com.wolfpaw.consigliere.ui.screens.money.togglePosting
+import com.wolfpaw.consigliere.ui.screens.money.withPostings
 import com.wolfpaw.consigliere.core.finance.FinanceBook
 import com.wolfpaw.consigliere.core.finance.monthForPurchases
 import androidx.compose.runtime.getValue
@@ -676,6 +679,33 @@ class AppState(
      * Любая правка профиля через одно место: экраны не правят файл сами и не создают свои копии профиля.
      * Если профиля ещё нет, правка ничего не делает: сначала мастер.
      */
+    internal fun markToday(id: String, posted: Boolean) {
+        val p = profile ?: return
+        val changed = p.withPostings(asOf, mapOf(id to posted))
+        // Только положение строки. Денежная книга, в том числе сделанная сверка, прежняя.
+        previewBook = changed to bookFor(p)
+        update(changed)
+    }
+
+    internal fun toggleFeed(item: PostingTarget, posted: Boolean) {
+        if (item.date > asOf) return
+        if (item.date == asOf) return markToday(item.id, !posted)
+        val p = profile ?: return
+        val next = runCatching { p.togglePosting(item, asOf) }.getOrNull()
+        val snapshot = next?.let { runCatching { previewPlan(it) }.getOrNull() }
+        val present = when {
+            snapshot == null || snapshot.blocked -> false
+            item.flow == null -> next.ops.any { "op:" + it.id.v == item.id && it.date == asOf }
+            else -> snapshot.calendar.on(asOf).any { it.ref == item.id } ||
+                snapshot.seriesEntries.any { it.date == asOf && it.ref == item.id }
+        }
+        if (!present || next == null) {
+            saveError = "Не удалось перенести «" + item.title + "» на сегодня. Дата осталась прежней. Откройте операцию и проверьте её условия."
+            return
+        }
+        editAs("перенос на сегодня") { next }
+    }
+
     fun edit(block: (Profile) -> Profile): SaveOutcome = editAs("правка", block)
 
     /** Правка с причиной для журнала главного числа (B-609): было, стало и почему. */

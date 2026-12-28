@@ -24,6 +24,8 @@ import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.*
 import com.wolfpaw.consigliere.ui.screens.money.MoneyField
+import com.wolfpaw.consigliere.ui.screens.money.MonthNavigation
+import com.wolfpaw.consigliere.ui.screens.money.monthGestures
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.screens.money.parseRubSumText
@@ -155,33 +157,47 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
     val ym = base.months[index].ym
     var cell by remember(ym, profile) { mutableStateOf<JournalCell?>(null) }
     var changes by remember(ym) { mutableStateOf(false) }
+    com.wolfpaw.consigliere.ui.BackLevel(com.wolfpaw.consigliere.ui.NavLevelKind.SCREEN) {
+        when {
+            cell != null -> cell = null
+            changes -> changes = false
+            else -> close()
+        }
+    }
+    fun browse(step: Int) {
+        if (cell == null) base.months.getOrNull(index + step)?.let { onSelect(it.ym) }
+    }
+    val gestures = if (cell == null) Modifier.monthGestures(ym, ::browse) else Modifier
     key(ym) {
-        Column(Modifier.fillMaxSize().background(Kit.Bg).padding(12.dp),
+        Column(Modifier.fillMaxSize().background(Kit.Bg).then(gestures),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                KitTitle("Журнал", Modifier.weight(1f))
-                KitButton(if (cell == null) "Отчёты" else "Отмена", secondary = true, small = true) {
+            KitStrip(Modifier.testTag("journal-header")) {
+                MonthNavigation(ym, index != 0 && cell == null, index > 0 && cell == null,
+                    index < base.months.lastIndex && cell == null, ::browse) {
+                    if (cell == null) onSelect(base.months.first().ym)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (index > 0 && cell == null) {
+                    KitButton("Текущий месяц", Modifier.weight(1f), secondary = true, small = true) {
+                        onSelect(base.months.first().ym)
+                    }
+                } else KitTitle(if (cell == null) "Разбор месяца" else "Правки", Modifier.weight(1f))
+                KitButton(if (cell == null) "К таблице" else "Отмена", secondary = true, small = true) {
                     if (cell != null) cell = null else close()
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                KitButton("‹", secondary = true, enabled = index > 0 && cell == null, description = "Предыдущий месяц") { onSelect(ym.prev()) }
-                KitTitle(monthTitle(ym.m).replaceFirstChar { it.uppercase() } + " " + ym.y)
-                KitButton("›", secondary = true, enabled = index < base.months.lastIndex && cell == null, description = "Следующий месяц") { onSelect(ym.next()) }
-            }
             key(ym, cell, changes) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding(),
+                Column(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad).verticalScroll(rememberScrollState()).imePadding(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val edit = cell
                     if (edit != null) {
                         JournalEditor(state, profile, base, index, edit) { cell = null }
                     } else {
-                        if (index > 0) KitButton("Текущий месяц", secondary = true, small = true) {
-                            onSelect(base.months.first().ym)
-                        }
                         base.notices.forEach { KitLabel(it, color = Kit.Warn) }
-                        JournalOverview(base, index, onSelect, changes) { changes = !changes }
+                        KitButton(if (changes) "Свернуть" else "Изменить месяц",
+                            Modifier.testTag("journal-edit"), small = true, fullWidth = true) { changes = !changes }
                         if (changes) {
                             val cells = remember(base, profile, ym) { journalCells(profile, base, ym) }
                             if (cells.isNotEmpty()) KitCard {
@@ -209,7 +225,7 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
                                 }
                                 KitLabel("Переводы можно запланировать на экране «Деньги».")
                             }
-                            val history = remember(profile, base) { profile.closedParts.filter { it.end < ym.first } }
+                            val history = remember(profile, base, ym) { profile.closedParts.filter { it.end < ym.first } }
                             if (history.isNotEmpty() || base.checks.isNotEmpty()) {
                                 var historyOpen by remember { mutableStateOf(false) }
                                 KitButton(if (historyOpen) "Скрыть историю" else "Прошлые месяцы",
@@ -263,80 +279,6 @@ private fun JournalLine(label: String, value: Kop, bold: Boolean = false) {
 }
 
 @Composable
-private fun JournalOverview(s: FinanceSnapshot, index: Int, onSelect: (YearMonth) -> Unit, changes: Boolean, showChanges: () -> Unit) {
-    val first = (index - 1).coerceIn(0, (s.months.size - 4).coerceAtLeast(0))
-    val range = first..minOf(first + 3, s.months.lastIndex)
-    val big = fontStepOf(androidx.compose.ui.platform.LocalDensity.current.fontScale).isBig
-    var all by remember { mutableStateOf(false) }
-    if (all) {
-        Dialog(onDismissRequest = { all = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Column(Modifier.fillMaxSize().background(Kit.Bg).padding(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    KitTitle("Все месяцы", Modifier.weight(1f))
-                    KitButton("Назад", small = true, secondary = true) { all = false }
-                }
-                if (!big) JournalHead()
-                val position = androidx.compose.foundation.lazy.rememberLazyListState(first)
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), state = position) {
-                    items(s.months.size) { i ->
-                        JournalStrip(s.months[i].row, i == index, big) {
-                            all = false
-                            onSelect(s.months[i].ym)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (!big) JournalHead()
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (i in range) {
-            if (!big || i == index) JournalStrip(s.months[i].row, i == index, big) { onSelect(s.months[i].ym) }
-        }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        KitButton("Все месяцы", Modifier.weight(1f).testTag("journal-months"), small = true, secondary = true) { all = true }
-        KitButton(if (changes) "Свернуть" else "Изменить месяц", Modifier.weight(1f).testTag("journal-edit"), small = true) { showChanges() }
-    }
-}
-
-@Composable
-private fun JournalHead() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        for ((i, title) in listOf("Месяц", "На жизнь", "Изменение", "На конец").withIndex()) {
-            KitText(title, Modifier.weight(if (i == 0) 0.8f else 1f), color = Kit.Muted, size = KitType.Small,
-                align = if (i == 0) TextAlign.Start else TextAlign.End)
-        }
-    }
-}
-
-@Composable
-private fun JournalStrip(r: FinanceMonthRow, active: Boolean, big: Boolean, choose: () -> Unit) {
-    val ink = if (active) Kit.PeriodText else Kit.Text
-    val label = monthTitle(r.ym.m).take(3).replaceFirstChar { it.uppercase() } + " " + r.ym.y.toString().takeLast(2)
-    val line = Modifier.fillMaxWidth().heightIn(min = 44.dp)
-        .background(if (active) Kit.PeriodBg else Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))
-        .testTag("journal-row-" + r.ym).clickable(onClick = choose).padding(8.dp)
-    if (big) {
-        Column(line) {
-            KitText(monthTitle(r.ym.m) + " " + r.ym.y, color = ink, weight = FontWeight.SemiBold)
-            KitText("На жизнь " + rubAmount(r.cap), color = ink)
-            KitText("Изменение " + rubAmount(r.delta), color = ink)
-            KitText("На конец " + rubAmount(r.closing), color = ink)
-        }
-    } else Row(line, verticalAlignment = Alignment.CenterVertically) {
-        KitText(label, Modifier.weight(0.8f), color = ink, size = KitType.Body)
-        for ((column, value) in listOf(r.cap, r.delta, r.closing).withIndex()) {
-            val text = (if (column == 1 && value.v > 0) "+" else "") + rubRoundText(value)
-            KitText(text, Modifier.weight(1f), color = if (!active && value.v < 0L) Kit.Warn else ink,
-                size = if (text.length > 9) KitType.Small else KitType.Body,
-                weight = if (active) FontWeight.SemiBold else FontWeight.Normal, align = TextAlign.End)
-        }
-    }
-}
-
-@Composable
 private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
     val month = snapshot.months[index]
     val r = month.row
@@ -344,8 +286,11 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
     val j = month.journal
     var details by remember(month.ym) { mutableStateOf(false) }
     com.wolfpaw.consigliere.ui.kit.OverviewPanel("На конец месяца", rubAmount(r.closing),
-        "На начало " + rubAmount(r.opening) + "  ·  Изменение " +
-            (if (r.delta.v > 0) "+" else "") + rubAmount(r.delta), r.closing.v < 0L)
+        "На начало " + rubAmount(r.opening) + when {
+            r.delta.v > 0L -> " · За месяц прибавится " + rubAmount(r.delta)
+            r.delta.v < 0L -> " · За месяц убудет " + rubAmount(-r.delta)
+            else -> " · Остаток не изменится"
+        }, r.closing.v < 0L)
     KitCard {
         JournalLine("Доходы", r.income)
         JournalLine("Платежи", r.payments)

@@ -56,10 +56,10 @@ internal sealed interface WarnCard {
     }
 
     /** Отложенное в минусе: обязательные платежи и желаемое отложить больше, чем есть. */
-    data class SetAside(val need: Kop) : WarnCard {
-        override val title: String get() = "Отложить в минусе"
-        override val value: String get() = "нужно отложить " + rubText(Kop(-need.v)) + "\u00A0₽"
-        override val talk: String get() = "Отложенное в минусе. Показать расчёт"
+    data class EndShortage(val missing: Kop) : WarnCard {
+        override val title get() = "К концу месяца не хватит"
+        override val value get() = rubAmount(missing)
+        override val talk get() = "$title $value. Открыть расчёт"
     }
 
     /** Свободные траты месяца ниже минимального остатка на жизнь (решение владельца 18.12, B-614). */
@@ -104,12 +104,10 @@ internal sealed interface WarnCard {
  * [fundedAccounts] это счета, которым план приносит деньги: доход или перевод ([Engine.fundedAccounts]).
  * Счёт вне этого множества получает карточку «платежи без прихода» вместо минуса.
  * [payByAccount] это обязательные платежи месяца по счетам: число для такой карточки.
- * [ownMoney] это свои деньги на сегодня ([MoneyView.ownMoney]): ими решается, попадёт ли
- * отложенное в ленту. Минус, который они покрывают, делом не считается (`B-527`).
+ * Дефицит считается по прогнозу закрытия месяца.
  */
 internal fun warnCards(
-    setAside: Kop,
-    ownMoney: Kop,
+    closing: Kop,
     shorts: List<AccountShort>,
     fundedAccounts: Set<AccountId>,
     payByAccount: Map<AccountId, Kop>,
@@ -126,7 +124,7 @@ internal fun warnCards(
     grace.forEach { add(WarnCard.Grace(it)) }
     // Согласие на автоматический минимальный платёж: карточка стоит в том же блоке предупреждений.
     cardConsents.forEach { add(WarnCard.CardMin(it)) }
-    if (setAsideWarns(setAside, ownMoney)) add(WarnCard.SetAside(setAside))
+    if (closing.v < 0L) add(WarnCard.EndShortage(-closing))
     if (!unbound.empty) add(WarnCard.Unbound(unbound))
     // Ответ владельца 05.12, пункт 6В: платежи без прихода стоят в ленте предупреждений последними,
     // а не первой карточкой главного. Срочное дело месяца важнее напоминания о переводе.
