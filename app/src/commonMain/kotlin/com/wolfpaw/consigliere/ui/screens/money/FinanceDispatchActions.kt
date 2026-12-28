@@ -219,8 +219,8 @@ internal object FinanceDispatchActions {
         date = option.date,
         deadline = option.deadline,
         dateText = "поступление " + dateText(option.date) + ", срок " + dateText(option.deadline),
-        detailText = "Доход приходит на этот счёт. Нужда без него: " +
-            rubAmount(option.needByDeadline) + ". " + option.reason,
+        detailText = "Оставьте " + rubAmount(option.needByDeadline) +
+            " на этом счёте для предстоящих списаний. Перевод не нужен.",
         tone = FinanceActionTone.NEUTRAL,
         accountId = option.recipientId,
     )

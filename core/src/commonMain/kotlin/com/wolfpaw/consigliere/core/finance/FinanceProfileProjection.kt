@@ -439,8 +439,14 @@ internal fun projectFinance(
     // Инструменты и портфели это прогноз доходности поверх счетов, а не движения денег:
     // капитал и свободные деньги считают счета один раз, портфель в снимке не задваивается.
     // Сумму портфеля экран берёт из тех же счетов снимка.
-    val observations: List<Observation> = profile.observations
-    for (o in observations) {
+    // В журнале граница остатка всегда на начало дня. Остаток после списаний D
+    // относится к границе D+1, сама разница сверки принадлежит дню D.
+    val observations = profile.observations.map { it.forLedger() }
+    val closingDays = profile.observations.filter { it.afterPayments }
+        .mapTo(mutableSetOf()) { it.date.plusDays(1L) }
+    val morningDays = profile.observations.filterNot { it.afterPayments }.mapTo(mutableSetOf()) { it.date }
+    val closingOnly = closingDays - morningDays
+    for (o in profile.observations) {
         if (o.date < firstDate || o.date > asOf) {
             gap(FinanceGapCode.OBSERVATION_OUT_OF_SLICE, "наблюдение ${o.id.v}: дата ${o.date}")
         }
@@ -1098,10 +1104,13 @@ internal fun projectFinance(
         }
         checkpoint.copy(lines = checkpoint.lines + missing)
     }
-    val checks = FinanceLedger.reconcile(freeMoves, comparableChecks)
+    val checks = FinanceLedger.reconcile(freeMoves, comparableChecks).map { row ->
+        if (row.date in closingOnly) row.copy(date = row.date.plusDays(-1L), afterPayments = true)
+        else row
+    }
 
     for (row in checks) {
-        if (row.diff.v > 0L && row.date != walkStart.first) {
+        if (row.diff.v > 0L && (row.afterPayments || row.date != walkStart.first)) {
             val date = row.date
             if (date.ym >= walkStart) {
                 entries += FinanceCalendarEntry(date, row.diff, "financecheck:$date", date.ym, "Разница сверки")
@@ -1131,7 +1140,7 @@ internal fun projectFinance(
     for (op in manual) addSpent(op.date, op.budget.v)
     for ((date, amount) in cardResult.spentByDate) addSpent(date, amount.v)
     for (row in checks) {
-        if (row.diff.v < 0L && row.date != walkStart.first) addSpent(row.date, -row.diff.v)
+        if (row.diff.v < 0L && (row.afterPayments || row.date != walkStart.first)) addSpent(row.date, -row.diff.v)
     }
     val spent = HashMap<YearMonth, Long>()
     for ((date, amount) in spentDate) spent[date.ym] = (spent[date.ym] ?: 0L) + amount
@@ -1318,3 +1327,7 @@ internal fun projectFinance(
         capitalOwn = capitalOwn,
     )
 }
+
+/** Временная граница для расчёта. Исходная дата наблюдения остаётся в профиле. */
+internal fun Observation.forLedger(): Observation =
+    if (afterPayments) copy(date = date.plusDays(1L), afterPayments = false) else this

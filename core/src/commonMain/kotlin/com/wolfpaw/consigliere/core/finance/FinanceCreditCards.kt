@@ -427,6 +427,7 @@ internal fun profileCreditCards(
         }
         val latestObservations = profile.observations
             .filter { it.account == a.id }
+            .map { it.forLedger() }
             .sortedWith(observationOrder)
             .associateBy { it.date }
             .values
@@ -437,7 +438,6 @@ internal fun profileCreditCards(
         // ставка округлится дважды и одно открытие приложения изменит будущий платёж.
         val viewAt = asOf.plusDays(1L)
         for (ev in evs) boundarySet += ev.date
-        for (o in latestObservations) boundarySet += o.date
         val minimumDates = HashSet<Date>()
         var month = planStart
         while (month <= calcLast.next()) {
@@ -480,6 +480,10 @@ internal fun profileCreditCards(
                 dueAt.getOrPut(d) { ArrayList() } += CardMinDue(d, null, false)
             }
         }
+        val closeIds = profile.observations.filter { it.afterPayments }.mapTo(mutableSetOf()) { it.id }
+        val unchanged = mutableSetOf<Date>()
+        val regularDates = boundarySet.toSet()
+        for (o in latestObservations) boundarySet += o.date
         val boundaries = boundarySet.filter { it >= planStart.first }.sorted()
         val eventsAt = evs.groupBy { it.date }
         val observationsAtStart = latestObservations.associateBy { it.date }
@@ -515,6 +519,20 @@ internal fun profileCreditCards(
                 val view = FinanceCredit.accrue(state, viewAt)
                 if (view.unknown == null) stateAt[viewAt] = view.state
             }
+            // Подтверждение уже показанных цифр не разбивает начисление процентов
+            // на два отрезка и не подменяет сумму выписки новым телом долга.
+            val closing = observationsAtStart[boundary]
+            if (closing != null && closing.id in closeIds) {
+                val preview = FinanceCredit.accrue(state, boundary)
+                if (preview.unknown == null && closing.balance == preview.state.own &&
+                    closing.debt == FinanceCredit.totalDebt(preview.state)) {
+                    unchanged += boundary
+                    if (boundary !in regularDates) {
+                        stateAt[boundary] = preview.state
+                        continue
+                    }
+                }
+            }
             if (boundary > state.asOf) {
                 val before = state
                 val accrued = FinanceCredit.accrue(state, boundary)
@@ -534,7 +552,7 @@ internal fun profileCreditCards(
                 }
             }
             if (failed) break
-            val observed = observationsAtStart[boundary]
+            val observed = observationsAtStart[boundary]?.takeUnless { boundary in unchanged }
             if (observed != null) {
                 if (observed.balance.v < 0L) {
                     gap(
@@ -596,7 +614,7 @@ internal fun profileCreditCards(
                 // При сверке без выписки банк сообщает более свежую базу долга.
                 // Если уже было погашение, нельзя одновременно уменьшить базу и вычесть его.
                 val baseDay = if (bank != null || evs.any { it.kind == FinanceCardEventKind.PAYMENT && it.date in from..boundary })
-                    from else latestObservations.lastOrNull { it.date in from..boundary }?.date ?: from
+                    from else latestObservations.lastOrNull { it.date !in unchanged && it.date in from..boundary }?.date ?: from
                 val opening = stateAt[baseDay] ?: state
                 val principal = opening.groups.filter { it.kind != FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
                 val interest = state.groups.filter { it.kind == FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
@@ -784,8 +802,8 @@ internal fun profileCreditCards(
             val actual = minOf(paid - released, routedById.getValue(item.id)).coerceAtLeast(0L)
             routed[item.date.ym] = (routed[item.date.ym] ?: 0L) + actual
         }
-        val at = beforeEstimate?.let { FinanceCredit.accrue(it, asOf.plusDays(1L)).state }
-            ?: stateAt[asOf.plusDays(1L)]
+        val at = if (viewAt in observationsAtStart) stateAt[viewAt] else
+            beforeEstimate?.let { FinanceCredit.accrue(it, viewAt).state } ?: stateAt[viewAt]
         if (at == null) {
             gap(FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE, "карта $key: нет состояния на конец дня $asOf")
             continue

@@ -35,6 +35,7 @@ data class FinanceCheckRow(
     val moves: Kop,
     val closing: Kop,
     val diff: Kop,
+    val afterPayments: Boolean = false,
 )
 
 /** Свои деньги и долг всех счетов на начало дня [day]. */

@@ -97,13 +97,23 @@ fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
 
             val row = openRow
             if (row == null) {
+                val current = state.financeSnapshot?.months?.firstOrNull { it.ym == ym }
+                if (current != null && ym == state.asOf.ym) KitCard {
+                    KitTitle("Бюджет на жизнь")
+                    KitRow("Учтено в журнале", value = rubText(current.row.used) + " ₽")
+                    KitRow("Из них по сверкам", value = rubText(
+                        com.wolfpaw.consigliere.core.finance.FinanceLedger.spentByChecks(
+                            state.financeSnapshot?.checks.orEmpty().filter { it.date.ym == ym })) + " ₽")
+                    KitLabel("В журнал входят также расходы без отдельных записей и запланированные покупки.")
+                }
                 KitCard {
-                    KitTitle("Факт: итого за " + monthTitle(ym.m))
-                    KitLabel("Только записанные траты месяца, без плана и будущих дат.")
-                    KitRow("Записано расходов", value = rubText(report.total) + "\u00A0₽", valueColor = Kit.Text)
-                    KitLabel(
-                        "Траты " + rubText(report.spent) + "\u00A0₽, возвраты " + rubText(report.refunded) + "\u00A0₽.",
-                    )
+                    KitTitle("Записи за " + monthTitle(ym.m))
+                    KitRow("Записано расходов", value = rubText(report.total) + " ₽", valueColor = Kit.Text)
+                    if (report.spent.v == 0L && report.refunded.v == 0L) {
+                        KitLabel("Покупок по категориям нет. Чтобы вести бюджет, записывать каждую трату не нужно.")
+                    } else {
+                        KitLabel("Траты " + rubText(report.spent) + " ₽, возвраты " + rubText(report.refunded) + " ₽.")
+                    }
                 }
 
                 // Сравнение лежит сразу под итогом: сначала «сколько в этом месяце»,

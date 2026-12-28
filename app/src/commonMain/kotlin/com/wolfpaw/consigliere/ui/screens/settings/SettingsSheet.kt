@@ -210,7 +210,7 @@ fun SettingsSheet(
             }
 
             KitCard {
-                KitRow("Налоги и инфляция", expanded = economicsOpen, onClick = { toggle("economics") },
+                KitRow("Налоги, вычет и инфляция", expanded = economicsOpen, onClick = { toggle("economics") },
                     modifier = Modifier.testTag("settings-economics"))
                 KitRow("Обучение и виджет", expanded = panel == "help", onClick = { toggle("help") })
             }
@@ -264,7 +264,7 @@ fun SettingsSheet(
                             description = "Вернуть ставку версии",
                         ) {
                             state.edit { p -> p.copy(keyRateBp = null) }
-                            note = "Работает ставка версии"
+                            note = "Восстановлена исходная ставка"
                         }
                     }
 
@@ -385,7 +385,7 @@ fun SettingsSheet(
                             description = "Вернуть число версии",
                         ) {
                             state.edit { p -> p.copy(inflationBp = null) }
-                            note = "Работает инфляция версии"
+                            note = "Восстановлен исходный прогноз инфляции"
                         }
                     }
                 }
@@ -686,11 +686,11 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
         val timeline = p.alignTimeline()
         val chosen = timeline.lastOrNull()?.align
         val choiceFrom = timeline.lastOrNull()?.from
-        KitTitle("Выравнивать деньги")
+        KitTitle("Бюджет на жизнь")
         ChoiceChips(
             options = listOf(true, false),
             selected = chosen ?: true,
-            label = { value -> if (value) "Выравнивать" else "По месяцам" },
+            label = { value -> if (value) "Сгладить доходы" else "По месяцам" },
             tag = { value -> if (value) "settings-align-money-yes" else "settings-align-money-no" },
         ) { value ->
             // Дата выбора записывается в профиль: переход на другой месяц не передвинет границу
@@ -720,6 +720,6 @@ private fun LevelCard(state: AppState, onLevel: () -> Unit, onRemainder: () -> U
             onClick = onRemainder,
         )
         KitLabel(remainderHint(p.remainderPolicy, financeRemainderReason(p), p.prepayDay))
-        KitLabel("Что закреплено, свободные траты или сумма на цели, решает карточка «Деньги месяца» в «Целях».")
+        KitLabel("Чтобы задать сумму на жизнь или на цели, откройте «Цели» и нажмите «Изменить распределение».")
     }
 }

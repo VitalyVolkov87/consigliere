@@ -201,7 +201,7 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
     val left = now.left(index) + viaCard
     val closedResult = now.partResult(index)
     MoneyRow("какие дни", partLabel(part), tag = "explain-part-date")
-    MoneyRow("можно потратить на период", rubText(part.allotted) + " ₽", tag = "explain-part-allotted")
+    MoneyRow("первоначально на период", rubAmount(part.allotted), tag = "explain-part-allotted")
     MoneyRow("записано трат", rubText(itemized) + " ₽", tag = "explain-part-itemized")
     if (viaCard.v > 0L) {
         MoneyRow("из остатка на покупки с карты", rubAmount(viaCard), tag = "explain-part-card")
@@ -227,13 +227,14 @@ fun PartExplain(now: MoneyView, index: Int, onClose: () -> Unit = {}) {
             valueColor = if (left.v < 0) Kit.Danger else Kit.Text,
         )
     }
-    Text(
-        "Сумма на период это доля общей суммы на месяц по числу дней периода. Записанные траты её не меняют: " +
-            "они показывают, сколько уже израсходовано. Запланированные траты месяца уменьшают этот лимит заранее: " +
-            "и разовые траты из плана, и траты, записанные на будущий день.",
-        color = Kit.Muted,
-        fontSize = KitType.Small.sp,
-    )
+    if (!now.closed(index) && now.containsToday(index) && now.monthLeft.v < (part.allotted - now.spent(index)).v) {
+        Text("С учётом предыдущих периодов на месяц осталось " + rubAmount(now.monthLeft + viaCard) +
+            ". Текущая сумма ограничена этим остатком и платежами до следующего поступления.",
+            color = Kit.Muted, fontSize = KitType.Small.sp)
+    } else {
+        Text("Остаток учитывает сверки, записанные покупки и траты по плану. Один и тот же расход учитывается один раз.",
+            color = Kit.Muted, fontSize = KitType.Small.sp)
+    }
 }
 
 
@@ -253,12 +254,12 @@ fun MonthExplain(state: AppState, month: MonthBudget, onClose: () -> Unit = {}) 
         )
     }
     MoneyRow("уйдёт по обязательствам", rubText(month.obligationSum) + "\u00A0₽", tag = "explain-month-out", valueColor = Kit.Warn)
-    MoneyRow("остаток месяца", rubText(month.remainder) + "\u00A0₽", tag = "explain-month-remainder")
+    MoneyRow("после платежей, без начального остатка", rubText(month.remainder) + "\u00A0₽", tag = "explain-month-remainder")
     MoneyRow("сумма на жизнь", rubText(month.level) + "\u00A0₽", tag = "explain-month-life")
     MoneyRow("деньги на конец месяца", rubText(month.moneyEnd) + "\u00A0₽", tag = "explain-month-end")
     Text(
-        "Сумма на жизнь одна на весь месяц: столько можно тратить каждый месяц, чтобы денег хватило " +
-            "до последнего платежа. Если тратить больше, в одном из будущих месяцев денег не хватит.",
+        "Прогноз на конец месяца предполагает, что оставшийся бюджет на жизнь будет потрачен. " +
+            "Следующий месяц начнётся с этого остатка.",
         color = Kit.Muted,
         fontSize = KitType.Small.sp,
     )

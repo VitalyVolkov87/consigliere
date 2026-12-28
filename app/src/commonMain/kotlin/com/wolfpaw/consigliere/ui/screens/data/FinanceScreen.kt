@@ -45,73 +45,60 @@ fun FinanceScreen(state: AppState, onClose: () -> Unit) {
             Modifier.fillMaxWidth().testTag("finance-screen"),
             verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
         ) {
-            KitLabel(
-                "Расчёт по ТЗ 2.0 от 21 декабря 2026: предел месяца, расход по сверкам, доли и конец " +
-                    "месяца. Экран читает один снимок расчёта на дату и ничего не пересчитывает.",
-            )
             if (snapshot == null || model == null) {
                 KitCard {
                     KitTitle("Расчёт месяца")
-                    KitLabel(
-                        "Расчёт неполный: в профиле есть данные, которых чистый расчёт пока не знает, " +
-                            "или не хватает среза. Числа не показываются, пока причина не устранена.",
-                    )
-                    snapshot?.gaps?.forEach { gap ->
-                        KitLabel(if (gap.detail.isNotBlank()) gap.detail else gap.code.name)
-                    }
+                    KitLabel("Не удалось определить остаток. На вкладке «Деньги» можно проверить данные и открыть нужный счёт.")
                 }
                 return@Column
             }
+            com.wolfpaw.consigliere.ui.kit.OverviewPanel(
+                (if (model.over.v > 0) "Перерасход" else "Осталось на жизнь") + " · " + monthLabel(model.month),
+                rub(if (model.over.v > 0) model.over else model.left),
+                "Бюджет " + rub(model.cap) + " · учтено " + rub(model.used),
+                negative = model.over.v > 0,
+            )
             KitCard {
-                KitTitle(monthLabel(model.month))
-                KitRow("Лимит свободных трат", Modifier.testTag("finance-cap"), value = rub(model.cap))
-                KitRow("Учтено по сверкам", Modifier.testTag("finance-spent"), value = rub(model.spentByChecks))
-                KitRow("Покупки в плане", Modifier.testTag("finance-buy"), value = rub(model.purchases))
-                KitRow("Занято всего", Modifier.testTag("finance-used"), value = rub(model.used))
+                KitTitle("Как получился остаток")
+                KitRow("Выделено на месяц", Modifier.testTag("finance-cap"), value = rub(model.cap))
+                KitRow("Учтено", Modifier.testTag("finance-used"), value = rub(model.used))
                 if (model.over.v > 0L) {
-                    KitRow("Превышение", Modifier.testTag("finance-over"), value = rub(model.over), valueColor = Kit.Danger)
+                    KitRow("Сверх бюджета", Modifier.testTag("finance-over"), value = rub(model.over), valueColor = Kit.Danger)
                 } else {
                     KitRow("Осталось", Modifier.testTag("finance-left"), value = rub(model.left))
                 }
-                KitRow("Конец месяца по плану", Modifier.testTag("finance-closing"), value = rub(model.closing))
-                model.nextCap?.let { next ->
-                    KitRow("Лимит следующего месяца", Modifier.testTag("finance-next-cap"), value = rub(next))
-                }
-                KitLabel(
-                    "На начало месяца: ${rub(model.opening)}. Траты без плановых покупок: ${rub(model.spentOther)}. " +
-                        "Расход без категории относится к месяцу среза, который его нашёл: он уже в сверках. " +
-                        "Разницы прошлых месяцев уже сидят в остатке на начало.",
-                )
+                if (model.spentByChecks.v > 0) KitRow("Расходы по сверкам", Modifier.testTag("finance-spent"),
+                    value = rub(model.spentByChecks))
+                if (model.purchases.v > 0) KitRow("Покупки в плане", Modifier.testTag("finance-buy"),
+                    value = rub(model.purchases))
+                KitLabel("Покупки и расходы по сверкам уже учтены в бюджете. Повторно вычитать их не нужно.")
             }
             KitCard {
-                KitTitle("Сверки в календаре")
-                if (model.checks.isEmpty()) {
-                    KitLabel("Срезов, между которыми есть интервал, пока мало: расчёт идёт по календарю без поправок.")
-                } else {
-                    for (row in model.checks) {
-                        KitRow(
-                            "${dateText(row.date)}: движение ${rub(row.moves)}",
-                            value = rub(row.diff),
-                            valueColor = if (row.diff.v < 0L) Kit.Danger else Kit.Text,
-                        )
+                KitTitle("Остаток на счетах")
+                KitRow("На начало месяца", value = rub(model.opening))
+                KitRow("На конец по плану", Modifier.testTag("finance-closing"), value = rub(model.closing))
+                model.nextCap?.let { next ->
+                    KitRow("Бюджет следующего месяца", Modifier.testTag("finance-next-cap"), value = rub(next))
+                }
+                KitLabel("Остаток перейдёт в следующий месяц. Часть этих денег нужна для будущих платежей.")
+            }
+            com.wolfpaw.consigliere.ui.kit.RevealSection("Последние сверки", "finance-checks") {
+                if (model.checks.isEmpty()) KitLabel("Когда появятся две сверки, здесь будет разница между планом и фактом.")
+                else {
+                    KitLabel("Минус означает, что фактический остаток меньше расчётного. Плюс означает, что денег больше.")
+                    for (row in model.checks.sortedByDescending { it.date }.take(12)) {
+                        KitRow(dateText(row.date),
+                            value = (if (row.diff.v > 0) "+" else "") + rub(row.diff),
+                            valueColor = if (row.diff.v < 0L) Kit.Warn else Kit.Text)
                     }
                 }
-                KitLabel("Всего срезов: ${model.checks.size}. Это все интервалы, которые покрывает календарь расчёта.")
             }
-            KitCard {
-                KitTitle("Цепочка месяцев")
+            com.wolfpaw.consigliere.ui.kit.RevealSection("Прогноз по месяцам", "finance-months") {
                 for (row in model.chain) {
-                    KitRow(
-                        "${row.ym.m.toString().padStart(2, '0')}.${row.ym.y}",
-                        value = "лимит ${rub(row.cap)}, конец ${rub(row.closing)}",
-                    )
+                    KitRow(monthLabel(row.ym),
+                        value = "На жизнь " + rub(row.cap) + " · на конец " + rub(row.closing), wide = true)
                 }
-                KitLabel(
-                    "В следующих месяцах предполагается расходование всего предела месяца. " +
-                        "Покупка занимает лимит своего месяца сразу, а деньги уходят по её дате.",
-                )
             }
-            KitLabel("Экран только читает снимок профиля и ничего не пересчитывает.")
         }
     }
 }

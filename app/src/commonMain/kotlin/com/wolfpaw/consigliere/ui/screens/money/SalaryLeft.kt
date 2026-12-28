@@ -9,7 +9,7 @@ import com.wolfpaw.consigliere.ui.kit.rubText
  */
 internal fun spendableTitle(s: Spendable): String =
     when {
-        s.isBorrowing -> "Можно перехватить до " + dayMonth(s.until)
+        s.isBorrowing -> "Можно занять до " + dayMonth(s.until)
         s.isShort -> "До " + dayMonth(s.until) + " не хватает"
         else -> "Можно потратить до " + dayMonth(s.until)
     }
@@ -24,7 +24,7 @@ internal fun spendableAmount(s: Spendable): String =
 internal fun spendAfterLine(s: Spendable, spend: Kop): String {
     val left = s.headline.v - spend.v
     return if (left >= 0L) {
-        "После траты можно " + (if (s.isBorrowing) "перехватить" else "потратить") +
+        "После траты можно " + (if (s.isBorrowing) "занять" else "потратить") +
             " до " + dayMonth(s.until) + ": " + rubText(Kop(left)) + "\u00A0₽"
     } else {
         val missing = if (s.isShort && !s.isBorrowing) s.shortfall.v + spend.v else -left
@@ -50,7 +50,7 @@ internal fun spendOverAvailableWarning(s: Spendable, spend: Kop): String? {
 /** Текст предупреждения о перехвате или нехватке; null значит предупреждать не о чем. */
 internal fun spendableWarningText(s: Spendable): String? = when {
     s.isBorrowing -> {
-        val repay = s.repayBy?.let { " Вернуть до " + dayMonth(it) + " из жирного периода." }.orEmpty()
+        val repay = s.repayBy?.let { " Вернуть до " + dayMonth(it) + "." }.orEmpty()
         "После обязательных платежей на жизнь не остаётся. Перехват с кредитки: " +
             rubText(s.borrow) + "\u00A0₽ до " + dayMonth(s.until) + "." + repay +
             " Это долг, а не свободные деньги."
@@ -61,7 +61,7 @@ internal fun spendableWarningText(s: Spendable): String? = when {
     }
     s.available.v <= 0L -> {
         "После обязательных платежей на жизнь не остаётся. Перехватить с кредитки нельзя: " +
-            "нет доступного лимита или жирного периода для возврата."
+            "не хватает лимита или денег на возврат долга."
     }
     else -> null
 }

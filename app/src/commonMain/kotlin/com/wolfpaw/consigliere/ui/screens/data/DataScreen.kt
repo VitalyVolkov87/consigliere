@@ -6,6 +6,7 @@ import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.MenuLine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import com.wolfpaw.consigliere.core.finance.movesDebit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -101,15 +102,23 @@ private fun DataSettingsScreen(
 ) {
     // Уровень «Назад» ставит сам лист настроек: второй такой же закрывал бы два уровня за раз.
     var settings by remember { mutableStateOf(false) }
+    var budgetPage by remember { mutableStateOf<Section?>(null) }
+    val page = budgetPage
+    if (page != null) {
+        NestedScreen {
+            SectionView(state, page, { budgetPage = null }, onOpen)
+        }
+        return
+    }
     if (settings) {
-            SettingsSheet(
-                state = state,
-                onClose = { settings = false },
-                onLevel = { onOpen(Section.LEVEL) },
-                onRemainder = { onOpen(Section.REMAINDER) },
-                onFinance = { onOpen(Section.Finance) },
-                showHeader = true,
-            )
+        SettingsSheet(
+            state = state,
+            onClose = { settings = false },
+            onLevel = { budgetPage = Section.LEVEL },
+            onRemainder = { budgetPage = Section.REMAINDER },
+            onFinance = { budgetPage = Section.Finance },
+            showHeader = true,
+        )
         return
     }
     BackLevel(NavLevelKind.SCREEN, onClose)
@@ -411,12 +420,21 @@ private fun LoansCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                 }) {
                     val left = model?.loanBalance(l.id)
                     val payment = model?.loanPayment(l.id)
+                    val due = snapshot?.loanSchedule?.asSequence()?.filter { it.loanId == l.id }
+                        ?.flatMap { it.debits.asSequence() }?.filter { !it.early && it.date >= state.asOf && it.amount.v > 0L }
+                        ?.minByOrNull { it.date }
+                    val whenDue = if (due == null) "" else "\n" +
+                        (if (due.date == state.asOf) "Сегодня" else dateText(due.date)) + " · " +
+                        rubText(due.amount) + " ₽"
+                    val rule = if (l.movesDebit) "Перенос на рабочий день" else "Без переноса"
                     val leftWords = if (left != null) " · остаток ${rubText(left)}\u00A0₽" else ""
                     KitRow(
                         l.name,
                         // Платёж из снимка: у дифференцированного это строка графика, а не поле профиля.
                         value = if (payment != null) {
-                            rubText(payment) + "\u00A0₽ за месяц" + leftWords
+                            if (left != null && left.v == 0L && due == null) "Погашен"
+                            else if (due != null) "Долг " + rubText(left ?: l.balance) + " ₽" + whenDue + "\n" + rule
+                            else rubText(payment) + "\u00A0₽ за месяц" + leftWords
                         } else {
                             "сумма не рассчитана"
                         },
@@ -546,7 +564,7 @@ private fun CurrenciesCard(state: AppState, p: Profile, open: (Section) -> Unit)
 @Composable
 private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     KitCard {
-        KitTitle("Постоянные расходы")
+        KitTitle("Платежи и переводы по расписанию")
         val ids = p.seriesIdsInDisplayOrder()
         if (ids.isEmpty()) {
             KitLabel("нет · траты и доходы по расписанию")
@@ -561,7 +579,12 @@ private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
             val idStrings = shown.map { it.first.v }
             shown.forEachIndexed { index, pair ->
                 val (id, version) = pair
-                val title = version.note.ifBlank { "Повтор" }
+                val title = when (version.kind) {
+                    com.wolfpaw.consigliere.core.model.OpKind.TRANSFER ->
+                        if (version.note.isBlank() || version.note.trim().equals("Доход", ignoreCase = true)) "Перевод"
+                        else "Перевод · " + version.note
+                    else -> version.note.ifBlank { "Повтор" }
+                }
                 key(id.v) {
                     DragRow(title, index, "display-handle-series-" + index, onMove = { delta ->
                         reorderDisplayList(state, DisplayList.SERIES, idStrings, index, delta)
@@ -583,7 +606,7 @@ private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                 }
             }
         }
-        KitLabel("Вхождение траты показывает, на что потрачено, доход приносит деньги. Нажатие открывает серию.")
+        if (ids.isNotEmpty()) KitLabel("Нажмите на строку, чтобы изменить сумму или пропустить дату.")
     }
 }
 

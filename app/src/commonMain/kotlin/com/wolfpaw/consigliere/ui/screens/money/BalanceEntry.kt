@@ -138,12 +138,12 @@ internal fun balanceRows(
     // У карты спрашивают не долг, а доступный остаток: лимит минус долг (слова владельца 10.12).
     // Переплата сверх лимита входит в доступный остаток и даёт значение больше лимита.
     val estimate = if (card) {
-        Kop(limit.v - (est?.debt ?: acc.debt).v)
+        Kop(limit.v - (est?.debt ?: acc.debt).v + (est?.balance ?: acc.balance).v)
     } else {
         est?.balance ?: acc.balance
     }
     val prefill = when {
-        seen == null -> estimate
+        est != null || seen == null -> estimate
         card -> Kop(seen.balance.v + limit.v - seen.debt.v)
         else -> seen.balance
     }
@@ -284,6 +284,7 @@ internal fun observationsForAll(
             balance = own,
             debt = debt,
             recordedAt = on,
+            afterPayments = true,
         )
     } else {
         Observation(
@@ -293,6 +294,7 @@ internal fun observationsForAll(
             balance = main ?: row.prefill,
             debt = Kop(0),
             recordedAt = on,
+            afterPayments = true,
         )
     }
 }

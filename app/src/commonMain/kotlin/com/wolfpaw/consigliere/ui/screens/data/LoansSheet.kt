@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.finance.movesDebit
+import com.wolfpaw.consigliere.core.finance.loanWorkdayDefault
+import com.wolfpaw.consigliere.core.finance.loanDebitDate
 import com.wolfpaw.consigliere.core.finance.financeLoanPayments
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
@@ -102,8 +105,10 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
                 profile.oneOffs.count { it.kind == OneOffKind.PREPAY && it.loan == current.id }
             },
             onClose = {
-                adding = false
-                editing = null
+                if (openId != null) onClose() else {
+                    adding = false
+                    editing = null
+                }
             },
         )
         return
@@ -165,7 +170,8 @@ private fun LoanCard(loan: Loan, asOf: Date, numbers: LoanSheetNumbers?, account
             Modifier.testTag("loan-rest-" + loan.id.v),
             value = if (left == null) "сумма не рассчитана" else rubText(left) + "\u00A0₽",
         )
-        KitLabel(bpText(rate) + "% годовых · по договору " + loan.day + " числа")
+        KitLabel(bpText(rate) + "% годовых · по договору " + loan.dayOn(asOf) + " числа")
+        KitLabel(if (loan.movesDebit) "В выходной перенос на рабочий день" else "Списание и в выходные")
         if (numbers != null) {
             KitRow("Платежи за месяц", value = rubText(numbers.payment) + "\u00A0₽")
             if (numbers.dates.isNotEmpty()) KitLabel("Списание " + numbers.dates.joinToString(", ") { dateText(it) })
@@ -253,7 +259,7 @@ private fun LoanForm(
         mutableStateOf(loan?.prepayMinimum?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "")
     }
     var accountId by remember(key) { mutableStateOf<AccountId?>(loan?.account) }
-    var issuedText by remember(key) { mutableStateOf(loan?.issuedOn?.let { dateText(it) } ?: dateText(state.asOf)) }
+    var issuedText by remember(key) { mutableStateOf(loan?.issuedOn?.let { dateText(it) } ?: if (isNew) dateText(state.asOf) else "") }
     var amountText by remember(key) { mutableStateOf(loan?.amount?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var closedText by remember(key) { mutableStateOf(loan?.closedOn?.let { dateText(it) } ?: "") }
     var accountProblem by remember(key) { mutableStateOf<String?>(null) }
@@ -286,7 +292,7 @@ private fun LoanForm(
     val savedGraceMonths = loan?.graceMonths ?: 0
     val typedTerm = termText.trim().toIntOrNull()?.coerceIn(0, 600) ?: 0
     val hint = remember(
-        balanceText, rateText, paymentText, termText, dayText, kind, state.asOf,
+        balanceText, rateText, paymentText, termText, dayText, kind, state.asOf, workday, name,
         savedSkips, savedGraceFrom, savedGraceMonths, loan?.startsOn,
     ) {
         val rest = parseRubText(balanceText)
@@ -297,6 +303,7 @@ private fun LoanForm(
             payoffHint(
                 rest, bp, pay, day, state.asOf.ym, savedSkips, kind, typedTerm,
                 savedGraceFrom, savedGraceMonths, startsOn = loan?.startsOn,
+                moveOnWeekend = workday ?: loanWorkdayDefault(name),
             )
         } else {
             null
@@ -371,12 +378,12 @@ private fun LoanForm(
             error = "Минимальная досрочка не читается."
             return
         }
-        if (issuedText.isBlank()) {
+        if (issuedText.isBlank() && (isNew || old?.issuedOn != null)) {
             error = "Введите дату начала кредита: с неё считается график."
             return
         }
-        val issued = parseDateText(issuedText)
-        if (issued == null) {
+        val issued = if (issuedText.isBlank()) null else parseDateText(issuedText)
+        if (issued == null && issuedText.isNotBlank()) {
             error = "Дата начала кредита не распознана. Пишите так: 21.11.2026."
             return
         }
@@ -385,7 +392,7 @@ private fun LoanForm(
             error = "Дата окончания не распознана. Пишите так: 21.11.2026."
             return
         }
-        if (closed != null && closed <= issued) {
+        if (closed != null && issued != null && closed <= issued) {
             error = "Дата окончания раньше даты выдачи. Проверьте даты."
             return
         }
@@ -450,12 +457,16 @@ private fun LoanForm(
             return
         }
         val saved = if (kind == PaymentKind.DIFFERENTIATED) built.copy(payment = pay) else built
-        state.edit { p ->
+        val outcome = state.edit { p ->
             if (old == null) {
                 p.copy(loans = p.loans + saved)
             } else {
                 p.copy(loans = p.loans.map { if (it.id == saved.id) saved else it })
             }
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            error = outcome.message
+            return
         }
         onClose()
     }
@@ -627,7 +638,42 @@ private fun LoanForm(
         ExplainSheet(if (isNew) "Новый кредит" else "Кредит", onClose) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
                 LoanField("Название", name, "loan-name") { name = it }
-                LoanField("Остаток долга", balanceText, "loan-balance") { balanceText = it }
+                val roll = workday ?: loanWorkdayDefault(name)
+                KitCard {
+                    KitTitle("Списание в выходной")
+                    ChoiceChips(
+                        options = listOf(false, true),
+                        selected = roll,
+                        label = { if (it) "Перенести" else "В тот же день" },
+                        tag = { "loan-workday-" + it },
+                        onPick = { workday = it; error = null },
+                    )
+                    KitLabel(if (roll) "В выходные и праздники банк спишет платёж в следующий рабочий день."
+                        else "Платёж пройдёт по графику, даже в выходной или праздник.")
+                    val contractDay = dayText.toIntOrNull()?.takeIf { it in 1..31 }
+                    if (contractDay != null) {
+                        val due = state.asOf.ym.day(contractDay)
+                        val actual = loanDebitDate(due, roll)
+                        if (actual != due) KitLabel("По договору " + dateText(due) + ", с переносом " + dateText(actual) + ".")
+                    }
+                    if (workday != null) {
+                        KitRow("Авто по названию", value = if (loanWorkdayDefault(name)) "С переносом" else "По графику",
+                            onClick = { workday = null })
+                    }
+                }
+                if (old != null) {
+                    if (workday != old.nextWorkday) {
+                        KitButton("Сохранить изменения", Modifier.fillMaxWidth().testTag("loan-save-early"),
+                            secondary = true, fullWidth = true) { save() }
+                        error?.let { KitLabel(it, color = Kit.Danger) }
+                    }
+                    val summary = state.financeSnapshot?.loans?.firstOrNull { it.id == old.id }
+                    if (summary != null) {
+                        KitRow("Долг сегодня", value = rubText(summary.balanceOn) + " ₽")
+                        KitLabel("Ниже сумма на начало расчёта. Если её изменить, график будет рассчитан заново.")
+                    }
+                }
+                LoanField(if (isNew) "Остаток долга" else "Исходный остаток на " + dateText(old?.balanceOn ?: old?.startsOn ?: profile.startDate), balanceText, "loan-balance") { balanceText = it }
                 LoanField("Ставка, % годовых", rateText, "loan-rate") { rateText = it }
 
                 // Вид платежа решает владелец (решение 28.11, `B-37`): аннуитет или дифференцированный.
@@ -649,12 +695,7 @@ private fun LoanForm(
                     LoanField("Платёж в месяц", paymentText, "loan-payment") { paymentText = it }
                 }
                 LoanField("День платежа, число месяца", dayText, "loan-day") { dayText = it }
-                com.wolfpaw.consigliere.ui.kit.KitSwitchRow(
-                    "В выходной списать в следующий рабочий день",
-                    workday ?: com.wolfpaw.consigliere.core.finance.loanWorkdayDefault(name),
-                    tag = "loan-workday",
-                ) { workday = it }
-                LoanField("Дата выдачи", issuedText, "loan-issued") { issuedText = it }
+                LoanField(if (isNew || old?.issuedOn != null) "Дата выдачи" else "Дата выдачи, если известна", issuedText, "loan-issued") { issuedText = it }
                 Text("Счёт списания", color = Kit.Muted, fontSize = KitType.Label.sp)
                 if (profile.accounts.isEmpty()) KitLabel(ACCOUNT_FIRST)
                 KitChipFlow {
@@ -731,38 +772,50 @@ private fun LoanForm(
                     prepayMinimumHint(minimumNow ?: Kop(0))?.let { KitLabel(it) }
                 }
                 com.wolfpaw.consigliere.ui.kit.RevealSection("Срок, проценты и исходная сумма", "loan-schedule-info", initial = false) {
-                    val shown = hint
-                    if (shown != null) KitLabel("Условия договора без будущих досрочек. План с досрочками виден в журнале.")
-                    if (shown != null) {
-                        val end = shown.end
-                        if (end != null) {
-                            if (kind == PaymentKind.DIFFERENTIATED) {
-                                KitRow(
-                                    "платёж в первый месяц",
-                                    Modifier.testTag("loan-hint-first"),
-                                    value = rubText(shown.first) + "\u00A0₽",
-                                )
-                                KitRow(
-                                    "платёж в последний месяц",
-                                    Modifier.testTag("loan-hint-last"),
-                                    value = rubText(shown.last) + "\u00A0₽",
+                    if (old != null) {
+                        val savedLoan = state.financePlanSnapshot?.loans?.firstOrNull { it.id == old.id }
+                        if (savedLoan != null) {
+                            KitLabel("По сохранённому графику, с учётом досрочных платежей.")
+                            val until = savedLoan.closedOn
+                            KitRow("Погашение", value = if (until == null) "За пределами плана"
+                                else monthTitle(until.m) + " " + until.y)
+                            KitRow("Проценты в графике", value = rubText(savedLoan.totals.interest) + " ₽")
+                        } else KitLabel("График недоступен. Проверьте сумму и счёт списания.")
+                    } else {
+                        val shown = hint
+                        if (shown != null) KitLabel("Условия договора без будущих досрочек. План с досрочками виден в журнале.")
+                        if (shown != null) {
+                            val end = shown.end
+                            if (end != null) {
+                                if (kind == PaymentKind.DIFFERENTIATED) {
+                                    KitRow(
+                                        "платёж в первый месяц",
+                                        Modifier.testTag("loan-hint-first"),
+                                        value = rubText(shown.first) + "\u00A0₽",
+                                    )
+                                    KitRow(
+                                        "платёж в последний месяц",
+                                        Modifier.testTag("loan-hint-last"),
+                                        value = rubText(shown.last) + "\u00A0₽",
+                                    )
+                                }
+                                KitRow("закроется примерно в", Modifier.testTag("loan-hint-end"), value = end)
+                                KitRow("переплата", Modifier.testTag("loan-hint-interest"), value = rubText(shown.over) + "\u00A0₽")
+                            }
+                            val problem = shown.problem
+                            if (problem != null) {
+                                Text(
+                                    problem,
+                                    Modifier.fillMaxWidth().testTag("loan-hint-problem"),
+                                    color = Kit.Warn,
+                                    fontSize = KitType.Label.sp,
+                                    lineHeight = 18.sp,
                                 )
                             }
-                            KitRow("закроется примерно в", Modifier.testTag("loan-hint-end"), value = end)
-                            KitRow("переплата", Modifier.testTag("loan-hint-interest"), value = rubText(shown.over) + "\u00A0₽")
+                        } else {
+                            KitLabel("Введите остаток и ставку: покажу месяц закрытия и переплату.")
                         }
-                        val problem = shown.problem
-                        if (problem != null) {
-                            Text(
-                                problem,
-                                Modifier.fillMaxWidth().testTag("loan-hint-problem"),
-                                color = Kit.Warn,
-                                fontSize = KitType.Label.sp,
-                                lineHeight = 18.sp,
-                            )
-                        }
-                    } else {
-                        KitLabel("Введите остаток и ставку: покажу месяц закрытия и переплату.")
+
                     }
 
                     LoanField("Исходная сумма кредита, можно пусто", amountText, "loan-amount") { amountText = it }
@@ -1091,6 +1144,7 @@ internal fun payoffHint(
     graceFrom: YearMonth? = null,
     graceMonths: Int = 0,
     startsOn: Date? = null,
+    moveOnWeekend: Boolean = false,
 ): PayoffHint {
     if (kind == PaymentKind.DIFFERENTIATED && termMonths < 1) {
         return PayoffHint(null, Kop(0), "Введите срок: без него дифференцированный платёж не считается.")
@@ -1101,7 +1155,7 @@ internal fun payoffHint(
     val probe = com.wolfpaw.consigliere.core.finance.financeLoanProbe(
         Loan(id = com.wolfpaw.consigliere.core.model.LoanId("probe"), name = "Проба",
             balance = balance, rateBp = rateBp, payment = payment, day = day.coerceIn(1, 31),
-            termMonths = termMonths, kind = kind, startsOn = startsOn,
+            termMonths = termMonths, kind = kind, startsOn = startsOn, nextWorkday = moveOnWeekend,
             skipMonths = skipMonths, graceFrom = graceFrom, graceMonths = graceMonths),
         from,
     )

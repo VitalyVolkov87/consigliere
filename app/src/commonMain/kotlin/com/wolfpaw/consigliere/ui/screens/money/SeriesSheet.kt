@@ -107,7 +107,8 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     ExplainSheet("Серия", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
-                KitTitle(head.note.ifBlank { "Повтор" })
+                KitTitle(if (head.kind == OpKind.TRANSFER && head.note.trim().equals("Доход", ignoreCase = true))
+                    "Перевод по расписанию" else head.note.ifBlank { "Повтор" })
                 KitRow("Вид", value = seriesKindText(head.kind))
                 KitRow("Сумма", value = rubText(head.amount) + "\u00A0₽")
                 KitRow("День", value = head.day.toString() + " числа")

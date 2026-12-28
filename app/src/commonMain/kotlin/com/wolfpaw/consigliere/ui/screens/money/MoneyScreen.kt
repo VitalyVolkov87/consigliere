@@ -769,13 +769,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         Text(it, color = Kit.Text, fontSize = KitType.Label.sp, modifier = Modifier.testTag("journal-balance"))
                     }
                     val availability = financeAvailabilityText(now)
-                    if (availability != null) {
-                        Text(
-                            availability,
-                            modifier = Modifier.testTag("now-finance-availability"),
-                            color = if (now.financeGuideShortfall.v > 0L) Kit.Warn else Kit.Text,
-                            fontSize = KitType.Label.sp,
-                        )
+                    if (availability != null && (now.financeAvailableNow.v > 0L || now.financeAvailableLater.v > 0L ||
+                            now.financeGuideShortfall.v > 0L)) {
+                        com.wolfpaw.consigliere.ui.kit.RevealSection("Запас сверх бюджета", "now-finance-availability-open") {
+                            Text(availability, modifier = Modifier.testTag("now-finance-availability"), color = Kit.Text, fontSize = KitType.Label.sp)
+                            Text("Это прогноз на год с учётом будущих платежей. Доступную сегодня сумму смотрите выше.",
+                                color = Kit.Muted, fontSize = KitType.Label.sp)
+                        }
                     }
                 }
             }
@@ -980,6 +980,13 @@ private fun LifeCard(
                 }
             }
         }
+        if (currentMonth && shownPart == now.partIndex && now.parts.size > 1) {
+            val paid = now.paidInMonth
+            val budget = now.monthLife
+            Text("За месяц потрачено " + rubAmount(paid) + " из " + rubAmount(budget),
+                color = if (paid > budget) Kit.Danger else Kit.Muted, fontSize = KitType.Label.sp,
+                modifier = Modifier.testTag("now-month-progress"))
+        }
         if (now.parts.size > 1) MonthBar(now, onPick = { onPickPeriod(it) }, selected = if (showPart) shownPart else null)
         if (now.finance && currentMonth) {
             if (now.financeOnAccounts.v > 0L) {
@@ -998,14 +1005,8 @@ private fun LifeCard(
                     fontSize = KitType.Label.sp,
                 )
             }
-            if (now.financeFirstGap.v > 0L) {
-                Text(
-                    "До ближайшего поступления не хватает: " + rubAmount(now.financeFirstGap),
-                    modifier = Modifier.testTag("now-finance-first-gap"),
-                    color = Kit.Warn,
-                    fontSize = KitType.Label.sp,
-                )
-            }
+            // firstGap относится к началу месяца. Текущий риск выводит SpendableWarning
+            // по дневному остатку после последней сверки.
             val close = now.journalClose
             if (close != null) {
                 Row(Modifier.fillMaxWidth().clickable { onExplain(ExplainTarget.MONTH) }.padding(vertical = 4.dp),
@@ -1088,10 +1089,13 @@ private fun LifeColumns(
         MoneyColumn(
             modifier = m,
             single = true,
-            title = partTitle(part, now.parts.getOrNull(shownPart + 1), now.closed(shownPart)),
+            title = if (current && selectedToday && spendable != null && spendable.until < part.end)
+                "До поступления " + dayMonth(spendable.until)
+            else partTitle(part, now.parts.getOrNull(shownPart + 1), now.closed(shownPart)),
             left = shownPartSafe,
             spent = now.paidInPeriod(shownPart),
             budget = partBudget,
+            showSpent = !(current && selectedToday),
             label = if (current && selectedToday && spendable != null) {
                 if (spendable.isBorrowing) "Своих до аванса" else currentLabel
             } else {
@@ -1107,7 +1111,6 @@ private fun LifeColumns(
             onClick = { onPickPeriod(shownPart) },
             onAmountClick = { onExplain(ExplainTarget.PART) },
             tag = "now-part-column",
-            showSpent = !(current && selectedToday && spendable != null && spendable.isBorrowing),
             finance = now.finance,
         )
     }
@@ -1129,10 +1132,11 @@ private fun LifeColumns(
     }
     if (showPart) {
         partCell(Modifier.fillMaxWidth())
+        if (monthSafe != shownPartSafe || !selectedToday)
         Row(Modifier.fillMaxWidth().heightIn(min = Kit.Touch).testTag("now-month-column")
             .accessibleClick(onPickMonth, "Весь месяц, " + rubAmount(monthSafe)).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (now.isPast) "Итог месяца" else if (monthSafe.v < 0) "Перерасход за месяц" else "На весь месяц",
+            Text(if (now.isPast) "Итог месяца" else if (monthSafe.v < 0) "Перерасход за месяц" else "Остаток бюджета месяца",
                 Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
             Text(rubAmount(monthSafe), Modifier.clickable { onExplain(ExplainTarget.MONTH) },
                 color = if (monthSafe.v < 0L) Kit.Danger else Kit.Text,
@@ -1192,7 +1196,8 @@ private fun MoneyColumn(
     val overrun = finance && state == ColumnState.CURRENT && left.v < 0L
     val shownValue = if (overrun) Kop(-left.v) else left
     val shownLabel = if (overrun) "Перерасход" else label ?: leftLabel(left, state)
-    val talk = title + ". " + shownLabel + " " + rubAmountRound(shownValue) + ". " + spentText(spent, budget)
+    val talk = title + ". " + shownLabel + " " + rubAmount(shownValue) +
+        if (showSpent) ". " + spentText(spent, budget) else ""
     Column(
         modifier
             .background(androidx.compose.ui.graphics.Brush.linearGradient(

@@ -240,7 +240,8 @@ internal fun profileSeries(
                 OpKind.TRANSFER -> FinanceSeriesKind.TRANSFER
                 else -> continue
             }
-            val title = note.ifBlank {
+            val title = if (kind == FinanceSeriesKind.TRANSFER && note.trim().equals("Доход", ignoreCase = true))
+                "Перевод по расписанию" else note.ifBlank {
                 when (kind) {
                     FinanceSeriesKind.SPEND -> "Трата по расписанию"
                     FinanceSeriesKind.INCOME -> "Доход по расписанию"

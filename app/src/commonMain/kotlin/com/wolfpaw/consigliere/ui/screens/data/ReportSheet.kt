@@ -67,13 +67,13 @@ state: AppState, onClose: () -> Unit) {
                 com.wolfpaw.consigliere.ui.kit.KitIconButton(
                     com.wolfpaw.consigliere.ui.kit.KitIcon.LEFT,
                     "Прошлый год",
-                    Modifier.testTag("report-prev"),
+                    Modifier.testTag("report-prev"), enabled = year > snapshot.months.first().ym.y,
                 ) { year -= 1 }
                 Text(year.toString(), color = Kit.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 com.wolfpaw.consigliere.ui.kit.KitIconButton(
                     com.wolfpaw.consigliere.ui.kit.KitIcon.RIGHT,
                     "Следующий год",
-                    Modifier.testTag("report-next"),
+                    Modifier.testTag("report-next"), enabled = year < snapshot.months.last().ym.y,
                 ) { year += 1 }
             }
 
@@ -84,7 +84,11 @@ state: AppState, onClose: () -> Unit) {
             }
 
             KitCard {
-                KitTitle("Итог за " + year)
+                val first = monthTitle(months.first().ym.m)
+                val last = monthTitle(months.last().ym.m)
+                KitTitle(if (months.size == 12) "Итог за " + year
+                    else (if (months.size == 1) first else first + " – " + last) + " " + year)
+                if (months.size < 12) KitLabel("В отчёте только месяцы доступного плана. Это не итог за полный год.")
                 for ((period, group) in months.groupBy { reportPeriod(it.ym, state.asOf.ym) }) {
                     val t = annualTotals(snapshot, group)
                     val from = monthTitle(group.first().ym.m)
@@ -151,7 +155,7 @@ state: AppState, onClose: () -> Unit) {
             val export = com.wolfpaw.consigliere.ui.FileTransfer.exportCsv
             val exportOps = com.wolfpaw.consigliere.ui.FileTransfer.exportOps
             val exportHtml = com.wolfpaw.consigliere.ui.FileTransfer.exportHtml
-            RevealSection("Выгрузить отчёт", "report-export-expand") {
+            RevealSection("Выписка и выгрузка", "report-export-expand") {
                 KitButton(
                     text = "Выгрузить CSV",
                     modifier = Modifier.fillMaxWidth().testTag("report-csv"), fullWidth = true,
@@ -206,13 +210,7 @@ state: AppState, onClose: () -> Unit) {
                 }
             }
 
-            KitLabel(
-                "Выгрузка операций идёт в формате импорта: дата;сумма;описание;категория. " +
-                    "В файл входят траты и доходы в рублях, переводы и сверки не входят. " +
-                    "Отчёт для печати это одна страница HTML: открывается в браузере, там печать или PDF.",
-            )
 
-            KitLabel("Отчёт считает тот же план: суммы совпадают с «Деньгами» и «Планом» до копейки.")
         }
     }
 

@@ -46,7 +46,7 @@ import com.wolfpaw.consigliere.ui.kit.rubText
  * кнопка сохранения работает всегда.
  */
 /** Подпись сводки сверки: одна на экран и на озвучивание. */
-internal const val RECONCILE_SUMMARY_TITLE: String = "Можно расплатиться"
+internal const val RECONCILE_SUMMARY_TITLE: String = "Свои деньги"
 
 /** Строка раскрытой сводки: подпись, сумма и метка для проверки. */
 internal data class ReconcileSummaryLine(val label: String, val value: Kop, val tag: String)
@@ -100,6 +100,8 @@ fun AccountsListSheet(
     val draft = remember(profile.accounts, on) { draftOf(rows) }
     val touched = remember(profile.accounts, on) { mutableStateMapOf<String, Boolean>() }
     var hint by remember { mutableStateOf<String?>(null) }
+    val unconfirmed = snapshot?.priorEstimate ?: Kop(0)
+    var confirmEstimate by remember(profile, on, draft.toMap()) { mutableStateOf(false) }
     var saved by remember { mutableStateOf<Reconciled?>(null) }
     // История остатков это тот же вход, а не второй экран с главного (`B-254`).
     var historyOpen by remember { mutableStateOf(false) }
@@ -107,7 +109,14 @@ fun AccountsListSheet(
     val save: () -> Unit = {
         val day = parseDateText(dateValue)
         hint = balanceSaveHint(day, state.asOf, profile.startDate)
-        if (hint == null && day != null) {
+        if (hint == null && day != null && day != on) {
+            on = day
+            hint = "Дата изменилась. Проверьте остатки на выбранный день и сохраните ещё раз."
+        } else if (hint == null && day != null && unconfirmed.v > 0L && !confirmEstimate) {
+            // До первой полной сверки сумма расходов известна только в целом.
+            // Нельзя распределять её по счетам наугад и считать автоподстановку фактом.
+            confirmEstimate = true
+        } else if (hint == null && day != null) {
             // Слова владельца 12.12: сохранение подтверждает значения всех счетов на странице,
             // даже если человек поменял только одно поле. На дату остаётся один набор.
             val fresh = observationsForAll(rows, draft, day) { state.newObservationId() }
@@ -183,7 +192,7 @@ fun AccountsListSheet(
                     .heightIn(min = Kit.Touch)
                     .accessibleClick(
                         { summaryOpen = !summaryOpen },
-                        RECONCILE_SUMMARY_TITLE + " " + rubText(now.canPayNow) + "\u00A0₽. " +
+                        RECONCILE_SUMMARY_TITLE + " " + rubText(now.ownMoney) + "\u00A0₽. " +
                             if (summaryOpen) "Свернуть подробности" else "Показать подробности",
                     )
                     .testTag("accounts-summary"),
@@ -197,7 +206,7 @@ fun AccountsListSheet(
                     fontSize = KitType.Emphasis.sp,
                 )
                 Text(
-                    rubText(now.canPayNow) + "\u00A0₽",
+                    rubText(now.ownMoney) + "\u00A0₽",
                     color = Kit.Text,
                     fontSize = KitType.Emphasis.sp,
                     fontWeight = FontWeight.Bold,
@@ -206,12 +215,14 @@ fun AccountsListSheet(
                 KitIconView(if (summaryOpen) KitIcon.UP else KitIcon.DOWN, Kit.Muted, 18.dp)
             }
             if (summaryOpen) {
-                reconcileSummaryLines(now.ownMoney, now.freeCredit, now.canPayNow).forEach { line ->
-                    MoneyRow(line.label, rubText(line.value) + "\u00A0₽", tag = line.tag)
+                MoneyRow("На счетах и наличными", rubText(now.ownMoney) + " ₽", tag = "accounts-own")
+                if (now.financeCreditCards.isNotEmpty()) {
+                    MoneyRow(CARD_AVAILABLE_LABEL, rubText(now.freeCredit) + " ₽", tag = "accounts-credit")
+                    KitLabel("Доступные заёмные средства не увеличивают бюджет.")
                 }
             }
         }
-        KitCard {
+        if (profile.accounts.any { it.savings }) KitCard {
             KitTitle("Накопления")
             MoneyRow("Всего накоплений", rubText(now.savings) + "\u00A0₽", tag = "accounts-savings")
             KitLabel("Сумма по счетам с галочкой «Накопления». Жизнь их не трогает, снять можно только переводом.")
@@ -220,6 +231,13 @@ fun AccountsListSheet(
         if (rows.isEmpty()) {
             KitCard { KitLabel("Ни одного счёта: деньги считаются общей суммой. Счёт заводится в «Данных».") }
         } else {
+            if (unconfirmed.v > 0L) {
+                KitLabel("За прошлые месяцы в плане учтено " + rubAmount(unconfirmed) +
+                    " расходов без сверки. Они не распределены по счетам. Введите фактические остатки из банка.",
+                    color = Kit.Warn)
+            } else {
+                KitLabel("Укажите остатки после платежей выбранного дня. Расчётные суммы можно оставить без изменений.")
+            }
             LastSeenLine(profile, on)
             if (profile.observations.isNotEmpty()) {
                 KitRow(
@@ -262,8 +280,12 @@ fun AccountsListSheet(
             hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
             // Одна основная кнопка на всю ширину: ширину задаёт только fullWidth, модификатор
             // с fillMaxWidth кит намеренно не слушает.
+            if (confirmEstimate) KitLabel(
+                "Проверьте все суммы. Если подтвердить их как фактические, они заменят оценку расходов за прошлые месяцы " +
+                    rubAmount(unconfirmed) + ". Это изменит доступный бюджет.",
+                color = Kit.Warn, modifier = Modifier.testTag("accounts-review-estimate"))
             KitButton(
-                "Сохранить остатки",
+                if (confirmEstimate) "Подтвердить суммы" else "Сохранить остатки",
                 Modifier.testTag("accounts-save"),
                 fullWidth = true,
                 onClick = save,

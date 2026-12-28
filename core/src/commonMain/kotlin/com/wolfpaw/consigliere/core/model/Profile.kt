@@ -1124,7 +1124,7 @@ data class PrepayCut(val ym: YearMonth, val amount: Kop) {
 data class Observation(
     val id: ObservationId,
     val account: AccountId,
-    /** День, на конец которого введён остаток. */
+    /** Дата сверки в интерфейсе. Момент задаёт afterPayments. */
     val date: Date,
     /** Свои деньги на счёте; у карты - переплата, если положительная. */
     val balance: Kop,
@@ -1132,6 +1132,8 @@ data class Observation(
     val debt: Kop = Kop(0),
     /** Когда человек это ввёл. */
     val recordedAt: Date,
+    /** До схемы 71 сверка задавала начало дня. Новая сверка включает списания выбранного дня. */
+    val afterPayments: Boolean = false,
 ) {
     init { require(debt.v >= 0L) { "долг не бывает отрицательным" } }
 }

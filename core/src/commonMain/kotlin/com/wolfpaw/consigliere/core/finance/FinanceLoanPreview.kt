@@ -68,7 +68,7 @@ fun financeLoanSettled(loan: Loan, issuedOn: Date, planStart: YearMonth): Loan {
 fun financeLoanPayments(loan: Loan, from: YearMonth, months: Int): List<Kop> {
     require(months >= 1) { "горизонт должен быть не меньше месяца: $months" }
     val run = FinanceCalendarDebt.run(listOf(financeLoanRule(loan)), from, months)
-    val shift = loan.nextWorkday ?: loanWorkdayDefault(loan.name)
+    val shift = loan.movesDebit
     val byMonth = run.rows.groupBy { loanDebitDate(it.date, shift).ym }
         .mapValues { (_, rows) -> Kop(rows.sumOf { it.payment.v }) }
     val out = ArrayList<Kop>(months)
@@ -91,5 +91,5 @@ fun financeLoanProbe(loan: Loan, from: YearMonth): FinanceLoanProbe {
     val end = book.rows.firstOrNull { it.closed }?.date
     return FinanceLoanProbe(book.rows.firstOrNull()?.interest ?: Kop(0),
         paid.firstOrNull()?.payment ?: loan.payment, paid.lastOrNull()?.payment ?: loan.payment,
-        book.interest, end?.let { loanDebitDate(it, loan.nextWorkday ?: loanWorkdayDefault(loan.name)).ym })
+        book.interest, end?.let { loanDebitDate(it, loan.movesDebit).ym })
 }

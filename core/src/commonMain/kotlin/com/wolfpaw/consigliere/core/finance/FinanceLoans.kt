@@ -40,11 +40,15 @@ private fun monthSpan(from: YearMonth, to: YearMonth): Int =
     (to.y - from.y) * 12 + (to.m - from.m) + 1
 
 private val bankCalendar by lazy { ProductionCalendar.russia() }
-private val rollingBanks = setOf("сбер", "сбербанк", "сбера", "сбербанка", "sber", "sberbank", "втб", "втб24", "vtb", "vtb24")
+private val rollingBanks = setOf("втб", "втб24", "vtb", "vtb24")
 private val bankWords = Regex("[^а-яёa-z0-9]+")
 
 /** Для других банков правило задаёт сам владелец, без догадок по платёжному счёту. */
 fun loanWorkdayDefault(name: String): Boolean = name.lowercase().split(bankWords).any { it in rollingBanks }
+
+/** У ВТБ перенос включён по умолчанию. Явное решение владельца важнее названия. */
+val com.wolfpaw.consigliere.core.model.Loan.movesDebit: Boolean
+    get() = nextWorkday ?: loanWorkdayDefault(name)
 
 /** Федеральный календарь банка не зависит от личного рабочего графика. */
 fun loanDebitDate(contract: Date, shift: Boolean, calendar: ProductionCalendar = bankCalendar): Date {
@@ -251,7 +255,7 @@ internal fun profileLoans(
     // Проценты и разбивку платежа оставляем на договорном графике. Меняется только
     // исполнение платежа. Ключ и месяц договора сохраняются и после перехода года.
     val calendar = bankCalendar
-    val rolling = profile.loans.filter { it.nextWorkday ?: loanWorkdayDefault(it.name) }
+    val rolling = profile.loans.filter { it.movesDebit }
         .mapTo(HashSet()) { it.id.v }
     val paymentRows = run.rows.map { row ->
 

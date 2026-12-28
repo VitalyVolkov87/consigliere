@@ -115,7 +115,7 @@ class FinanceEngine private constructor(
         if (profile.startDate > through) return Kop(0)
         val ids = profile.accounts.filterNot { it.savings }.mapTo(mutableSetOf()) { it.id }
         if (ids.isEmpty()) return Kop(0)
-        val last = profile.observations.filter { it.date <= asOf.ym.first && it.account in ids }
+        val last = profile.observations.map { it.forLedger() }.filter { it.date <= asOf.ym.first && it.account in ids }
             .groupBy { it.date }.filterValues { batch -> batch.map { it.account }.distinct().size == ids.size }
             .keys.maxOrNull()
         if (last != null && last >= through) return Kop(0)

@@ -94,7 +94,7 @@ internal fun financeIncomeTopUpCards(topUps: List<FinanceIncomeTopUp>): List<Fin
             statusText = if (t.unfunded) "Не хватает на платёж" else "",
             detailText = when {
                 t.unfunded -> "Нет свободного остатка для перевода. " + pays
-                t.sourceName.isNotBlank() -> "Со счёта «" + t.sourceName + "». Платежи на " + rubAmount(t.paymentsTotal) + ". " + pays
+                t.sourceName.isNotBlank() -> "Со счёта «" + t.sourceName + "». " + pays + "." + tail
                 else -> "Платежи: " + pays + "." + tail
             },
             tone = if (t.unfunded) FinanceActionTone.DANGER else FinanceActionTone.ATTENTION,

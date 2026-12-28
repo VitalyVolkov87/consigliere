@@ -44,7 +44,7 @@ internal fun SpendableExplain(s: Spendable) {
             "доступно по картам",
             rubText(s.cards) + "\u00A0₽",
             tag = "explain-now-cards",
-            caption = "в свободные траты не входит, только для перехвата",
+            caption = "кредитный лимит не входит в бюджет",
         )
     }
     if (s.dayIncome.v > 0L) {
@@ -77,7 +77,7 @@ internal fun SpendableExplain(s: Spendable) {
     }
     if (s.isBorrowing) {
         MoneyRow(
-            "можно перехватить до $until",
+            "можно занять до $until",
             rubText(s.borrow) + "\u00A0₽",
             tag = "explain-now-borrow",
             valueColor = Kit.Warn,
