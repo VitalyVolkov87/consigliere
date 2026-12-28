@@ -45,12 +45,19 @@ import com.wolfpaw.consigliere.ui.screens.money.PayslipSheet
 fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
     val snapshot = state.financeSnapshot ?: return
-    val model = paymentsSheetModel(snapshot)
     var slip by remember { mutableStateOf<Pair<JobId, YearMonth>?>(null) }
     var selected by remember { mutableStateOf(snapshot.asOf.ym) }
+    val model = paymentsSheetModel(snapshot, selected)
     var editing by remember { mutableStateOf<String?>(null) }
     var choose by remember { mutableStateOf(false) }
     var travel by remember { mutableStateOf(false) }
+    var editor by remember { mutableStateOf<Pair<JobId, PayEditor>?>(null) }
+    val active = editor
+    val currentJob = profile.jobs.firstOrNull { it.id == active?.first }
+    if (currentJob != null && active != null) {
+        PayrollEventSheet(state, currentJob, selected, active.second) { editor = null }
+        return
+    }
     val jobForTravel = profile.jobs.singleOrNull()
     if (travel && jobForTravel != null) {
         TravelSheet(state, jobForTravel, selected) { travel = false }
@@ -58,7 +65,7 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
     }
     val months = (model?.months.orEmpty().map { it.ym } + profile.payslipFacts.map { it.ym } +
         jobForTravel?.travel.orEmpty().map { it.ym } +
-        listOf(snapshot.asOf.ym)).distinct().sortedDescending()
+        generateSequence(snapshot.asOf.ym) { it.next() }.take(13).toList()).distinct().sortedDescending()
     val shown = model?.months?.firstOrNull { it.ym == selected }
     val document = profile.payslipFacts.firstOrNull { it.ym == selected }
     val current = slip
@@ -75,10 +82,11 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
         }
         return
     }
-    ExplainSheet("Сверка зарплаты", onClose) {
+    ExplainSheet("Зарплата", onClose) {
         KitCard {
-            KitRow(monthTitle(selected.m) + " " + selected.y, value = "Другой месяц", expanded = choose,
-                modifier = Modifier.testTag("pay-month-picker"), onClick = { choose = !choose })
+            PayMonthPicker(selected, minOf(months.last(), profile.startDate.ym), months.first(),
+                { selected = it
+                    choose = false }, { choose = !choose })
             if (choose) {
                 for (ym in months) {
                     KitRow(monthTitle(ym.m) + " " + ym.y,
@@ -87,6 +95,10 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                         onClick = { selected = ym ; choose = false })
                 }
             }
+        }
+        for (job in profile.jobs) {
+            if (profile.jobs.size > 1) KitTitle(job.name)
+            PayrollEvents(job, selected) { editor = job.id to it }
         }
         if (jobForTravel != null) {
             val allowance = jobForTravel.travel.singleOrNull { it.ym == selected }
@@ -140,6 +152,8 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                             else -> "Прогноз"
                         }
                         KitLabel(source + " за " + monthTitle(pay.ym.m).lowercase() + " " + pay.ym.y)
+                        if (pay.revisionNet.v != 0L) KitLabel("В расчёте · перерасчёт по табелю " + differenceText(pay.revisionNet))
+                        if (pay.allowanceTax.v != 0L) KitLabel("В расчёте · НДФЛ с суточных " + differenceText(-pay.allowanceTax))
                         if (r.date != pay.calculatedDate) KitLabel("По графику " + shortDateText(pay.calculatedDate))
                         if (r.amount != expected) {
                             KitLabel("Формула " + rubAmount(expected) + " · разница " + differenceText(r.amount - expected))

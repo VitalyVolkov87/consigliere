@@ -843,10 +843,12 @@ private fun JobForm(
                     }
                 }
                 com.wolfpaw.consigliere.ui.kit.RevealSection("Работа в выходные", "job-options-weekend", initial = false) {
-                    EditNote("По ст. 153 ТК оплачивается вдвое или один раз с отгулом.")
+                    EditNote("Часы, надбавки и месяц выплаты меняются в разделе «Данные → Зарплата».")
                     weekend.forEachIndexed { index, w ->
                         MoneyRow(
-                            label = longDate(w.date) + " · " + if (w.pay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE) "вдвое" else "с отгулом",
+                            label = longDate(w.date) + " · " + w.hours + " ч " +
+                                if (w.pay == com.wolfpaw.consigliere.core.model.WeekendPay.DOUBLE) "× 2"
+                                else if (w.dayOff == null) "× 1" else "с отгулом",
                             value = "убрать",
                             tag = "job-weekend-" + index,
                             onClick = { weekend = weekend.filterIndexed { i, _ -> i != index } },

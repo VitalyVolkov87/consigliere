@@ -132,7 +132,7 @@ private fun DataSettingsScreen(
         KitTitle("Данные")
         if (profile?.jobs?.isNotEmpty() == true) {
             KitCard {
-                MenuLine(KitIcon.CASH, "Сверка зарплаты", "Сколько пришло · Разница по статьям · Листки", "data-payroll") {
+                MenuLine(KitIcon.CASH, "Зарплата", "Прогноз · Поездки · Выходные · Сверка", "data-payroll") {
                     onOpen(Section.PAYMENTS)
                 }
             }
@@ -364,7 +364,7 @@ private fun IncomeCard(state: AppState, p: Profile, open: (Section) -> Unit) {
             KitLabel("Сумма берётся из выписки СФР, индексация это прогноз.")
         }
         KitRow("Доход не по окладу", onClick = { open(Section.INCOMES) })
-        KitRow("Сверка зарплаты", onClick = { open(Section.PAYMENTS) })
+        KitRow("Зарплата", onClick = { open(Section.PAYMENTS) })
         KitRow("Личный календарь", onClick = { open(Section.CALENDAR) })
         // Решение 24.11: месяц делится на периоды, по умолчанию датами выплат.
         KitRow(

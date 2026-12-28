@@ -60,7 +60,7 @@ data class PaymentsSheetModel(
  * лежит в снимке с месяца расчёта. У заблокированного снимка истории нет: null значит
  * «показывать нечего», а не нули.
  */
-fun paymentsSheetModel(snapshot: FinanceSnapshot): PaymentsSheetModel? {
+fun paymentsSheetModel(snapshot: FinanceSnapshot, selected: YearMonth? = null): PaymentsSheetModel? {
     if (snapshot.blocked) return null
     val rows = ArrayList<PaymentSheetRow>()
     for (p in snapshot.salaryPayments) {
@@ -88,6 +88,7 @@ fun paymentsSheetModel(snapshot: FinanceSnapshot): PaymentsSheetModel? {
     }
 
     val wanted = LinkedHashSet<YearMonth>()
+    if (selected != null) wanted += selected
     var month = snapshot.asOf.ym
     repeat(PAYMENTS_MONTHS) {
         wanted += month

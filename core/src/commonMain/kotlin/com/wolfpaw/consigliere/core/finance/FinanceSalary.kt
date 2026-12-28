@@ -14,7 +14,7 @@ import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.SickLeave
 import com.wolfpaw.consigliere.core.model.Vacation
 import com.wolfpaw.consigliere.core.model.WeekendPay
-import com.wolfpaw.consigliere.core.model.WeekendWork
+import com.wolfpaw.consigliere.core.model.WorkTrip
 import com.wolfpaw.consigliere.core.model.WorkMode
 import com.wolfpaw.consigliere.core.model.cashAccountId
 import com.wolfpaw.consigliere.core.roundMulDiv
@@ -56,6 +56,9 @@ data class FinanceSalaryPayment(
     /** Без фактического перевода, долга из ведомости и поправок пользователя. */
     val calculatedDate: Date = date,
     val calculatedAmount: Kop = gross - ndfl,
+    /** Уже включённые в расчёт изменения суммы на руки. */
+    val allowanceTax: Kop = Kop(0),
+    val revisionNet: Kop = Kop(0),
 )
 
 /** Внутренний итог генератора: строки для календаря, проводки и выплаты для снимка. */
@@ -178,6 +181,7 @@ private data class WorkAccruedMonth(
     /** Регулярные гарантированные премии месяца и их строки по названиям. */
     val bonus: Kop = Kop(0),
     val bonusLines: List<FinancePayslipLine> = emptyList(),
+    val annual: Kop = Kop(0),
     val overtime: Kop = Kop(0),
     val weekend: Kop = Kop(0),
     val district: Kop = Kop(0),
@@ -254,7 +258,8 @@ private fun manualBaseApplies(job: Job, planStart: YearMonth): Boolean {
 
 /** Начислено за месяц для среднего заработка с учётом повышений «для всех» после месяца. */
 private fun averageEarnings(job: Job, a: WorkAccruedMonth, until: Date): Long {
-    if (job.terms.none { it.raiseForAll }) return a.gross.v
+    // В gross входят дни, уже оплаченные по среднему. Не включаем их повторно.
+    if (job.terms.none { it.raiseForAll }) return a.pieces.sumOf { it.second.v }
     val hist = job.terms.sortedBy { it.from }
     return a.pieces.sumOf { (t, g) -> raisedForAverage(hist, hist.indexOf(t), g.v, until) }
 }
@@ -287,7 +292,13 @@ private fun vacationAverage(
             val a = outcome.value
             if (a == null) return 0L to (outcome.problem ?: "месяц $m не посчитан")
             earned += averageEarnings(job, a, v.start)
-            val counted = m.dates().count { d -> (start == null || d >= start) && !otherLeave(job, d, v) }
+            val sheet = job.sheets.firstOrNull { it.ym == m }
+            // Годовая премия из табеля выплачена отдельно от обычной зарплаты.
+            earned += a.annual.v
+            val eligible = m.dates().filter { d -> (start == null || d >= start) && !otherLeave(job, d, v) }
+            val excluded = eligible.count { d -> job.trips.any { d in it.start..it.end } }
+            val documented = sheet?.rows.orEmpty().filter { it.kind == TRIP }.sumOf { it.units }
+            val counted = (eligible.size - maxOf(excluded, documented)).coerceAtLeast(0)
             dayNum += AVG_MONTH_DAYS * counted * (COMMON_MONTH_DAYS / m.days)
         }
         m = m.prev()
@@ -296,7 +307,7 @@ private fun vacationAverage(
     if (earned > 0 && dayNum > 0) return divRound(earned * 100 * COMMON_MONTH_DAYS, dayNum) to null
     // П. 8: заработка в расчётном периоде нет - по начисленному за отработанные дни месяца начала отпуска.
     val month = v.start.ym
-    val worked = month.dates().count { d -> d < v.start && (start == null || d >= start) && !otherLeave(job, d, v) }
+    val worked = month.dates().count { d -> d < v.start && (start == null || d >= start) && !otherLeave(job, d, v) && job.trips.none { d in it.start..it.end } }
     val outcome = monthOf(month, v.start)
     val a = outcome.value
     if (a == null) return 0L to (outcome.problem ?: "месяц $month не посчитан")
@@ -524,15 +535,20 @@ internal fun profileWorkIncome(
         if (job.scheduleHistory.isEmpty()) return job.hourly
         return (job.scheduleHistory.lastOrNull { it.from <= ym.first } ?: job.scheduleHistory.first()).hourly
     }
+    val tripJob = if (job.trips.none { it.daily.v == 0L }) job else job.copy(
+        trips = job.trips.map { trip ->
+            if (trip.daily.v > 0) trip else trip.copy(daily = estimatedTripDaily(job, trip.start, calendar).coerceAtMost(Kop(1000000000L)))
+        },
+    )
     // Увольнение: последний рабочий день [endedOn] включительно. Дни после него не оплачиваются,
     // отпуска и больничные обрезаются по нему, а окончательный расчёт приходит не позже него
     // (ст. 140 ТК). Для начисления это тот же Job, но с обрезанными отпусками и больничными.
     val endedOn = job.endedOn
     val endExclusive: Date? = endedOn?.plusDays(1)
     val accrualJob: Job = if (endedOn == null) {
-        job
+        tripJob
     } else {
-        job.copy(
+        tripJob.copy(
             vacations = job.vacations.filter { it.start <= endedOn }
                 .map { if (it.end > endedOn) it.copy(end = endedOn) else it },
             sick = job.sick.filter { it.start <= endedOn }
@@ -781,6 +797,8 @@ internal fun profileWorkIncome(
     drafts += sickDrafts
 
     val taxByRef = HashMap<String, Long>()
+    val allowanceTax = HashMap<String, Long>()
+    val revisionTax = HashMap<String, Long>()
     val years = drafts.map { it.date.y }.distinct().sorted()
     for (year in years) {
         val pays = drafts.filter { it.date.y == year }.sortedWith(compareBy<PaymentDraft>({ it.date }, { it.order }))
@@ -802,10 +820,12 @@ internal fun profileWorkIncome(
                 continue
             }
             var extra = 0L
+            var travel = 0L
             while (cursor < changes.size) {
                 val month = changes[cursor]
                 if (month >= p.date.ym && !(month == p.ym && p.kind == FinanceSalaryPaymentKind.SALARY)) break
                 val sheet = job.sheets.firstOrNull { it.ym == month }
+                travel += job.travelTaxBase(month).v
                 extra += job.travelTaxBase(month).v +
                     sheet?.rows.orEmpty().filter { it.revision }.sumOf { it.daily.v * it.units }
                 cursor++
@@ -813,6 +833,12 @@ internal fun profileWorkIncome(
             val due = ndflTax(main, p.mainBase.v + extra, NDFL_MAIN_SCALE) +
                 ndflTax(district, p.districtBase.v, NDFL_DISTRICT_SCALE) + uncollected
             val collected = due.coerceIn(0L, p.gross.v.coerceAtLeast(0L))
+            if (extra != 0L && collected == due && uncollected == 0L) {
+                val ordinary = ndflTax(main, p.mainBase.v, NDFL_MAIN_SCALE)
+                val withTravel = ndflTax(main, p.mainBase.v + travel, NDFL_MAIN_SCALE)
+                allowanceTax[p.ref] = withTravel - ordinary
+                revisionTax[p.ref] = ndflTax(main, p.mainBase.v + extra, NDFL_MAIN_SCALE) - withTravel
+            }
             uncollected = due - collected
             taxByRef[p.ref] = collected
             main += p.mainBase.v + extra
@@ -897,6 +923,23 @@ internal fun profileWorkIncome(
         val next = planned.firstOrNull { it.date.ym > sheet.ym } ?: continue
         unpaid[next.ref] = (unpaid[next.ref] ?: 0L) + correction
     }
+    val revisions = unpaid.toMap()
+    for (change in job.payChanges) {
+        if (!change.net || change.credited !in planStart..calcLast || job.sheets.any { it.ym == change.credited }) continue
+        val ref = if (change.advance) FinanceCalendarPay.advanceRef(key,change.credited)
+            else FinanceCalendarPay.salaryRef(key,change.credited)
+        if (ref !in expected) {
+            gap("Нет выплаты для перерасчёта за " + change.source + ". Выберите другую ведомость.")
+            continue
+        }
+        unpaid[ref] = (unpaid[ref] ?: 0L) + change.delta.v
+    }
+    for ((ref,delta) in unpaid) {
+        if ((expected[ref]?.amount?.v ?: 0L) + delta < 0 && job.payChanges.any { it.net }) {
+            gap("Удержание больше выплаты. Разделите его по месяцам.")
+        }
+    }
+    if (gaps.isNotEmpty()) return FinanceProfileWork(gaps = gaps.toList())
     fun calculated(ref: String): Kop {
         val net = expected.getValue(ref).amount.v
         return Kop((net + (unpaid[ref] ?: 0L)).coerceAtLeast(0L))
@@ -932,6 +975,8 @@ internal fun profileWorkIncome(
             vacation = d.vacationInfo,
             calculatedDate = expected.getValue(e.ref).date,
             calculatedAmount = calculated(e.ref),
+            allowanceTax = Kop(allowanceTax[e.ref] ?: 0L),
+            revisionNet = Kop((revisions[e.ref] ?: 0L) - (revisionTax[e.ref] ?: 0L)),
         )
     }.sortedWith(compareBy({ it.date }, { it.ref }))
     // Расчётные листки: начисление месяца, его дни и обе выплаты с НДФЛ. Месяц перед началом
@@ -949,14 +994,14 @@ internal fun profileWorkIncome(
                 date = advDate,
                 gross = a.advanceGross,
                 ndfl = Kop(advTax),
-                amount = Kop(a.advanceGross.v - advTax),
+                amount = Kop((a.advanceGross.v - advTax + (unpaid[advRef] ?: 0L)).coerceAtLeast(0L)),
             ),
             FinancePayslipPay(
                 kind = FinanceSalaryPaymentKind.SALARY,
                 date = salDate,
                 gross = a.salaryGross,
                 ndfl = Kop(salTax),
-                amount = Kop(a.salaryGross.v - salTax),
+                amount = Kop((a.salaryGross.v - salTax + (unpaid[salRef] ?: 0L)).coerceAtLeast(0L)),
             ),
         )
         FinancePayslip(
@@ -1009,6 +1054,50 @@ internal fun profileWorkIncome(
  * ТК (первые 2 часа в полуторном размере, дальше вдвое) и входят в базу коэффициентов вместе
  * с окладом.
  */
+/** Средний за фактически отработанные дни. Берём только прошлые месяцы.
+ * Для неполной истории недостающие месяцы рассчитываются по условиям работы.
+ * Оплата поездок, отпусков и разовые перерасчёты в базу второй раз не попадают. */
+internal fun estimatedTripDaily(job: Job, start: Date, calendar: ProductionCalendar): Kop {
+    var ym = start.ym.prev()
+    var earned = 0L
+    var count = 0L
+    val manual = job.copy(payChanges = emptyList())
+    repeat(12) {
+        if (job.startedAt?.let { it <= ym.last } != false) {
+            val schedule = job.scheduleHistory.lastOrNull { it.from <= ym.first } ?: job.scheduleHistory.firstOrNull()
+            val six = (schedule?.mode ?: job.mode) == WorkMode.SIX
+            val period = accrueWorkMonth(ym, manual, six, schedule?.hourly ?: job.hourly, calendar).value
+            if (period != null) {
+                earned += averageEarnings(job, period, start)
+                count += period.workedDays
+                val sheet = job.sheets.firstOrNull { it.ym == ym }
+                if (sheet != null) {
+                    earned += period.annual.v
+                } else {
+                    val t = termOn(job.terms, ym.first)
+                    for (bonus in t.bonuses.filter { it.guaranteed && it.payDate?.ym == ym }) {
+                        earned += bonus.fixed.v
+                        if (bonus.withCoefficients) earned += pctOf(bonus.fixed.v,t.districtBp.v) + pctOf(bonus.fixed.v,t.northBp.v)
+                    }
+                }
+                count += job.weekendWork.count { it.date.ym == ym && it.credited < start.ym && !calendar.isWorkday(it.date, six) }
+            }
+        }
+        ym = ym.prev()
+    }
+    if (earned > 0L && count > 0L) return Kop(divRound(earned, count))
+    val t = termOn(job.terms, start)
+    val six = job.mode == WorkMode.SIX
+    val full = if (t.hourlyRate.v > 0) t.hourlyRate.v * calendar.normHours(start.ym,six) else t.salary.v
+    val days = start.ym.dates().count { calendar.isWorkday(it,six) }
+    return Kop(divRound(full + pctOf(full,t.districtBp.v) + pctOf(full,t.northBp.v), maxOf(1,days).toLong()))
+}
+
+fun Profile.tripEstimate(job: Job, start: Date): Kop {
+    val calendar = calendarEdits.fold(ProductionCalendar.russia()) { c, e -> c.withEdit(e.date, e.working) }
+    return estimatedTripDaily(job, start, calendar)
+}
+
 private fun accrueWorkMonth(
     ym: YearMonth,
     job: Job,
@@ -1052,6 +1141,7 @@ private fun accrueWorkMonth(
         return WorkMonthOutcome(WorkAccruedMonth(ym, lines, main + regional, main, regional,
             w.advanceMain, w.advanceRegional, listOf(termOn(terms, ym.first) to (base + weekend + regional)),
             norm, sheet.days, base = base, weekend = weekend, district = district, north = north,
+            annual = w.sum(ANNUAL, ANNUAL_DISTRICT, ANNUAL_NORTH),
             bonusLines = extra.filter { it.amount.v != 0L }.map { FinancePayslipLine(it.title, it.amount) }))
     }
     val since = job.startedAt
@@ -1060,7 +1150,8 @@ private fun accrueWorkMonth(
     fun onVacation(d: Date): Boolean = job.vacations.any { d >= it.start && d <= it.end }
     fun onUnpaid(d: Date): Boolean = job.unpaid.any { d >= it.start && d <= it.end }
     fun onSick(d: Date): Boolean = job.sick.any { d >= it.start && d <= it.end }
-    fun worked(d: Date): Boolean = d in scheduled && !onVacation(d) && !onUnpaid(d) && !onSick(d)
+    fun absent(d: Date) = onVacation(d) || onUnpaid(d) || onSick(d)
+    fun worked(d: Date): Boolean = d in scheduled && !absent(d) && job.trips.none { d in it.start..it.end }
     val byTerms = days.filter { it in scheduled }.groupBy { termOn(terms, it) }
     val lines = ArrayList<FinanceCalendarPayLine>()
     val pieces = ArrayList<Pair<JobTerms, Kop>>()
@@ -1075,18 +1166,77 @@ private fun accrueWorkMonth(
     var north = 0L
     // Работа в выходной (ст. 153 ТК): вдвое дневной ставки или один раз с отгулом. Дневная
     // ставка - оклад условия на дату выхода, делённый на норму рабочих дней месяца.
+    val extraLines = ArrayList<FinancePayslipLine>()
+    var extra = 0L
+    var earlyExtra = 0L
+    var earlyWithoutRegional = 0L
+    fun extraLine(title: String, amount: Long, early: Long = 0L) {
+        if (amount == 0L) return
+        extra += amount
+        earlyExtra += early
+        lines += FinanceCalendarPayLine(title, Kop(amount), FinanceCalendarPayCode.OTHER)
+        extraLines += FinancePayslipLine(title, Kop(amount))
+    }
+    val trips = job.trips.filter { it.start <= ym.last && it.end >= ym.first }
+    val tripDays = days.filter { d -> d in scheduled && !absent(d) && trips.any { d in it.start..it.end } }
+    for (trip in trips) {
+        val paid = tripDays.filter { it in trip.start..trip.end }
+        val rate = trip.daily.v
+        extraLine("Командировка · " + paid.size + " дн. с " + trip.start,
+            rate * paid.size, rate * paid.count { it.d <= 15 })
+    }
+    val guaranteed = tripDays.filter { d -> trips.any { it.topUp && d in it.start..it.end } }
+    if (guaranteed.isNotEmpty()) {
+        val normal = guaranteed.groupBy { termOn(terms,it) }.entries.sumOf { (t, ds) ->
+            val weight = if (hourly) hourlyMinutes(calendar,six,ds) / 60L else ds.size.toLong()
+            val divisor = if (hourly) normHours else norm
+            val full = if (hourly && t.hourlyRate.v > 0L) t.hourlyRate.v * normHours else t.salary.v
+            roundMulDiv(full, weight * (BP_DEN + t.districtBp.v + t.northBp.v), BP_DEN * maxOf(1,divisor))
+        }
+        val paid = guaranteed.sumOf { d -> trips.first { d in it.start..it.end }.daily.v }
+        extraLine("Доплата за командировку", (normal - paid).coerceAtLeast(0L))
+    }
+    for (change in job.payChanges.filter { it.credited == ym && !it.net }) {
+        extraLine(change.title + " · за " + change.source, change.delta.v, if (change.advance) change.delta.v else 0L)
+    }
     val earlyWeekends = mutableMapOf<JobTerms, Long>()
     val weekendByTerms = LinkedHashMap<JobTerms, Long>()
+    var lateMain = 0L
+    var lateRegional = 0L
     for (w in job.weekendWork) {
-        if (w.date !in days) continue
+        if (w.credited != ym || (w.date.ym == ym && w.date !in days)) continue
         val t = termOn(terms, w.date)
-        val daily = if (hourly && !six) {
-            val rate = t.hourlyRate.v.takeIf { it > 0 } ?: divRound(t.salary.v, maxOf(1, normHours).toLong())
-            rate * 8L
-        } else divRound(t.salary.v, norm.toLong())
+        val mode = job.scheduleHistory.lastOrNull { it.from <= w.date }
+        val workSix = (mode?.mode ?: job.mode) == WorkMode.SIX
+        val workHours = (mode?.hourly ?: job.hourly) && !workSix
+        val hours = calendar.normHours(w.date.ym, workSix).coerceAtLeast(1)
+        val normalDays = w.date.ym.dates().count { calendar.isWorkday(it,workSix) }.coerceAtLeast(1)
+        val daily = if (workHours || w.hours != 8) {
+            val rate = t.hourlyRate.v.takeIf { it > 0 } ?: divRound(t.salary.v, hours.toLong())
+            rate * w.hours
+        } else divRound(t.salary.v, normalDays.toLong())
         val amount = if (w.pay == WeekendPay.DOUBLE) daily * 2L else daily
-        if (hourly && !six && w.date.d <= 15) earlyWeekends[t] = (earlyWeekends[t] ?: 0L) + amount
-        weekendByTerms[t] = (weekendByTerms[t] ?: 0L) + amount
+        val early = w.advance ?: (workHours && (w.date.ym < ym || w.date.d <= 15))
+        if (!w.coefficients) {
+            if (early) earlyWithoutRegional += amount
+            pieces += t to Kop(amount)
+            extraLine("Выходной без надбавок · " + w.date, amount, if (early) amount else 0L)
+        } else if (w.date.ym < ym) {
+            val local = pctOf(amount,t.districtBp.v)
+            val polar = pctOf(amount,t.northBp.v)
+            weekendTotal += amount
+            district += local
+            north += polar
+            lines += FinanceCalendarPayLine("Выходной за " + w.date, Kop(amount), FinanceCalendarPayCode.WEEKEND)
+            pieces += t to Kop(amount + local + polar)
+            if (early) {
+                lateMain += amount
+                lateRegional += local + polar
+            }
+        } else {
+            if (early) earlyWeekends[t] = (earlyWeekends[t] ?: 0L) + amount
+            weekendByTerms[t] = (weekendByTerms[t] ?: 0L) + amount
+        }
     }
     val termKeys = LinkedHashSet<JobTerms>()
     termKeys.addAll(byTerms.keys)
@@ -1178,12 +1328,13 @@ private fun accrueWorkMonth(
     } else if (advByDays) {
         for ((t, ds) in byTerms) {
             val a = if (hourly) {
-                hourlyPay(calendar, six, t, ds.filter { it.d <= 15 && worked(it) }, normHours) + (earlyWeekends[t] ?: 0L)
+                hourlyPay(calendar, six, t, ds.filter { it.d <= 15 && worked(it) }, normHours)
             } else {
                 roundMulDiv(t.salary.v, ds.count { it.d <= 15 && worked(it) }.toLong(), norm.toLong())
             }
-            advanceMain += a
-            advanceDistrict += pctOf(a, t.districtBp.v) + pctOf(a, t.northBp.v)
+            val first = a + (earlyWeekends[t] ?: 0L)
+            advanceMain += first
+            advanceDistrict += pctOf(first, t.districtBp.v) + pctOf(first, t.northBp.v)
         }
     } else if (days.none { it.d <= 15 && !onUnpaid(it) }) {
         // Работа началась позже 15-го или все дни до 16-го в отпуске без сохранения: аванса нет.
@@ -1195,7 +1346,20 @@ private fun accrueWorkMonth(
     } else {
         advanceMain = roundMulDiv(tAdv.salary.v, tAdv.advancePctBp.v.toLong(), BP_DEN)
     }
-    val mainBase = base + bonusTotal + overtimeTotal + weekendTotal
+    if (!suppressAdvance) {
+        if (!advByDays) {
+            // При фиксированном авансе оклад не пересчитывается по дням поездки.
+            advanceMain += job.payChanges.filter { it.credited == ym && !it.net && it.advance }.sumOf { it.delta.v }
+            for ((t, value) in earlyWeekends) {
+                advanceMain += value
+                advanceDistrict += pctOf(value,t.districtBp.v) + pctOf(value,t.northBp.v)
+            }
+        }
+        advanceMain += (if (advByDays) earlyExtra else earlyWithoutRegional) + lateMain
+        advanceDistrict += lateRegional
+    }
+    if (advanceMain < 0) return WorkMonthOutcome(problem = "удержание больше аванса")
+    val mainBase = base + bonusTotal + overtimeTotal + weekendTotal + extra
     val districtBase = district + north
     if (advanceMain > mainBase || advanceDistrict > districtBase) {
         return WorkMonthOutcome(
@@ -1218,7 +1382,7 @@ private fun accrueWorkMonth(
             unpaidDays = unpaidDays,
             base = Kop(base),
             bonus = Kop(bonusTotal),
-            bonusLines = bonusLines.map { FinancePayslipLine(it.key, Kop(it.value)) },
+            bonusLines = bonusLines.map { FinancePayslipLine(it.key, Kop(it.value)) } + extraLines,
             overtime = Kop(overtimeTotal),
             weekend = Kop(weekendTotal),
             district = Kop(district),

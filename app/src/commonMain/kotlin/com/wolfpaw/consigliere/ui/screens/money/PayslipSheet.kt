@@ -133,7 +133,7 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
             KitTitle("Начислено")
             Row2("Оклад по расчёту", rub(slip.base), "payslip-base")
             slip.bonusLines.forEachIndexed { i, line ->
-                Row2("Премия: " + line.title, rub(line.amount), "payslip-bonus-" + i)
+                Row2(line.title, rub(line.amount), "payslip-bonus-" + i)
             }
             if (slip.bonus.v > 0L && slip.bonusLines.isEmpty()) Row2("Премия", rub(slip.bonus), "payslip-bonus")
             if (slip.overtime.v > 0L) Row2("Сверхурочные", rub(slip.overtime), "payslip-overtime")

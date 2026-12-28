@@ -441,7 +441,38 @@ enum class WeekendPay { DOUBLE, DAY_OFF }
 
 /** Работа в выходной или праздник: дата, оплата и день отгула, если выбрана обычная оплата. */
 @Serializable
-data class WeekendWork(val date: Date, val pay: WeekendPay = WeekendPay.DOUBLE, val dayOff: Date? = null)
+data class WeekendWork(
+    val date: Date,
+    val pay: WeekendPay = WeekendPay.DOUBLE,
+    val dayOff: Date? = null,
+    val hours: Int = 8,
+    val credited: YearMonth = date.ym,
+    val advance: Boolean? = null,
+    val coefficients: Boolean = true,
+) {
+    init { require(hours in 1..24 && credited >= date.ym) }
+}
+
+@Serializable
+data class WorkTrip(
+    val start: Date, val end: Date,
+    /** Ноль включает расчёт по предшествующим месяцам. */
+    val daily: Kop = Kop(0), val topUp: Boolean = false,
+) {
+    init { require(start <= end && daily.v in 0L..1000000000L) }
+}
+
+/** Начисление за прошлый период отражаем в месяце ведомости, без изменения старых выплат. */
+@Serializable
+data class PayrollChange(
+    val source: YearMonth, val credited: YearMonth, val title: String, val delta: Kop,
+    val advance: Boolean = false, val net: Boolean = false,
+) {
+    init {
+        require(source <= credited && title.isNotBlank())
+        require(delta.v in -10000000000L..10000000000L && delta.v != 0L)
+    }
+}
 
 /** Режим работы. */
 @Serializable
@@ -515,6 +546,8 @@ data class Job(
     val scheduleHistory: List<JobSchedule> = emptyList(),
     val sheets: List<WorkSheet> = emptyList(),
     val travel: List<TravelMonth> = emptyList(),
+    val trips: List<WorkTrip> = emptyList(),
+    val payChanges: List<PayrollChange> = emptyList(),
 ) {
     init {
         require(terms.isNotEmpty()) { "у работы нет ни одного условия" }
