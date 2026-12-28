@@ -12,6 +12,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.finance.wageCalculation
+import com.wolfpaw.consigliere.core.finance.wageTaxes
+import androidx.compose.runtime.remember
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.finance.FinancePayslipFact
 import com.wolfpaw.consigliere.core.model.JobId
@@ -38,6 +42,46 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
         // Если за месяц есть факт расчётного листка, показываем строки документа: командировки,
         // доплаты и годовая премия в общую формулу оклада не входят (B-680).
         if (fact != null) {
+            val sheet = job?.sheets?.singleOrNull { it.ym == ym }
+            val profile = state.profile
+            if (sheet != null && job != null && profile != null) {
+                val calc = remember(profile, sheet) { profile.wageCalculation(job, sheet) }
+                val tax = remember(profile, sheet) { profile.wageTaxes(job)[ym] }
+                val cash = Kop(fact.payments.sumOf { it.amount.v })
+                KitCard {
+                    KitLabel("Начислено за месяц")
+                    KitTitle(rub(calc.gross))
+                    KitLabel("Листок " + rub(fact.gross) + " · " + differenceText(fact.gross - calc.gross))
+                    if (tax != null) Row2("НДФЛ с начала года · за этот месяц", "Расчёт " + rub(tax) +
+                        " · в листке " + rub(fact.ndfl) + " · " + differenceText(fact.ndfl - tax), "pay-tax")
+                    if (sheet.taxableExtra.v > 0) KitLabel("Суточные сверх нормы " +
+                        rub(sheet.taxableExtra) + " увеличивают налоговую базу без повторной выплаты.")
+                }
+                KitCard {
+                    KitTitle("Сколько поступило")
+                    Row2("Долг на начало", rub(sheet.opening), "pay-opening")
+                    Row2("Начислено за вычетом НДФЛ из листка", rub(calc.gross - fact.ndfl), "pay-earned")
+                    Row2("Долг на конец", rub(sheet.closing), "pay-closing")
+                    KitLabel("Долг работодателя прибавляем на начало и вычитаем на конец. Минус означает долг сотрудника.")
+                    Row2("Поступления по балансу", rub(calc.transferTotal(fact.ndfl)), "pay-balance", true)
+                    KitLabel("Выплаты по листку " + rub(cash) + " · " + differenceText(cash - calc.transferTotal(fact.ndfl)))
+                    fact.payments.sortedBy { it.date }.forEachIndexed { index, payment ->
+                        Row2(payDayText(payment.date) + " · " + payment.title, rub(payment.amount), "pay-deposit-$index")
+                    }
+                }
+                KitTitle("Статьи начислений")
+                KitLabel("Средние дневные ставки восстановлены по суммам и дням листка. Для независимой проверки средних нужна история работодателя.")
+                calc.lines.forEachIndexed { index, l ->
+                    val original = fact.lines.getOrNull(index)
+                    KitCard {
+                        KitTitle(l.title + if (l.input.period != ym) " · " + monthTitle(l.input.period.m) else "")
+                        KitLabel(l.basis)
+                        Row2("По формуле", rub(l.amount), "pay-line-$index", true)
+                        if (original != null) KitLabel("Листок " + rub(original.amount) + " · " + differenceText(original.amount - l.amount))
+                    }
+                }
+                return@ExplainSheet
+            }
             if (slip != null) {
                 val rows = compareAccruals(slip, fact)
                 if (rows.isNotEmpty()) KitCard {

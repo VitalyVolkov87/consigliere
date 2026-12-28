@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.model.PayDifference
 import com.wolfpaw.consigliere.core.finance.*
 import com.wolfpaw.consigliere.ui.kit.*
 import com.wolfpaw.consigliere.ui.screens.data.ChoiceChips
@@ -38,25 +39,66 @@ internal fun compareAccruals(slip: FinancePayslip, fact: FinancePayslipFact): Li
 internal fun differenceText(value: Kop): String =
     if (value.v == 0L) "Совпадает" else (if (value.v > 0) "+" else "") + rubAmount(value)
 
+internal fun residualPayment(expected: Kop, received: Kop, rows: List<PayDifference>): Kop =
+    received - expected - Kop(rows.sumOf { it.delta.v })
+
 @Composable
-internal fun PayDifferenceEditor(pay: FinanceSalaryPayment, amount: Kop?, note: String, onNote: (String) -> Unit) {
+internal fun PayDifferenceEditor(
+    pay: FinanceSalaryPayment, amount: Kop?, note: String, onNote: (String) -> Unit,
+    rows: List<PayDifference>, onRows: (List<PayDifference>) -> Unit,
+    finalPay: Kop?, offset: Boolean, onOffset: (Boolean) -> Unit,
+) {
     val expected = pay.gross - pay.ndfl
     val diff = amount?.minus(expected)
-    var expanded by remember(pay.ref) { mutableStateOf(false) }
+    val rest = amount?.let { residualPayment(expected, it, rows) }
+    var expanded by remember(pay.ref) { mutableStateOf(rows.isNotEmpty()) }
+    var category by remember(pay.ref) { mutableStateOf("Оклад") }
+    var extra by remember(pay.ref) { mutableStateOf("") }
+    var decrease by remember(pay.ref) { mutableStateOf(false) }
     KitCard {
-        KitLabel("По формуле на руки " + rubAmount(expected) + " (" + rubAmount(pay.gross) + " минус НДФЛ " + rubAmount(pay.ndfl) + ")")
-        if (diff != null && diff.v != 0L) {
-            KitTitle(if (diff.v > 0) "Больше на " + rubAmount(diff) else "Меньше на " + rubAmount(-diff))
-            KitLabel("Одна сумма не определяет причину. Сверьте строки листка или оставьте причину неизвестной.")
-        } else if (diff != null) KitLabel("Сумма совпадает с расчётом")
-        KitRow("Причина расхождения", value = note.ifBlank { "Уточнить" }, wide = true,
+        KitLabel("Прогноз на руки · " + rubAmount(expected))
+        KitLabel("Начислено " + rubAmount(pay.gross) + " минус НДФЛ " + rubAmount(pay.ndfl))
+        if (diff == null) KitLabel("Введите поступление с точностью до копейки")
+        else if (diff.v == 0L) KitTitle("Поступление совпадает")
+        else KitTitle(if (diff.v > 0) "Больше на " + rubAmount(diff) else "Меньше на " + rubAmount(-diff))
+        if (finalPay != null && diff != null && diff.v != 0L) {
+            val adjusted = finalPay - diff
+            KitLabel("Изменилась только доля аванса?")
+            ChoiceChips(listOf(false, true), offset, { if (it) "Зачесть в зарплате" else "Отдельная сумма" },
+                { "pay-offset-" + it }, onOffset)
+            KitLabel(if (offset && adjusted.v < 0L) "Разница больше остатка зарплаты. Проверьте сумму."
+                else "Останется к зарплате " + rubAmount(if (offset) adjusted else finalPay))
+        }
+        KitRow("Разобрать разницу", value = if (rows.isEmpty()) "По статьям" else rows.size.toString(),
             expanded = expanded, onClick = { expanded = !expanded })
         if (expanded) {
-            ChoiceChips(listOf("Оклад и часы", "Премия", "Выходные", "Отпускные", "Надбавки", "НДФЛ", "Перерасчёт"),
-                note, { it }, { "pay-reason-" + it }, onNote)
+            KitLabel("Внесите только разницу по каждой статье. Доплата увеличивает сумму на руки, удержание уменьшает.")
+            rows.forEachIndexed { index, row ->
+                KitRow(row.title, value = differenceText(row.delta) + " ×", onClick = {
+                    onRows(rows.filterIndexed { i, _ -> i != index })
+                }, modifier = Modifier.testTag("pay-remove-" + index))
+            }
+            if (rows.isNotEmpty()) KitLabel("Нажмите на строку, чтобы убрать её.")
+            if (rest != null) KitTitle(if (rest.v == 0L) "Вся разница объяснена" else "Осталось объяснить " + differenceText(rest))
+            ChoiceChips(listOf("Оклад", "Премия", "Выходные", "Отпускные", "Командировка", "Районный", "Северная", "НДФЛ", "Удержание", "Прочее"),
+                category, { it }, { "pay-reason-" + it }, {
+                    category = it
+                    decrease = it == "НДФЛ" || it == "Удержание"
+                })
+            ChoiceChips(listOf(false, true), decrease, { if (it) "− Уменьшает" else "+ Увеличивает" },
+                { "pay-sign-" + it }, { decrease = it })
+            KitTextInput(extra, { extra = moneyTyping(it) }, Modifier.fillMaxWidth().kitInputBox().testTag("pay-delta"),
+                numeric = true, placeholder = "Разница в рублях")
+            val delta = parseRubText(extra)
+            KitButton("Добавить статью", secondary = true, enabled = delta != null) {
+                if (delta != null) {
+                    onRows(rows + PayDifference(category, if (decrease) -delta else delta))
+                    extra = ""
+                }
+            }
             KitTextInput(note, onNote, Modifier.fillMaxWidth().kitInputBox().testTag("pay-reason"),
-                placeholder = "Свой комментарий")
-            KitLabel("Сохранится одна выплата и пояснение к ней. Условия работы и налог останутся расчётными.")
+                placeholder = "Комментарий по желанию")
+            KitLabel("Можно сохранить и с остатком. Статьи объясняют одно поступление и не добавляют денег второй раз.")
         }
     }
 }

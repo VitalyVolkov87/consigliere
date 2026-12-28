@@ -125,39 +125,34 @@ internal class KitPalette(
  * ни одно число цвета не живёт в экране (`ViewRulesTest`).
  */
 object Kit {
-    /**
-     * Тёмный вид новой палитры (решение владельца 03.12, `B-285`): оттенки из `tokens.json`,
-     * раздел `new.dark`. Слова владельца 09.12 (`B-398`): фон отдавал зелёным и был неприятен,
-     * поэтому фон и подложки стали нейтральным графитом, а зелёный остался только смысловым:
-     * «можно тратить», полоса в норме, панель текущего периода.
-     */
+    // Синий из знака приложения. Цвета дохода и риска отделены от навигации.
     internal val Dark = KitPalette(
         isDark = true,
-        bg = Color(0xFF0C161B),
-        surface = Color(0xFF14232A),
-        surfaceHigh = Color(0xFF1E323A),
-        text = Color(0xFFF1F8F8),
-        muted = Color(0xFFAEC2C7),
-        accent = Color(0xFF7BE0C3),
+        bg = Color(0xFF0D1421),
+        surface = Color(0xFF161F30),
+        surfaceHigh = Color(0xFF202D44),
+        text = Color(0xFFF4F7FF),
+        muted = Color(0xFFB5C3DE),
+        accent = Color(0xFF91BEFF),
         warn = Color(0xFFFFCA8B),
         danger = Color(0xFFFFA9B7),
-        cobalt = Color(0xFF096853),
+        cobalt = Color(0xFF2357A5),
         onCobalt = Color(0xFFFFFFFF),
-        line = Color(0xFF2A4148),
-        selected = Color(0xFF19483F),
-        soft = Color(0xFFCFE0E2),
-        faint = Color(0xFF9CB6BD),
+        line = Color(0xFF2D3C57),
+        selected = Color(0xFF243F66),
+        soft = Color(0xFFD1DDF3),
+        faint = Color(0xFFA7B9D2),
         green = Color(0xFF8CE0BD),
         violet = Color(0xFFC6AFFF),
-        greenSurface = Color(0xFF213A32),
-        periodBg = Color(0xFF103C3B),
-        periodText = Color(0xFFF2FBF6),
-        periodMuted = Color(0xFFBCD6C9),
-        periodLine = Color(0xFF2E5748),
-        onPeriodGood = Color(0xFF8FEBC2),
+        greenSurface = Color(0xFF213856),
+        periodBg = Color(0xFF152E58),
+        periodText = Color(0xFFF7FAFF),
+        periodMuted = Color(0xFFC8DBFE),
+        periodLine = Color(0xFF41679B),
+        onPeriodGood = Color(0xFFA7D5FF),
         currentPeriodDanger = Color(0xFFFFB1BE),
-        tipsBg = Color(0xFF12241C),
-        tipsText = Color(0xFFBDE8CF),
+        tipsBg = Color(0xFF192D4A),
+        tipsText = Color(0xFFC3DFFF),
         errorBg = Color(0xFF3B2228),
         greenDeep = Color(0xFF23835C),
         dangerDeep = Color(0xFFC4444B),
@@ -166,38 +161,33 @@ object Kit {
         onDemo = Color(0xFF2B2100),
     )
 
-    /**
-     * Светлый вид новой палитры: фон `#F2F4F7` (решение владельца 03.12), карточка белая,
-     * подложка выше нейтральная `#E9EDF2`: зелёный сдвиг подложек убран 09.12 (`B-398`).
-     * Текст и значки затемнены до контраста не ниже 4,5 на всех трёх подложках.
-     */
     internal val Light = KitPalette(
         isDark = false,
-        bg = Color(0xFFF1F6F5),
+        bg = Color(0xFFF3F6FB),
         surface = Color(0xFFFFFFFF),
-        surfaceHigh = Color(0xFFE5EFED),
-        text = Color(0xFF172521),
+        surfaceHigh = Color(0xFFE7EDF7),
+        text = Color(0xFF15233D),
         muted = Color(0xFF4C5866),
-        accent = Color(0xFF006458),
+        accent = Color(0xFF154F9F),
         warn = Color(0xFF824400),
         danger = Color(0xFFA82035),
-        cobalt = Color(0xFF096853),
+        cobalt = Color(0xFF2357A5),
         onCobalt = Color(0xFFFFFFFF),
-        line = Color(0xFFD3E3DF),
-        selected = Color(0xFFD2F2E9),
+        line = Color(0xFFD7DFEE),
+        selected = Color(0xFFDAE9FF),
         soft = Color(0xFF2C3644),
         faint = Color(0xFF5C6773),
         green = Color(0xFF096745),
         violet = Color(0xFF7250B2),
-        greenSurface = Color(0xFFCFE9DA),
-        periodBg = Color(0xFF103C3B),
-        periodText = Color(0xFFF2FBF6),
-        periodMuted = Color(0xFFBCD6C9),
-        periodLine = Color(0xFF2E5748),
-        onPeriodGood = Color(0xFF8FEBC2),
+        greenSurface = Color(0xFFDCEAFF),
+        periodBg = Color(0xFF152E58),
+        periodText = Color(0xFFF7FAFF),
+        periodMuted = Color(0xFFC8DBFE),
+        periodLine = Color(0xFF41679B),
+        onPeriodGood = Color(0xFFA7D5FF),
         currentPeriodDanger = Color(0xFFFFB1BE),
-        tipsBg = Color(0xFFE4F3EA),
-        tipsText = Color(0xFF14532D),
+        tipsBg = Color(0xFFE5EFFF),
+        tipsText = Color(0xFF1B4072),
         errorBg = Color(0xFFFBE4E9),
         greenDeep = Color(0xFF084D2F),
         dangerDeep = Color(0xFF9E1B24),
@@ -271,7 +261,7 @@ object Kit {
      * зелёной подложке обычный текст тёмной темы не читается в светлой.
      */
     val PeriodBg: Color get() = palette.periodBg
-    val PeriodEnd: Color get() = Color(0xFF105B51)
+    val PeriodEnd: Color get() = Color(0xFF214C89)
     val PeriodText: Color get() = palette.periodText
     val PeriodMuted: Color get() = palette.periodMuted
     val PeriodLine: Color get() = palette.periodLine

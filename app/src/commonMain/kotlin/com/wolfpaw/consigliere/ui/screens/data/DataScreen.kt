@@ -130,6 +130,14 @@ private fun DataSettingsScreen(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Kit.ScreenPad),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
         KitTitle("Данные")
+        if (profile?.jobs?.isNotEmpty() == true) {
+            KitCard {
+                MenuLine(KitIcon.CASH, "Сверка зарплаты", "Сколько пришло · Разница по статьям · Листки", "data-payroll") {
+                    onOpen(Section.PAYMENTS)
+                }
+            }
+        }
+        KitLabel("Счета и обязательства")
         KitCard {
             MenuLine(KitIcon.WALLET, "Счета и остатки", "Свои деньги, накопления, вклады", "data-jump-accounts") {
                 onSwitch(DataJump.ACCOUNTS)
@@ -145,6 +153,7 @@ private fun DataSettingsScreen(
                 onSwitch(DataJump.DEBTS)
             }
         }
+        KitLabel("Управление")
         KitCard {
             MenuLine(KitIcon.BARS, "Отчёты", "Расходы по категориям и итоги года", "data-jump-reports") { onSwitch(DataJump.REPORTS) }
             MenuLine(KitIcon.PERSON, "Профили и копии", state.profileName, "data-profiles") { onProfiles() }
@@ -355,7 +364,7 @@ private fun IncomeCard(state: AppState, p: Profile, open: (Section) -> Unit) {
             KitLabel("Сумма берётся из выписки СФР, индексация это прогноз.")
         }
         KitRow("Доход не по окладу", onClick = { open(Section.INCOMES) })
-        KitRow("История выплат", onClick = { open(Section.PAYMENTS) })
+        KitRow("Сверка зарплаты", onClick = { open(Section.PAYMENTS) })
         KitRow("Личный календарь", onClick = { open(Section.CALENDAR) })
         // Решение 24.11: месяц делится на периоды, по умолчанию датами выплат.
         KitRow(

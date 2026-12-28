@@ -17,6 +17,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wolfpaw.consigliere.core.YearMonth
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.ui.kit.KitButton
+import com.wolfpaw.consigliere.ui.screens.money.*
 import com.wolfpaw.consigliere.core.model.JobId
 import com.wolfpaw.consigliere.core.model.jobsInDisplayOrder
 import com.wolfpaw.consigliere.ui.AppState
@@ -43,89 +47,96 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
     val snapshot = state.financeSnapshot ?: return
     val model = paymentsSheetModel(snapshot)
     var slip by remember { mutableStateOf<Pair<JobId, YearMonth>?>(null) }
-    var open by remember { mutableStateOf<String?>(null) }
-
-    if (slip != null) {
-        PayslipSheet(state, slip!!.first, slip!!.second) { slip = null }
+    var selected by remember { mutableStateOf(snapshot.asOf.ym) }
+    var editing by remember { mutableStateOf<String?>(null) }
+    var choose by remember { mutableStateOf(false) }
+    val months = (model?.months.orEmpty().map { it.ym } + profile.payslipFacts.map { it.ym } +
+        listOf(snapshot.asOf.ym)).distinct().sortedDescending()
+    val shown = model?.months?.firstOrNull { it.ym == selected }
+    val document = profile.payslipFacts.firstOrNull { it.ym == selected }
+    val current = slip
+    if (current != null) {
+        PayslipSheet(state, current.first, current.second) { slip = null }
         return
     }
-
-    ExplainSheet("История выплат", onClose) {
-        if (model == null) {
-            KitEmpty("Расчёт неполный: история выплат не показана. Проверьте данные профиля.")
-            return@ExplainSheet
+    val row = shown?.rows?.firstOrNull { it.ref == editing }
+    if (row != null) {
+        ExplainSheet("Уточнить выплату", { editing = null }) {
+            KitTitle(row.title)
+            FlowDetails(state, Flow(row.date, FlowKind.INCOME, row.title, row.amount, row.ref),
+                onSlip = { id, ym -> slip = id to ym })
         }
-        val months = model.months
-        if (months.isEmpty()) {
-            KitEmpty("Выплат пока нет. Запишите доходы и работу, тогда здесь появятся месяцы.")
-            return@ExplainSheet
-        }
-        months.forEach { month ->
-            val ym = month.ym
-            val key = ym.y * 12 + ym.m
-            val expanded = open == key.toString()
-            KitCard {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { open = if (expanded) null else key.toString() }
-                        .testTag("payments-month-" + ym.y + "-" + ym.m),
-                ) {
-                    KitTitle(monthTitle(ym.m) + " " + ym.y)
-                    Text(
-                        rubText(month.total) + "\u00A0₽ · " + month.rows.size + " " + paymentsWord(month.rows.size),
-                        color = Kit.Muted,
-                        fontSize = KitType.Label.sp,
-                    )
-                    if (expanded) {
-                        month.rows.forEach { row ->
-                            val jobId = row.jobId
-                            Text(
-                                shortDateText(row.date) + " · " + row.title + " · " + rubText(row.amount) + "\u00A0₽",
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp)
-                                    .clickable { if (jobId != null) slip = JobId(jobId) to row.ym }
-                                    .testTag("payments-row-" + row.ref),
-                                color = Kit.Text,
-                                fontSize = KitType.Label.sp,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        val order = profile.jobsInDisplayOrder().map { it.id.v }
-        model.vacations.groupBy { it.jobId }.toList()
-            .sortedBy { (id, _) -> order.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it } }
-            .forEach { (_, pays) ->
-                if (pays.isEmpty()) return@forEach
-                KitCard {
-                    KitTitle("Отпускные · " + pays.first().jobName)
-                    pays.forEach { p ->
-                        KitLabel(
-                            shortDateText(p.start) + " · " + p.days + " дней · средний " +
-                                rubText(p.averageDaily) + "\u00A0₽",
-                        )
-                        Text(
-                            "начислено " + rubText(p.gross) + "\u00A0₽, НДФЛ " + rubText(p.ndfl) +
-                                "\u00A0₽, придёт " + shortDateText(p.date),
-                            color = Kit.Muted,
-                            fontSize = KitType.Small.sp,
-                        )
-                    }
-                }
-            }
+        return
     }
-}
-
-private fun paymentsWord(n: Int): String {
-    val tail = n % 100
-    if (tail in 11..14) return "выплат"
-    return when (n % 10) {
-        1 -> "выплата"
-        2, 3, 4 -> "выплаты"
-        else -> "выплат"
+    ExplainSheet("Сверка зарплаты", onClose) {
+        KitCard {
+            KitRow(monthTitle(selected.m) + " " + selected.y, value = "Другой месяц", expanded = choose,
+                modifier = Modifier.testTag("pay-month-picker"), onClick = { choose = !choose })
+            if (choose) {
+                for (ym in months) {
+                    KitRow(monthTitle(ym.m) + " " + ym.y,
+                        value = if (profile.payslipFacts.any { it.ym == ym }) "Есть листок" else "Журнал",
+                        modifier = Modifier.testTag("payments-month-" + ym.y + "-" + ym.m),
+                        onClick = { selected = ym ; choose = false })
+                }
+            }
+        }
+        if (document != null) {
+            KitCard {
+                KitLabel("По листку за " + monthTitle(selected.m).lowercase())
+                KitTitle(rubAmount(document.gross))
+                KitLabel("Начислено до удержаний · НДФЛ " + rubAmount(document.ndfl))
+                KitRow("Поступления по листку", value = rubAmount(Kop(document.payments.sumOf { it.amount.v })))
+                KitButton("Проверить статьи", Modifier.testTag("open-pay-audit"), fullWidth = true) {
+                    slip = document.job to selected
+                }
+            }
+        } else {
+            val job = profile.jobs.firstOrNull()
+            if (job != null && snapshot.payslips.any { it.ym == selected }) KitCard {
+                KitLabel("Расчётный листок за этот месяц ещё не загружен.")
+                KitRow("Посмотреть начисления", value = "Прогноз", onClick = { slip = job.id to selected })
+            }
+        }
+        if (model == null) KitEmpty("Расчёт неполный. Проверьте данные профиля.")
+        else if (shown != null) {
+            KitTitle("Поступления в журнале")
+            KitLabel("По дате зачисления. Здесь может быть зарплата за прошлый месяц. Выберите выплату, чтобы уточнить сумму.")
+            for (r in shown.rows) {
+                val pay = snapshot.salaryPayments.firstOrNull { it.ref == r.ref }
+                val record = profile.facts.lastOrNull { it.ref == r.ref }
+                val linked = profile.payslipFacts.any { sheet -> sheet.payments.any { it.ref == r.ref } }
+                KitCard {
+                    KitLabel(shortDateText(r.date) + " · " + r.title)
+                    KitTitle(rubAmount(r.amount))
+                    if (pay != null) {
+                        val expected = pay.gross - pay.ndfl
+                        val source = when {
+                            record != null -> "Введено вручную"
+                            linked -> "По листку"
+                            r.amount != expected -> "С учётом расчётов"
+                            else -> "Прогноз"
+                        }
+                        KitLabel(source + " за " + monthTitle(pay.ym.m).lowercase() + " " + pay.ym.y)
+                        if (r.amount != expected) {
+                            KitLabel("Формула " + rubAmount(expected) + " · разница " + differenceText(r.amount - expected))
+                            if (record != null && record.differences.isNotEmpty()) {
+                                val rest = residualPayment(expected, r.amount, record.differences)
+                                KitLabel(if (rest.v == 0L) "Разница объяснена" else "Осталось объяснить " + differenceText(rest))
+                            }
+                        }
+                        KitRow("Уточнить выплату", Modifier.testTag("payments-row-" + r.ref),
+                            value = "По статьям", onClick = { editing = r.ref })
+                    }
+                }
+            }
+            KitLabel("Всего в журнале за месяц · " + rubAmount(shown.total))
+        } else if (document == null) KitEmpty("В этом месяце пока нет поступлений.")
+        model?.vacations.orEmpty().filter { it.date.ym == selected }.forEach { v ->
+            KitCard {
+                KitTitle("Отпуск с " + shortDateText(v.start))
+                KitLabel(v.days.toString() + " дн. × " + rubAmount(v.averageDaily) + " · начислено " + rubAmount(v.gross))
+            }
+        }
     }
 }

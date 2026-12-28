@@ -1005,7 +1005,7 @@ internal fun moneyViewOf(
     val ops = profile.ops.filter { it.date.ym == month.ym }.sortedBy { it.date }
     val observations = profile.observations
     val reconcileMoves = snapshot.checks
-        .filter { it.date.ym == month.ym }
+        .filter { it.date.ym == month.ym && it.diff.v != 0L }
         .map { ReconcileMove(it.date, it.diff) }
         .sortedBy { it.date }
     val estimates = accountEstimatesOn(snapshot, profile, asOf)

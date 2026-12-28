@@ -501,12 +501,31 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     onPlanRepay = { repayOpen = true },
                 )
             }
+            item {
+                val operation: @Composable (Modifier) -> Unit = { mod ->
+                    KitButton("Операция", mod.testTag("money-operation").tourTarget("money-operation"),
+                        icon = KitIcon.PLUS, fullWidth = true) { openOperation() }
+                }
+                val reconcile: @Composable (Modifier) -> Unit = { mod ->
+                    KitButton("Сверить счета", mod.testTag("money-check"), secondary = true,
+                        fullWidth = true) { accountsOpen = true }
+                }
+                if (LocalDensity.current.fontScale > 1.15f) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        operation(Modifier.fillMaxWidth())
+                        reconcile(Modifier.fillMaxWidth())
+                    }
+                } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    operation(Modifier.weight(1f))
+                    reconcile(Modifier.weight(1f))
+                }
+            }
             if (financeCards.isNotEmpty()) {
                 item {
                     val due = incomeTopUps.filter { it.immediate && !it.unfunded }
                     if (due.isNotEmpty()) {
                         val sum = Kop(due.sumOf { it.amount.v })
-                        Text("Перевести сегодня  " + rubAmount(sum), color = Kit.Accent,
+                        Text("Пополнить счета сегодня · " + rubAmount(sum), color = Kit.Accent,
                             fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(vertical = 6.dp).testTag("transfers-today"))
                     }
@@ -522,15 +541,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
-            // Единственная запись стоит сразу под бюджетом: её видно на первом кадре, не листая ленту.
-            item {
-                KitButton(
-                    "Операция",
-                    Modifier.fillMaxWidth().testTag("money-operation").tourTarget("money-operation"),
-                    icon = KitIcon.PLUS,
-                    fullWidth = true,
-                ) { openOperation() }
             }
             // Состав блоков считается до списка (решение владельца 02.12, пункт 2): пустой блок
             // не попадает в LazyColumn вообще, иначе spacedBy даёт просвет и до него, и после.
@@ -1102,7 +1112,7 @@ private fun LifeColumns(
             left = shownPartSafe,
             spent = now.paidInPeriod(shownPart),
             budget = partBudget,
-            showSpent = !(current && selectedToday),
+            showSpent = partBudget.v > 0L && !(current && selectedToday && spendable?.isBorrowing == true),
             label = if (current && selectedToday && spendable != null) {
                 if (spendable.isBorrowing) "Своих до аванса" else currentLabel
             } else {
@@ -1143,7 +1153,7 @@ private fun LifeColumns(
         Row(Modifier.fillMaxWidth().heightIn(min = Kit.Touch).testTag("now-month-column")
             .accessibleClick(onPickMonth, "Весь месяц, " + rubAmount(monthSafe)).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (now.isPast) "Итог месяца" else if (monthSafe.v < 0) "Перерасход за месяц" else "Остаток бюджета месяца",
+            Text(if (now.isPast) "Итог месяца" else if (monthSafe.v < 0) "Перерасход за месяц" else "До конца месяца",
                 Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
             Text(rubAmount(monthSafe), Modifier.clickable { onExplain(ExplainTarget.MONTH) },
                 color = if (monthSafe.v < 0L) Kit.Danger else Kit.Text,
@@ -1251,7 +1261,7 @@ private fun MoneyColumn(
         }
         // Пустое место прижимает полосу к низу: при разной длине подписей полосы двух карточек
         // стоят на одной высоте (`B-394`).
-        Spacer(Modifier.weight(1f))
+        if (!single) Spacer(Modifier.weight(1f))
         // Полоса израсходованного лимита внизу карточки (решение владельца 03.12, `B-285`):
         // заполнение от потраченного к бюджету, зелёная в норме и красная при перерасходе.
         if (showSpent) {
@@ -2277,11 +2287,11 @@ private fun EmptyMoney(state: AppState, snapshot: com.wolfpaw.consigliere.core.f
  * они правятся в «Данных», а строки плана пересчитываются из условий.
  */
 @Composable
-private fun FlowDetails(
+internal fun FlowDetails(
     state: AppState,
     f: Flow,
     movedTo: Date? = null,
-    onPickDate: (Date) -> Unit = {},
+    onPickDate: ((Date) -> Unit)? = null,
     onSlip: (com.wolfpaw.consigliere.core.model.JobId, com.wolfpaw.consigliere.core.YearMonth) -> Unit = { _, _ -> },
     onSeries: (com.wolfpaw.consigliere.core.model.SeriesId) -> Unit = {},
 ) {
@@ -2310,7 +2320,17 @@ private fun FlowDetails(
     // Если факт уже сдвинут, лист показывает его день, а не плановый: иначе человек не увидит,
     // куда он перенёс приход в прошлый раз.
     val actualDay = movedTo ?: existing?.movedTo
-    LaunchedEffect(amountText, actualDay, explanation) {
+    var breakdown by remember(f.ref, existing) { mutableStateOf(existing?.differences.orEmpty()) }
+    var offset by remember(f.ref, existing) { mutableStateOf(existing?.offsetAdvance == true) }
+    val finalPay = if (payroll?.kind == com.wolfpaw.consigliere.core.finance.FinanceSalaryPaymentKind.ADVANCE) {
+        state.financeSnapshot?.salaryPayments?.firstOrNull { candidate ->
+            candidate.jobId == payroll.jobId && candidate.ym == payroll.ym &&
+                candidate.kind == com.wolfpaw.consigliere.core.finance.FinanceSalaryPaymentKind.SALARY &&
+                profile?.facts.orEmpty().none { it.ref == candidate.ref } &&
+                profile?.jobs.orEmpty().none { j -> j.id.v == candidate.jobId && j.sheets.any { it.ym == candidate.ym } }
+        }?.let { it.gross - it.ndfl }
+    } else null
+    LaunchedEffect(amountText, actualDay, explanation, breakdown, offset) {
         saved = false
         error = null
     }
@@ -2318,11 +2338,11 @@ private fun FlowDetails(
         "когда",
         value = dayMonth(actualDay ?: f.date),
         tag = "flow-info-date",
-        caption = "нажмите, чтобы изменить",
-        onClick = { onPickDate(actualDay ?: f.date) },
+        caption = if (onPickDate != null) "нажмите, чтобы изменить" else "",
+        onClick = onPickDate?.let { pick -> { pick(actualDay ?: f.date) } },
     )
     MoneyRow(
-        label = if (f.kind == FlowKind.INCOME) "придёт" else "уйдёт по обязательствам",
+        label = if (payroll != null) "В журнале" else if (f.kind == FlowKind.INCOME) "придёт" else "уйдёт по обязательствам",
         value = factText(f.kind, f.amount),
         tag = "flow-info-amount",
     )
@@ -2360,7 +2380,9 @@ private fun FlowDetails(
     }
 
     Text(
-        if (cardMin) {
+        if (payroll != null) {
+            "Сколько пришло на счёт, ₽"
+        } else if (cardMin) {
             "Сумма 0 отменяет минимальный платёж этого месяца. Другая дата переносит его на выбранный " +
                 "день; следующие месяцы по-прежнему считаются по условиям карты."
         } else {
@@ -2381,7 +2403,8 @@ private fun FlowDetails(
             .testTag("flow-fact-amount")
             .semantics { contentDescription = "Сумма за этот день" },
     )
-    if (payroll != null) PayDifferenceEditor(payroll, parseRubText(amountText), explanation) { explanation = it }
+    if (payroll != null) PayDifferenceEditor(payroll, parseRubText(amountText), explanation, { explanation = it },
+        breakdown, { breakdown = it }, finalPay, offset, { offset = it })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KitButton(if (saved) "Сохранено" else "Сохранить сумму", Modifier.testTag("flow-fact-save")) {
             val value = if (cardMin) parseRubSumText(amountText) else parseRubText(amountText)
@@ -2391,6 +2414,10 @@ private fun FlowDetails(
                 return@KitButton
             }
             // В профиль идёт величина без знака: движок сам знает, что платёж уменьшает деньги (K12).
+            if (offset && finalPay != null && payroll != null && value > finalPay + payroll.gross - payroll.ndfl) {
+                error = "Аванс превысил зарплату. Уточните разницу отдельно."
+                return@KitButton
+            }
             val stored = factAmount(f.kind, value)
             val outcome = state.edit { p ->
                 p.changePayment(f.ref, factDate,
@@ -2399,6 +2426,8 @@ private fun FlowDetails(
                             date = originalDay,
                             amount = stored,
                             note = explanation,
+                            differences = breakdown,
+                            offsetAdvance = offset && finalPay != null,
                             recordedAt = today,
                             movedTo = (movedTo ?: existing?.movedTo)?.takeIf { it != originalDay },
                     ),

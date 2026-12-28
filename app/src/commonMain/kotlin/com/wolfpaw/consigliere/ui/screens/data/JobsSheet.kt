@@ -221,6 +221,7 @@ private fun JobForm(
     // Почасовая работа: ставка в час вместо оклада. Поля уже есть в модели и в расчёте зарплаты,
     // лист их не спрашивал, поэтому почасовую из мастера нельзя было ни увидеть, ни поправить.
     var hourly by remember { mutableStateOf(scheduleNow?.hourly ?: false) }
+    var byNorm by remember { mutableStateOf(hourly && (last?.hourlyRate?.v ?: 0L) == 0L) }
     var hourlyRate by remember {
         mutableStateOf(last?.hourlyRate?.takeIf { it.v > 0L }?.let { rubText(it) }.orEmpty())
     }
@@ -294,11 +295,11 @@ private fun JobForm(
         val money = parseRubText(salary) ?: Kop(0)
         if (hasMinus(hourlyRate)) problems.add("Ставка в час не может быть отрицательной.")
         val hourlyKop = parseRubText(hourlyRate) ?: Kop(0)
-        if (hourly && hourlyRate.isNotBlank() && hourlyKop.v <= 0L) {
+        if (hourly && !byNorm && hourlyRate.isNotBlank() && hourlyKop.v <= 0L) {
             problems.add("Ставка в час больше нуля: иначе работе нечего дать плану.")
         }
-        if (!hourly && salary.isBlank()) problems.add("Впишите оклад в месяц.")
-        if (hourly && hourlyRate.isBlank()) problems.add("Впишите ставку в час.")
+        if ((!hourly || byNorm) && salary.isBlank()) problems.add("Впишите оклад в месяц.")
+        if (hourly && !byNorm && hourlyRate.isBlank()) problems.add("Впишите ставку в час.")
 
         val districtBp = parseFactorBp(district)
         when {
@@ -394,8 +395,8 @@ private fun JobForm(
         val indexing = raiseByPercent && (indexPct.isNotBlank() || indexMonth.isNotBlank())
         val oldTerms = job?.terms.orEmpty()
         val previous = oldTerms.lastOrNull()
-        val candidateSalary = if (hourly) Kop(0) else money
-        val candidateHourlyRate = if (hourly) hourlyKop else Kop(0)
+        val candidateSalary = if (hourly && !byNorm) Kop(0) else money
+        val candidateHourlyRate = if (hourly && !byNorm) hourlyKop else Kop(0)
         val payChanged = previous != null &&
             (previous.salary != candidateSalary || previous.hourlyRate != candidateHourlyRate)
         val candidate = (previous ?: JobTerms(from = startDate ?: asOf, salary = Kop(0))).copy(
@@ -464,7 +465,7 @@ private fun JobForm(
                 indexMonthValue == null ->
                     problems.add(indexMonthProblem(indexMonth) ?: "Месяц это число от 1 до 12 и год: например 03.2027.")
                 previous == null -> problems.add("Индексация нужна работе с историей условий.")
-                !hourly && money != previous.salary -> problems.add(
+                (!hourly || byNorm) && money != previous.salary -> problems.add(
                     "В способе «Процентом с месяца» новый оклад не вводят: его считает процент. " +
                         "Верните прежний оклад или выберите «Суммой с даты».",
                 )
@@ -605,16 +606,19 @@ private fun JobForm(
                 }
 
                 EditLabel("Оплата")
-                // Два вида оплаты (слова владельца 12.12, `B-523`): оклад с табелем или ставка в час.
-                // Расчёт умел почасовую и раньше (`Job.hourly`, `JobTerms.hourlyRate`), но поля для неё не было.
                 ChoiceChips(
-                    options = listOf(false, true),
-                    selected = hourly,
-                    label = { if (it) "Ставка в час" else "Оклад" },
-                    tag = { if (it) "job-pay-hourly" else "job-pay-salary" },
-                    onPick = { hourly = it },
+                    options = listOf("Оклад по дням", "Оклад по часам", "Ставка в час"),
+                    selected = if (!hourly) "Оклад по дням" else if (byNorm) "Оклад по часам" else "Ставка в час",
+                    label = { it },
+                    tag = { when (it) {
+                        "Оклад по дням" -> "job-pay-salary"
+                        "Оклад по часам" -> "job-pay-norm"
+                        else -> "job-pay-hourly"
+                    } },
+                    onPick = { hourly = it != "Оклад по дням" ; byNorm = it == "Оклад по часам" },
                 )
-                if (hourly) {
+                if (hourly && byNorm) EditNote("Оклад делится на норму часов месяца. Сокращённые дни учитываются по календарю.")
+                if (hourly && !byNorm) {
                     JobField(
                         label = "Ставка в час, ₽",
                         value = hourlyRate,

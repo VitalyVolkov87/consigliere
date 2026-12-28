@@ -513,6 +513,7 @@ data class Job(
      * прежний график, поэтому смена режима не пересчитывает прошлое.
      */
     val scheduleHistory: List<JobSchedule> = emptyList(),
+    val sheets: List<WorkSheet> = emptyList(),
 ) {
     init {
         require(terms.isNotEmpty()) { "у работы нет ни одного условия" }
@@ -565,6 +566,8 @@ data class Fact(
     val note: String = "",
     val recordedAt: Date,
     val movedTo: Date? = null,
+    val differences: List<PayDifference> = emptyList(),
+    val offsetAdvance: Boolean = false,
 )
 
 /** Одно назначение стратегии на месяц. Ноль явно отменяет взнос этого месяца. */
@@ -586,7 +589,7 @@ data class PayslipFactLine(val title: String, val amount: Kop)
 
 /** Выплата из расчётного листка: дата, короткое название и сумма на руки. */
 @Serializable
-data class PayslipFactPayment(val date: Date, val title: String, val amount: Kop)
+data class PayslipFactPayment(val date: Date, val title: String, val amount: Kop, val ref: String? = null)
 
 /**
  * Факт расчётного листка за месяц (решение владельца 20.12, `B-680`).
