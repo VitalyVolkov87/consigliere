@@ -50,7 +50,14 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
     var selected by remember { mutableStateOf(snapshot.asOf.ym) }
     var editing by remember { mutableStateOf<String?>(null) }
     var choose by remember { mutableStateOf(false) }
+    var travel by remember { mutableStateOf(false) }
+    val jobForTravel = profile.jobs.singleOrNull()
+    if (travel && jobForTravel != null) {
+        TravelSheet(state, jobForTravel, selected) { travel = false }
+        return
+    }
     val months = (model?.months.orEmpty().map { it.ym } + profile.payslipFacts.map { it.ym } +
+        jobForTravel?.travel.orEmpty().map { it.ym } +
         listOf(snapshot.asOf.ym)).distinct().sortedDescending()
     val shown = model?.months?.firstOrNull { it.ym == selected }
     val document = profile.payslipFacts.firstOrNull { it.ym == selected }
@@ -80,6 +87,16 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                         onClick = { selected = ym ; choose = false })
                 }
             }
+        }
+        if (jobForTravel != null) {
+            val allowance = jobForTravel.travel.singleOrNull { it.ym == selected }
+            val extra = jobForTravel.sheets.firstOrNull { it.ym == selected }?.taxableExtra
+            KitRow("Суточные", Modifier.testTag("pay-travel"),
+                value = when {
+                    allowance != null -> rubAmount(allowance.total)
+                    extra != null && extra.v > 0L -> "Сверх нормы " + rubAmount(extra)
+                    else -> "Россия и зарубежье"
+                }, onClick = { travel = true })
         }
         if (document != null) {
             KitCard {
@@ -111,9 +128,14 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                     KitTitle(rubAmount(r.amount))
                     if (pay != null) {
                         val expected = pay.gross - pay.ndfl
+                        val fromClosing = profile.jobs.any { j -> j.id.v == pay.jobId &&
+                            j.sheets.any { it.ym == pay.ym && it.closing == r.amount } } &&
+                            pay.kind == com.wolfpaw.consigliere.core.finance.FinanceSalaryPaymentKind.SALARY
                         val source = when {
                             record != null -> "Введено вручную"
                             linked -> "По листку"
+                            fromClosing -> "Остаток к выплате по листку"
+                            r.amount != expected && profile.facts.any { it.offsetAdvance && it.ref == "advance:" + pay.jobId + ":" + pay.ym } -> "С зачётом аванса"
                             r.amount != expected -> "С учётом расчётов"
                             else -> "Прогноз"
                         }

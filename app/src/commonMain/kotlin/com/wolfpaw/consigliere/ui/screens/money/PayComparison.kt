@@ -47,13 +47,14 @@ internal fun PayDifferenceEditor(
     pay: FinanceSalaryPayment, amount: Kop?, note: String, onNote: (String) -> Unit,
     rows: List<PayDifference>, onRows: (List<PayDifference>) -> Unit,
     finalPay: Kop?, offset: Boolean, onOffset: (Boolean) -> Unit,
+    pending: String, onPending: (String) -> Unit,
 ) {
     val expected = pay.gross - pay.ndfl
     val diff = amount?.minus(expected)
     val rest = amount?.let { residualPayment(expected, it, rows) }
     var expanded by remember(pay.ref) { mutableStateOf(rows.isNotEmpty()) }
     var category by remember(pay.ref) { mutableStateOf("Оклад") }
-    var extra by remember(pay.ref) { mutableStateOf("") }
+    val extra = pending
     var decrease by remember(pay.ref) { mutableStateOf(false) }
     KitCard {
         KitLabel("Прогноз на руки · " + rubAmount(expected))
@@ -80,22 +81,33 @@ internal fun PayDifferenceEditor(
             }
             if (rows.isNotEmpty()) KitLabel("Нажмите на строку, чтобы убрать её.")
             if (rest != null) KitTitle(if (rest.v == 0L) "Вся разница объяснена" else "Осталось объяснить " + differenceText(rest))
+            if (rest != null && rest.v != 0L && extra.isBlank()) {
+                KitRow("Взять остаток", value = differenceText(rest), onClick = {
+                    decrease = rest.v < 0L
+                    onPending(rubText(if (decrease) -rest else rest))
+                })
+                val taxOnly = pay.ndfl - rest
+                if (rows.isEmpty() && taxOnly.v >= 0L && taxOnly.v % 100L == 0L && taxOnly <= pay.gross) {
+                    KitLabel("Если начисление совпало и других удержаний нет, проверьте НДФЛ. При таком поступлении он составил бы " + rubAmount(taxOnly) + ".")
+                }
+            }
             ChoiceChips(listOf("Оклад", "Премия", "Выходные", "Отпускные", "Командировка", "Районный", "Северная", "НДФЛ", "Удержание", "Прочее"),
                 category, { it }, { "pay-reason-" + it }, {
                     category = it
-                    decrease = it == "НДФЛ" || it == "Удержание"
+                    if (extra.isBlank()) decrease = it == "НДФЛ" || it == "Удержание"
                 })
             ChoiceChips(listOf(false, true), decrease, { if (it) "− Уменьшает" else "+ Увеличивает" },
                 { "pay-sign-" + it }, { decrease = it })
-            KitTextInput(extra, { extra = moneyTyping(it) }, Modifier.fillMaxWidth().kitInputBox().testTag("pay-delta"),
+            KitTextInput(extra, { onPending(moneyTyping(it)) }, Modifier.fillMaxWidth().kitInputBox().testTag("pay-delta"),
                 numeric = true, placeholder = "Разница в рублях")
             val delta = parseRubText(extra)
             KitButton("Добавить статью", secondary = true, enabled = delta != null) {
                 if (delta != null) {
                     onRows(rows + PayDifference(category, if (decrease) -delta else delta))
-                    extra = ""
+                    onPending("")
                 }
             }
+            if (extra.isNotBlank()) KitRow("Очистить ввод", onClick = { onPending("") })
             KitTextInput(note, onNote, Modifier.fillMaxWidth().kitInputBox().testTag("pay-reason"),
                 placeholder = "Комментарий по желанию")
             KitLabel("Можно сохранить и с остатком. Статьи объясняют одно поступление и не добавляют денег второй раз.")

@@ -510,7 +510,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                     KitButton("Сверить счета", mod.testTag("money-check"), secondary = true,
                         fullWidth = true) { accountsOpen = true }
                 }
-                if (LocalDensity.current.fontScale > 1.15f) {
+                if (metricsStacked(LocalDensity.current.fontScale)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         operation(Modifier.fillMaxWidth())
                         reconcile(Modifier.fillMaxWidth())
@@ -975,7 +975,10 @@ private fun LifeCard(
         LifeColumns(now, shownPart, showPart, spendable, canMoveRest, onMoveRest, onPickPeriod, onPickMonth, onExplain)
         if (now.finance && now.partResult(shownPart).v < 0L) {
             val excess = Kop(-now.partResult(shownPart).v)
-            Text("Перерасход периода " + rubAmount(excess) + ". Уже учтён в остатке месяца.",
+            val reserved = now.spent(shownPart) - now.paidInPeriod(shownPart)
+            Text(if (reserved.v > 0L) "В этом периоде запланировано ещё " + rubAmount(reserved) +
+                ". С учётом плана не хватает " + rubAmount(excess) + "."
+                else "Перерасход периода " + rubAmount(excess) + ". Учтён в остатке месяца.",
                 Modifier.testTag("now-period-over"), color = Kit.Danger, fontSize = KitType.Label.sp)
         }
         if (currentMonth && shownPart == now.partIndex && spendable != null) {
@@ -996,7 +999,7 @@ private fun LifeCard(
                 color = if (paid > budget) Kit.Danger else Kit.Muted, fontSize = KitType.Label.sp,
                 modifier = Modifier.testTag("now-month-progress"))
             val pending = now.spentMonth - paid
-            if (pending.v > 0L) {
+            if (pending.v > 0L && (now.partResult(shownPart).v >= 0L || pending != now.spent(shownPart) - now.paidInPeriod(shownPart))) {
                 Text("Ещё запланировано " + rubAmount(pending) + ". " +
                     if (now.monthLeft.v < 0L) "Сверх бюджета " + rubAmount(-now.monthLeft)
                     else "Останется " + rubAmount(now.monthLeft),
@@ -1028,7 +1031,7 @@ private fun LifeCard(
             if (close != null) {
                 Row(Modifier.fillMaxWidth().clickable { onExplain(ExplainTarget.MONTH) }.padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("На конец месяца", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
+                    Text("На счетах к концу месяца", Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
                     Text(rubAmount(close), color = if (close.v < 0L) Kit.Warn else Kit.Text,
                         fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -1112,7 +1115,7 @@ private fun LifeColumns(
             left = shownPartSafe,
             spent = now.paidInPeriod(shownPart),
             budget = partBudget,
-            showSpent = partBudget.v > 0L && !(current && selectedToday && spendable?.isBorrowing == true),
+            showSpent = !(current && selectedToday && spendable?.isBorrowing == true) && partBudget.v > 0L,
             label = if (current && selectedToday && spendable != null) {
                 if (spendable.isBorrowing) "Своих до аванса" else currentLabel
             } else {
@@ -1153,7 +1156,7 @@ private fun LifeColumns(
         Row(Modifier.fillMaxWidth().heightIn(min = Kit.Touch).testTag("now-month-column")
             .accessibleClick(onPickMonth, "Весь месяц, " + rubAmount(monthSafe)).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (now.isPast) "Итог месяца" else if (monthSafe.v < 0) "Перерасход за месяц" else "До конца месяца",
+            Text(if (now.isPast) "Итог месяца" else if (monthSafe.v < 0 && now.spentMonth > now.paidInMonth) "Сверх бюджета по плану" else if (monthSafe.v < 0) "Перерасход за месяц" else "До конца месяца",
                 Modifier.weight(1f), color = Kit.Muted, fontSize = KitType.Label.sp)
             Text(rubAmount(monthSafe), Modifier.clickable { onExplain(ExplainTarget.MONTH) },
                 color = if (monthSafe.v < 0L) Kit.Danger else Kit.Text,
@@ -2320,6 +2323,7 @@ internal fun FlowDetails(
     // Если факт уже сдвинут, лист показывает его день, а не плановый: иначе человек не увидит,
     // куда он перенёс приход в прошлый раз.
     val actualDay = movedTo ?: existing?.movedTo
+    var pendingDelta by remember(f.ref, existing) { mutableStateOf("") }
     var breakdown by remember(f.ref, existing) { mutableStateOf(existing?.differences.orEmpty()) }
     var offset by remember(f.ref, existing) { mutableStateOf(existing?.offsetAdvance == true) }
     val finalPay = if (payroll?.kind == com.wolfpaw.consigliere.core.finance.FinanceSalaryPaymentKind.ADVANCE) {
@@ -2330,7 +2334,7 @@ internal fun FlowDetails(
                 profile?.jobs.orEmpty().none { j -> j.id.v == candidate.jobId && j.sheets.any { it.ym == candidate.ym } }
         }?.let { it.gross - it.ndfl }
     } else null
-    LaunchedEffect(amountText, actualDay, explanation, breakdown, offset) {
+    LaunchedEffect(amountText, actualDay, explanation, breakdown, offset, pendingDelta) {
         saved = false
         error = null
     }
@@ -2404,7 +2408,7 @@ internal fun FlowDetails(
             .semantics { contentDescription = "Сумма за этот день" },
     )
     if (payroll != null) PayDifferenceEditor(payroll, parseRubText(amountText), explanation, { explanation = it },
-        breakdown, { breakdown = it }, finalPay, offset, { offset = it })
+        breakdown, { breakdown = it }, finalPay, offset, { offset = it }, pendingDelta, { pendingDelta = it })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KitButton(if (saved) "Сохранено" else "Сохранить сумму", Modifier.testTag("flow-fact-save")) {
             val value = if (cardMin) parseRubSumText(amountText) else parseRubText(amountText)
@@ -2414,6 +2418,10 @@ internal fun FlowDetails(
                 return@KitButton
             }
             // В профиль идёт величина без знака: движок сам знает, что платёж уменьшает деньги (K12).
+            if (pendingDelta.isNotBlank()) {
+                error = "Добавьте статью в разбор разницы или очистите её сумму."
+                return@KitButton
+            }
             if (offset && finalPay != null && payroll != null && value > finalPay + payroll.gross - payroll.ndfl) {
                 error = "Аванс превысил зарплату. Уточните разницу отдельно."
                 return@KitButton

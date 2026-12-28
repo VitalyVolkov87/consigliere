@@ -5,6 +5,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.model.WageKind.*
+import com.wolfpaw.consigliere.core.model.travelTaxBase
 import com.wolfpaw.consigliere.core.model.Bonus
 import com.wolfpaw.consigliere.core.model.Job
 import com.wolfpaw.consigliere.core.model.JobSchedule
@@ -787,8 +788,10 @@ internal fun profileWorkIncome(
         var district = if (manual) job.baseDistrict.v else 0L
         // Облагаемые суточные и сторно не увеличивают зачисление зарплаты.
         // Когда зарплаты нет, долг погашается со следующей выплаты.
-        val changes = job.sheets.filter { it.ym.y == year && it.ym >= planStart }.sortedBy { it.ym }
+        val changes = (job.sheets.map { it.ym } + job.travel.map { it.ym }).distinct()
+            .filter { it.y == year && it >= planStart }.sorted()
         var cursor = 0
+        var uncollected = 0L
         for (p in pays) {
             val flat = p.flatNdfl
             if (flat != null) {
@@ -796,12 +799,19 @@ internal fun profileWorkIncome(
                 continue
             }
             var extra = 0L
-            while (cursor < changes.size && changes[cursor].ym < p.date.ym) {
-                val sheet = changes[cursor++]
-                extra += sheet.taxableExtra.v + sheet.rows.filter { it.revision }.sumOf { it.daily.v * it.units }
+            while (cursor < changes.size) {
+                val month = changes[cursor]
+                if (month >= p.date.ym && !(month == p.ym && p.kind == FinanceSalaryPaymentKind.SALARY)) break
+                val sheet = job.sheets.firstOrNull { it.ym == month }
+                extra += job.travelTaxBase(month).v +
+                    sheet?.rows.orEmpty().filter { it.revision }.sumOf { it.daily.v * it.units }
+                cursor++
             }
-            taxByRef[p.ref] = ndflTax(main, p.mainBase.v + extra, NDFL_MAIN_SCALE) +
-                ndflTax(district, p.districtBase.v, NDFL_DISTRICT_SCALE)
+            val due = ndflTax(main, p.mainBase.v + extra, NDFL_MAIN_SCALE) +
+                ndflTax(district, p.districtBase.v, NDFL_DISTRICT_SCALE) + uncollected
+            val collected = due.coerceIn(0L, p.gross.v.coerceAtLeast(0L))
+            uncollected = due - collected
+            taxByRef[p.ref] = collected
             main += p.mainBase.v + extra
             district += p.districtBase.v
         }

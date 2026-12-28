@@ -514,6 +514,7 @@ data class Job(
      */
     val scheduleHistory: List<JobSchedule> = emptyList(),
     val sheets: List<WorkSheet> = emptyList(),
+    val travel: List<TravelMonth> = emptyList(),
 ) {
     init {
         require(terms.isNotEmpty()) { "у работы нет ни одного условия" }
