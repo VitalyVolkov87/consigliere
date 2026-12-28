@@ -248,7 +248,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val incomeTopUpDrafts = remember(incomeTopUps, now.today) {
         incomeTopUps.filterNot { it.unfunded }.associate { financeIncomeTopUpCardId(it) to financeIncomeTopUpDraft(it, now.today) }
     }
-    val financeCards = remember(incomeTopUpCards, now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
+    val posted = state.profile?.postedOn(now.today).orEmpty()
+    val financeCards = remember(posted, incomeTopUpCards, now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
         if (!now.finance || now.isPast) {
             emptyList()
         } else {
@@ -260,7 +261,10 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         .filter {
                             it.kind != FinanceDispatchActionKind.TOP_UP &&
                                 it.kind != FinanceDispatchActionKind.RISK &&
-                                it.date.ym == now.ym
+                                it.date.ym == now.ym &&
+                                (it.date > now.today || it.paymentFlow()?.let { flow ->
+                                    it.date == now.today && postingKey(flow.ref) !in posted
+                                } != false)
                         }
                         .mapNotNull { task ->
                             val covered = incomeTopUps.any { t ->
@@ -345,7 +349,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             state.moneyPastOpen = false
         }
     }
-    val monthSwipe = if (sheetOpen) Modifier else Modifier.monthGestures(now.ym, ::browse)
+    val monthSwipe = if (sheetOpen) Modifier else Modifier.monthGestures(now.ym, { step -> browse(step) })
     Column(
         Modifier
             .fillMaxSize()
@@ -354,7 +358,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     ) {
         KitStrip(Modifier.testTag("money-header").tourTarget("money-header")) {
             MonthNavigation(
-                now.ym, state.monthShift != 0, canPrev, canNext, ::browse,
+                now.ym, state.monthShift != 0, canPrev, canNext, { step -> browse(step) },
                 onToday = {
                     state.monthShift = 0
                     pickPart(null)
@@ -365,7 +369,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         Box(Modifier.weight(1f)) {
         // Лента ленивая (B-17): строки показывает LazyColumn, поэтому месяц с тысячами записей
         // собирает только видимые строки. Порядок строк и вид экрана при этом не меняются.
-        val posted = state.profile?.postedOn(now.today).orEmpty()
         val feed = moneyFeed(now, pastOpen, posted)
         val showBlank = state.profile?.let { isBlankProfile(it) } == true
         // Отчёт по тратам периода считается здесь один раз: он же решает, стоять ли карточке.
@@ -588,6 +591,16 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                                 state.monthShift = 0
                                 state.moneyPart = null
                             }
+                        }
+                    } else if (item != null || line is FeedLine.Recorded || line is FeedLine.RecordedCash || line is FeedLine.Reconciled) {
+                        val (icon, label) = when {
+                            item != null -> KitIcon.LOCK to "Отметка будет доступна в день операции"
+                            line is FeedLine.RecordedCash -> KitIcon.DOWN to "Комиссия по снятию"
+                            else -> KitIcon.WALLET to "Учтено при сверке"
+                        }
+                        Box(Modifier.size(Kit.Touch).semantics { contentDescription = label },
+                            contentAlignment = Alignment.Center) {
+                            KitIconView(icon, Kit.Muted, 24.dp)
                         }
                     }
                     Column(Modifier.weight(1f)) {
@@ -888,7 +901,6 @@ internal fun monthSwipeShift(dragX: Float, threshold: Float): Int = when {
 internal fun Modifier.monthGestures(
     month: com.wolfpaw.consigliere.core.YearMonth, browse: (Int) -> Unit,
 ): Modifier {
-    val latest by androidx.compose.runtime.rememberUpdatedState(browse)
     return pointerInput(month) {
         val threshold = 48.dp.toPx()
         var dragX = 0f
@@ -897,7 +909,7 @@ internal fun Modifier.monthGestures(
             onHorizontalDrag = { change, amount -> dragX += amount; change.consume() },
             onDragEnd = {
                 val step = monthSwipeShift(dragX, threshold)
-                if (step != 0) latest(step)
+                if (step != 0) browse(step)
                 dragX = 0f
             },
             onDragCancel = { dragX = 0f },
@@ -1736,10 +1748,21 @@ private fun TransferLines(move: TransferMove, accounts: List<Account>, amount: K
     val to = accounts.firstOrNull { it.id == move.to }
     val source = from?.name ?: move.from.v
     val target = to?.name ?: move.to.v
-    MoneyRow(source, "−" + moneyText(kotlin.math.abs(amount.v), from?.currency ?: "RUB"),
-        tag + "-out", caption = "Перевод на «" + target + "»", onClick = onClick)
-    MoneyRow(target, "+" + moneyText(move.creditedMinor.v, to?.currency ?: "RUB"),
-        tag + "-in", caption = "Перевод с «" + source + "»", onClick = onClick)
+    @Composable fun side(out: Boolean, name: String, other: String, value: String) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(32.dp).background(Kit.Accent.copy(alpha = 0.14f), RoundedCornerShape(Kit.Radius)),
+                contentAlignment = Alignment.Center) {
+                KitIconView(if (out) KitIcon.RIGHT else KitIcon.LEFT, Kit.Accent, 16.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                MoneyRow(name, value, tag + if (out) "-out" else "-in",
+                    caption = (if (out) "Перевод на «" else "Перевод с «") + other + "»", onClick = onClick)
+            }
+        }
+    }
+    side(true, source, target, "−" + moneyText(kotlin.math.abs(amount.v), from?.currency ?: "RUB"))
+    side(false, target, source, "+" + moneyText(move.creditedMinor.v, to?.currency ?: "RUB"))
 }
 
 @Composable
@@ -1751,11 +1774,12 @@ private fun FlowLine(
     onClick: () -> Unit = {},
 ) {
     val income = f.kind == FlowKind.INCOME
-    val title = f.title
+    val loan = f.ref.startsWith("loan:")
+    val title = if (loan) f.title.substringBefore(" (по графику ") else f.title
     val sub = when (f.kind) {
         FlowKind.INCOME -> incomeAccountLine(accounts, f.account)
         FlowKind.PREPAY -> "по плану"
-        FlowKind.PAYMENT -> if (f.ref.startsWith("loan:")) "платёж по графику" else "каждый месяц"
+        FlowKind.PAYMENT -> if (loan) f.title.substringAfter(" (", "платёж по графику").removeSuffix(")") else "каждый месяц"
         FlowKind.GOAL -> "перевод в цель"
         FlowKind.SPEND -> if (f.ref.startsWith("series:")) "по серии" else "разово"
         FlowKind.TRANSFER -> {
@@ -1788,6 +1812,7 @@ private fun FlowLine(
                 when {
                     income -> KitIcon.PLUS
                     transfer -> KitIcon.RIGHT
+                    loan -> KitIcon.BANK
                     f.kind == FlowKind.PREPAY -> KitIcon.BOLT
                     else -> KitIcon.DOT
                 },
@@ -1909,7 +1934,8 @@ private fun OpLine(
             Text(title, color = Kit.Text, fontSize = KitType.Emphasis.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = listOfNotNull(
                 parties.takeIf { it.isNotBlank() },
-                category.takeIf { it.isNotBlank() && it != op.note && !isTransfer },
+                category.takeIf { it.isNotBlank() && it != title && it != op.note && !isTransfer },
+                if (title == category && !isTransfer) profile?.accounts?.firstOrNull { it.id == op.account }?.name else null,
                 if (op.kind.name == "RECONCILE") "сверка" else null,
                 // Снятие наличных: комиссия банка отдельно от суммы на руки, она увеличила долг карты.
                 if (op.fee.v > 0L) "комиссия " + moneyText(op.fee.v, currency) + ", долг вырос" else null,
@@ -2083,7 +2109,7 @@ internal fun FlowDetails(
                 candidate.kind == com.wolfpaw.consigliere.core.finance.FinanceSalaryPaymentKind.SALARY &&
                 profile?.facts.orEmpty().none { it.ref == candidate.ref } &&
                 profile?.jobs.orEmpty().none { j -> j.id.v == candidate.jobId && j.sheets.any { it.ym == candidate.ym } }
-        }?.let { it.gross - it.ndfl }
+        }?.calculatedAmount
     } else null
     LaunchedEffect(amountText, actualDay, explanation, breakdown, offset, pendingDelta) {
         saved = false
@@ -2173,7 +2199,7 @@ internal fun FlowDetails(
                 error = "Добавьте статью в разбор разницы или очистите её сумму."
                 return@KitButton
             }
-            if (offset && finalPay != null && payroll != null && value > finalPay + payroll.gross - payroll.ndfl) {
+            if (offset && finalPay != null && payroll != null && value > finalPay + payroll.calculatedAmount) {
                 error = "Аванс превысил зарплату. Уточните разницу отдельно."
                 return@KitButton
             }

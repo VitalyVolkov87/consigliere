@@ -335,7 +335,7 @@ data class FinanceCalendarVacationPay(
     val start: Date,
     val gross: Kop,
     val ndfl: Kop = Kop(0),
-    val daysBefore: Int = 3,
+    val daysBefore: Int = VACATION_DAYS_BEFORE,
     val shiftPayday: Boolean = true,
 )
 

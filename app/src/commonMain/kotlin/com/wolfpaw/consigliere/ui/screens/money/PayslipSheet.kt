@@ -65,8 +65,29 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
                     KitLabel("Долг работодателя прибавляем на начало и вычитаем на конец. Минус означает долг сотрудника.")
                     Row2("Поступления по балансу", rub(calc.transferTotal(fact.ndfl)), "pay-balance", true)
                     KitLabel("Выплаты по листку " + rub(cash) + " · " + differenceText(cash - calc.transferTotal(fact.ndfl)))
-                    fact.payments.sortedBy { it.date }.forEachIndexed { index, payment ->
-                        Row2(payDayText(payment.date) + " · " + payment.title, rub(payment.amount), "pay-deposit-$index")
+                }
+                KitTitle("Проверка каждой выплаты")
+                KitLabel("Сравниваем с расчётом по табелю до учёта фактических переводов и ручных поправок.")
+                val payroll = state.financeSnapshot?.salaryPayments.orEmpty().associateBy { it.ref }
+                val document = profile.payslipFacts.singleOrNull { it.ym == ym && it.job == jobId }
+                document?.payments?.sortedBy { it.date }?.forEachIndexed { index, payment ->
+                    val model = payment.ref?.let { payroll[it] }
+                    KitCard {
+                        KitTitle(payment.title)
+                        Row2("В листке · " + payDayText(payment.date), rub(payment.amount), "pay-deposit-$index")
+                        if (model == null) {
+                            KitLabel("Нет отдельного расчёта этой выплаты")
+                        } else {
+                            Row2("Расчёт · " + payDayText(model.calculatedDate), rub(model.calculatedAmount), "pay-formula-$index")
+                            val diff = payment.amount - model.calculatedAmount
+                            val comment = when {
+                                diff.v > 0L -> "Выплатили больше на " + rub(diff)
+                                diff.v < 0L -> "Выплатили меньше на " + rub(-diff)
+                                model.calculatedDate != payment.date -> "Сумма совпала, дата отличается"
+                                else -> "Сумма и дата совпали"
+                            }
+                            KitLabel(comment, color = if (diff.v != 0L) Kit.Warn else Kit.Muted)
+                        }
                     }
                 }
                 KitTitle("Статьи начислений")

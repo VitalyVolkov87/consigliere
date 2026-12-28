@@ -10,6 +10,7 @@ internal val Op.postingId: String get() = "op:" + id.v
 
 internal fun postingKey(ref: String): String = when (ref.substringBefore(':')) {
     "financeop", "financeincome", "cardbuy", "cardpay", "cardcash" -> "op:" + ref.substringAfter(':')
+    "oneoff" -> if (ref.startsWith("oneoff:op:")) ref.removePrefix("oneoff:") else ref
     "cover" -> ref.removePrefix("cover:")
     else -> ref
 }

@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.sp
  * Блоки прежнего экрана «Деньги»: лента дней, отметка «сегодня», полоски заполнения, значки.
  * Значки рисуются кодом: библиотека иконок потянула бы новую зависимость, а нужных форм у нас немного.
  */
-enum class KitIcon { LEFT, RIGHT, DOWN, UP, EYE, EYE_OFF, INFO, PLUS, CHECK, BOLT, CAL, WARN, DOT, PERSON, CLOCK, BARS, TARGET, CARD, CARD_CREDIT, LIGHT, CASH, WALLET, SLIDERS, SEARCH, BANK }
+enum class KitIcon { LEFT, RIGHT, DOWN, UP, EYE, EYE_OFF, INFO, PLUS, CHECK, BOLT, CAL, WARN, DOT, PERSON, CLOCK, BARS, TARGET, CARD, CARD_CREDIT, LIGHT, CASH, WALLET, SLIDERS, SEARCH, BANK, LOCK }
 
 /**
  * Круглая кнопка со значком: шаг назад или вперёд, стрелки месяца и даты.
@@ -248,6 +248,15 @@ fun KitIconView(icon: KitIcon, color: Color, size: Dp = 18.dp, stroke: Float = 2
                 drawCircle(color, radius = w * 0.4f, center = Offset(w / 2, w / 2), style = Stroke(s))
                 drawCircle(color, radius = w * 0.22f, center = Offset(w / 2, w / 2), style = Stroke(s))
                 drawCircle(color, radius = w * 0.06f, center = Offset(w / 2, w / 2))
+            }
+            KitIcon.LOCK -> {
+                drawArc(color, 180f, 180f, false, topLeft = Offset(w * 0.29f, w * 0.08f),
+                    size = Size(w * 0.42f, w * 0.5f), style = Stroke(s))
+                line(0.29f, 0.33f, 0.29f, 0.42f)
+                line(0.71f, 0.33f, 0.71f, 0.42f)
+                drawRoundRect(color, topLeft = Offset(w * 0.16f, w * 0.42f),
+                    size = Size(w * 0.68f, w * 0.49f), cornerRadius = CornerRadius(w * 0.1f), style = Stroke(s))
+                line(0.5f, 0.62f, 0.5f, 0.71f)
             }
             KitIcon.BANK -> {
                 // Банк: крыша, три колонны и основание. Значок уведомлений банка и счетов банка (`B-205`).

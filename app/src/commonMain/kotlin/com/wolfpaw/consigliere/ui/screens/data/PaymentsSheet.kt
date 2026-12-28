@@ -127,7 +127,7 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                     KitLabel(shortDateText(r.date) + " · " + r.title)
                     KitTitle(rubAmount(r.amount))
                     if (pay != null) {
-                        val expected = pay.gross - pay.ndfl
+                        val expected = pay.calculatedAmount
                         val fromClosing = profile.jobs.any { j -> j.id.v == pay.jobId &&
                             j.sheets.any { it.ym == pay.ym && it.closing == r.amount } } &&
                             pay.kind == com.wolfpaw.consigliere.core.finance.FinanceSalaryPaymentKind.SALARY
@@ -140,6 +140,7 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                             else -> "Прогноз"
                         }
                         KitLabel(source + " за " + monthTitle(pay.ym.m).lowercase() + " " + pay.ym.y)
+                        if (r.date != pay.calculatedDate) KitLabel("По графику " + shortDateText(pay.calculatedDate))
                         if (r.amount != expected) {
                             KitLabel("Формула " + rubAmount(expected) + " · разница " + differenceText(r.amount - expected))
                             if (record != null && record.differences.isNotEmpty()) {

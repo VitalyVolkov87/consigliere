@@ -53,6 +53,9 @@ data class FinanceSalaryPayment(
     val amount: Kop,
     val ref: String,
     val vacation: FinanceSalaryVacation? = null,
+    /** Без фактического перевода, долга из ведомости и поправок пользователя. */
+    val calculatedDate: Date = date,
+    val calculatedAmount: Kop = gross - ndfl,
 )
 
 /** Внутренний итог генератора: строки для календаря, проводки и выплаты для снимка. */
@@ -95,7 +98,7 @@ private const val AVG_MONTH_DAYS = 2_930L
 private const val AVG_DEN = 293L
 
 /** Отпускные приходят за столько календарных дней до начала отпуска. */
-private const val VACATION_DAYS_BEFORE = 3
+internal const val VACATION_DAYS_BEFORE = 4
 
 /**
  * НДФЛ с накопленной базы по шкале в целых рублях: одно округление на всю базу, без
@@ -350,7 +353,7 @@ private const val NDFL_SFR_BP = 1300
 private fun sickMinDaily(mrot: Kop, districtBp: Int): Long =
     divRound(mrot.v * 24L * (10_000L + districtBp), SICK_PERIOD_DAYS * 10_000L)
 
-/** Дата выплаты отпускных: за три календарных дня до начала с переносом с выходного по условиям. */
+/** Дата выплаты отпускных: с тремя полными днями до начала с переносом с выходного по условиям. */
 private fun vacationPayDate(job: Job, v: Vacation, shift: (Date) -> Date): Date {
     val wanted = v.start.plusDays(-VACATION_DAYS_BEFORE.toLong())
     val active = termOn(job.terms, v.start)
@@ -436,7 +439,7 @@ private fun vacationGrossOf(
  * считаются по ст. 139 ТК и ПП 922: вручную введённый заработок [Job.earnings12] важнее
  * расчёта; иначе свои начисления за 12 месяцев до месяца отпуска; если их нет - месяц начала
  * отпуска (п. 8); иначе оклад с коэффициентами (п. 9). Оплачиваются календарные дни без
- * нерабочих праздников (ст. 112, 120 ТК). Отпускные приходят за 3 календарных дня до начала
+ * нерабочих праздников (ст. 112, 120 ТК). Отпускные приходят за четыре календарных дня до начала
  * с переносом с выходного по условиям на эту дату, входят в основную базу НДФЛ по дате выплаты
  * и не меняют листок месяца. Приём внутри среза поддержан: дни до [Job.startedAt] не работают,
  * аванс не датируется раньше приёма, а свой декабрьский день зарплаты раньше приёма уступает
@@ -657,7 +660,7 @@ internal fun profileWorkIncome(
     drafts += bonusDrafts
 
     // Отпускные: оплачиваемые календарные дни без праздников по среднему дневному заработку,
-    // выплата за 3 календарных дня до начала с переносом с выходного по условиям на дату начала.
+    // выплата за четыре календарных дня до начала с переносом с выходного по условиям на дату начала.
     val vacationDrafts = ArrayList<PaymentDraft>()
     for (v in accrualJob.vacations) {
         val days = paidVacationDays(v, calendar)
@@ -894,6 +897,10 @@ internal fun profileWorkIncome(
         val next = planned.firstOrNull { it.date.ym > sheet.ym } ?: continue
         unpaid[next.ref] = (unpaid[next.ref] ?: 0L) + correction
     }
+    fun calculated(ref: String): Kop {
+        val net = expected.getValue(ref).amount.v
+        return Kop((net + (unpaid[ref] ?: 0L)).coerceAtLeast(0L))
+    }
     val visible = planned.map { e ->
         val deposit = deposits[e.ref]
         val carry = carries[e.ref]
@@ -905,8 +912,8 @@ internal fun profileWorkIncome(
             deposit != null -> e.copy(date = deposit.date, amount = deposit.amount)
             carry != null && carry.v > 0L -> e.copy(amount = carry)
             draft?.kind == FinanceSalaryPaymentKind.SALARY && offset != null && advance != null ->
-                e.copy(amount = Kop(maxOf(0L, e.amount.v + advance.v - offset.amount.v)))
-            e.ref in unpaid -> e.copy(amount = Kop(maxOf(0L, e.amount.v + unpaid.getValue(e.ref))))
+                e.copy(amount = Kop(maxOf(0L, calculated(e.ref).v + advance.v - offset.amount.v)))
+            e.ref in unpaid -> e.copy(amount = calculated(e.ref))
             else -> e
         }
     }.filter { it.date in windowFirst..windowLast }.sortedWith(compareBy({ it.date }, { it.ref }))
@@ -923,6 +930,8 @@ internal fun profileWorkIncome(
             amount = e.amount,
             ref = e.ref,
             vacation = d.vacationInfo,
+            calculatedDate = expected.getValue(e.ref).date,
+            calculatedAmount = calculated(e.ref),
         )
     }.sortedWith(compareBy({ it.date }, { it.ref }))
     // Расчётные листки: начисление месяца, его дни и обе выплаты с НДФЛ. Месяц перед началом

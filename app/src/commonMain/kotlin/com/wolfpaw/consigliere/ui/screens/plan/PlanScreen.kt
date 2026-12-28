@@ -204,12 +204,12 @@ fun PlanScreen(state: AppState) {
         openKey = null
         selectMonth(next.ym)
     }
-    val gestures = if (sheetOpen) Modifier else Modifier.monthGestures(selected, ::browse)
+    val gestures = if (sheetOpen) Modifier else Modifier.monthGestures(selected, { step -> browse(step) })
     Column(Modifier.fillMaxSize().behindSheet(sheetOpen).then(gestures)) {
         KitStrip {
             Column(Modifier.fillMaxWidth()) {
                 MonthNavigation(selected, selected != current, position > 0,
-                    position >= 0 && position < plan.lastIndex, ::browse) {
+                    position >= 0 && position < plan.lastIndex, { step -> browse(step) }) {
                     selectedPart = null
                     openKey = null
                     selectMonth(current)

@@ -1012,7 +1012,7 @@ internal fun moneyViewOf(
         .filter { !it.ref.startsWith("oneoff:op:") }
         .filter { (it.ref to it.date) !in pendingKeys }
         // Ручное поступление уже представлено записью с тем же идентификатором.
-        .filterNot { it.ref.startsWith("financeincome:") && profile.ops.any { op -> op.postingId == postingKey(it.ref) } }
+        .filterNot { it.ref != postingKey(it.ref) && profile.ops.any { op -> op.postingId == postingKey(it.ref) } }
         .map { entryFlow(profile, it.date, it.amount, it.ref, it.title) } +
         seriesTransferFlows(profile, snapshot, month.ym))
         .sortedBy { it.date }
@@ -1030,6 +1030,9 @@ internal fun moneyViewOf(
     val parts = budget.parts
     val working = month.parts.map { it.working }
     val spentList = month.parts.map { Kop(it.spent.v + it.purchase.v) }
+    val postedToday = profile.postedOn(asOf)
+    // Галочки меняют разбивку, общий план и остаток денег остаются прежними.
+    val waitingToday = ops.filter { it.date == asOf && it.kind == OpKind.SPEND && it.postingId !in postedToday }
     val workingList = month.parts.map { it.working.working }
     val signedList = month.parts.map { it.working.signed }
     val avail = snapshot.availability
@@ -1107,10 +1110,16 @@ internal fun moneyViewOf(
         financeCreditAvailable = creditAvailable,
         financeCreditCards = creditCards,
         notYetPaid = month.parts.map { part ->
-            Kop(month.plannedSpends.filter { spend ->
-                spend.date in part.start..part.end &&
-                    (spend.date > asOf || (spend.date == asOf && spend.id.startsWith("cardplan:")))
-            }.sumOf { it.amount.v })
+            val planned = month.plannedSpends.filter { spend ->
+                if (spend.date !in part.start..part.end) return@filter false
+                val id = if (spend.id.startsWith("op:") || spend.id.startsWith("cardplan:")) spend.id
+                    else "financebuy:" + spend.id
+                spend.date > asOf || (spend.date == asOf && id !in postedToday)
+            }
+            val waiting = if (asOf !in part.start..part.end) 0L else waitingToday
+                .filterNot { op -> planned.any { it.id == op.postingId } }
+                .sumOf { -it.rubEquivalent(profile.accounts).v }
+            Kop(planned.sumOf { it.amount.v } + waiting)
         },
     )
 }

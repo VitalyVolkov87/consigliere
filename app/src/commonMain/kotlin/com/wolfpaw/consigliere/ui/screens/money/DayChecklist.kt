@@ -39,7 +39,7 @@ internal fun uncheckedCount(items: List<BankItem>, choices: Map<String, Boolean>
     items.count { it.id !in choices }
 
 internal fun waitingOn(items: List<BankItem>, choices: Map<String, Boolean>, id: AccountId): Map<String, Kop> =
-    items.filter { choices[it.id] == false }.mapNotNull { item ->
+    items.filter { choices[it.id] != true }.mapNotNull { item ->
         item.amounts[id.v]?.let { item.id to it }
     }.toMap()
 

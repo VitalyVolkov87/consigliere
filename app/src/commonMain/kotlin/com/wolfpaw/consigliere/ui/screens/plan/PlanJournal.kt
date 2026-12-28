@@ -167,13 +167,13 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
     fun browse(step: Int) {
         if (cell == null) base.months.getOrNull(index + step)?.let { onSelect(it.ym) }
     }
-    val gestures = if (cell == null) Modifier.monthGestures(ym, ::browse) else Modifier
+    val gestures = if (cell == null) Modifier.monthGestures(ym, { step -> browse(step) }) else Modifier
     key(ym) {
         Column(Modifier.fillMaxSize().background(Kit.Bg).then(gestures),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             KitStrip(Modifier.testTag("journal-header")) {
                 MonthNavigation(ym, index != 0 && cell == null, index > 0 && cell == null,
-                    index < base.months.lastIndex && cell == null, ::browse) {
+                    index < base.months.lastIndex && cell == null, { step -> browse(step) }) {
                     if (cell == null) onSelect(base.months.first().ym)
                 }
             }

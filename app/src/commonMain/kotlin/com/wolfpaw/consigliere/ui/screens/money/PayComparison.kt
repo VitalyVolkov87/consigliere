@@ -49,7 +49,7 @@ internal fun PayDifferenceEditor(
     finalPay: Kop?, offset: Boolean, onOffset: (Boolean) -> Unit,
     pending: String, onPending: (String) -> Unit,
 ) {
-    val expected = pay.gross - pay.ndfl
+    val expected = pay.calculatedAmount
     val diff = amount?.minus(expected)
     val rest = amount?.let { residualPayment(expected, it, rows) }
     var expanded by remember(pay.ref) { mutableStateOf(rows.isNotEmpty()) }
@@ -59,6 +59,9 @@ internal fun PayDifferenceEditor(
     KitCard {
         KitLabel("Прогноз на руки · " + rubAmount(expected))
         KitLabel("Начислено " + rubAmount(pay.gross) + " минус НДФЛ " + rubAmount(pay.ndfl))
+        val prior = expected - (pay.gross - pay.ndfl)
+        if (prior.v != 0L) KitLabel("Перерасчёт прошлых месяцев " + differenceText(prior))
+        if (pay.date != pay.calculatedDate) KitLabel("По графику " + dateText(pay.calculatedDate))
         if (diff == null) KitLabel("Введите поступление с точностью до копейки")
         else if (diff.v == 0L) KitTitle("Поступление совпадает")
         else KitTitle(if (diff.v > 0) "Больше на " + rubAmount(diff) else "Меньше на " + rubAmount(-diff))

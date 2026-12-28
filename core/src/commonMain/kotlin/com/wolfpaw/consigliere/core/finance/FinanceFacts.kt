@@ -147,8 +147,8 @@ internal object FinanceFacts {
 
     // Перенос рабочего дня меняет расчётную дату, но не работодателя и месяц выплаты.
     private fun stablePayment(ref: String, fact: FinanceResolvedFact): Boolean =
-        ref == fact.ref && monthSuffix.containsMatchIn(ref) &&
-            (ref.startsWith("salary:") || ref.startsWith("advance:") || ref.startsWith("loan:") || ref.startsWith("loanprepay:"))
+        ref == fact.ref && (ref.startsWith("vacation:") || monthSuffix.containsMatchIn(ref) &&
+            (ref.startsWith("salary:") || ref.startsWith("advance:") || ref.startsWith("loan:") || ref.startsWith("loanprepay:")))
 
     /**
      * Заменить суммы и даты плановых операций. Несколько строк одного дня делят сумму факта
