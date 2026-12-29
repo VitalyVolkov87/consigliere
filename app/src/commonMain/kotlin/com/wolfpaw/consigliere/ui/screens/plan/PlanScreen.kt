@@ -247,7 +247,7 @@ fun PlanScreen(state: AppState) {
     }
     val gestures = if (sheetOpen) Modifier else Modifier.monthGestures(selected, { step -> browse(step) })
     Column(Modifier.fillMaxSize().behindSheet(sheetOpen).then(gestures)) {
-        KitStrip {
+        KitStrip(compact = true) {
             Column(Modifier.fillMaxWidth()) {
                 MonthNavigation(selected, selected != current, selected > earliest,
                     selected < plan.last().ym, { step -> browse(step) }) {
@@ -756,11 +756,10 @@ private fun PlanFieldChecks(
     }
 }
 
-/**
- * Три команды Плана: на обычном шрифте равные доли на всю ширину, на узком экране и при
- * крупном шрифте столбец. Раньше вес приходился на внешний контейнер, а фон кита облегал
- * только слово: кнопки стояли плашками разной ширины в пустых долях.
- */
+/** Три действия в одной строке. Зона касания шире видимой подложки по вертикали. */
+internal fun planActionIcons(width: Float, scale: Float): Boolean =
+    width >= 300f * maxOf(1f, scale)
+
 @Composable
 private fun PlanActions(
     chartOpen: Boolean,
@@ -768,30 +767,25 @@ private fun PlanActions(
     onChart: () -> Unit,
     onCompare: () -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad, vertical = 6.dp)) {
-        val stacked = maxWidth < 300.dp || fontStepOf(LocalDensity.current.fontScale) != FontStep.NORMAL
-        if (stacked) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
-                PlanActionButton("Разбор", "plan-journal", "Разбор месяца", Modifier.fillMaxWidth(), false, onJournal)
-                PlanActionButton("График", "plan-chart-toggle", if (chartOpen) "Скрыть график" else "Показать график",
-                    Modifier.fillMaxWidth(), chartOpen, onChart)
-                PlanActionButton("Что, если?", "plan-compare", "Что, если: сравнить изменения плана",
-                    Modifier.fillMaxWidth(), false, onCompare)
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlanActionButton("Разбор", "plan-journal", "Разбор месяца", Modifier.weight(1f), false, onJournal)
-                PlanActionButton("График", "plan-chart-toggle", if (chartOpen) "Скрыть график" else "Показать график",
-                    Modifier.weight(1f), chartOpen, onChart)
-                PlanActionButton("Что, если?", "plan-compare", "Что, если: сравнить изменения плана",
-                    Modifier.weight(1f), false, onCompare)
-            }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad)) {
+        val scale = LocalDensity.current.fontScale
+        val icons = planActionIcons(maxWidth.value, scale)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PlanActionButton("Разбор", "plan-journal", "Разбор месяца", Modifier.weight(1f),
+                if (icons) KitIcon.SEARCH else null, false, onJournal)
+            ActionDivider()
+            PlanActionButton("График", "plan-chart-toggle", if (chartOpen) "Скрыть график" else "Показать график",
+                Modifier.weight(1f), if (icons) KitIcon.BARS else null, chartOpen, onChart)
+            ActionDivider()
+            PlanActionButton("Что, если?", "plan-compare", "Что, если? Сравнить изменения плана",
+                Modifier.weight(1f), if (icons) KitIcon.LIGHT else null, false, onCompare)
         }
     }
+}
+
+@Composable
+private fun ActionDivider() {
+    Spacer(Modifier.size(1.dp, Kit.Space16).background(Kit.Line))
 }
 
 @Composable
@@ -800,16 +794,26 @@ private fun PlanActionButton(
     tag: String,
     description: String,
     modifier: Modifier,
-    primary: Boolean,
+    icon: KitIcon?,
+    active: Boolean,
     onClick: () -> Unit,
 ) {
-    KitButton(
-        text,
-        modifier.testTag(tag),
-        description = description,
-        secondary = !primary,
-        small = true,
-        fullWidth = true,
-        onClick = onClick,
-    )
+    val scale = LocalDensity.current.fontScale
+    Box(modifier.heightIn(min = Kit.Touch).testTag(tag)
+        .accessibleClick(onClick, description, selected = if (tag == "plan-chart-toggle") active else null),
+        contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Kit.Space4)
+                .then(if (active) Modifier.background(Kit.Cobalt, RoundedCornerShape(Kit.RadiusSmall)) else Modifier)
+                .heightIn(min = Kit.CompactButton),
+            horizontalArrangement = Arrangement.spacedBy(Kit.Space4, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val ink = if (active) Kit.OnCobalt else Kit.Accent
+            if (icon != null) KitIconView(icon, ink, Kit.Space16, stroke = 1.65f)
+            KitText(text, color = ink, size = cappedTextSp(KitType.Label, scale, 9f),
+                weight = FontWeight.SemiBold, align = androidx.compose.ui.text.style.TextAlign.Center,
+                lineHeight = cappedTextSp(KitType.NoteLine, scale, 12f))
+        }
+    }
 }

@@ -1,7 +1,19 @@
 package com.wolfpaw.consigliere.ui.screens.goals
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.wolfpaw.consigliere.core.model.RemainderPolicy
+import com.wolfpaw.consigliere.ui.kit.KitChevron
+import com.wolfpaw.consigliere.ui.kit.KitIconView
+import com.wolfpaw.consigliere.ui.kit.accessibleClick
+import com.wolfpaw.consigliere.ui.kit.moneyAmountSp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -304,6 +316,97 @@ private fun ContributionCard(
     }
 }
 
+/** Показываем распределённые деньги отдельно от назначенного взноса. */
+@Composable
+private fun ForecastHeader(
+    month: YearMonth, first: YearMonth, last: YearMonth, total: Kop,
+    startsLater: YearMonth?, onMonth: (YearMonth) -> Unit,
+) {
+    val ink = Kit.PeriodText
+    val accent = Kit.OnPeriodGood
+    val muted = Kit.PeriodMuted
+    val scale = LocalDensity.current.fontScale
+    val amount = rubText(total) + " ₽"
+    Column(Modifier.fillMaxWidth()
+        .background(Brush.linearGradient(listOf(Kit.PeriodBg, Kit.PeriodEnd)))
+        .padding(horizontal = Kit.Space16).padding(bottom = Kit.Space16)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            KitIconView(KitIcon.CAL, accent, 18.dp)
+            KitText(monthWords(month).replaceFirstChar { it.uppercase() },
+                Modifier.weight(1f).padding(start = Kit.Space8).testTag("goals-month-title"),
+                color = ink, weight = FontWeight.SemiBold, size = KitType.Emphasis)
+            ForecastArrow(false, month > first) { onMonth(month.prev()) }
+            ForecastArrow(true, month < last) { onMonth(month.next()) }
+        }
+        Box(Modifier.fillMaxWidth().padding(top = Kit.Space4)) {
+            if (amount.length < 15 && scale < 1.5f) {
+                Box(Modifier.align(Alignment.CenterEnd).size(56.dp)
+                    .background(accent.copy(alpha = 0.1f), CircleShape), contentAlignment = Alignment.Center) {
+                    KitIconView(KitIcon.TARGET, accent, 38.dp, stroke = 2.5f)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+                KitText("На цели и досрочку", color = muted, size = KitType.Body)
+                KitText(amount, Modifier.testTag("goals-month-total"), color = ink,
+                    size = moneyAmountSp(if (amount.length < 15) 29f else 23f, scale),
+                    weight = FontWeight.Bold)
+            }
+        }
+        if (startsLater != null) {
+            KitText("Взносы начнутся с " + monthFrom(startsLater) + ".",
+                Modifier.padding(top = Kit.Space8).testTag("goals-pin-later"), color = muted, size = KitType.Label)
+        }
+    }
+}
+
+@Composable
+private fun ForecastArrow(next: Boolean, enabled: Boolean, click: () -> Unit) {
+    val label = if (next) "Следующий месяц" else "Предыдущий месяц"
+    Box(Modifier.size(Kit.Touch).testTag(if (next) "goals-month-next" else "goals-month-prev")
+        .then(if (enabled) Modifier.accessibleClick(click, label) else Modifier),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.size(32.dp).background(Kit.PeriodText.copy(alpha = if (enabled) 0.14f else 0.05f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            KitIconView(if (next) KitIcon.RIGHT else KitIcon.LEFT,
+                Kit.PeriodText.copy(alpha = if (enabled) 1f else 0.35f), 16.dp)
+        }
+    }
+}
+
+@Composable
+private fun ForecastPart(title: String, value: Kop, icon: KitIcon, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+            KitIconView(icon, if (icon == KitIcon.BOLT) Kit.Accent else Kit.Violet, 16.dp)
+            KitText(title, color = Kit.Muted, size = KitType.Label)
+        }
+        KitText(rubText(value) + " ₽", size = KitType.Title, weight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ForecastDivider() {
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
+}
+
+@Composable
+private fun GoalSetting(
+    icon: KitIcon, label: String, detail: String, tag: String, click: () -> Unit,
+) {
+    val tint = if (icon == KitIcon.SLIDERS) Kit.Accent else Kit.Green
+    Row(Modifier.fillMaxWidth().testTag(tag).accessibleClick(click, "$label. $detail")
+        .padding(horizontal = Kit.Space16, vertical = Kit.Space12),
+        horizontalArrangement = Arrangement.spacedBy(Kit.Space12), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).background(tint.copy(alpha = 0.12f), RoundedCornerShape(Kit.RadiusSmall)),
+            contentAlignment = Alignment.Center) { KitIconView(icon, tint, 20.dp) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+            KitText(label, weight = FontWeight.SemiBold, size = KitType.Emphasis)
+            KitText(detail, color = Kit.Muted, size = KitType.Label)
+        }
+        KitChevron()
+    }
+}
+
 @Composable
 internal fun MonthMoneyCard(
     state: AppState,
@@ -318,44 +421,78 @@ internal fun MonthMoneyCard(
     val month = snapshot.months.firstOrNull { it.ym == selected } ?: return
     val money = financeMonthMoney(snapshot, month.ym) ?: return
     ContributionCard(state, profile, snapshot, nowYm)
-    KitCard(Modifier.testTag("goals-month-money")) {
-        KitTitle("Прогноз по месяцам")
-        MonthSelector(month.ym, nowYm, snapshot.months.last().ym, "goals-month", onMonth)
-        val startsLater = goalStartLater(profile, month.ym)
-        if (startsLater != null) {
-            KitLabel("Взносы начнутся с " + monthFrom(startsLater) + ".", Modifier.testTag("goals-pin-later"))
-        }
-        val row = month.row
-        KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + " ₽")
-        KitRow("Обязательные платежи", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + " ₽")
-        KitRow("После платежей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + " ₽")
-        if (profile.goalsBudget != null) KitRow("Взнос по плану", value = rubText(money.planned ?: Kop(0)) + " ₽")
-        KitRow("Досрочно", value = rubText(row.flows.early) + " ₽")
-        KitRow("На другие цели", value = rubText(row.flows.goals) + " ₽")
-        KitRow("На жизнь", value = rubText(row.cap) + " ₽")
-        var spending by remember(month.ym) { mutableStateOf(false) }
-        KitRow("Свободные траты", expanded = spending, onClick = { spending = !spending })
-        if (spending) {
-            var typed by remember { mutableStateOf(rubText(profile.levelOn(month.ym) ?: money.level)) }
-            var problem by remember { mutableStateOf<String?>(null) }
-            KitField("Лимит с " + monthFrom(month.ym), typed, { typed = it; problem = null },
-                unit = "₽", numeric = true, tag = "goals-spend-field")
-            problem?.let { KitLabel(it, color = Kit.Danger) }
-            KitButton("Сохранить лимит", secondary = true, fullWidth = true) {
-                val sum = parseRubSumText(typed)
-                if (sum == null) {
-                    problem = "Введите сумму."
-                    return@KitButton
+    val row = month.row
+    val early = row.flows.early
+    val other = row.flows.goals
+    val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(Kit.Radius)).background(Kit.Surface)
+    Column(card.testTag("goals-month-money")) {
+        ForecastHeader(month.ym, nowYm, snapshot.months.last().ym, early + other,
+            goalStartLater(profile, month.ym), onMonth)
+        Column(Modifier.fillMaxWidth().padding(horizontal = Kit.Space16)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = Kit.Space12)) {
+                val scale = LocalDensity.current.fontScale
+                val longest = maxOf(rubText(early).length, rubText(other).length)
+                if (maxWidth.value < maxOf(255f, (longest + 2) * 21f) * scale) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                        ForecastPart("Досрочно", early, KitIcon.BOLT, Modifier.fillMaxWidth())
+                        ForecastPart("Другие цели", other, KitIcon.TARGET, Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ForecastPart("Досрочно", early, KitIcon.BOLT, Modifier.weight(1f))
+                        Spacer(Modifier.size(1.dp, Kit.CompactButton).background(Kit.Line))
+                        ForecastPart("Другие цели", other, KitIcon.TARGET, Modifier.weight(1f).padding(start = Kit.Space12))
+                    }
                 }
-                problem = pinRefusal(sum, money.free)
-                if (problem != null) return@KitButton
-                val outcome = state.edit { pinnedProfile(it, PinnedSide.SPEND, month.ym, sum) }
-                if (outcome is SaveOutcome.Failed) problem = outcome.message else spending = false
+            }
+            ForecastDivider()
+            var spending by remember(month.ym) { mutableStateOf(false) }
+            KitRow("На жизнь", Modifier.testTag("goals-spend-open"), value = rubText(row.cap) + " ₽",
+                expanded = spending, onClick = { spending = !spending })
+            if (spending) {
+                Column(Modifier.fillMaxWidth().padding(bottom = Kit.Space12), verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                    var typed by remember { mutableStateOf(rubText(profile.levelOn(month.ym) ?: money.level)) }
+                    var problem by remember { mutableStateOf<String?>(null) }
+                    KitField("Лимит с " + monthFrom(month.ym), typed, { typed = it; problem = null },
+                        unit = "₽", numeric = true, tag = "goals-spend-field")
+                    problem?.let { KitLabel(it, color = Kit.Danger) }
+                    KitButton("Сохранить лимит", secondary = true, fullWidth = true) {
+                        val sum = parseRubSumText(typed)
+                        if (sum == null) {
+                            problem = "Введите сумму."
+                            return@KitButton
+                        }
+                        problem = pinRefusal(sum, money.free)
+                        if (problem != null) return@KitButton
+                        val outcome = state.edit { pinnedProfile(it, PinnedSide.SPEND, month.ym, sum) }
+                        if (outcome is SaveOutcome.Failed) problem = outcome.message else spending = false
+                    }
+                }
+            }
+            ForecastDivider()
+            var details by remember { mutableStateOf(false) }
+            KitRow("Как рассчитано", Modifier.testTag("goals-month-details"),
+                expanded = details, onClick = { details = !details })
+            if (details) {
+                KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + " ₽")
+                KitRow("Обязательные платежи", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + " ₽")
+                KitRow("После платежей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + " ₽")
+                if (profile.goalsBudget != null) {
+                    KitRow("Взнос по плану", value = rubText(money.planned ?: Kop(0)) + " ₽")
+                }
+                KitLabel("Вверху показано, сколько из бюджета месяца пойдёт на досрочное погашение и другие цели.",
+                    Modifier.padding(bottom = Kit.Space12))
             }
         }
     }
-    KitCard {
-        KitRow("Порядок и досрочка", Modifier.testTag("goals-strategy-open"), onClick = onStrategy)
-        KitRow("Куда направить остаток", onClick = onRemainder)
+    Column(card) {
+        GoalSetting(KitIcon.SLIDERS, "Порядок и досрочка", "День платежа · " + profile.prepayDay + " числа",
+            "goals-strategy-open", onStrategy)
+        Box(Modifier.padding(horizontal = Kit.Space16)) { ForecastDivider() }
+        GoalSetting(KitIcon.WALLET, "Остаток месяца", when (profile.remainderPolicy) {
+            RemainderPolicy.NONE -> "Оставлять на счёте"
+            RemainderPolicy.PREPAY -> "Направлять в досрочку"
+            RemainderPolicy.SAVINGS -> "Переводить в накопления"
+        }, "goals-remainder-open", onRemainder)
     }
 }

@@ -115,6 +115,7 @@ fun KitHeaderLine() {
  * ноль (`B-214`). Внутри полосы экран сам решает про свои поля и прокрутку.
  */
 @Composable
-fun KitStrip(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier.fillMaxWidth().padding(bottom = Kit.BlockGap)) { content() }
+fun KitStrip(modifier: Modifier = Modifier, compact: Boolean = false, content: @Composable () -> Unit) {
+    val gap = if (compact) Modifier else Modifier.padding(bottom = Kit.BlockGap)
+    Box(modifier.fillMaxWidth().then(gap)) { content() }
 }
