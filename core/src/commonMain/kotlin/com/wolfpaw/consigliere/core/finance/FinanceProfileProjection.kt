@@ -56,6 +56,8 @@ internal data class FinanceProfileProjection(
     val loanSchedule: List<FinanceLoanScheduleRow> = emptyList(),
     val cards: List<FinanceCardSummary> = emptyList(),
     val cardSchedule: List<FinanceCardScheduleRow> = emptyList(),
+    /** Долг карты перед платежом цели по месяцам: нужда ступени погашения долга карты. */
+    val cardGoalNeed: Map<YearMonth, Map<String, Kop>> = emptyMap(),
     val cardGraceDue: List<FinanceCardGraceDue> = emptyList(),
     val cardGraceDeadlines: List<FinanceCardGraceDue> = emptyList(),
     val cardPayments: List<FinanceCardPayment> = emptyList(),
@@ -275,6 +277,9 @@ internal fun projectFinance(
      * движением счёта, поэтому уменьшает остаток месяца и доступность, но не доход и не трату.
      */
     goalAssigned: Map<YearMonth, List<FinanceGoalMove>> = emptyMap(),
+    /** Карты с активной целью погашения долга и её платежи по месяцам из дороги целей. */
+    cardGoalIds: Set<String> = emptySet(),
+    cardAssigned: Map<YearMonth, Map<String, Kop>> = emptyMap(),
     /**
      * Остаток месяца политики SAVINGS по месяцам: сколько перевести на счёт накоплений последним
      * днём месяца. Считает FinanceEngine проходами до совпадения. Каждый перевод это строка
@@ -727,7 +732,11 @@ internal fun projectFinance(
     )
     gaps += loanResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
-    val cardResult = profileCreditCards(profile, planStart, walkStart, asOf, calcLast)
+    val cardResult = profileCreditCards(
+        profile, planStart, walkStart, asOf, calcLast,
+        cardGoalIds = cardGoalIds,
+        cardAssigned = cardAssigned,
+    )
     gaps += cardResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     val receiptResult = profileReceipts(profile, planStart, walkStart, calcLast)
@@ -885,6 +894,7 @@ internal fun projectFinance(
                 }
                 continue
             }
+            if (move.step.startsWith("card:")) continue
             val goal = profile.goals.firstOrNull { "goal:" + it.id.v == move.step } ?: continue
             val account = goal.account?.v ?: continue
             val ref = "goal:" + goal.id.v + ":" + ym
@@ -1339,6 +1349,7 @@ internal fun projectFinance(
         loanSchedule = loanResult.schedule,
         cards = cardResult.cards,
         cardSchedule = cardResult.schedule,
+        cardGoalNeed = cardResult.goalNeed,
         cardGraceDue = cardResult.graceDue,
         cardGraceDeadlines = cardResult.graceDeadlines,
         cardPayments = cardResult.payments,

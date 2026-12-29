@@ -675,6 +675,15 @@ private fun AmountField(
                 .semantics { contentDescription = description },
         )
         Text(signOf(currency), color = Kit.Muted, fontSize = KitType.Body.sp)
+        Box(
+            Modifier
+                .size(Kit.Touch)
+                .accessibleClick({ onValueChange("") }, "Очистить сумму")
+                .testTag(tag + "-clear"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("×", color = Kit.Muted, fontSize = KitType.Big.sp)
+        }
     }
 }
 

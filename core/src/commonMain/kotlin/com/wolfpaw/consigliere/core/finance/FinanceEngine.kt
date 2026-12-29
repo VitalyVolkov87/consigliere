@@ -290,9 +290,12 @@ class FinanceEngine private constructor(
             month = month.next()
         }
         var assigned = emptyMap<YearMonth, Map<String, Kop>>()
+        var cardAssigned = emptyMap<YearMonth, Map<String, Kop>>()
+        val cardGoalIds = plan.cardGoals.keys.mapTo(HashSet()) { it.removePrefix("card:") }
         var projection = projectFinance(
             profile, asOf, window,
             queueMode = FinanceLoanMode.QUEUE, queueAssigned = assigned,
+            cardGoalIds = cardGoalIds, cardAssigned = cardAssigned,
         )
         if (projection.gaps.isNotEmpty()) return blockedSnapshot(asOf, projection.gaps)
         val base = if (plan.growth == GoalGrowth.NONE) {
@@ -318,15 +321,19 @@ class FinanceEngine private constructor(
         val savingsSaved = Kop((onAccounts.v - cushionSaved.v).coerceAtLeast(0L))
         var road = financeQueueRoad(
             plan, queueMonths, projection.loanSchedule, base.loanSchedule, projection.loans, asOf.ym,
-            savingsSaved, cushion,
+            savingsSaved, cushion, cards = projection.cards,
+            cardSchedule = projection.cardSchedule, cardNeed = projection.cardGoalNeed,
         )
         var next = road.queueAssignments()
+        var nextCardMoves = road.cardAssignments()
         var passes = 1
-        while (next != assigned && passes < MAX_QUEUE_PASSES) {
+        while ((next != assigned || nextCardMoves != cardAssigned) && passes < MAX_QUEUE_PASSES) {
             assigned = next
+            cardAssigned = nextCardMoves
             projection = projectFinance(
                 profile, asOf, window,
                 queueMode = FinanceLoanMode.QUEUE, queueAssigned = assigned,
+                cardGoalIds = cardGoalIds, cardAssigned = cardAssigned,
             )
             if (projection.gaps.isNotEmpty()) return blockedSnapshot(asOf, projection.gaps)
             cushion = cushionSpec?.let { spec ->
@@ -334,19 +341,21 @@ class FinanceEngine private constructor(
             }
             road = financeQueueRoad(
                 plan, queueMonths, projection.loanSchedule, base.loanSchedule, projection.loans, asOf.ym,
-                savingsSaved, cushion,
+                savingsSaved, cushion, cards = projection.cards,
+                cardSchedule = projection.cardSchedule, cardNeed = projection.cardGoalNeed,
             )
             next = road.queueAssignments()
+            nextCardMoves = road.cardAssignments()
             passes++
         }
-        if (next != assigned) {
+        if (next != assigned || nextCardMoves != cardAssigned) {
             return blockedSnapshot(
                 asOf,
                 listOf(
                     FinanceGap(
                         code = FinanceGapCode.PROFILE_FIELD_OUT_OF_SLICE,
                         blocking = true,
-                        detail = "назначения очередей не сошлись за $MAX_QUEUE_PASSES проходов",
+                        detail = "назначения целей не сошлись за $MAX_QUEUE_PASSES проходов",
                     ),
                 ),
             )
@@ -361,12 +370,14 @@ class FinanceEngine private constructor(
             val withGoals = projectFinance(
                 profile, asOf, window,
                 queueMode = FinanceLoanMode.QUEUE, queueAssigned = assigned, goalAssigned = goalMoves,
+                cardGoalIds = cardGoalIds, cardAssigned = cardAssigned,
             )
             if (withGoals.gaps.isNotEmpty()) return blockedSnapshot(asOf, withGoals.gaps)
             projection = withGoals
             road = financeQueueRoad(
                 plan, queueMonths, projection.loanSchedule, base.loanSchedule, projection.loans, asOf.ym,
-                savingsSaved, cushion,
+                savingsSaved, cushion, cards = projection.cards,
+                cardSchedule = projection.cardSchedule, cardNeed = projection.cardGoalNeed,
             )
         }
         // Дорога целей сильнее политики остатка: сумма на цели уже распределяет деньги месяца,

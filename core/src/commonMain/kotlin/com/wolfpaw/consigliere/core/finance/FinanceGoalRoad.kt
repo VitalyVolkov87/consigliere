@@ -41,7 +41,7 @@ import com.wolfpaw.consigliere.core.model.SavingsMode
  */
 
 /** Что это за ступень: очередь кредитов, своя цель, подушка или накопления. */
-enum class FinanceGoalStepKind { QUEUE, GOAL, CUSHION, SAVINGS }
+enum class FinanceGoalStepKind { QUEUE, GOAL, CARD_DEBT, CUSHION, SAVINGS }
 
 /** Статус ступени на дороге. Других слов экран не пишет. */
 enum class FinanceGoalStatus { NOW, QUEUED, DONE }
@@ -155,10 +155,20 @@ data class FinanceGoalRoad(
         if (byPart.isEmpty()) null else m.ym to byPart.mapValues { (_, v) -> Kop(v) }
     }.toMap()
 
-    /** Движения своих целей и накоплений: они идут взносами в календарь и книгу. */
+    /** Движения своих целей и накоплений: идут взносами в календарь и книгу. */
     fun goalsByMonth(): Map<YearMonth, List<FinanceGoalMove>> = months.associate { m ->
-        m.ym to m.moves.filterNot { it.step.startsWith("queue:") }
+        m.ym to m.moves.filterNot { it.step.startsWith("queue:") || it.step.startsWith("card:") }
     }
+
+    /** Платежи цели погашения карты: месяц, идентификатор карты и сумма. */
+    fun cardAssignments(): Map<YearMonth, Map<String, Kop>> = months.mapNotNull { m ->
+        val byCard = LinkedHashMap<String, Long>()
+        m.moves.filter { it.step.startsWith("card:") }.forEach { move ->
+            val id = move.step.removePrefix("card:")
+            byCard[id] = (byCard[id] ?: 0L) + move.amount.v
+        }
+        if (byCard.isEmpty()) null else m.ym to byCard.mapValues { (_, v) -> Kop(v) }
+    }.toMap()
 
     /** Первая незакрытая ступень: только у неё статус «сейчас». */
     val current: FinanceGoalStepResult? get() = steps.firstOrNull { it.status == FinanceGoalStatus.NOW }
@@ -189,18 +199,26 @@ internal data class FinanceQueuePlan(
     val growth: GoalGrowth,
     /** Взятые из суммы на цели суммы: действует последняя запись не позже месяца. */
     val cuts: List<PrepayCut> = emptyList(),
-    /** Активные ступени порядка: `queue:<id>` непустых очередей, `goal:<id>`, `cushion` и настроенные `savings`. */
+    /** Активные ступени порядка: `queue:<id>` непустых очередей, `goal:<id>`, `card:<id>`,
+     * `cushion` и настроенные `savings`. */
     val order: List<String>,
     /** Кредиты очереди в порядке погашения (состав или стратегия очереди). */
     val queueLoans: Map<String, List<LoanId>>,
     val queueNames: Map<String, String>,
     val loanNames: Map<String, String>,
+    /** Цели погашения долга кредитной карты: ключ `card:<id>`, карта и название ступени. */
+    val cardGoals: Map<String, FinanceCardGoal> = emptyMap(),
     /** Свои цели в порядке ступеней: цель, её сумма, отложенное, день взноса и счёт. */
     val goals: Map<String, FinanceGoalStep> = emptyMap(),
     /** Накопления в дороге: режим и его сумма либо срок. null значит ступень не настроена. */
     val savings: FinanceSavingsStep? = null,
     /** Подушка в дороге: срок и её настройки. null значит ступени `cushion` в порядке нет. */
     val cushion: FinanceCushionSpec? = null,
+)
+
+internal data class FinanceCardGoal(
+    val cardId: String,
+    val title: String,
 )
 
 /**
@@ -303,6 +321,7 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
     val queueNames = LinkedHashMap<String, String>()
     val queueLoans = LinkedHashMap<String, List<LoanId>>()
     val goals = LinkedHashMap<String, FinanceGoalStep>()
+    val cardGoals = LinkedHashMap<String, FinanceCardGoal>()
     var savings: FinanceSavingsStep? = null
     var cushion: FinanceCushionSpec? = null
     val seenQueues = HashSet<String>()
@@ -361,6 +380,14 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
                     }
                 }
             }
+            key.startsWith("card:") -> {
+                val id = key.removePrefix("card:")
+                val acc = profile.accounts.firstOrNull {
+                    it.id.v == id && it.kind == Account.Kind.CREDIT_CARD
+                } ?: continue
+                cardGoals[key] = FinanceCardGoal(acc.id.v, "Погашение долга: " + acc.name)
+                order += key
+            }
             key.startsWith("goal:") -> {
                 // Ключ удалённой цели старый порядок просто пропускает: он неактивен.
                 val goal = profile.goals.firstOrNull { "goal:" + it.id.v == key } ?: continue
@@ -408,6 +435,7 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
             queueNames = queueNames,
             loanNames = loanNames,
             goals = goals,
+            cardGoals = cardGoals,
             savings = savings,
             cushion = cushion,
         ),
@@ -424,6 +452,8 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
  * отложены и вычитаются из суммы накоплений.
  * [cushion] это подушка в дороге: её нужда на сегодня, отложенное и срок. Её взнос
  * занимает ту же сумму на цели месяца, что и другие ступени, а деньги остаются на счетах.
+ * [cardNeed] это долг карты перед плановым платежом цели по месяцам: он пересчитывается
+ * после каждой сверки и задаёт нужду ступени `card:<id>`.
  */
 internal fun financeQueueRoad(
     plan: FinanceQueuePlan,
@@ -434,6 +464,9 @@ internal fun financeQueueRoad(
     today: YearMonth,
     savingsSaved: Kop = Kop(0),
     cushion: FinanceCushionRoad? = null,
+    cards: List<FinanceCardSummary> = emptyList(),
+    cardSchedule: List<FinanceCardScheduleRow> = emptyList(),
+    cardNeed: Map<YearMonth, Map<String, Kop>> = emptyMap(),
 ): FinanceGoalRoad {
     if (months.isEmpty()) return FinanceGoalRoad()
     val actualBy = HashMap<Pair<YearMonth, String>, FinanceLoanScheduleRow>()
@@ -508,6 +541,18 @@ internal fun financeQueueRoad(
                             moves += FinanceGoalMove(key, key, "Накопления", ym, Kop(take))
                         }
                     }
+                    continue
+                }
+                val cardGoal = plan.cardGoals[key]
+                if (cardGoal != null) {
+                    val debt = cardNeed[ym]?.get(cardGoal.cardId) ?: Kop(0)
+                    if (debt.v <= 0L) continue
+                    val take = minOf(left, debt.v)
+                    if (take <= 0L) continue
+                    paid[key] = (paid[key] ?: 0L) + take
+                    left -= take
+                    moves += FinanceGoalMove(key, cardGoal.cardId, cardGoal.title, ym, Kop(take))
+                    if (take >= debt.v) closedParts[key] = ym
                     continue
                 }
                 val goal = plan.goals[key]
@@ -633,6 +678,28 @@ internal fun financeQueueRoad(
                     )
                 }
             }
+            continue
+        }
+        val cardGoal = plan.cardGoals[key]
+        if (cardGoal != null) {
+            val debtToday = cards.firstOrNull { it.id.v == cardGoal.cardId }?.debt ?: Kop(0)
+            val closedAt = if (debtToday.v <= 0L) null else cardSchedule
+                .filter { it.cardId.v == cardGoal.cardId && it.ym >= todayYm }
+                .firstOrNull { it.closing.v <= 0L }?.ym
+            val done = debtToday.v <= 0L || (closedAt != null && closedAt <= todayYm)
+            steps += FinanceGoalStepResult(
+                key = key,
+                kind = FinanceGoalStepKind.CARD_DEBT,
+                title = cardGoal.title,
+                need = debtToday,
+                saved = Kop(0),
+                paid = Kop(0),
+                closedAt = closedAt,
+                status = if (done) FinanceGoalStatus.DONE else FinanceGoalStatus.QUEUED,
+                parts = listOf(
+                    FinanceGoalPartResult(cardGoal.cardId, cardGoal.title, debtToday, Kop(0), Kop(0), closedAt),
+                ),
+            )
             continue
         }
         val goal = plan.goals[key]

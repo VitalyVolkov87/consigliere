@@ -39,6 +39,8 @@ internal data class FinanceProfileCards(
     val reserved: List<FinancePlannedSpend> = emptyList(),
     val routed: Map<YearMonth, Kop> = emptyMap(),
     val cashReserves: List<FinanceMove> = emptyList(),
+    /** Долг карты перед плановым платежом цели по месяцам: нужда ступени `card:<id>` в дороге. */
+    val goalNeed: Map<YearMonth, Map<String, Kop>> = emptyMap(),
 )
 
 private enum class FinanceCardEventKind { PURCHASE, PAYMENT, CASH, CASHBACK }
@@ -80,6 +82,8 @@ private data class FinanceCardEvent(
     val receiver: String? = null,
     /** Сколько наличных пришло на счёт получателя; долг вырос на сумму и комиссию. */
     val credited: Kop = Kop(0),
+    /** Платёж цели погашения долга карты из общей суммы на цели. */
+    val goal: Boolean = false,
 )
 
 /**
@@ -150,6 +154,10 @@ internal fun profileCreditCards(
     walkStart: YearMonth,
     asOf: Date,
     calcLast: YearMonth,
+    /** Идентификаторы карт, у которых есть активная цель погашения долга. */
+    cardGoalIds: Set<String> = emptySet(),
+    /** Платежи целей погашения карты по месяцам: месяц, идентификатор карты и сумма. */
+    cardAssigned: Map<YearMonth, Map<String, Kop>> = emptyMap(),
 ): FinanceProfileCards {
     val cardAccounts = profile.accounts.filter { it.kind == Account.Kind.CREDIT_CARD }
     if (cardAccounts.isEmpty()) return FinanceProfileCards()
@@ -302,6 +310,36 @@ internal fun profileCreditCards(
     }
     if (gaps.isNotEmpty()) return FinanceProfileCards(gaps = gaps.toList())
 
+    // Цель погашения долга карты: платёж месяца со счёта-источника минимума в день досрочки.
+    // Даты не раньше завтрашнего дня: прошлое сверкой уже зафиксировано.
+    for ((ym, byCard) in cardAssigned) {
+        for ((cardKey, amount) in byCard) {
+            if (amount.v <= 0L) continue
+            if (cardKey !in valid) {
+                gap(FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE, "цель card:$cardKey: карта вне среза")
+                continue
+            }
+            val date = ym.day(profile.prepayDay)
+            if (date <= asOf) continue
+            val source = financeCardMinimumSource(profile, AccountId(cardKey))
+            if (source == null) {
+                gap(FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE, "цель card:$cardKey: нет счёта для платежа")
+                continue
+            }
+            events.getOrPut(cardKey) { ArrayList() } += FinanceCardEvent(
+                date = date,
+                kind = FinanceCardEventKind.PAYMENT,
+                amount = amount,
+                source = source.v,
+                ref = "cardgoal:$cardKey:$ym",
+                title = "Погашение долга: ${valid.getValue(cardKey).name}",
+                sequence = sequence++,
+                goal = true,
+            )
+        }
+    }
+    if (gaps.isNotEmpty()) return FinanceProfileCards(gaps = gaps.toList())
+
     val entries = ArrayList<FinanceCalendarEntry>()
     val operations = ArrayList<FinanceOperation>()
     val bankEvents = ArrayList<FinanceOperation>()
@@ -315,6 +353,7 @@ internal fun profileCreditCards(
     val reserved = ArrayList<FinancePlannedSpend>()
     val routed = HashMap<YearMonth, Long>()
     val cashReserves = ArrayList<FinanceMove>()
+    val goalNeed = LinkedHashMap<YearMonth, MutableMap<String, Kop>>()
     val savingsIds = profile.accounts.filter { it.savings }.mapTo(HashSet()) { it.id.v }
 
     for (a in cardAccounts) {
@@ -487,6 +526,19 @@ internal fun profileCreditCards(
         for (f in cardMinFacts) {
             val target = f.movedTo
             if (target != null && target >= planStart.first) boundarySet += target
+        }
+        // Дни платежа цели погашения долга: нужда ступени это долг карты перед этим платежом.
+        val goalDateByYm = LinkedHashMap<YearMonth, Date>()
+        if (key in cardGoalIds) {
+            var goalMonth = planStart
+            while (goalMonth <= calcLast) {
+                val goalDate = goalMonth.day(profile.prepayDay)
+                if (goalDate > asOf) {
+                    boundarySet += goalDate
+                    goalDateByYm[goalMonth] = goalDate
+                }
+                goalMonth = goalMonth.next()
+            }
         }
         data class CardMinDue(val planDate: Date, val amount: Kop?, val fact: Boolean)
         val dueAt = HashMap<Date, MutableList<CardMinDue>>()
@@ -746,6 +798,10 @@ internal fun profileCreditCards(
                 }
             }
             if (failed) break
+            val goalYm = goalDateByYm.entries.firstOrNull { it.value == boundary }?.key
+            if (goalYm != null && eventsAt[boundary].orEmpty().none { it.goal }) {
+                goalNeed.getOrPut(goalYm) { LinkedHashMap() }[key] = FinanceCredit.totalDebt(state)
+            }
             for (original in eventsAt[boundary].orEmpty()) {
                 val estimate = estimates[original.ref]
                 val ev = if (estimate == null) original else {
@@ -794,6 +850,7 @@ internal fun profileCreditCards(
                         )
                     }
                 }
+                if (ev.goal) goalNeed.getOrPut(ev.date.ym) { LinkedHashMap() }[key] = FinanceCredit.totalDebt(state)
                 val result = FinanceCredit.apply(state, operation, allowOverLimit = true)
                 if (!result.accepted) {
                     gap(
@@ -1067,6 +1124,7 @@ internal fun profileCreditCards(
         reserved = reserved,
         routed = routed.mapValues { Kop(it.value) },
         cashReserves = cashReserves,
+        goalNeed = goalNeed.mapValues { (_, byCard) -> byCard.toMap() },
     )
 }
 

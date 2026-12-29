@@ -64,6 +64,7 @@ import com.wolfpaw.consigliere.core.finance.loanBalanceAt
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.finance.financeSavingsSaved
 import com.wolfpaw.consigliere.core.model.goalOrderOn
+import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Bp
 import com.wolfpaw.consigliere.core.model.Goal
 import com.wolfpaw.consigliere.core.model.Loan
@@ -152,6 +153,7 @@ fun GoalsScreen(state: AppState) {
     var orderSheet by remember { mutableStateOf(false) }
     var queueSheet by remember { mutableStateOf<LoanQueue?>(null) }
     var queueNew by remember { mutableStateOf(false) }
+    var cardGoalSheet by remember { mutableStateOf(false) }
     var strategySheet by remember { mutableStateOf(false) }
     var remainderSheet by remember { mutableStateOf(false) }
     var addSheet by remember { mutableStateOf(false) }
@@ -211,6 +213,7 @@ fun GoalsScreen(state: AppState) {
                 key = when (item) {
                     is RoadItem.GoalBlock -> "goal:" + item.goal.id.v
                     is RoadItem.Queue -> "queue:" + item.queue.id
+                    is RoadItem.CardDebt -> "card:" + item.account.id.v
                     RoadItem.Cushion -> "cushion"
                     RoadItem.Savings -> "savings"
                 },
@@ -232,6 +235,16 @@ fun GoalsScreen(state: AppState) {
                         schedule = remember(snapshot) { snapshot.loanExecution() },
                         onContract = { contractId = it },
                         onOpen = { queueSheet = item.queue },
+                    )
+                }
+                is RoadItem.CardDebt -> RoadRow(
+                    snapshot.goalRoad.step("card:" + item.account.id.v)?.closedAt,
+                    "goals-road-card-" + item.account.id.v,
+                ) {
+                    CardDebtBlock(
+                        account = item.account,
+                        snapshot = snapshot,
+                        step = snapshot.goalRoad.step("card:" + item.account.id.v),
                     )
                 }
                 RoadItem.Cushion -> RoadRow(
@@ -346,6 +359,7 @@ fun GoalsScreen(state: AppState) {
             queueSheet = null
         }
     }
+    if (cardGoalSheet) CardGoalForm(state) { cardGoalSheet = false }
     if (addSheet) AddGoalSheet(
         onClose = { addSheet = false },
         onMoney = {
@@ -355,6 +369,10 @@ fun GoalsScreen(state: AppState) {
         onPrepay = {
             addSheet = false
             queueNew = true
+        },
+        onCardDebt = {
+            addSheet = false
+            cardGoalSheet = true
         },
         onCushion = {
             addSheet = false
@@ -409,12 +427,13 @@ private fun InactiveRow(title: String, subtitle: String, tag: String, onOpen: ()
     }
 }
 
-/** Выбор типа новой цели для ленты: деньги, досрочное погашение, подушка или накопления. */
+/** Выбор типа новой цели для ленты: деньги, досрочное погашение, карта, подушка или накопления. */
 @Composable
 private fun AddGoalSheet(
     onClose: () -> Unit,
     onMoney: () -> Unit,
     onPrepay: () -> Unit,
+    onCardDebt: () -> Unit,
     onCushion: () -> Unit,
     onSavings: () -> Unit,
 ) {
@@ -431,6 +450,11 @@ private fun AddGoalSheet(
                 "список кредитов, целей может быть несколько",
                 "add-goal-prepay",
             ) { onPrepay() }
+            InactiveRow(
+                "Погашение долга кредитной карты",
+                "сумма на цели идёт на карту, долг пересчитывается после сверки",
+                "add-goal-card",
+            ) { onCardDebt() }
             InactiveRow(
                 "Подушка",
                 "обязательные платежи и жизнь за срок",
@@ -1525,6 +1549,9 @@ internal sealed interface RoadItem {
     /** Цель досрочного погашения (схема 59, `B-555`). */
     data class Queue(val queue: LoanQueue, override val date: YearMonth?) : RoadItem
 
+    /** Погашение долга кредитной карты: сумма на цели идёт на карту до нуля долга. */
+    data class CardDebt(val account: Account, override val date: YearMonth?) : RoadItem
+
     /** Подушка без даты закрытия: на ленте она стоит после блоков с датой. */
     data object Cushion : RoadItem {
         override val date: YearMonth? get() = null
@@ -1533,6 +1560,19 @@ internal sealed interface RoadItem {
     /** Накопления без даты: это сумма по счетам, а не цель со сроком. */
     data object Savings : RoadItem {
         override val date: YearMonth? get() = null
+    }
+}
+
+/** Карточка цели погашения долга кредитной карты: текущий долг из снимка и прогноз закрытия. */
+@Composable
+private fun CardDebtBlock(account: Account, snapshot: FinanceSnapshot, step: FinanceGoalStepResult?) {
+    val debt = snapshot.cards.firstOrNull { it.id == account.id }?.debt ?: account.debt
+    val month = step?.closedAt
+    KitCard(Modifier.fillMaxWidth().testTag("goals-card-debt-" + account.id.v)) {
+        BlockHead("Погашение долга: " + account.name, KitIcon.CARD_CREDIT)
+        KitRow("долг сейчас", value = rubText(debt) + "\u00A0₽")
+        if (month != null) KitLabel("По текущему плану закроется в " + monthGen(month) + ".")
+        KitLabel("Долг пересчитывается после каждой сверки. Сумма на цели идёт на карту, пока долг не станет нулём.")
     }
 }
 
@@ -1560,6 +1600,13 @@ internal fun roadItems(
             key == "cushion" -> if (!cushionGoal) out += RoadItem.Cushion
 
             key == "savings" -> out += RoadItem.Savings
+
+            key.startsWith("card:") -> {
+                val id = key.removePrefix("card:")
+                profile.accounts.firstOrNull {
+                    it.id.v == id && it.kind == Account.Kind.CREDIT_CARD
+                }?.let { out += RoadItem.CardDebt(it, null) }
+            }
 
             key.startsWith("goal:") -> {
                 val id = key.removePrefix("goal:")

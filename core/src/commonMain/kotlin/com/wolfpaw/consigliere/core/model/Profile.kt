@@ -1756,7 +1756,8 @@ enum class GoalBlock(val title: String) {
 /**
  * Активные цели и их порядок в ленте раздела «Цели» (схема 59).
  *
- * Ключи: `queue:<id>` (цель досрочного погашения), `goal:<id>`, `cushion`, `savings`.
+ * Ключи: `queue:<id>` (цель досрочного погашения), `goal:<id>`, `card:<id>` (погашение долга
+ * кредитной карты), `cushion`, `savings`.
  * В [Profile.goalOrder] лежат только активные цели. Неактивная цель в ленту не попадает и денег
  * с суммы на цели не получает. Ключ без сущности или с пустой очередью пропускается.
  */
@@ -1767,6 +1768,9 @@ fun Profile.goalKeyExists(key: String): Boolean = when {
     key == "cushion" || key == "savings" -> true
     key.startsWith("queue:") -> loanQueues.any { "queue:" + it.id == key && it.loans.isNotEmpty() }
     key.startsWith("goal:") -> goals.any { "goal:" + it.id.v == key }
+    key.startsWith("card:") -> accounts.any {
+        it.kind == Account.Kind.CREDIT_CARD && "card:" + it.id.v == key
+    }
     else -> false
 }
 
@@ -2477,8 +2481,8 @@ data class Profile(
     /**
      * Активные цели в порядке ленты раздела «Цели» (схема 59, решение владельца 16.12).
      *
-     * Ключи: `queue:<id>`, `goal:<id>`, `cushion` и `savings`. В списке только цели, добавленные
-     * в ленту. Неактивная цель не тратит сумму на цели. Пусто значит «в ленте целей нет».
+     * Ключи: `queue:<id>`, `goal:<id>`, `card:<id>`, `cushion` и `savings`. В списке только цели,
+     * добавленные в ленту. Неактивная цель не тратит сумму на цели. Пусто значит «в ленте целей нет».
      */
     val goalOrder: List<String> = emptyList(),
     /**

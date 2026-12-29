@@ -24,6 +24,7 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.finance.FinanceGoalRoad
 import com.wolfpaw.consigliere.core.finance.FinanceGoalStatus
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.LoanQueue
@@ -56,7 +57,7 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitlePrepositional
  * можно действиями справа; добавить цель можно кнопкой «Добавить цель».
  *
  * Порядок это деньги: он задаёт, какая ступень берёт сумму на цели первой. Поэтому запись идёт
- * одним списком ключей `queue:<id>`, `goal:<id>`, `cushion`, `savings` в поле `goalOrder`.
+ * одним списком ключей `queue:<id>`, `goal:<id>`, `card:<id>`, `cushion`, `savings` в поле `goalOrder`.
  */
 @Composable
 fun GoalOrderSheet(
@@ -185,6 +186,12 @@ internal fun stepTitleOf(state: AppState, key: String): String {
         key.startsWith("queue:") ->
             profile.loanQueues.firstOrNull { "queue:" + it.id == key }?.name ?: "Досрочное погашение"
 
+        key.startsWith("card:") -> {
+            val id = key.removePrefix("card:")
+            val name = profile.accounts.firstOrNull { it.id.v == id }?.name ?: "кредитная карта"
+            "Погашение долга: " + name
+        }
+
         key.startsWith("goal:") -> {
             val id = key.removePrefix("goal:")
             profile.goals.firstOrNull { it.id.v == id }?.name ?: "Цель"
@@ -198,6 +205,9 @@ internal fun stepTitleOf(state: AppState, key: String): String {
 internal fun orderStepWords(road: FinanceGoalRoad?, key: String): String {
     val step = road?.step(key)
     if (step == null) return "пока не получает · дата не считается"
+    if (step.kind == com.wolfpaw.consigliere.core.finance.FinanceGoalStepKind.CARD_DEBT && step.need.v <= 0L) {
+        return "долга нет"
+    }
     if (step.status == FinanceGoalStatus.DONE) return "набрано"
     val date = step.closedAt
         ?.let { "закроется в " + monthTitlePrepositional(it.m) + " " + it.y }
@@ -422,6 +432,62 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
                     onClose()
                 }
                 KitLabel("Кредиты остаются в «Данных»: они просто выходят из целей досрочного погашения.")
+            }
+        }
+    }
+}
+
+/** Форма цели «Погашение долга кредитной карты»: выбор карты, долг станет нуждой ступени. */
+@Composable
+internal fun CardGoalForm(state: AppState, onClose: () -> Unit) {
+    val profile = state.profile ?: return
+    val cards = profile.accounts.filter { it.kind == Account.Kind.CREDIT_CARD }
+    val active = profile.goalOrderOn().toSet()
+    var picked by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val snapshot = state.financeSnapshot?.takeUnless { it.blocked }
+    ExplainSheet("Погашение долга кредитной карты", onClose) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            KitLabel("Деньги из суммы на цели идут на погашение выбранной карты. Долг пересчитывается после каждой сверки.")
+            if (cards.isEmpty()) {
+                KitLabel("Кредитных карт пока нет: они заводятся в «Данных».")
+            }
+            cards.forEach { acc ->
+                val key = "card:" + acc.id.v
+                val inFeed = key in active
+                val debt = snapshot?.cards?.firstOrNull { it.id == acc.id }?.debt
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    KitCheck(
+                        on = picked == acc.id.v && !inFeed,
+                        tag = "card-goal-" + acc.id.v,
+                        talk = "Кредитная карта «" + acc.name + "»",
+                    ) {
+                        if (!inFeed) {
+                            picked = acc.id.v
+                            problem = null
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        KitLabel(acc.name, color = Kit.Text)
+                        KitLabel(
+                            when {
+                                inFeed -> "уже в целях"
+                                debt != null -> "долг " + rubText(debt) + " ₽"
+                                else -> "долг не рассчитан"
+                            },
+                        )
+                    }
+                }
+            }
+            problem?.let { KitLabel(it, Modifier.fillMaxWidth().testTag("card-goal-problem"), color = Kit.Danger) }
+            KitButton("Сохранить цель", Modifier.fillMaxWidth().testTag("card-goal-save"), fullWidth = true) {
+                val id = picked
+                if (id == null) {
+                    problem = "Выберите кредитную карту."
+                    return@KitButton
+                }
+                state.edit { p -> p.withGoalInFeed("card:" + id, true) }
+                onClose()
             }
         }
     }
