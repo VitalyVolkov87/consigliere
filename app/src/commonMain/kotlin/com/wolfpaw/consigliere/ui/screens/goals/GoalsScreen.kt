@@ -1572,7 +1572,7 @@ private fun CardDebtBlock(account: Account, snapshot: FinanceSnapshot, step: Fin
         BlockHead("Погашение долга: " + account.name, KitIcon.CARD_CREDIT)
         KitRow("долг сейчас", value = rubText(debt) + "\u00A0₽")
         if (month != null) KitLabel("По текущему плану закроется в " + monthGen(month) + ".")
-        KitLabel("Долг пересчитывается после каждой сверки. Сумма на цели идёт на карту, пока долг не станет нулём.")
+        KitLabel("Минимальный платёж учитывается отдельно. Доплату из бюджета целей смотрите в столбце «Цели» на экране «План». После сверки долг пересчитывается.")
     }
 }
 

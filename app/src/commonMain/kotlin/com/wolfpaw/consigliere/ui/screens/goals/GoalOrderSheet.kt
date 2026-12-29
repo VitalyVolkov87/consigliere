@@ -448,7 +448,7 @@ internal fun CardGoalForm(state: AppState, onClose: () -> Unit) {
     val snapshot = state.financeSnapshot?.takeUnless { it.blocked }
     ExplainSheet("Погашение долга кредитной карты", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-            KitLabel("Деньги из суммы на цели идут на погашение выбранной карты. Долг пересчитывается после каждой сверки.")
+            KitLabel("Из бюджета целей вы доплачиваете сверх минимального платежа, пока есть долг. Остаток бюджета переходит к следующей цели.")
             if (cards.isEmpty()) {
                 KitLabel("Кредитных карт пока нет: они заводятся в «Данных».")
             }

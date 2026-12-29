@@ -724,7 +724,7 @@ internal fun profileCreditCards(
                 // Перевод до выписки не оплачивает следующую. В день срока резервируем
                 // только разницу, сами переводы ниже проводятся единожды.
                 if (!due.fact) for (pay in evs) {
-                    if (pay.kind != FinanceCardEventKind.PAYMENT || pay.date !in from..boundary ||
+                    if (pay.goal || pay.kind != FinanceCardEventKind.PAYMENT || pay.date !in from..boundary ||
                         (lastMinimum?.let { pay.date <= it } == true) ||
                         (bank != null && pay.date == from && pay.ref in bank.included)) continue
                     val value = if (pay.date == boundary) {
@@ -734,7 +734,9 @@ internal fun profileCreditCards(
                 }
                 lastMinimum = boundary
                 val rest = (requested.v - credited - planned).coerceAtLeast(0L)
-                val minimum = due.amount ?: if (bank != null) Kop(rest) else Kop(minOf(rest, debt))
+                // Цель идёт сверх минимума. После досрочного взноса не списываем больше остатка долга.
+                val goalPaidSinceStatement = bank != null && evs.any { it.goal && it.date >= from && it.date < boundary }
+                val minimum = due.amount ?: Kop(if (bank == null || goalPaidSinceStatement) minOf(rest, debt) else rest)
                 if (boundary >= asOf && nextMinimum == null && (bank != null || requested.v > 0L)) {
                     nextMinimum = CardMinimumPlan(boundary, baseDay, bank != null && !due.fact, requested,
                         Kop(credited), Kop(planned), minimum,

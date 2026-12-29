@@ -686,7 +686,7 @@ internal fun financeQueueRoad(
             val closedAt = if (debtToday.v <= 0L) null else cardSchedule
                 .filter { it.cardId.v == cardGoal.cardId && it.ym >= todayYm }
                 .firstOrNull { it.closing.v <= 0L }?.ym
-            val done = debtToday.v <= 0L || (closedAt != null && closedAt <= todayYm)
+            val done = debtToday.v <= 0L
             steps += FinanceGoalStepResult(
                 key = key,
                 kind = FinanceGoalStepKind.CARD_DEBT,

@@ -62,7 +62,7 @@ internal fun classifyJournal(events: List<FinanceMove>): JournalFlows {
             FinanceCalendarFlow.PAYMENT -> when (key) {
                 "cardpay", "financecardpay", "cardmin" -> cards += event
                 "loanprepay", "prepay" -> early += event
-                "goal", "remainder", "snowball" -> goals += event
+                "goal", "cardgoal", "remainder", "snowball" -> goals += event
                 "loan", "bill", "series" -> required += event
                 else -> reserved += event
             }

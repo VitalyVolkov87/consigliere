@@ -775,6 +775,7 @@ internal fun entryTitle(profile: Profile, ref: String, stored: String): String {
         }
         "series" -> "Повтор"
         "cardmin" -> "Минимальный платёж карты"
+        "cardgoal" -> "Погашение карты из бюджета целей"
         "financecardpay" -> "Погашение карты"
         "cashback" -> "Кэшбэк"
         "interest" -> "Проценты"
