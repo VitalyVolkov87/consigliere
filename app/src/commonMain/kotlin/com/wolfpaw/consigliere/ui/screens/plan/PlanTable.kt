@@ -281,6 +281,7 @@ fun PlanTable(
     onClose: (() -> Unit)? = null,
     onFullScreen: (() -> Unit)? = null,
     pastInSheet: Boolean = false,
+    historyStatus: String? = null,
 ) {
     if (plan.isEmpty()) return
     val rows = remember(plan, capital) { planTableRows(plan, capital) }
@@ -331,7 +332,10 @@ fun PlanTable(
             )
             // Прокрутка вбок была и раньше, но её не было видно: справа число просто обрезалось.
             // Подсказка видна, пока таблицу не пролистали (ревью 20.12, B-696).
-            if (scroll.maxValue > 0) {
+            if (historyStatus != null) {
+                Text(historyStatus, Modifier.padding(horizontal = TablePad, vertical = 2.dp)
+                    .testTag("plan-history-status"), color = Kit.Muted, fontSize = KitType.Caption.sp)
+            } else if (scroll.maxValue > 0) {
                 Text(
                     "Таблицу можно листать вбок. Для смены месяца смахните дату.",
                     Modifier
@@ -345,9 +349,19 @@ fun PlanTable(
             PlanHead(layout, scroll)
             Box(Modifier.weight(1f).fillMaxWidth()) {
             val vertical = androidx.compose.foundation.lazy.rememberLazyListState()
-            LaunchedEffect(selected, byYears, showPast) {
+            var lastSelection by remember { mutableStateOf(selected) }
+            var lastHistory by remember { mutableStateOf(false) }
+            LaunchedEffect(selected, byYears, showPast, shown.firstOrNull()?.month?.ym) {
                 val wanted = shown.indexOfFirst { if (byYears) it.month.ym.y == selected.y else it.month.ym == selected }
-                if (wanted >= 0 && vertical.layoutInfo.visibleItemsInfo.none { it.index == wanted }) {
+                val first = shown.firstOrNull()?.month?.ym
+                // LazyColumn сохраняет прежний верх по ключу, когда перед ним появились строки.
+                // Показываем начало истории, но не уводим от выбранной строки при навигации.
+                val reveal = showPast && selected >= today.ym && first != null && first < today.ym &&
+                    lastSelection == selected && (!lastHistory || vertical.firstVisibleItemIndex <= 1)
+                lastHistory = showPast && first != null && first < today.ym
+                lastSelection = selected
+                if (reveal) vertical.scrollToItem(0)
+                else if (wanted >= 0 && vertical.layoutInfo.visibleItemsInfo.none { it.index == wanted }) {
                     vertical.scrollToItem(wanted)
                 }
             }
@@ -499,7 +513,7 @@ private fun PlanCaption(
                 "Прошлые",
                 active = showPast,
                 tag = "plan-past",
-                description = "Показать прошлые месяцы",
+                description = if (showPast) "Скрыть прошлые месяцы" else "Показать прошлые месяцы",
                 onClick = onPast,
             )
         }

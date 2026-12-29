@@ -1,4 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.plan
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.wolfpaw.consigliere.ui.screens.money.MonthNavigation
@@ -99,8 +101,38 @@ fun PlanScreen(state: AppState) {
         return
     }
     val horizon = profile.planHorizonMonths
-    val plan = remember(all, horizon, state.monthShift) {
-        all.take(maxOf(planShownCount(horizon, all.size), state.monthShift + 1))
+    val current = all.first().ym
+    val earliest = profile.startDate.ym
+    var showPast by remember { mutableStateOf(state.monthShift < 0) }
+    var history by remember(snapshot) { mutableStateOf(emptyList<PlanHistoryRow>()) }
+    var loadedFrom by remember(snapshot) { mutableStateOf(current) }
+    var skipped by remember(snapshot) { mutableStateOf(0) }
+    val requested = com.wolfpaw.consigliere.ui.screens.money.shiftedMonthOf(snapshot, state.asOf, state.monthShift)
+    val selected = requested.takeIf { it >= earliest && it <= all.last().ym } ?: current
+    val includeHistory = showPast || selected < current
+    LaunchedEffect(snapshot, includeHistory, earliest) {
+        if (includeHistory) {
+            // Сначала показываем ближайший прошлый месяц. Будущие строки старых снимков
+            // не храним и не смешиваем с текущим прогнозом.
+            while (loadedFrom > earliest) {
+                val previous = loadedFrom.prev()
+                val row = withContext(Dispatchers.Default) { historyRow(profile, previous) }
+                if (row != null) history = listOf(row) + history else skipped++
+                loadedFrom = previous
+            }
+        }
+    }
+    val historyStatus = when {
+        !includeHistory -> null
+        earliest >= current -> "Учёт начался в текущем месяце. Прошлых месяцев нет."
+        loadedFrom > earliest -> "Загружаю прошлые месяцы · " + planShift(loadedFrom, current) +
+            " из " + planShift(earliest, current)
+        skipped > 0 -> "Не удалось восстановить месяцев — " + skipped
+        else -> null
+    }
+    val plan = remember(all, history, includeHistory, horizon, state.monthShift) {
+        val forecast = all.take(maxOf(planShownCount(horizon, all.size), state.monthShift + 1))
+        if (includeHistory) history.map { it.month } + forecast else forecast
     }
     val order = remember(profile.planOrder) { planOrder(profile.planOrder) }
     var currentId by remember(order) { mutableStateOf(order.firstOrNull()?.id ?: PlanSets.first().id) }
@@ -109,7 +141,9 @@ fun PlanScreen(state: AppState) {
     // Сравнение двух сценариев: отдельный слой поверх плана.
     var full by remember { mutableStateOf(false) }
     var openKey by remember { mutableStateOf<String?>(null) }
-    val capital = remember(snapshot) { planCapitalOf(snapshot) }
+    val capital = remember(snapshot, history) {
+        planCapitalOf(snapshot) + history.mapNotNull { it.capital?.let { row -> row.ym to row } }.toMap()
+    }
     // Долга без досрочки по месяцам в снимке нет: пунктир не выдумывается.
     val debtWithout = remember(snapshot) { emptyList<Kop>() }
     // Строка экономии досрочки: то же чистое сравнение, что в листе «Досрочка». У blocked-снимка
@@ -120,11 +154,11 @@ fun PlanScreen(state: AppState) {
     }
     val set = order.firstOrNull { it.id == currentId } ?: order.first()
     // Выбор месяца и периода общий для таблицы и диаграммы: нажали месяц, диаграмма перерисовалась.
-    val current = plan.lastOrNull { it.ym <= state.asOf.ym }?.ym ?: plan.first().ym
-    val selected = all.getOrNull(state.monthShift)?.ym ?: current
     fun selectMonth(ym: YearMonth) {
-        val shift = all.indexOfFirst { it.ym == ym }
-        if (shift >= 0 && shift != state.monthShift) {
+        if (ym < earliest || ym > all.last().ym) return
+        if (ym < current) showPast = true
+        val shift = planShift(current, ym)
+        if (shift != state.monthShift) {
             state.monthShift = shift
             state.moneyPart = null
         }
@@ -140,9 +174,12 @@ fun PlanScreen(state: AppState) {
     // Свёрнутость диаграммы это вид экрана, а не данные профиля: переключение не должно
     // запускать пересчёт плана на полминуты.
     var chartOpen by rememberSaveable { mutableStateOf(false) }
-    // Прошлые месяцы скрыты по умолчанию. Переключатель стоит в полоске над таблицей, когда там
-    // есть место, и в настройке вида, когда его там нет: переменная одна на оба входа (`B-184`).
-    var showPast by remember { mutableStateOf(false) }
+    fun toggleHistory(visible: Boolean) {
+        if (!visible && selected < current) selectMonth(current)
+        showPast = visible
+        selectedPart = null
+        openKey = null
+    }
 
     // Альбом живёт ровно столько, сколько открыта полная таблица набора «Все» (решение владельца
     // 02.12, пункт 11): другие наборы и закрытие возвращают портрет (`B-264`).
@@ -176,8 +213,9 @@ fun PlanScreen(state: AppState) {
                     },
                     openKey = openKey,
                     onOpen = { openKey = it },
-                    showPast = showPast,
-                    onPast = { showPast = it },
+                    showPast = includeHistory,
+                    onPast = { toggleHistory(it) },
+                    historyStatus = historyStatus,
                     wide = true,
                     onClose = { full = false },
                 )
@@ -197,19 +235,19 @@ fun PlanScreen(state: AppState) {
         return
     }
     val sheetOpen = settingsOpen || full
-    val position = plan.indexOfFirst { it.ym == selected }
     fun browse(step: Int) {
-        val next = plan.getOrNull(position + step) ?: return
+        val next = if (step < 0) selected.prev() else selected.next()
+        if (next < earliest || next > plan.last().ym) return
         selectedPart = null
         openKey = null
-        selectMonth(next.ym)
+        selectMonth(next)
     }
     val gestures = if (sheetOpen) Modifier else Modifier.monthGestures(selected, { step -> browse(step) })
     Column(Modifier.fillMaxSize().behindSheet(sheetOpen).then(gestures)) {
         KitStrip {
             Column(Modifier.fillMaxWidth()) {
-                MonthNavigation(selected, selected != current, position > 0,
-                    position >= 0 && position < plan.lastIndex, { step -> browse(step) }) {
+                MonthNavigation(selected, selected != current, selected > earliest,
+                    selected < plan.last().ym, { step -> browse(step) }) {
                     selectedPart = null
                     openKey = null
                     selectMonth(current)
@@ -226,14 +264,18 @@ fun PlanScreen(state: AppState) {
                     onPick = { id -> currentId = id },
                     onSettings = { settingsOpen = true },
                 )
-                Row(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KitButton("Разбор месяца", Modifier.weight(1.3f).testTag("plan-journal"), small = true) { journalOpen = true }
-                    KitButton(if (chartOpen) "Без графика" else "График",
-                        Modifier.weight(1f).testTag("plan-chart-toggle"), small = true, secondary = true) {
-                        chartOpen = !chartOpen
-                    }
-                }
+                KitActionPair(
+                    modifier = Modifier.padding(horizontal = Kit.ScreenPad, vertical = 6.dp),
+                    first = { slot ->
+                        KitButton("Разбор месяца", slot.testTag("plan-journal"), icon = KitIcon.CAL,
+                            secondary = true, small = true, fullWidth = true) { journalOpen = true }
+                    },
+                    second = { slot ->
+                        KitButton(if (chartOpen) "Скрыть график" else "График",
+                            slot.testTag("plan-chart-toggle"), icon = KitIcon.BARS,
+                            small = true, secondary = !chartOpen, fullWidth = true) { chartOpen = !chartOpen }
+                    },
+                )
             }
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad)) {
@@ -248,7 +290,7 @@ fun PlanScreen(state: AppState) {
                 // оставлял под таблицей пустое место, когда верх был ниже своей доли (слова
                 // владельца 04.12: «таблицы обрезаются, остаётся промежуток до вкладок»).
                 // Таблица теперь забирает весь остаток высоты и доходит до нижней полосы.
-                if (chartOpen) Column(
+                if (chartOpen && plan.any { it.ym == selected }) Column(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = topLimit)
@@ -319,9 +361,10 @@ fun PlanScreen(state: AppState) {
                         },
                         openKey = openKey,
                         onOpen = { openKey = it },
-                        showPast = showPast,
-                        onPast = { showPast = it },
+                        showPast = includeHistory,
+                        onPast = { toggleHistory(it) },
                         onFullScreen = { full = true },
+                        historyStatus = historyStatus,
                         pastInSheet = true,
                     )
                 }
@@ -335,11 +378,11 @@ fun PlanScreen(state: AppState) {
             fields = profile.planFields,
             hidden = profile.planHidden,
             horizon = horizon,
-            showPast = showPast,
+            showPast = includeHistory,
             onOrder = { ids -> state.edit { p -> p.copy(planOrder = ids) } },
             onFields = { id, ids -> state.edit { p -> p.copy(planFields = p.planFields + (id to ids)) } },
             onHorizon = { months -> state.edit { p -> p.copy(planHorizonMonths = months) } },
-            onPast = { showPast = it },
+            onPast = { toggleHistory(it) },
             onClose = { settingsOpen = false },
         )
     }

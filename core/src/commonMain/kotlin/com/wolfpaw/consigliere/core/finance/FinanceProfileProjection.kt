@@ -714,7 +714,7 @@ internal fun projectFinance(
     gaps += legacyGoals.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
 
-    val work = if (gaps.isEmpty()) profileWorkIncome(profile, planStart, calcLast) else FinanceProfileWork()
+    val work = if (gaps.isEmpty()) profileWorkIncome(profile, planStart, calcLast, asOf) else FinanceProfileWork()
     gaps += work.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     val loanResult = profileLoans(

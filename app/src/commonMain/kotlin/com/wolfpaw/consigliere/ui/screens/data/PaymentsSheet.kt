@@ -152,6 +152,16 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                             else -> "Прогноз"
                         }
                         KitLabel(source + " за " + monthTitle(pay.ym.m).lowercase() + " " + pay.ym.y)
+                        if (!linked && pay.balanceFromPrior != null && record == null) {
+                            KitLabel("По прошлому месяцу · долг на начало + начислено − удержано − уже выплачено.")
+                        }
+                        pay.leaveHistoryMonths?.let { months ->
+                            KitLabel("Прогноз отпускных · табелей за год " + months + " из 12" +
+                                if (months < 12) ". Пробелы оценены по окладу и графику." else "")
+                        }
+                        if (pay.usesPriorVacation) KitLabel("Налоговая база уточнена по полученным отпускным.")
+                        if (pay.previousTax.v != 0L) KitLabel("Учтён НДФЛ по закрытым месяцам · на руки " +
+                            differenceText(-pay.previousTax))
                         if (pay.revisionNet.v != 0L) KitLabel("В расчёте · перерасчёт по табелю " + differenceText(pay.revisionNet))
                         if (pay.allowanceTax.v != 0L) KitLabel("В расчёте · НДФЛ с суточных " + differenceText(-pay.allowanceTax))
                         if (r.date != pay.calculatedDate) KitLabel("По графику " + shortDateText(pay.calculatedDate))

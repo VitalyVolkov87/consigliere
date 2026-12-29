@@ -15,6 +15,7 @@ import com.wolfpaw.consigliere.ui.kit.*
 import com.wolfpaw.consigliere.ui.screens.money.*
 
 import com.wolfpaw.consigliere.core.finance.tripEstimate
+import com.wolfpaw.consigliere.core.finance.priorTripDaily
 import androidx.compose.ui.Alignment
 
 internal data class PayEditor(
@@ -188,9 +189,12 @@ internal fun PayrollEventSheet(state: AppState, job: Job, ym: YearMonth, editor:
         if (trip || correction) KitCard {
             if (trip) {
                 val rate = remember(start, job) { runCatching { profile.tripEstimate(job, start) }.getOrNull() }
-                KitLabel("Оценка за рабочий день по предыдущим 12 месяцам")
+                val previous = remember(start, job) { job.priorTripDaily(start) }
+                KitLabel("Прогноз за рабочий день")
                 KitTitle(rate?.let { rubAmount(it) } ?: "Недостаточно данных")
-                KitLabel("Вместо недостающих табелей берём рабочий календарь и условия работы.")
+                if (previous != null) KitLabel("История неполная. Использована ставка из табеля за " +
+                    caption(previous.source).lowercase() + ". Бухгалтерия может пересчитать средний.")
+                else KitLabel("По данным за предыдущие 12 месяцев. Пробелы заполняются по графику и окладу.")
             } else {
                 KitLabel("За какой месяц исправление")
                 PayMonthPicker(source, YearMonth(credited.y - 5, 1), credited, { source = it })

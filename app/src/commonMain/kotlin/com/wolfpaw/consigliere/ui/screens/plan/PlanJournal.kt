@@ -151,10 +151,19 @@ internal fun journalChange(p: Profile, cell: JournalCell, today: Date, amount: K
 }
 
 @Composable
-internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapshot, selected: YearMonth,
+internal fun PlanJournal(state: AppState, profile: Profile, forecast: FinanceSnapshot, selected: YearMonth,
                          onSelect: (YearMonth) -> Unit, close: () -> Unit) {
-    val index = base.months.indexOfFirst { it.ym == selected }.coerceAtLeast(0)
-    val ym = base.months[index].ym
+    val current = forecast.months.first().ym
+    val historical = selected < current
+    var past by remember(selected, profile) { mutableStateOf<FinanceSnapshot?>(null) }
+    LaunchedEffect(selected, profile) {
+        if (historical) past = withContext(Dispatchers.Default) {
+            com.wolfpaw.consigliere.ui.screens.money.historicalFeedSnapshot(profile, selected)
+        }
+    }
+    val base = if (historical) past else forecast
+    val ym = selected
+    val index = base?.months?.indexOfFirst { it.ym == ym } ?: -1
     var cell by remember(ym, profile) { mutableStateOf<JournalCell?>(null) }
     var changes by remember(ym) { mutableStateOf(false) }
     com.wolfpaw.consigliere.ui.BackLevel(com.wolfpaw.consigliere.ui.NavLevelKind.SCREEN) {
@@ -165,28 +174,33 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
         }
     }
     fun browse(step: Int) {
-        if (cell == null) base.months.getOrNull(index + step)?.let { onSelect(it.ym) }
+        val next = if (step < 0) ym.prev() else ym.next()
+        if (cell == null && next in profile.startDate.ym..forecast.months.last().ym) onSelect(next)
     }
     val gestures = if (cell == null) Modifier.monthGestures(ym, { step -> browse(step) }) else Modifier
     key(ym) {
         Column(Modifier.fillMaxSize().background(Kit.Bg).then(gestures),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             KitStrip(Modifier.testTag("journal-header")) {
-                MonthNavigation(ym, index != 0 && cell == null, index > 0 && cell == null,
-                    index < base.months.lastIndex && cell == null, { step -> browse(step) }) {
-                    if (cell == null) onSelect(base.months.first().ym)
+                MonthNavigation(ym, ym != current && cell == null, ym > profile.startDate.ym && cell == null,
+                    ym < forecast.months.last().ym && cell == null, { step -> browse(step) }) {
+                    if (cell == null) onSelect(current)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (index > 0 && cell == null) {
+                if (ym != current && cell == null) {
                     KitButton("Текущий месяц", Modifier.weight(1f), secondary = true, small = true) {
-                        onSelect(base.months.first().ym)
+                        onSelect(current)
                     }
                 } else KitTitle(if (cell == null) "Разбор месяца" else "Правки", Modifier.weight(1f))
                 KitButton(if (cell == null) "К таблице" else "Отмена", secondary = true, small = true) {
                     if (cell != null) cell = null else close()
                 }
+            }
+            if (base == null || index < 0) {
+                KitLabel(if (base == null) "Загружаю месяц…" else "Данные за этот месяц недоступны.")
+                return@Column
             }
             key(ym, cell, changes) {
                 Column(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad).verticalScroll(rememberScrollState()).imePadding(),
@@ -196,7 +210,8 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
                         JournalEditor(state, profile, base, index, edit) { cell = null }
                     } else {
                         base.notices.forEach { KitLabel(it, color = Kit.Warn) }
-                        KitButton(if (changes) "Свернуть" else "Изменить месяц",
+                        if (historical) KitLabel("История на конец месяца. Операции можно уточнить в разделе «Деньги».")
+                        else KitButton(if (changes) "Свернуть" else "Изменить месяц",
                             Modifier.testTag("journal-edit"), small = true, fullWidth = true) { changes = !changes }
                         if (changes) {
                             val cells = remember(base, profile, ym) { journalCells(profile, base, ym) }
@@ -212,7 +227,7 @@ internal fun PlanJournal(state: AppState, profile: Profile, base: FinanceSnapsho
                             if (cells.isEmpty()) KitLabel("Добавьте платёжный счёт в разделе данных.")
                         }
                         JournalTotals(base, index)
-                        if (index == 0) {
+                        if (ym == current) {
                             val payments = remember(base, profile) {
                                 financeIncomeTopUps(profile, base).filter { it.immediate }
                             }

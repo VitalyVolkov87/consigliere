@@ -118,3 +118,54 @@ fun Profile.wageTaxes(job: Job): Map<YearMonth, Kop> {
     }
     return result
 }
+
+/** Для неполного года берём последний известный средний командировки
+ * при неизменных условиях. Отпускные используют другой знаменатель. */
+data class PriorDailyRate(val source: YearMonth, val amount: Kop)
+
+fun Job.priorTripDaily(start: Date): PriorDailyRate? {
+    val months = generateSequence(start.ym.prev()) { it.prev() }.take(12)
+        .takeWhile { m -> startedAt?.let { it <= m.last } != false }.toSet()
+    val prior = sheets.filter { it.ym in months }
+    if (prior.map { it.ym }.distinct().size == months.size) return null
+    val candidates = prior.flatMap { sheet ->
+        sheet.rows.filter { it.kind == TRIP && !it.revision && it.daily.v > 0 && it.units > 0 &&
+            it.period in months }.map { sheet.ym to it }
+    }
+    val (source, item) = candidates.maxWithOrNull(compareBy({ it.first }, { it.second.period })) ?: return null
+    if (terms.any { it.from > item.period.first && it.from <= start } ||
+        scheduleHistory.any { it.from > item.period.first && it.from <= start }) return null
+    val rate = candidates.filter { it.first == source }.map { it.second.daily }.distinct().singleOrNull() ?: return null
+    return PriorDailyRate(source, rate)
+}
+
+/** Остаток по закрытому месяцу восстанавливаем без суммы будущего перевода.
+ * Для частичной загрузки без всех статей не пытаемся угадать недостающие удержания. */
+internal fun Profile.wageBalance(job: Job, sheet: WorkSheet, doc: PayslipFact): Kop? {
+    if (doc.job != job.id || doc.ym != sheet.ym || doc.payments.any { it.date.ym != sheet.ym }) return null
+    val wage = wageCalculation(job, sheet)
+    if (wage.gross != doc.gross) return null
+    return sheet.opening + wage.gross - doc.ndfl - Kop(doc.payments.sumOf { it.amount.v })
+}
+
+/** Разница между накопленным налогом по двум базам и удержанным в закрытых
+ * ведомостях. Применяется один раз к первому незакрытому начислению года. */
+internal fun Profile.nextWageTax(job: Job): Map<YearMonth, Long> {
+    val result = mutableMapOf<YearMonth, Long>()
+    val documents = payslipFacts.filter { it.job == job.id }
+    if (documents.isEmpty()) return result
+    val taxes = wageTaxes(job)
+    for ((year, docs) in documents.groupBy { it.ym.y }) {
+        if (docs.size >= 12) continue
+        val next = YearMonth(year, docs.size + 1)
+        if (job.sheets.any { it.ym == next }) continue
+        if (docs.sortedBy { it.ym }.map { it.ym.m } != (1..docs.size).toList()) continue
+        if (!docs.all { d ->
+            val sheet = job.sheets.singleOrNull { it.ym == d.ym }
+            sheet != null && d.ym in taxes && wageBalance(job, sheet, d) == sheet.closing
+        }) continue
+        val delta = docs.sumOf { taxes.getValue(it.ym).v - it.ndfl.v }
+        if (delta != 0L) result[next] = delta
+    }
+    return result
+}

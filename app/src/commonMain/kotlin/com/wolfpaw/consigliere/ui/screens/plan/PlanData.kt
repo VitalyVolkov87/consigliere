@@ -114,3 +114,17 @@ internal fun PlanMonthData.goalsSum(): Kop = flows.goals
 
 internal fun planCapitalOf(snapshot: FinanceSnapshot): Map<YearMonth, FinanceCapitalMonth> =
     snapshot.capital.associateBy { it.ym }
+
+/** Нулевой сдвиг всегда относится к текущему месяцу, даже когда перед ним добавлена история. */
+internal fun planShift(origin: YearMonth, month: YearMonth) =
+    (month.y - origin.y) * 12 + month.m - origin.m
+
+internal data class PlanHistoryRow(val month: PlanMonthData, val capital: FinanceCapitalMonth?)
+
+internal fun historyRow(profile: com.wolfpaw.consigliere.core.model.Profile, month: YearMonth): PlanHistoryRow? {
+    val past = com.wolfpaw.consigliere.ui.screens.money.historicalFeedSnapshot(profile, month)
+    if (past.blocked) return null
+    val entry = past.months.firstOrNull { it.ym == month } ?: return null
+    return PlanHistoryRow(planMonthOf(entry, past.calendar.ofMonth(month),
+        past.checks.filter { it.date.ym == month }), past.capital.firstOrNull { it.ym == month })
+}
