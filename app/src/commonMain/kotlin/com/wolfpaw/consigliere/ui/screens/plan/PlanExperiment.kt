@@ -25,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private enum class Editor(val label: String) {
-    MONTH("Покупка или разовый доход"), JOB("Работа и зарплата"), INCOME("Другие доходы"),
+    STRATEGY("Сравнить стратегии"), MONTH("Покупка или разовый доход"), JOB("Работа и зарплата"), INCOME("Другие доходы"),
     PAYMENT("Трата, перевод или повтор"), SALARY("Расчётные листки"), LOAN("Кредиты"), CARD("Счета и кредитные карты"),
     GOALS("Цели и досрочка"), PENSION("Пенсии")
 }
@@ -112,6 +112,12 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
             } else if (editor != null) {
                 Box(Modifier.weight(1f)) {
                     when (editor) {
+                        Editor.STRATEGY -> if (ready != null && !ready.blocked) {
+                            StrategyComparison(candidate, ready) { order ->
+                                draft.update(candidate.copy(goalOrder = order))
+                                editor = null
+                            }
+                        }
                         Editor.JOB -> JobsSheet(draft, exit)
                         Editor.INCOME -> IncomesSheet(draft, exit)
                         Editor.LOAN -> LoansSheet(draft, exit)
@@ -149,11 +155,14 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                 }
                 error?.let { KitLabel(it, color = Kit.Warn) }
                 if (!history) {
+                    if (ready != null && !ready.blocked) KitButton("Сравнить стратегии", fullWidth = true,
+                        secondary = dirty) { editor = Editor.STRATEGY }
                     if (dirty && ready != null && !ready.blocked)
                         KitButton("Применить изменения", Modifier.testTag("scenario-apply"), fullWidth = true) { confirm = "apply" }
                     KitCard {
                         KitTitle(if (dirty) "Изменить ещё" else "Что меняем?")
                         for (item in Editor.entries) {
+                            if (item == Editor.STRATEGY) continue
                             if (item == Editor.MONTH && (ready == null || ready.blocked)) continue
                             KitRow(item.label, value = "›", onClick = { error = null; editor = item })
                         }

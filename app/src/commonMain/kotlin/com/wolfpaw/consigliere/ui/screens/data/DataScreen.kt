@@ -146,7 +146,7 @@ private fun DataSettingsScreen(
                 when {
                     minimum != null -> (if (minimum.bank) "По банку " else "В плане ") + rubText(minimum.left) + " ₽ до " + dateText(minimum.date)
                     card != null -> card.name + " · Указать платёж из банка"
-                    else -> "Лимиты, выписки, льготный период"
+                    else -> "Лимиты, минимальный платёж и льгота"
                 }, "settings-cards") { onOpen(if (card == null) Section.CARDS else Section.Card(card.id.v)) }
             MenuLine(KitIcon.CASH, "Доходы", "Зарплата, пенсия, другие поступления", "data-jump-income") { onSwitch(DataJump.INCOME) }
             MenuLine(KitIcon.BANK, "Кредиты и платежи", "Договоры, регулярные расходы, удержания", "data-jump-debts") {

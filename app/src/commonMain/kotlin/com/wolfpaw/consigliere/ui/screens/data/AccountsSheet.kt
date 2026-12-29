@@ -363,7 +363,6 @@ internal fun AccountForm(
     )
 
     var section by remember { mutableStateOf("") }
-    val statement = remember(account?.id) { StatementEditor(state.asOf, account, cardSnapshot) }
 
     fun build(): Account? {
         val title = name.trim()
@@ -373,7 +372,6 @@ internal fun AccountForm(
             return null
         }
         if (kind == Account.Kind.CREDIT_CARD) {
-            if (statement.error != null) { error = statement.error; section = "bill"; return null }
             if (debt.contains('-') || limit.contains('-') || minFixed.contains('-') ||
                 listOf(minPct, rate, cashRate, cashFeePct).any { it.isNotBlank() && (it.contains('-') || parseBpText(it) == null) } ||
                 (parseBpText(minPct)?.v ?: 0) > 10000 || minDay.toIntOrNull() !in 1..31 ||
@@ -421,7 +419,7 @@ internal fun AccountForm(
                 penaltyBp = base?.penaltyBp ?: Bp(0),
                 onMiss = base?.onMiss ?: "all",
                 changes = base?.changes ?: emptyList(),
-                statements = statement.entries(account),
+                statements = base?.statements.orEmpty(),
             )
         } else {
             null
@@ -454,10 +452,6 @@ internal fun AccountForm(
         )
     }
 
-    if (statement.calendar) {
-        StatementCalendar(statement)
-        return
-    }
     ExplainSheet(if (isNew) "Новый счёт" else "Счёт", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             Field("Название", name, "account-name") { name = it }
@@ -503,9 +497,6 @@ internal fun AccountForm(
                     }
                 }
                 Field("Лимит карты", limit, "account-limit") { limit = it }
-                KitRow("Платёж по выписке", value = statement.due?.let { dateText(it) } ?: "Указать",
-                    expanded = section == "bill", onClick = { toggle("bill") })
-                if (section == "bill") StatementFields(statement)
             } else {
                 if (!savings && isRouble(currency)) {
                     Field("Оставлять при переводах, ₽", reserve, "account-reserve") { reserve = it }
@@ -519,12 +510,12 @@ internal fun AccountForm(
                     (parseRubSumText(minFixed)?.v ?: 0L) == 0L) "Выкл." else "до " + minDay + " числа",
                     expanded = section == "forecast", onClick = { toggle("forecast") })
                 if (section == "forecast") {
-                    KitLabel("Для месяцев без выписки. Оставьте оба значения нулевыми, если банк сам сообщает сумму.")
+                    KitLabel("Укажите условия карты один раз. Приложение само рассчитает минимум. Если обе суммы равны нулю, прогноз отключён.")
                     Field("Доля долга, %", minPct, "card-min-pct") { minPct = it }
                     Field("Не меньше, ₽", minFixed, "card-min-fixed") { minFixed = it }
                     Field("День выписки", statementDay, "card-statement-day") { statementDay = it }
                     Field("День платежа", minDay, "card-min-day") { minDay = it }
-                    KitLabel("Берём большее из доли и нижней границы, добавляем проценты и вычитаем пополнения после выписки.")
+                    KitLabel("Берём большее из доли и нижней границы, добавляем проценты и вычитаем обычные пополнения после выписки. Взнос из целей идёт отдельно.")
                 }
                 KitRow("Льгота и проценты", expanded = section == "grace", onClick = { toggle("grace") })
                 if (section == "grace") {
@@ -836,7 +827,7 @@ internal fun AccountForm(
                         // «Свои деньги» её не увидят (решение владельца 11.12, `B-440`).
                         state.edit { p ->
                             val next = p.withAccountAndFact(acc, state.asOf) { state.newObservationId() }
-                            if (acc.card == null) next else statement.update(next, acc)
+                            next
                         }
                         onClose()
                     }

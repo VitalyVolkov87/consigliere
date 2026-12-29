@@ -260,6 +260,7 @@ private class PlanLayout(
  */
 @Composable
 fun PlanTable(
+    snapshot: com.wolfpaw.consigliere.core.finance.FinanceSnapshot? = null,
     plan: List<PlanMonthData>,
     capital: Map<YearMonth, FinanceCapitalMonth>,
     setId: String,
@@ -291,6 +292,11 @@ fun PlanTable(
     // а когда там ему тесно, тот же переключатель ждёт в настройке вида (`B-184`).
     val set = PlanSets.firstOrNull { it.id == setId } ?: PlanSets.first()
     val columns = remember(set, hidden, fields) { fieldsFor(set, fields, hidden) }
+    var detail by remember(rows, byYears) { mutableStateOf<CellSelection?>(null) }
+    detail?.let { cell ->
+        CellDetails(cell, if (byYears) rows.filter { it.month.ym.y == cell.row.month.ym.y } else emptyList(),
+            snapshot, capital) { detail = null }
+    }
     val shown = remember(rows, byYears, showPast, today) {
         val all = if (byYears) yearTableRows(rows) else rows
         all.filter { planRowVisible(it.month.ym, byYears, showPast, today) }
@@ -385,6 +391,7 @@ fun PlanTable(
                             current = row.month.ym == today.ym,
                             chosen = row.month.ym == selected,
                             expanded = expanded,
+                            inspect = { column -> detail = CellSelection(row, column, null) },
                             onClick = {
                                 onSelect(row.month.ym, null)
                                 onOpen(if (expanded) null else key)
@@ -399,6 +406,7 @@ fun PlanTable(
                                     layout = layout,
                                     scroll = scroll,
                                     chosen = row.month.ym == selected && selectedPart == partIndex,
+                                    inspect = { column -> detail = CellSelection(row, column, partIndex) },
                                     onClick = { onSelect(row.month.ym, partIndex) },
                                 )
                             }
@@ -647,6 +655,7 @@ private fun PlanMonthRow(
     current: Boolean,
     chosen: Boolean,
     expanded: Boolean,
+    inspect: (PlanColumn) -> Unit,
     onClick: () -> Unit,
 ) {
     val background = when {
@@ -692,6 +701,7 @@ private fun PlanMonthRow(
                 layout.columns.forEachIndexed { index, column ->
                     NumberCell(
                         text = columnText(row, column),
+                        inspect = { inspect(column) },
                         width = layout.widths[index],
                         size = layout.numberSize,
                         color = cellColor(row, column),
@@ -805,7 +815,7 @@ private fun signed(k: Kop): String = if (k.v > 0L) "+" + rubRoundText(k) else ru
 
 /** Строка периода под месяцем: та же сетка колонок и та же прокрутка, что у месяца. */
 @Composable
-private fun PlanPartRow(part: PartLine, layout: PlanLayout, scroll: ScrollState, chosen: Boolean, onClick: () -> Unit) {
+private fun PlanPartRow(part: PartLine, inspect: (PlanColumn) -> Unit, layout: PlanLayout, scroll: ScrollState, chosen: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -831,6 +841,7 @@ private fun PlanPartRow(part: PartLine, layout: PlanLayout, scroll: ScrollState,
                 layout.columns.forEachIndexed { index, column ->
                     NumberCell(
                         text = part.cells[column] ?: "",
+                        inspect = if (column in part.cells) ({ inspect(column) }) else null,
                         width = layout.widths[index],
                         size = layout.headSize,
                         color = partColor(column, part.delta),
@@ -882,10 +893,11 @@ private fun HeadCell(text: String, width: Dp, size: TextUnit, tag: String, talk:
 }
 
 @Composable
-private fun NumberCell(text: String, width: Dp, size: TextUnit, color: Color, bold: Boolean = false) {
+private fun NumberCell(text: String, inspect: (() -> Unit)? = null, width: Dp, size: TextUnit, color: Color, bold: Boolean = false) {
     Text(
         text,
-        modifier = Modifier.width(width).padding(end = CellGap),
+        modifier = Modifier.width(width).then(if (inspect == null) Modifier else
+            Modifier.accessibleClick(inspect, "Расшифровать " + text)).padding(end = CellGap),
         color = color,
         fontSize = size,
         fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,

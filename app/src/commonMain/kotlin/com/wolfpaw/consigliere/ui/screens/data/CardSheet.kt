@@ -39,7 +39,7 @@ internal fun cardMinimumMissing(terms: CardTerms?, debt: Kop, at: Date): Boolean
 
 /** Слова предупреждения: почему долг стоит и куда идти за правкой. */
 internal const val CARD_NO_MINIMUM_NOTE =
-    "Минимум неизвестен. Перенесите сумму и дату из банка, чтобы учесть платёж в бюджете."
+    "Минимум неизвестен. Проверьте процент, минимальную сумму и день платежа в условиях карты."
 
 /**
  * Карточка кредитки по одному номеру счёта: из «Долгов» и из «Счетов» человек попадает
@@ -62,28 +62,6 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
     val model = remember(snapshot) { snapshot?.let { cardSheetModel(it, profile, card.id) } }
     var paying by remember { mutableStateOf(false) }
     var configuring by remember { mutableStateOf(false) }
-    var entering by remember { mutableStateOf(false) }
-    if (entering) {
-        val edit = remember { StatementEditor(state.asOf, card, snapshot) }
-        if (edit.calendar) {
-            StatementCalendar(edit)
-            return
-        }
-        ExplainSheet("Платёж по выписке", { entering = false }) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
-                KitTitle(card.name)
-                StatementFields(edit)
-                KitButton("Сохранить", Modifier.fillMaxWidth().testTag("statement-save"), fullWidth = true) {
-                    if (edit.error == null && (edit.amount.isNotBlank() || edit.current != null)) {
-                        val terms = (card.card ?: CardTerms()).copy(statements = edit.entries(card))
-                        state.edit { p -> edit.update(p, card.copy(card = terms)) }
-                        entering = false
-                    } else edit.submitted = true
-                }
-            }
-        }
-        return
-    }
     if (configuring) {
         AccountsSheet(state, onClose = { configuring = false }, openId = card.id.v)
         return
@@ -127,8 +105,7 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
                 } else if (model?.minimumMissing == true) {
                     KitLabel(CARD_NO_MINIMUM_NOTE, Modifier.testTag("card-no-minimum"), color = Kit.Warn)
                 } else KitLabel("В плане нет ближайшего минимума.")
-                KitButton(if (bill?.bank == true) "Обновить выписку" else "Указать минимум",
-                    Modifier.fillMaxWidth().testTag("card-statement"), fullWidth = true) { entering = true }
+                LegacyStatementReview(state, card)
             }
             KitCard {
                 if (model == null) {

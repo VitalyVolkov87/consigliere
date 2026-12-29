@@ -199,7 +199,7 @@ fun PlanScreen(state: AppState) {
                     .background(Kit.Bg)
                     .padding(horizontal = 6.dp, vertical = 6.dp),
             ) {
-                PlanTable(
+                PlanTable(snapshot = snapshot,
                     plan = plan,
                     capital = capital,
                     setId = set.id,
@@ -347,7 +347,7 @@ fun PlanScreen(state: AppState) {
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().tourTarget("plan-table")) {
-                    PlanTable(
+                    PlanTable(snapshot = snapshot,
                         plan = plan,
                         capital = capital,
                         setId = set.id,

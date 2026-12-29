@@ -228,19 +228,8 @@ internal fun PlanJournal(state: AppState, profile: Profile, forecast: FinanceSna
                         }
                         JournalTotals(base, index)
                         if (!historical) for (account in profile.accounts) {
-                            val terms = account.card ?: continue
-                            val day = ym.day(terms.minDayOn(ym.first))
-                            val statement = terms.statements.firstOrNull {
-                                it.due.ym > ym && day in it.checked..it.due
-                            } ?: continue
-                            if (terms.statements.none { it.due.ym == ym } &&
-                                base.calendar.ofMonth(ym).none { it.ref.startsWith("cardmin:" + account.id.v + ":") }) {
-                                KitCard {
-                                    KitTitle(account.name)
-                                    KitLabel("По данным выписки срок платежа " + statement.due +
-                                        ". Отдельный минимум за этот месяц не рассчитан. Проверьте сумму и дату в условиях карты.")
-                                }
-                            }
+                            if (account.card?.statements?.any { it.due >= state.asOf && ym in it.checked.ym..it.due.ym } == true)
+                                KitCard { com.wolfpaw.consigliere.ui.screens.data.LegacyStatementReview(state, account) }
                         }
                         if (ym == current) {
                             val payments = remember(base, profile) {
@@ -327,6 +316,14 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
         val cardRows = snapshot.calendar.ofMonth(month.ym).filter {
             it.ref.startsWith("cardmin:") || it.ref.startsWith("cardgoal:")
         }.sortedBy { it.date }
+        for (card in snapshot.cards) {
+            val due = card.nextMinimum ?: continue
+            if (due.date.ym == month.ym && due.left.v == 0L && due.requested.v > 0L) {
+                KitLabel(card.name + " · минимум " + rubAmount(due.requested) +
+                    ". Зачтено " + rubAmount(due.credited) + ", запланировано " + rubAmount(due.planned) +
+                    ". Дополнительно к оплате 0 ₽.")
+            }
+        }
         for (entry in cardRows) {
             val minimum = entry.ref.startsWith("cardmin:")
             val id = entry.ref.substringAfter(":").substringBefore(":")
