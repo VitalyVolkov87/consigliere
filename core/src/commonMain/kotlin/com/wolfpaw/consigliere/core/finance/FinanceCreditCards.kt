@@ -420,8 +420,14 @@ internal fun profileCreditCards(
                 } -> 2
             else -> 0
         }
+        // Платёж и кэшбэк того же дня идут раньше покупок и снятий: итог дня не должен
+        // зависеть от того, какую из двух записей человек ввёл первой.
+        fun kindOrder(e: FinanceCardEvent): Int = when (e.kind) {
+            FinanceCardEventKind.PAYMENT, FinanceCardEventKind.CASHBACK -> 0
+            FinanceCardEventKind.PURCHASE, FinanceCardEventKind.CASH -> 1
+        }
         val evs = (events[key].orEmpty() + cashbackEvents + scheduled)
-            .sortedWith(compareBy({ it.date }, { phase(it) }, { it.sequence }))
+            .sortedWith(compareBy({ it.date }, { phase(it) }, { kindOrder(it) }, { it.sequence }))
         var beforeEstimate: FinanceCreditState? = null
         // Один и тот же расход нельзя отнести к нескольким взносам.
         fun consume(day: Date, amount: Long, own: Long, ref: String? = null): Long {
@@ -788,7 +794,7 @@ internal fun profileCreditCards(
                         )
                     }
                 }
-                val result = FinanceCredit.apply(state, operation)
+                val result = FinanceCredit.apply(state, operation, allowOverLimit = true)
                 if (!result.accepted) {
                     gap(
                         FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE,

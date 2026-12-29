@@ -103,13 +103,20 @@ fun WorkSheet.calculate(job: Job, hours: (YearMonth) -> Int): WageCalculation {
  * распределяется по датам переводов, поэтому в месяце возможна разница округления. */
 fun Profile.wageTaxes(job: Job): Map<YearMonth, Kop> {
     val result = mutableMapOf<YearMonth, Kop>()
+    val history = job.sheets.associate { it.ym to wageCalculation(job,it) }
+    val average = AverageTax(job, history)
     for ((_, sheets) in job.sheets.groupBy { it.ym.y }) {
         var main = 0L
         var region = 0L
         for ((i, sheet) in sheets.sortedBy { it.ym }.withIndex()) {
             if (sheet.ym.m != i + 1) break
-            val w = wageCalculation(job, sheet)
-            val d = w.sum(DISTRICT, NORTH, ANNUAL_DISTRICT, ANNUAL_NORTH).v
+            val w = history.getValue(sheet.ym)
+            val averagePart = if (sheet.ym.y < 2026) 0L else w.lines.filter {
+                it.input.kind == TRIP || it.input.kind == LEAVE
+            }.groupBy { it.input.leaveStart?.ym ?: it.input.period }.entries.sumOf { (start, lines) ->
+                average.portion(start,lines.sumOf { it.amount.v })
+            }
+            val d = w.sum(DISTRICT, NORTH, ANNUAL_DISTRICT, ANNUAL_NORTH).v + averagePart
             val m = w.gross.v - d + sheet.taxableExtra.v
             result[sheet.ym] = Kop(ndflTax(main, m, NDFL_MAIN_SCALE) + ndflTax(region, d, NDFL_DISTRICT_SCALE))
             main += m
@@ -146,26 +153,4 @@ internal fun Profile.wageBalance(job: Job, sheet: WorkSheet, doc: PayslipFact): 
     val wage = wageCalculation(job, sheet)
     if (wage.gross != doc.gross) return null
     return sheet.opening + wage.gross - doc.ndfl - Kop(doc.payments.sumOf { it.amount.v })
-}
-
-/** Разница между накопленным налогом по двум базам и удержанным в закрытых
- * ведомостях. Применяется один раз к первому незакрытому начислению года. */
-internal fun Profile.nextWageTax(job: Job): Map<YearMonth, Long> {
-    val result = mutableMapOf<YearMonth, Long>()
-    val documents = payslipFacts.filter { it.job == job.id }
-    if (documents.isEmpty()) return result
-    val taxes = wageTaxes(job)
-    for ((year, docs) in documents.groupBy { it.ym.y }) {
-        if (docs.size >= 12) continue
-        val next = YearMonth(year, docs.size + 1)
-        if (job.sheets.any { it.ym == next }) continue
-        if (docs.sortedBy { it.ym }.map { it.ym.m } != (1..docs.size).toList()) continue
-        if (!docs.all { d ->
-            val sheet = job.sheets.singleOrNull { it.ym == d.ym }
-            sheet != null && d.ym in taxes && wageBalance(job, sheet, d) == sheet.closing
-        }) continue
-        val delta = docs.sumOf { taxes.getValue(it.ym).v - it.ndfl.v }
-        if (delta != 0L) result[next] = delta
-    }
-    return result
 }

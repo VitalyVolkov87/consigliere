@@ -79,6 +79,7 @@ import com.wolfpaw.consigliere.ui.screens.money.bpText
 import com.wolfpaw.consigliere.ui.screens.money.CARD_AVAILABLE_LABEL
 import com.wolfpaw.consigliere.ui.screens.money.cardLimitLabel
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
+import com.wolfpaw.consigliere.ui.screens.money.parseRubSumText
 import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.screens.money.parseDateText
 
@@ -178,6 +179,10 @@ fun AccountsSheet(
         }
     }
 }
+
+/** Проверка сумм формы счёта: ноль это сумма, пустое поле значит «нет». */
+internal fun accountAmountsProblem(fields: List<String>): String? =
+    if (fields.any { it.isNotBlank() && parseRubSumText(it) == null }) "Проверьте суммы в полях счёта" else null
 
 /**
  * Сумма счёта в его валюте: у рублёвого счёта «₽», у счёта в чужой валюте свой знак и копейки.
@@ -353,7 +358,7 @@ internal fun AccountForm(
     fun draftCashback(): Cashback = Cashback(
         rateBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(cashbackRate) ?: Bp(0),
         categories = categoryRates(),
-        limit = parseRubText(cashbackLimit) ?: Kop(0),
+        limit = parseRubSumText(cashbackLimit) ?: Kop(0),
         day = parseCashbackDay(cashbackDay) ?: 10,
     )
 
@@ -363,7 +368,7 @@ internal fun AccountForm(
     fun build(): Account? {
         val title = name.trim()
         if (title.isEmpty()) { error = "Введите название счёта"; return null }
-        if (listOf(balance, debt, limit, minFixed, cashFeeMin, cashbackLimit).any { it.isNotBlank() && parseRubText(it) == null }) {
+        if (accountAmountsProblem(listOf(balance, debt, limit, minFixed, cashFeeMin, cashbackLimit)) != null) {
             error = "Проверьте суммы в полях счёта"
             return null
         }
@@ -378,19 +383,19 @@ internal fun AccountForm(
             }
         }
         val protected = if (kind == Account.Kind.CREDIT_CARD || savings || !isRouble(currency) || reserve.isBlank())
-            Kop(0) else parseRubText(reserve)
+            Kop(0) else parseRubSumText(reserve)
         if (protected == null || protected.v < 0L) {
             error = "Укажите неотрицательный остаток для переводов"
             return null
         }
-        val bal = parseRubText(balance) ?: Kop(0)
+        val bal = parseRubSumText(balance) ?: Kop(0)
         val opened = parseDateText(openedText)
         if (opened == null) {
             error = "Дата открытия не распознана. Пишите так: 21.11.2026."
             return null
         }
-        val d = parseRubText(debt) ?: Kop(0)
-        val lim = parseRubText(limit) ?: Kop(0)
+        val d = parseRubSumText(debt) ?: Kop(0)
+        val lim = parseRubSumText(limit) ?: Kop(0)
         val credit = kind == Account.Kind.CREDIT_CARD
         if (!credit && d.v > 0) return null
         val base = account?.card
@@ -402,10 +407,10 @@ internal fun AccountForm(
                 minDay = (minDay.trim().toIntOrNull() ?: 25).coerceIn(1, 31),
                 rateBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(rate) ?: Bp(0),
                 minPctBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(minPct) ?: Bp(0),
-                minFixed = parseRubText(minFixed) ?: Kop(0),
+                minFixed = parseRubSumText(minFixed) ?: Kop(0),
                 cashRateBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(cashRate) ?: Bp(0),
                 cashCommissionBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(cashFeePct) ?: Bp(0),
-                cashCommissionMin = parseRubText(cashFeeMin) ?: Kop(0),
+                cashCommissionMin = parseRubSumText(cashFeeMin) ?: Kop(0),
                 cashGrace = cashGrace,
                 // Эта форма не правит строки банка и смены условий, но и терять их нельзя: без строк
                 // график карты станет другим, и долг посчитается не так, как в банке.
@@ -511,7 +516,7 @@ internal fun AccountForm(
             }
             if (creditCard) {
                 KitRow("Прогноз минимума", value = if ((parseBpText(minPct)?.v ?: 0) == 0 &&
-                    (parseRubText(minFixed)?.v ?: 0L) == 0L) "Выкл." else "до " + minDay + " числа",
+                    (parseRubSumText(minFixed)?.v ?: 0L) == 0L) "Выкл." else "до " + minDay + " числа",
                     expanded = section == "forecast", onClick = { toggle("forecast") })
                 if (section == "forecast") {
                     KitLabel("Для месяцев без выписки. Оставьте оба значения нулевыми, если банк сам сообщает сумму.")

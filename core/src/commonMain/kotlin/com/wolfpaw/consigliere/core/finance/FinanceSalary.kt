@@ -59,7 +59,10 @@ data class FinanceSalaryPayment(
     /** Уже включённые в расчёт изменения суммы на руки. */
     val allowanceTax: Kop = Kop(0),
     val revisionNet: Kop = Kop(0),
-    val previousTax: Kop = Kop(0),
+    /** Часть среднего заработка, отнесённая к отдельной базе РК и СН. */
+    val averageRegional: Kop = Kop(0),
+    val taxableMainToDate: Kop = Kop(0),
+    val taxableRegionalToDate: Kop = Kop(0),
     val balanceFromPrior: Kop? = null,
     val leaveHistoryMonths: Int? = null,
     val usesPriorVacation: Boolean = false,
@@ -132,16 +135,21 @@ internal fun ndflTax(ytd: Long, amount: Long, scale: List<Pair<Long, Int>>): Lon
 /** Выплата состоит только из дневной ставки за целое число дней и НДФЛ.
  * Копейки дневной ставки и целые рубли налога дают дополнительную проверку.
  * Несколько решений или прочие удержания, оставляем исходный прогноз. */
-internal fun leaveGrossFromDeposit(base: Long, net: Long, days: Int): Long? {
+internal fun leaveGrossFromDeposit(base: Long, net: Long, days: Int, district: Long = 0L,
+    portion: (Long) -> Long = { 0L }): Long? {
+    fun taxFor(gross: Long): Long {
+        val share = portion(gross)
+        return ndflTax(base,gross - share,NDFL_MAIN_SCALE) + ndflTax(district,share,NDFL_DISTRICT_SCALE)
+    }
     if (net !in 1..10000000000L || days <= 0) return null
     var due = 0L
     repeat(24) {
-        val candidate = ndflTax(base, net + due, NDFL_MAIN_SCALE)
+        val candidate = taxFor(net + due)
         if (candidate == due) {
             // При ставках до 22% два решения могут быть только соседними рублями.
             return listOf(due - 100L, due, due + 100L).filter { tax ->
                 tax >= 0L && (net + tax) % days == 0L &&
-                    ndflTax(base, net + tax, NDFL_MAIN_SCALE) == tax
+                    taxFor(net + tax) == tax
             }.singleOrNull()?.let { net + it }
         }
         due = candidate
@@ -206,6 +214,8 @@ private data class WorkAccruedMonth(
     val bonus: Kop = Kop(0),
     val bonusLines: List<FinancePayslipLine> = emptyList(),
     val annual: Kop = Kop(0),
+    val tripGross: Kop = Kop(0),
+    val tripAdvance: Kop = Kop(0),
     val overtime: Kop = Kop(0),
     val weekend: Kop = Kop(0),
     val district: Kop = Kop(0),
@@ -660,6 +670,10 @@ internal fun profileWorkIncome(
     }
     val dateByRef = provisional.entries.associateBy { it.ref }
 
+    val history = job.sheets.associate { it.ym to profile.wageCalculation(job, it) }
+    val average = AverageTax(job, history)
+    val splitByRef = mutableMapOf<String, Long>()
+    val cumulative = mutableMapOf<String, Pair<Long, Long>>()
     val drafts = ArrayList<PaymentDraft>()
     for ((ym, a) in accruals) {
         if (a.advanceGross.v > 0L) {
@@ -846,8 +860,6 @@ internal fun profileWorkIncome(
     drafts += sickDrafts
 
     val usesPriorVacation = mutableSetOf<String>()
-    val priorTax = profile.nextWageTax(job)
-    val adjustmentByRef = mutableMapOf<String, Long>()
     val taxByRef = HashMap<String, Long>()
     val allowanceTax = HashMap<String, Long>()
     val revisionTax = HashMap<String, Long>()
@@ -865,7 +877,6 @@ internal fun profileWorkIncome(
             .filter { it.y == year && it >= planStart }.sorted()
         var cursor = 0
         var uncollected = 0L
-        var priorApplied = false
         var leaveUpdated = false
         for (p in pays) {
             val flat = p.flatNdfl
@@ -875,31 +886,56 @@ internal fun profileWorkIncome(
             }
             var extra = 0L
             var travel = 0L
+            var regionalRevision = 0L
             while (cursor < changes.size) {
                 val month = changes[cursor]
                 if (month >= p.date.ym && !(month == p.ym && p.kind == FinanceSalaryPaymentKind.SALARY)) break
                 val sheet = job.sheets.firstOrNull { it.ym == month }
+                if (year >= 2026) regionalRevision += sheet?.rows.orEmpty().filter {
+                    it.revision && it.kind == LEAVE
+                }.groupBy { it.leaveStart?.ym ?: it.period }.entries.sumOf { (period, values) ->
+                    average.portion(period,values.sumOf { it.daily.v * it.units })
+                }
                 travel += job.travelTaxBase(month).v
                 extra += job.travelTaxBase(month).v +
                     sheet?.rows.orEmpty().filter { it.revision }.sumOf { it.daily.v * it.units }
                 cursor++
             }
-            if (!priorApplied && p.ym.y == year && p.kind != FinanceSalaryPaymentKind.SALARY &&
-                p.ym in priorTax && p.date.ym == p.ym) {
-                val carry = priorTax.getValue(p.ym)
-                uncollected += carry
-                adjustmentByRef[p.ref] = carry
-                priorApplied = true
-            }
+            // Прогноз не переносит разницу с удержаниями по листку на следующий аванс.
+            // Для корректировки требуется реальное событие перерасчёта.
+            val share = if (year < 2026) 0L else when (p.kind) {
+                FinanceSalaryPaymentKind.VACATION -> average.portion(p.ym, p.gross.v)
+                FinanceSalaryPaymentKind.SALARY, FinanceSalaryPaymentKind.ADVANCE -> {
+                    val sheet = history[p.ym]
+                    val first = p.kind == FinanceSalaryPaymentKind.ADVANCE
+                    if (sheet != null) {
+                        sheet.lines.filter { it.input.kind == TRIP }.groupBy { it.input.period }
+                            .entries.sumOf { (period, values) ->
+                                val all = values.sumOf { it.amount.v }
+                                val advance = values.sumOf { it.input.firstHalf * it.input.daily.v }
+                                val early = average.portion(period,advance)
+                                if (first) early else average.portion(period,all) - early
+                            }
+                    } else {
+                        val a = accruals.getValue(p.ym)
+                        val early = average.portion(p.ym,a.tripAdvance.v)
+                        if (first) early else average.portion(p.ym,a.tripGross.v) - early
+                    }
+                }
+                else -> 0L
+            }.coerceIn(0L,p.mainBase.v.coerceAtLeast(0L))
+            val ownBase = p.mainBase.v - share
+            val regionalBase = p.districtBase.v + share
+            splitByRef[p.ref] = share
             if (leaveUpdated) usesPriorVacation += p.ref
-            val due = ndflTax(main, p.mainBase.v + extra, NDFL_MAIN_SCALE) +
-                ndflTax(district, p.districtBase.v, NDFL_DISTRICT_SCALE) + uncollected
+            val due = ndflTax(main, ownBase + extra - regionalRevision, NDFL_MAIN_SCALE) +
+                ndflTax(district, regionalBase + regionalRevision, NDFL_DISTRICT_SCALE) + uncollected
             val collected = due.coerceIn(0L, p.gross.v.coerceAtLeast(0L))
             if (extra != 0L && collected == due && uncollected == 0L) {
-                val ordinary = ndflTax(main, p.mainBase.v, NDFL_MAIN_SCALE)
-                val withTravel = ndflTax(main, p.mainBase.v + travel, NDFL_MAIN_SCALE)
+                val ordinary = ndflTax(main, ownBase, NDFL_MAIN_SCALE)
+                val withTravel = ndflTax(main, ownBase + travel, NDFL_MAIN_SCALE)
                 allowanceTax[p.ref] = withTravel - ordinary
-                revisionTax[p.ref] = ndflTax(main, p.mainBase.v + extra, NDFL_MAIN_SCALE) - withTravel
+                revisionTax[p.ref] = due - withTravel - ndflTax(district,regionalBase,NDFL_DISTRICT_SCALE)
             }
             uncollected = due - collected
             taxByRef[p.ref] = collected
@@ -907,15 +943,19 @@ internal fun profileWorkIncome(
             // следующих выплат, если известный перевод однозначно задаёт её.
             val leave = p.vacationInfo
             val fact = if (leave != null && extra == 0L && uncollected == 0L &&
-                p.ref !in adjustmentByRef && job.sheets.none { it.ym == p.date.ym }) {
+                job.sheets.none { it.ym == p.date.ym }) {
                 profile.facts.singleOrNull { it.ref == p.ref && it.date == p.date && it.date <= asOf &&
                     it.recordedAt <= asOf && it.movedTo == null && it.differences.isEmpty() }
             } else null
             val knownGross = if (leave != null && fact != null && fact.amount.v != p.gross.v - collected)
-                leaveGrossFromDeposit(main, fact.amount.v, leave.days) else null
+                leaveGrossFromDeposit(main, fact.amount.v, leave.days, district) {
+                    if (year >= 2026) average.portion(p.ym,it) else 0L
+                } else null
             if (knownGross != null) leaveUpdated = true
-            main += (knownGross ?: p.mainBase.v) + extra
-            district += p.districtBase.v
+            val knownShare = if (knownGross != null && year >= 2026) average.portion(p.ym,knownGross) else share
+            main += (knownGross ?: p.mainBase.v) - knownShare + extra - regionalRevision
+            district += p.districtBase.v + knownShare + regionalRevision
+            cumulative[p.ref] = main to district
         }
     }
 
@@ -1056,7 +1096,9 @@ internal fun profileWorkIncome(
             calculatedDate = expected.getValue(e.ref).date,
             calculatedAmount = calculated(e.ref),
             allowanceTax = Kop(allowanceTax[e.ref] ?: 0L),
-            previousTax = Kop(adjustmentByRef[e.ref] ?: 0L),
+            averageRegional = Kop(splitByRef[e.ref] ?: 0L),
+            taxableMainToDate = Kop(cumulative[e.ref]?.first ?: 0L),
+            taxableRegionalToDate = Kop(cumulative[e.ref]?.second ?: 0L),
             balanceFromPrior = balances[e.ref],
             leaveHistoryMonths = d.vacation?.let { v ->
                 if (job.earnings12.v > 0L || job.sheets.any { s ->
@@ -1260,6 +1302,8 @@ private fun accrueWorkMonth(
     val extraLines = ArrayList<FinancePayslipLine>()
     var extra = 0L
     var earlyExtra = 0L
+    var tripGross = 0L
+    var tripAdvance = 0L
     var earlyWithoutRegional = 0L
     fun extraLine(title: String, amount: Long, early: Long = 0L) {
         if (amount == 0L) return
@@ -1273,6 +1317,8 @@ private fun accrueWorkMonth(
     for (trip in trips) {
         val paid = tripDays.filter { it in trip.start..trip.end }
         val rate = trip.daily.v
+        tripGross += rate * paid.size
+        tripAdvance += rate * paid.count { it.d <= 15 }
         extraLine("Командировка · " + paid.size + " дн. с " + trip.start,
             rate * paid.size, rate * paid.count { it.d <= 15 })
     }
@@ -1482,6 +1528,8 @@ private fun accrueWorkMonth(
             unpaidDays = unpaidDays,
             base = Kop(base),
             bonus = Kop(bonusTotal),
+            tripGross = Kop(tripGross),
+            tripAdvance = Kop(if (advByDays) tripAdvance else 0L),
             bonusLines = bonusLines.map { FinancePayslipLine(it.key, Kop(it.value)) } + extraLines,
             overtime = Kop(overtimeTotal),
             weekend = Kop(weekendTotal),

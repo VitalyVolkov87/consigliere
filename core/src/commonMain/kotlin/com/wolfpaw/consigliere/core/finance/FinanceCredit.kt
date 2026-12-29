@@ -181,7 +181,7 @@ enum class FinanceCreditUnknown {
     STATEMENT_UNKNOWN,
 }
 
-/** Отказ провести операцию. Списание сверх доступного не моделируется как разрешённое. */
+/** Отказ провести операцию по строгой проверке лимита. Реальные операции профиля могут разрешать превышение флагом allowOverLimit. */
 enum class FinanceCreditDecline { OVER_LIMIT }
 
 /**
@@ -284,7 +284,7 @@ data class FinanceCreditInterception(
  *
  * Все операции идут по датам: перед операцией проценты начисляются по дату операции. Условия
  * выбираются по дате из версий [FinanceCreditState.terms]. Неполные данные дают unknown, а не
- * придуманный срок или процент. Баланс не уходит в минус, покупка сверх доступного отклоняется.
+ * придуманный срок или процент. Баланс не уходит в минус, по умолчанию покупка сверх доступного отклоняется.
  */
 object FinanceCredit {
     /** Условия, действующие на дату [on]: последняя версия с [FinanceCreditTerms.from] не позже даты. */
@@ -424,9 +424,14 @@ object FinanceCredit {
      * в регистр процентов отдельными группами. Взнос гасит группы по договорной очередности,
      * излишек становится своей переплатой. Покупка сначала тратит свою переплату, затем
      * увеличивает долг. Возврат уменьшает только покупки, остаток становится переплатой.
-     * Снятие и комиссия всегда вне льготы. Покупка сверх доступного отклоняется.
+     * Снятие и комиссия всегда вне льготы. Покупка сверх доступного отклоняется,
+     * если [allowOverLimit] не разрешает записать реальную операцию с долгом выше лимита.
      */
-    fun apply(state: FinanceCreditState, operation: FinanceCreditOperation): FinanceCreditResult {
+    fun apply(
+        state: FinanceCreditState,
+        operation: FinanceCreditOperation,
+        allowOverLimit: Boolean = false,
+    ): FinanceCreditResult {
         require(operation.date >= state.asOf) { "операция раньше уже учтённой даты" }
         val accrued = accrue(state, operation.date)
         if (accrued.unknown != null) return FinanceCreditResult(state, unknown = accrued.unknown)
@@ -437,7 +442,7 @@ object FinanceCredit {
             FinanceCreditOpType.FEE -> {
                 val terms = termsOn(base, operation.date)
                     ?: return FinanceCreditResult(base, unknown = FinanceCreditUnknown.NO_TERMS)
-                charge(base, terms, operation)
+                charge(base, terms, operation, allowOverLimit)
             }
 
             FinanceCreditOpType.PAYMENT -> pay(base, operation)
@@ -445,10 +450,15 @@ object FinanceCredit {
         }
     }
 
-    private fun charge(base: FinanceCreditState, terms: FinanceCreditTerms, operation: FinanceCreditOperation): FinanceCreditResult {
+    private fun charge(
+        base: FinanceCreditState,
+        terms: FinanceCreditTerms,
+        operation: FinanceCreditOperation,
+        allowOverLimit: Boolean,
+    ): FinanceCreditResult {
         if (!base.groupsKnown) return FinanceCreditResult(base, unknown = FinanceCreditUnknown.GROUPS_UNKNOWN)
         val rawAvailable = terms.limit.v - totalDebt(base).v + base.own.v - base.holds.v
-        if (operation.amount.v > maxOf(0L, rawAvailable)) {
+        if (!allowOverLimit && operation.amount.v > maxOf(0L, rawAvailable)) {
             return FinanceCreditResult(base, declined = FinanceCreditDecline.OVER_LIMIT)
         }
         val ownUsed = minOf(base.own.v, operation.amount.v)

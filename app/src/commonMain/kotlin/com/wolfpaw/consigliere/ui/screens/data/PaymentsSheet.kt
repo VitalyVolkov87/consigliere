@@ -157,8 +157,12 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                                 if (months < 12) ". Пробелы оценены по окладу и графику." else "")
                         }
                         if (pay.usesPriorVacation) KitLabel("Налоговая база уточнена по полученным отпускным.")
-                        if (pay.previousTax.v != 0L) KitLabel("Учтён НДФЛ по закрытым месяцам · на руки " +
-                            differenceText(-pay.previousTax))
+                        if (pay.averageRegional.v > 0L) KitLabel(
+                            "В среднем заработке учтена расчётная доля районного коэффициента и северной надбавки " +
+                                rubAmount(pay.averageRegional) + ". По имеющимся табелям или условиям работы.")
+                        if (pay.taxableRegionalToDate.v > 0L) KitLabel(
+                            "Прогноз баз НДФЛ после выплаты с начала года · основная " +
+                                rubAmount(pay.taxableMainToDate) + " · северная " + rubAmount(pay.taxableRegionalToDate))
                         if (pay.revisionNet.v != 0L) KitLabel("В расчёте · перерасчёт по табелю " + differenceText(pay.revisionNet))
                         if (pay.allowanceTax.v != 0L) KitLabel("В расчёте · НДФЛ с суточных " + differenceText(-pay.allowanceTax))
                         if (r.date != pay.calculatedDate) KitLabel("По графику " + shortDateText(pay.calculatedDate))
