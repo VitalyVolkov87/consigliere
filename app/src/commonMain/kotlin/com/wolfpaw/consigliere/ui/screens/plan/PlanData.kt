@@ -108,7 +108,10 @@ internal fun planMonthsOf(snapshot: FinanceSnapshot): List<PlanMonthData> {
 
 /** Сумма отрицательных строк месяца по началу ссылки. */
 internal fun PlanMonthData.loansSum(): Kop = flows.loans
-internal fun PlanMonthData.billsSum(): Kop = flows.bills
+internal val JournalFlows.cardMinimum: Kop
+    get() = Kop(-cardEvents.filter { it.ref.startsWith("cardmin:") }.sumOf { it.amount.v })
+
+internal fun PlanMonthData.billsSum(): Kop = flows.bills + flows.cardMinimum
 internal fun PlanMonthData.prepaySum(): Kop = flows.early
 internal fun PlanMonthData.goalsSum(): Kop = flows.goals
 

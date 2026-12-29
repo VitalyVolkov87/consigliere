@@ -860,10 +860,10 @@ internal fun waterfallOf(plan: List<PlanMonthData>, selected: YearMonth, partInd
     val transfer = f.transfer.v + remainderIn + remainderOut
     val borrowed = f.borrowing.v
     val loans = -f.loans.v
-    val bills = -f.bills.v
+    val bills = -f.bills.v - f.cardMinimum.v
     val prepay = -f.early.v
     val goals = -f.goals.v - remainderOut
-    val other = -f.reserved.v - f.cards.v
+    val other = -f.reserved.v - f.cards.v + f.cardMinimum.v
     val corrections = movement.correction.v
     val steps = listOfNotNull(
         step("Кредиты", loans, Kit.Danger),

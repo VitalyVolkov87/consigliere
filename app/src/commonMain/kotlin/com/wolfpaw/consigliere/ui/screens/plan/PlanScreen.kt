@@ -100,6 +100,7 @@ fun PlanScreen(state: AppState) {
         PlanEmpty(state, snapshot)
         return
     }
+    var compare by remember { mutableStateOf(false) }
     val horizon = profile.planHorizonMonths
     val current = all.first().ym
     val earliest = profile.startDate.ym
@@ -230,6 +231,9 @@ fun PlanScreen(state: AppState) {
     // под кнопку: наборы идут прокручиваемым рядом, квадрат настроек стоит справа в том же ряду.
     // Лист поверх плана закрывает фон для диктора (решение 01.12, `B-194`): иначе обход
     // доступности читает строки таблицы, которых человек под листом не видит.
+    if (compare) {
+        PlanExperiment(state, profile, snapshot, maxOf(selected, current)) { compare = false }
+    }
     if (journalOpen) {
         PlanJournal(state, profile, snapshot, selected, { selectMonth(it); selectedPart = null }) { journalOpen = false }
         return
@@ -264,18 +268,15 @@ fun PlanScreen(state: AppState) {
                     onPick = { id -> currentId = id },
                     onSettings = { settingsOpen = true },
                 )
-                KitActionPair(
-                    modifier = Modifier.padding(horizontal = Kit.ScreenPad, vertical = 6.dp),
-                    first = { slot ->
-                        KitButton("Разбор месяца", slot.testTag("plan-journal"), icon = KitIcon.CAL,
-                            secondary = true, small = true, fullWidth = true) { journalOpen = true }
-                    },
-                    second = { slot ->
-                        KitButton(if (chartOpen) "Скрыть график" else "График",
-                            slot.testTag("plan-chart-toggle"), icon = KitIcon.BARS,
-                            small = true, secondary = !chartOpen, fullWidth = true) { chartOpen = !chartOpen }
-                    },
-                )
+                Row(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KitButton("Разбор", Modifier.weight(1f).testTag("plan-journal"), description = "Разбор месяца",
+                        secondary = true, small = true) { journalOpen = true }
+                    KitButton("График", Modifier.weight(1f).testTag("plan-chart-toggle"),
+                        small = true, secondary = !chartOpen) { chartOpen = !chartOpen }
+                    KitButton("Что, если?", Modifier.weight(1.25f).testTag("plan-compare"),
+                        secondary = true, small = true) { compare = true }
+                }
             }
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad)) {

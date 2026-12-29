@@ -227,6 +227,21 @@ internal fun PlanJournal(state: AppState, profile: Profile, forecast: FinanceSna
                             if (cells.isEmpty()) KitLabel("Добавьте платёжный счёт в разделе данных.")
                         }
                         JournalTotals(base, index)
+                        if (!historical) for (account in profile.accounts) {
+                            val terms = account.card ?: continue
+                            val day = ym.day(terms.minDayOn(ym.first))
+                            val statement = terms.statements.firstOrNull {
+                                it.due.ym > ym && day in it.checked..it.due
+                            } ?: continue
+                            if (terms.statements.none { it.due.ym == ym } &&
+                                base.calendar.ofMonth(ym).none { it.ref.startsWith("cardmin:" + account.id.v + ":") }) {
+                                KitCard {
+                                    KitTitle(account.name)
+                                    KitLabel("По данным выписки срок платежа " + statement.due +
+                                        ". Отдельный минимум за этот месяц не рассчитан. Проверьте сумму и дату в условиях карты.")
+                                }
+                            }
+                        }
                         if (ym == current) {
                             val payments = remember(base, profile) {
                                 financeIncomeTopUps(profile, base).filter { it.immediate }
@@ -309,6 +324,16 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
     KitCard {
         JournalLine("Доходы", r.income)
         JournalLine("Платежи", r.payments)
+        val cardRows = snapshot.calendar.ofMonth(month.ym).filter {
+            it.ref.startsWith("cardmin:") || it.ref.startsWith("cardgoal:")
+        }.sortedBy { it.date }
+        for (entry in cardRows) {
+            val minimum = entry.ref.startsWith("cardmin:")
+            val id = entry.ref.substringAfter(":").substringBefore(":")
+            val name = snapshot.cards.firstOrNull { it.id.v == id }?.name ?: "Кредитка"
+            val kind = if (minimum) "минимум" else "из целей"
+            JournalLine("в т. ч. " + entry.date.d + " · " + name + " · " + kind, -entry.amount)
+        }
         JournalLine("На жизнь со своих счетов", r.cashForLife)
         if (r.over.v > 0L) KitLabel("Бюджет превышен на " + rubAmount(r.over) + ". Это уже учтено в остатке.", color = Kit.Warn)
         if (r.correction.v != 0L) JournalLine("Поправка по сверке", r.correction)
@@ -319,9 +344,10 @@ private fun JournalTotals(snapshot: FinanceSnapshot, index: Int) {
         JournalLine("На начало", r.opening)
         if (f.salary.v > 0) JournalLine("+ Выплаты по работе", f.salary)
         if (f.other.v > 0) JournalLine("+ Другие доходы", f.other)
-        if (f.required.v > 0) JournalLine("− Обязательные платежи", f.required)
+        val mandatory = f.required + f.cardMinimum
+        if (mandatory.v > 0) JournalLine("− Обязательные платежи", mandatory)
         if (f.reserved.v > 0) JournalLine("− Другие списания", f.reserved)
-        if (f.cards.v > 0) JournalLine("− На кредитные карты", f.cards)
+        if (f.cards.v > f.cardMinimum.v) JournalLine("− Прочие платежи по картам", f.cards - f.cardMinimum)
         if (f.early.v > 0) JournalLine("− Досрочно", f.early)
         if (f.goals.v > 0) JournalLine("− На цели", f.goals)
         JournalLine("Доходы за вычетом платежей", r.net, true)

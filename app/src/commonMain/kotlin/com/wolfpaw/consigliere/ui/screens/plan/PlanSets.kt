@@ -44,7 +44,7 @@ internal class PlanSet(val id: String, val name: String, val columns: List<PlanC
 internal val PlanSets: List<PlanSet> = listOf(
     PlanSet(
         "all", "Все",
-        // «Обязат.» стоит сразу после «Кредитов» и «Платежей»: только их оно и складывает (`B-121`).
+        // «Обязат.» стоит сразу после «Кредитов» и «Платежей»: минимумы карт включены в платежи (`B-121`).
         listOf(
             PlanColumn.MONTH, PlanColumn.INCOME, PlanColumn.LOANS, PlanColumn.BILLS, PlanColumn.SETASIDE,
             PlanColumn.PREPAY, PlanColumn.GOALS, PlanColumn.LIFE, PlanColumn.DELTA, PlanColumn.RESERVE,

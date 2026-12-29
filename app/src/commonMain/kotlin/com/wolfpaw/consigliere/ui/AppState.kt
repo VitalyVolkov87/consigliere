@@ -94,10 +94,11 @@ class AppState(
      * на рабочем столе (`B-502`). В общем коде Android нет, поэтому действие приходит снаружи.
      */
     private val onSaved: () -> Unit = {},
+    private val simulation: Boolean = false,
 ) {
     init {
         // Черновик читается до первого экрана: иначе кнопка «Продолжить» не знает про сохранённый шаг.
-        WizardDraftStore.bind(drafts, DraftSlot.OWN, draftStamp)
+        if (!simulation) WizardDraftStore.bind(drafts, DraftSlot.OWN, draftStamp)
     }
 
     var profile: Profile? by mutableStateOf(initial)
@@ -283,6 +284,24 @@ class AppState(
      * Последний чистый снимок и профиль, для которого он посчитан. Ключ это сам объект профиля:
      * каждая правка создаёт новую копию, поэтому старый снимок не выдаётся за новый.
      */
+    private var lastEdit: Pair<Profile, Profile>? = null
+    internal fun previousPlanProfile(): Profile? = lastEdit?.takeIf { it.second === profile }?.first
+
+    internal fun scenarioCopy(base: Profile): AppState =
+        AppState(com.wolfpaw.consigliere.data.MemoryProfileStore(base), asOf, base, simulation = true).also {
+            it.currentBook = currentBook?.takeIf { cached -> cached.first === base }
+        }
+
+    internal fun applyScenario(base: Profile, draft: AppState): SaveOutcome {
+        if (profile !== base || !draft.simulation) return SaveOutcome.Failed("Профиль изменился. Откройте расчёт заново.")
+        val next = draft.profile ?: return SaveOutcome.Failed("Нет данных")
+        val prepared = draft.currentBook?.takeIf { it.first === next && !it.second.full.blocked }
+            ?: return SaveOutcome.Failed("Дождитесь расчёта")
+        val clean = next.copy(mainChanges = base.mainChanges)
+        previewBook = clean to prepared.second
+        return editAs("Что, если?") { clean }
+    }
+
     private var currentBook: Pair<Profile, FinanceBook>? = null
     private var previewBook: Pair<Profile, FinanceBook>? = null
     private var planProfile: Profile? = null
@@ -581,6 +600,7 @@ class AppState(
      * При отказе профиль в памяти остаётся прежним: на диске и в памяти одно и то же число (`B-267`).
      */
     fun update(p: Profile): SaveOutcome {
+        val old = profile
         if (demoMode) {
             profile = p
             saveError = null
@@ -591,6 +611,7 @@ class AppState(
             saveError = outcome.message
             return outcome
         }
+        if (old != null && old != p && !simulation) lastEdit = old to p
         profile = p
         applySaveMessage(outcome)
         return outcome
@@ -645,7 +666,7 @@ class AppState(
         wizardOpen = beforeDemo == null
         beforeDemo = null
         // Возвращаемся к своему черновику, учебный остался в своём файле.
-        WizardDraftStore.bind(drafts, DraftSlot.OWN, draftStamp)
+        if (!simulation) WizardDraftStore.bind(drafts, DraftSlot.OWN, draftStamp)
         resetMoneyView()
     }
 
@@ -1104,6 +1125,7 @@ class AppState(
             saveError = outcome.message
             return outcome.message
         }
+        lastEdit = null
         profile = p
         applySaveMessage(outcome)
         // Имя выбрано до записи: в файле оно уже лежит вместе с данными.

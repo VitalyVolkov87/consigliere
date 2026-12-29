@@ -152,7 +152,7 @@ internal class PlanRow(
     /** Жизнь месяца это сумма лимитов частей (`B-498`), а без частей уровень месяца. */
     val life: Kop get() = month.life
 
-    /** Обязательные платежи: кредиты и платежи по счетам. Досрочка и цели сюда не входят (`B-121`). */
+    /** Обязательные платежи: кредиты, минимумы карт и платежи по счетам. Досрочка и цели сюда не входят (`B-121`). */
     val setAside: Kop get() = Kop(loans.v + bills.v)
 
     /** Все обязательства месяца: кредиты, платежи по счетам, досрочка и взносы в цели. */
@@ -738,7 +738,7 @@ internal class PartSums(
  */
 internal fun partSums(month: PlanMonthData): List<PartSums> = month.periods.map {
     val f = it.flows
-    PartSums(f.income.v, f.loans.v, f.bills.v, f.early.v, f.goals.v, it.life.v, it.delta.v, it.closing.v)
+    PartSums(f.income.v, f.loans.v, f.bills.v + f.cardMinimum.v, f.early.v, f.goals.v, it.life.v, it.delta.v, it.closing.v)
 }
 
 
