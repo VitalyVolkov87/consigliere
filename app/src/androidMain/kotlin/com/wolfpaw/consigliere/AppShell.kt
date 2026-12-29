@@ -1,16 +1,26 @@
 package com.wolfpaw.consigliere
 
 import android.app.Activity
+import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.wolfpaw.consigliere.ui.App
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.BackAction
+import com.wolfpaw.consigliere.ui.LocalKeyboardVisible
 import com.wolfpaw.consigliere.ui.appTheme
 import com.wolfpaw.consigliere.ui.backAction
 import com.wolfpaw.consigliere.ui.kit.Kit
@@ -36,8 +46,37 @@ fun AppShell(state: AppState) {
     BackHandler(enabled = tourOpen || action != BackAction.EXIT) {
         if (tourOpen) state.markTipsSeen() else state.back()
     }
-    SystemBars(state)
-    App(state)
+    val keyboardVisible = rememberKeyboardVisible()
+    CompositionLocalProvider(LocalKeyboardVisible provides keyboardVisible) {
+        SystemBars(state)
+        App(state)
+    }
+}
+
+/**
+ * Видимость системной клавиатуры по WindowInsets.
+ *
+ * Слушаем layout и читаем WindowInsetsCompat.Type.ime(): по одному фокусу поля нельзя решить,
+ * закрыта ли клавиатура. Если человек спрятал её кнопкой «Назад», поле остаётся в фокусе,
+ * и старый признак фокуса держал нижние вкладки скрытыми.
+ */
+@Composable
+private fun rememberKeyboardVisible(): Boolean {
+    val view = LocalView.current
+    var visible by remember { mutableStateOf(false) }
+    DisposableEffect(view) {
+        fun update() {
+            val insets = ViewCompat.getRootWindowInsets(view)
+            val shown = insets?.isVisible(WindowInsetsCompat.Type.ime()) ?: false
+            if (shown != visible) visible = shown
+        }
+        update()
+        val observer = view.viewTreeObserver
+        val listener = ViewTreeObserver.OnGlobalLayoutListener { update() }
+        observer.addOnGlobalLayoutListener(listener)
+        onDispose { observer.removeOnGlobalLayoutListener(listener) }
+    }
+    return visible
 }
 
 /**

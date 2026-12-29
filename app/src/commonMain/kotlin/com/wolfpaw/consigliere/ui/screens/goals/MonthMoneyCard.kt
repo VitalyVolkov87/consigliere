@@ -18,12 +18,14 @@ import com.wolfpaw.consigliere.core.finance.financeMonthMoney
 import com.wolfpaw.consigliere.core.model.AllocSide
 import com.wolfpaw.consigliere.core.model.FixedSide
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitCard
-import com.wolfpaw.consigliere.ui.kit.KitChip
-import com.wolfpaw.consigliere.ui.kit.KitChipFlow
+import com.wolfpaw.consigliere.ui.kit.KitTitle
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.model.GoalGrowth
 import com.wolfpaw.consigliere.ui.kit.KitField
 import com.wolfpaw.consigliere.ui.kit.KitIcon
 import com.wolfpaw.consigliere.ui.kit.KitIconButton
@@ -96,6 +98,8 @@ internal fun plannedForPin(money: FinanceMonthMoney): Kop? = money.planned
 internal fun pinnedSavedWords(side: PinnedSide, pinned: Kop, clearedGoals: Boolean): String =
     if (side == PinnedSide.GOALS && clearedGoals) {
         "Своя сумма снята: расчёт даёт " + rubText(pinned) + "\u00A0₽ на цели"
+    } else if (side == PinnedSide.GOALS && pinned.v == 0L) {
+        "Взносы на цели отменены."
     } else {
         "Закреплено: " + side.title.lowercase() + " " + rubText(pinned) + "\u00A0₽"
     }
@@ -120,16 +124,6 @@ internal fun pinRefusal(amount: Kop, free: Kop): String? = when {
         "Больше свободных денег месяца нельзя: свободно " + rubText(free) + "\u00A0₽."
     else -> null
 }
-
-/**
- * Автоподставленный ноль на целях нельзя закрепить не глядя: пока человек не изменил поле, нажатие
- * объясняет, а не пишет `goalsBudget = 0` и не отменяет будущий план. Явный ввод 0 после правки допустим.
- */
-internal fun autoZeroRefusal(startsLater: Boolean, edited: Boolean): String? =
-    if (startsLater && !edited) {
-        "Сумма на цели в этом месяце ещё не действует: поле показывает 0 по расчёту. " +
-            "Чтобы закрепить 0 и отменить будущий план, впишите 0 сами."
-    } else null
 
 /**
  * Профиль с закреплённой суммой с выбранного месяца [ym].
@@ -200,19 +194,120 @@ internal fun monthWords(ym: YearMonth): String = monthTitle(ym.m).lowercase() + 
 internal fun leftRowTitle(side: PinnedSide): String =
     if (side == PinnedSide.GOALS) "На свободные траты" else "Осталось"
 
-/**
- * Карточка «Деньги месяца»: доходы, обязательные, свободно и два поля из этих свободных денег.
- *
- * Числа приходят из одного чистого снимка: `financeMonthMoney` собирает доходы, обязательные
- * и свободные деньги месяца по календарю, жизнь месяца берёт из `row.cap`, а сумму на цели из
- * дороги целей. Экран ничего не пересчитывает, он складывает готовые числа в подписи.
- * Закреплённое поле пишет в профиль, второе это остаток и потому не поле ввода.
- */
+/** Выбранный для просмотра месяц сюда не передаётся. Дата начала хранится явно. */
+internal fun contributionPlan(
+    profile: Profile, first: YearMonth, amount: Kop, growth: GoalGrowth, now: YearMonth,
+): Profile {
+    require(amount.v >= 0L)
+    return pinnedProfile(profile, PinnedSide.GOALS, first, amount).copy(
+        goalsFrom = first.takeIf { amount.v > 0L },
+        growth = growth,
+        // Исключения из старого журнала не должны менять новый план. История остаётся.
+        journalTargets = profile.journalTargets.filter { it.ym < now },
+    )
+}
+
+@Composable
+private fun MonthSelector(
+    ym: YearMonth, first: YearMonth, last: YearMonth, tag: String, onMonth: (YearMonth) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        KitIconButton(KitIcon.LEFT, "Предыдущий месяц", Modifier.testTag("$tag-prev"), enabled = ym > first) {
+            onMonth(ym.prev())
+        }
+        KitText(monthWords(ym), Modifier.weight(1f).testTag("$tag-title"), size = KitType.Title, align = TextAlign.Center)
+        KitIconButton(KitIcon.RIGHT, "Следующий месяц", Modifier.testTag("$tag-next"), enabled = ym < last) {
+            onMonth(ym.next())
+        }
+    }
+}
+
+@Composable
+private fun ContributionCard(
+    state: AppState, profile: Profile, snapshot: FinanceSnapshot, now: YearMonth,
+) {
+    val amount = profile.goalsBudget?.takeIf { it.v > 0L }
+    val start = if (amount == null) now else maxOf(profile.startMonth, profile.goalsFrom ?: now)
+    val last = snapshot.months.last().ym
+    var editing by remember { mutableStateOf(false) }
+    var cancelling by remember { mutableStateOf(false) }
+    KitCard(Modifier.testTag("goals-contributions")) {
+        KitTitle("План взносов")
+        if (profile.journalTargets.any { it.ym >= now }) {
+            KitLabel("В старом плане есть суммы по месяцам. При сохранении или отмене взносов они будут заменены.", color = Kit.Warn)
+        }
+        if (!editing) {
+            if (amount == null) {
+                KitLabel(if (profile.goalsBudget == null) "Выберите первый месяц и сумму для всех следующих взносов." else "Взносы отключены.")
+            } else {
+                KitRow("Первый месяц", value = monthWords(start))
+                KitRow("Взнос в месяц", value = rubText(amount) + " ₽")
+                KitLabel(when (profile.growth) {
+                    GoalGrowth.NONE -> "Взнос остаётся постоянным."
+                    GoalGrowth.AFTER_CLOSE -> "После погашения каждого кредита его платёж увеличивает взнос со следующего месяца."
+                    GoalGrowth.FREED -> "Разница при снижении кредитных платежей добавляется к взносу."
+                })
+            }
+            if (cancelling) {
+                KitLabel("Отключить взносы по всему плану? Цели, их порядок и проведённые операции сохранятся.")
+                KitButton("Отключить взносы", Modifier.fillMaxWidth().testTag("goals-pin-confirm"), fullWidth = true) {
+                    val outcome = state.edit { contributionPlan(it, start, Kop(0), it.growth, now) }
+                    if (outcome !is SaveOutcome.Failed) cancelling = false
+                }
+                KitButton("Оставить план", secondary = true, fullWidth = true) { cancelling = false }
+            } else {
+                KitButton(if (amount == null) "Настроить взносы" else "Изменить план",
+                    Modifier.fillMaxWidth().testTag("goals-plan-edit"), fullWidth = true) { editing = true }
+                if (amount != null) {
+                    KitButton("Отменить взносы", Modifier.fillMaxWidth().testTag("goals-pin-cancel"),
+                        secondary = true, fullWidth = true) { cancelling = true }
+                }
+            }
+        } else {
+            var first by remember { mutableStateOf(start) }
+            var typed by remember { mutableStateOf(amount?.let { rubText(it) }.orEmpty()) }
+            var growth by remember { mutableStateOf(profile.growth) }
+            var problem by remember { mutableStateOf<String?>(null) }
+            val money = financeMonthMoney(snapshot, maxOf(first, now))
+            KitLabel("Первый месяц взносов", color = Kit.Text)
+            MonthSelector(first, minOf(start, now), maxOf(start, last), "goals-start") {
+                first = if (it < now && it > start) { if (first == start) now else start } else it
+                problem = null
+            }
+            KitField("Ежемесячный взнос", typed, { typed = it; problem = null },
+                unit = "₽", numeric = true, tag = "goals-pin-field")
+            if (money != null) KitLabel("После обязательных платежей за " + monthWords(money.ym) +
+                " остаётся " + rubText(money.free) + " ₽.")
+            GrowthChoice(growth) { growth = it; problem = null }
+            val sum = parseRubSumText(typed)
+            if (sum != null && sum.v > 0L) {
+                KitLabel("С " + monthFrom(first) + " каждый месяц по " + rubText(sum) + " ₽" +
+                    if (growth == GoalGrowth.NONE) "." else " плюс прибавка по кредитам.", color = Kit.Text)
+            }
+            problem?.let { KitLabel(it, Modifier.testTag("goals-pin-problem"), color = Kit.Danger) }
+            KitButton("Сохранить план", Modifier.fillMaxWidth().testTag("goals-pin-save"), fullWidth = true) {
+                if (sum == null || sum.v <= 0L) {
+                    problem = "Введите ежемесячный взнос больше нуля."
+                    return@KitButton
+                }
+                if (money == null) {
+                    problem = "Для первого месяца ещё нет расчёта."
+                    return@KitButton
+                }
+                problem = pinRefusal(sum, money.free)
+                if (problem != null) return@KitButton
+                val outcome = state.edit { contributionPlan(it, first, sum, growth, now) }
+                if (outcome is SaveOutcome.Failed) problem = outcome.message else editing = false
+            }
+            KitButton("Отмена", secondary = true, fullWidth = true) { editing = false }
+        }
+    }
+}
+
 @Composable
 internal fun MonthMoneyCard(
     state: AppState,
     nowYm: YearMonth,
-    /** Месяц выбирает экран: тот же месяц называют карточки ниже (`B-484`). */
     selected: YearMonth,
     onMonth: (YearMonth) -> Unit,
     onStrategy: () -> Unit,
@@ -220,150 +315,47 @@ internal fun MonthMoneyCard(
 ) {
     val snapshot = (state.financePlanReady ?: state.financeSnapshot)?.takeIf { !it.blocked } ?: return
     val profile = state.profile ?: return
-    val months = snapshot.months
-    if (months.isEmpty()) return
-
-    val month = months.firstOrNull { it.ym == selected }
-        ?: months.firstOrNull { it.ym == nowYm }
-        ?: return
+    val month = snapshot.months.firstOrNull { it.ym == selected } ?: return
     val money = financeMonthMoney(snapshot, month.ym) ?: return
-    val plan = months.map { it.ym }
-    var side by remember(profile.fixedSideNow) { mutableStateOf(pinnedSideOf(profile)) }
-    val planned = plannedForPin(money)
-    val pinned = pinnedValueOf(profile, side, month.ym, money.level, planned)
-    // Месяц раньше начала стратегии: сумма на цели ещё не действует, показываем это словами.
-    val startsLater = if (side == PinnedSide.GOALS) goalStartLater(profile, month.ym) else null
-    var typed by remember(side, month.ym, pinned.v) { mutableStateOf(rubText(pinned)) }
-    // Признак, что человек сам изменил поле: автоподставленный ноль нельзя закрепить не глядя.
-    var edited by remember(side, month.ym, pinned.v) { mutableStateOf(false) }
-    // Подпись о закреплении и отказ живут до смены месяца или стороны: иначе после смены месяца
-    // висело бы «Закреплено: цели 0 ₽» с числом уже другого месяца.
-    var problem by remember(side, month.ym) { mutableStateOf<String?>(null) }
-    var saved by remember(side, month.ym) { mutableStateOf(false) }
-    val left = floatingLeft(money.free, pinned)
-    val words = monthWords(month.ym)
-    val first = plan.firstOrNull { it >= nowYm } ?: plan.first()
-    val last = plan.last()
-
-    var editing by remember(month.ym) { mutableStateOf(false) }
+    ContributionCard(state, profile, snapshot, nowYm)
     KitCard(Modifier.testTag("goals-month-money")) {
-
-
-        // Месяц выбирается шагами: текст «03.2027» человек разбирал с ошибками (слова владельца 09.12).
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            KitIconButton(
-                KitIcon.LEFT,
-                "Прошлый месяц",
-                Modifier.testTag("goals-month-prev"),
-                enabled = month.ym > first,
-            ) { onMonth(stepMonth(plan, nowYm, month.ym, -1)) }
-            KitText(
-                words,
-                Modifier.weight(1f).testTag("goals-month-title"),
-                size = KitType.Title,
-                align = TextAlign.Center,
-            )
-            KitIconButton(
-                KitIcon.RIGHT,
-                "Следующий месяц",
-                Modifier.testTag("goals-month-next"),
-                enabled = month.ym < last,
-            ) { onMonth(stepMonth(plan, nowYm, month.ym, 1)) }
-        }
-
-        val row = month.row
-        val goals = row.flows.early + row.flows.goals
-        com.wolfpaw.consigliere.ui.kit.OverviewPanel(
-            "На цели и досрочные платежи", rubText(goals) + " ₽",
-            "На жизнь в этом месяце  " + rubText(row.cap) + " ₽")
-        if (row.flows.early.v > 0) KitRow("Досрочно", value = rubText(row.flows.early) + " ₽")
-        if (row.flows.goals.v > 0) KitRow("Другие цели", value = rubText(row.flows.goals) + " ₽")
-        KitRow("Изменить распределение", expanded = editing, onClick = { editing = !editing })
-        if (editing) {
-        KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + "\u00A0₽")
-        KitRow("Обязательные", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + "\u00A0₽")
-        KitRow("После обязательных платежей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + "\u00A0₽")
-        KitLabel("Это разница доходов и обязательных платежей за месяц. Бюджет учитывает также остаток и будущие платежи.")
-
-        KitLabel("Выберите, какую сумму задать вручную. Вторую рассчитает приложение.", color = Kit.Text)
-        KitChipFlow(Modifier.testTag("goals-pin-side")) {
-            PinnedSide.entries.forEach { entry ->
-                KitChip(
-                    entry.title,
-                    selected = side == entry,
-                    tag = "goals-pin-" + entry.name.lowercase(),
-                ) { side = entry; problem = null; saved = false }
-            }
-        }
+        KitTitle("Прогноз по месяцам")
+        MonthSelector(month.ym, nowYm, snapshot.months.last().ym, "goals-month", onMonth)
+        val startsLater = goalStartLater(profile, month.ym)
         if (startsLater != null) {
-            KitLabel(
-                "Сумма на цели действует с " + monthFrom(startsLater) + ": в " + monthIn(month.ym) +
-                    " на цели 0\u00A0₽.",
-                Modifier.fillMaxWidth().testTag("goals-pin-later"),
-                color = Kit.Text,
-            )
+            KitLabel("Взносы начнутся с " + monthFrom(startsLater) + ".", Modifier.testTag("goals-pin-later"))
         }
-        KitField(
-            "Закреплено: " + side.title.lowercase(),
-            typed,
-            { text -> typed = text; edited = true; problem = null; saved = false },
-            unit = "₽",
-            numeric = true,
-            tag = "goals-pin-field",
-        )
-        KitLabel(
-            "Число действует с выбранного месяца, пока вы его не измените. Остаток пересчитывается " +
-                "для каждого месяца. Пусто значит по расчёту, 0 значит на цели ничего не отдавать.",
-        )
-        KitRow(
-            leftRowTitle(side),
-            Modifier.testTag("goals-month-left"),
-            value = rubText(left) + "\u00A0₽",
-        )
-        KitLabel(
-            "остаток на " + words + ", меняется по месяцам",
-            Modifier.testTag("goals-month-left-words"),
-        )
-
-        problem?.let { KitLabel(it, Modifier.fillMaxWidth().testTag("goals-pin-problem"), color = Kit.Danger) }
-        if (saved && problem == null) {
-            KitLabel(
-                pinnedSavedWords(side, pinned, clearedGoals = profile.goalsBudget == null),
-                color = Kit.Accent,
-            )
-        }
-        KitButton(
-            "Закрепить сумму",
-            Modifier.fillMaxWidth().testTag("goals-pin-save"),
-            fullWidth = true,
-        ) {
-            val field = parseGoalBudgetField(typed)
-            val refuse = when {
-                field is GoalBudgetField.Bad -> "Сумма не разобрана: пишите 30 000 или 30000,50."
-                field is GoalBudgetField.Empty && side != PinnedSide.GOALS ->
-                    "Сумма не разобрана: пишите 30 000 или 30000,50."
-                field is GoalBudgetField.Set ->
-                    autoZeroRefusal(startsLater != null, edited) ?: pinRefusal(field.amount, money.free)
-                else -> null
+        val row = month.row
+        KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + " ₽")
+        KitRow("Обязательные платежи", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + " ₽")
+        KitRow("После платежей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + " ₽")
+        if (profile.goalsBudget != null) KitRow("Взнос по плану", value = rubText(money.planned ?: Kop(0)) + " ₽")
+        KitRow("Досрочно", value = rubText(row.flows.early) + " ₽")
+        KitRow("На другие цели", value = rubText(row.flows.goals) + " ₽")
+        KitRow("На жизнь", value = rubText(row.cap) + " ₽")
+        var spending by remember(month.ym) { mutableStateOf(false) }
+        KitRow("Свободные траты", expanded = spending, onClick = { spending = !spending })
+        if (spending) {
+            var typed by remember { mutableStateOf(rubText(profile.levelOn(month.ym) ?: money.level)) }
+            var problem by remember { mutableStateOf<String?>(null) }
+            KitField("Лимит с " + monthFrom(month.ym), typed, { typed = it; problem = null },
+                unit = "₽", numeric = true, tag = "goals-spend-field")
+            problem?.let { KitLabel(it, color = Kit.Danger) }
+            KitButton("Сохранить лимит", secondary = true, fullWidth = true) {
+                val sum = parseRubSumText(typed)
+                if (sum == null) {
+                    problem = "Введите сумму."
+                    return@KitButton
+                }
+                problem = pinRefusal(sum, money.free)
+                if (problem != null) return@KitButton
+                val outcome = state.edit { pinnedProfile(it, PinnedSide.SPEND, month.ym, sum) }
+                if (outcome is SaveOutcome.Failed) problem = outcome.message else spending = false
             }
-            if (refuse != null) {
-                problem = refuse
-                saved = false
-                return@KitButton
-            }
-            val amount = (field as? GoalBudgetField.Set)?.amount
-            state.edit { p -> pinnedProfile(p, side, month.ym, amount) }
-            problem = null
-            saved = true
         }
-
-        KitButton(
-            "Настроить стратегию",
-            Modifier.fillMaxWidth().testTag("goals-strategy-open"),
-            secondary = true,
-            fullWidth = true,
-        ) { onStrategy() }
+    }
+    KitCard {
+        KitRow("Порядок и досрочка", Modifier.testTag("goals-strategy-open"), onClick = onStrategy)
         KitRow("Куда направить остаток", onClick = onRemainder)
-        }
     }
 }

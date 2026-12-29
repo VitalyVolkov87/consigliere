@@ -69,12 +69,12 @@ internal fun CellDetails(cell: CellSelection, year: List<PlanRow>, snapshot: Fin
         KitCard(Modifier.fillMaxWidth().heightIn(max = 610.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             KitLabel(label)
-            KitTitle(column.talk + " · " + (total?.let(::moneyCell) ?: "—"))
+            KitTitle(column.talk + " · " + (total?.let(::moneyCell) ?: "нет"))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (year.isNotEmpty()) {
                     val balance = column in listOf(PlanColumn.RESERVE, PlanColumn.DEBT, PlanColumn.CAPITAL, PlanColumn.SAVINGS)
-                    KitLabel(if (balance) "Показан остаток последнего месяца. Ниже — остатки по месяцам." else "Сумма месяцев в таблице")
+                    KitLabel(if (balance) "Показан остаток последнего месяца. Ниже остатки по месяцам." else "Сумма месяцев в таблице")
                     for (r in year) KitRow(monthTitle(r.month.ym.m), value = r.value(column)?.let(::moneyCell))
                 } else when (column) {
                     PlanColumn.DELTA, PlanColumn.RESERVE -> {

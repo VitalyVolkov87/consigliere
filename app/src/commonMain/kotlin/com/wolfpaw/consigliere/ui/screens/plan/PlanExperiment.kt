@@ -133,10 +133,11 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                     }
                 }
             } else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(Kit.ScreenPad),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
                 if (history) KitLabel("Последняя сохранённая правка этого сеанса. Обе версии рассчитаны на одну дату.")
                 if (!history && !dirty && previous != null)
-                    KitButton("Что изменилось после последней правки", fullWidth = true, secondary = true) { history = true }
+                    KitButton("Что изменилось", fullWidth = true, secondary = true,
+                        description = "Что изменилось после последней правки") { history = true }
                 if (!history && !dirty) KitLabel("Выберите месяц и измените один или несколько параметров. В формах «Сохранить» меняет только черновик. При закрытии приложения черновик исчезнет.")
                 if (history || dirty) KitLabel(if (history) changes(target, base) else changes(base, target), color = Kit.Text)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -167,7 +168,8 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                             KitRow(item.label, value = "›", onClick = { error = null; editor = item })
                         }
                     }
-                    if (dirty) KitButton("Отменить все изменения", secondary = true, fullWidth = true) { confirm = "discard" }
+                    if (dirty) KitButton("Отменить всё", secondary = true, fullWidth = true,
+                        description = "Отменить все изменения") { confirm = "discard" }
                 }
             }
         }

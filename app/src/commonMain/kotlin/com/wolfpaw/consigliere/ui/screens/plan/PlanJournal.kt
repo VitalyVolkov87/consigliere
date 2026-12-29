@@ -48,9 +48,6 @@ private fun editable(ref: String) = listOf("salary:", "advance:", "bill:", "inco
 
 internal fun journalCells(p: Profile, s: FinanceSnapshot, ym: YearMonth): List<JournalCell> = buildList {
     val start = maxOf(ym.first, s.asOf)
-    s.goalRoad.month(ym)?.let {
-        add(JournalCell("Досрочка и другие цели", it.budget, start))
-    }
     val facts = p.facts.filter { editable(it.ref) && (it.movedTo ?: it.date).ym == ym }
     val matched = mutableSetOf<Fact>()
     for (e in s.calendar.ofMonth(ym).filter { it.date >= start && editable(it.ref) }.distinctBy { it.ref to it.date }) {
@@ -146,8 +143,7 @@ internal fun journalChange(p: Profile, cell: JournalCell, today: Date, amount: K
             ?: Fact(cell.ref, cell.date, amount, recordedAt = today)
         return p.copy(facts = keep + fact)
     }
-    val keep = p.journalTargets.filterNot { it.ym == ym }
-    return p.copy(journalTargets = if (amount == null) keep else keep + JournalTarget(ym, amount))
+    return p
 }
 
 @Composable
@@ -217,8 +213,9 @@ internal fun PlanJournal(state: AppState, profile: Profile, forecast: FinanceSna
                             val cells = remember(base, profile, ym) { journalCells(profile, base, ym) }
                             if (cells.isNotEmpty()) KitCard {
                                 KitTitle("Правки месяца")
+                                if ((profile.goalsBudget?.v ?: 0L) > 0L) KitLabel("Общий взнос меняется в разделе «Цели».")
                                 for (c in cells) {
-                                    val changed = c.edited || (c.ref == null && c.kind == null && profile.journalTargets.any { it.ym == ym })
+                                    val changed = c.edited
                                     KitRow(c.label, value = c.value?.let { rubAmount(it) } ?: "Добавить",
                                         valueColor = if (changed || c.value == null) Kit.Accent else Kit.Text,
                                         onClick = { cell = c })
@@ -490,7 +487,7 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
             }
         } else KitLabel("Ноль пропускает этот взнос или платёж. Следующий месяц считается по правилам.")
     }
-    if (cell.edited || (cell.ref == null && cell.kind == null && p.journalTargets.any { it.ym == ym })) {
+    if (cell.edited) {
         KitButton(if (reset) "Вернуть правку" else if (cell.kind == null || cell.adjust != null) "Вернуть расчёт" else "Убрать запись",
             secondary = true, fullWidth = true) { reset = !reset }
     }

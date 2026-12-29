@@ -68,7 +68,7 @@ internal fun StrategyComparison(profile: Profile, current: FinanceSnapshot, choo
     fun date(m: YearMonth?) = if (m == null) "нет даты" else monthTitle(m.m) + " " + m.y
     fun money(k: Kop) = rubText(k) + " ₽"
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Kit.ScreenPad),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
         KitTitle("Что погасить первым?")
         if (orders.size == 1) {
             KitLabel("Добавьте в цели хотя бы две очереди кредитов или одну очередь и карту. Каждый долг должен занимать отдельное место в списке.")
@@ -101,7 +101,8 @@ internal fun StrategyComparison(profile: Profile, current: FinanceSnapshot, choo
                     if (variant.lastDebt == null || variant.lastDebt.v > 0L)
                         KitLabel("На конец прогноза долг " + (variant.lastDebt?.let(::money) ?: "неизвестен") + ". Сумма процентов неполная.", color = Kit.Warn)
                     for (key in debts) KitRow(names.getValue(key), value = date(variant.dates[key]))
-                    if (index > 0) KitButton("Выбрать в черновике", fullWidth = true) { choose(order) }
+                    if (index > 0) KitButton("Выбрать", fullWidth = true,
+                        description = "Выбрать в черновике") { choose(order) }
                 }
             }
         }

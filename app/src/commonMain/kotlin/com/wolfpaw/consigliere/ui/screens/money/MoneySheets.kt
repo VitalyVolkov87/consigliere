@@ -97,8 +97,10 @@ import com.wolfpaw.consigliere.core.model.SeriesVersion
 import com.wolfpaw.consigliere.core.series.newSeriesId
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.BackLevel
+import com.wolfpaw.consigliere.ui.LocalKeyboardVisible
 import com.wolfpaw.consigliere.ui.LocalSheetLevel
 import com.wolfpaw.consigliere.ui.NavLevelKind
+import com.wolfpaw.consigliere.ui.editingWithKeyboard
 import com.wolfpaw.consigliere.ui.kit.FontStep
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.accessibleClick
@@ -382,10 +384,12 @@ fun OpSheet(
     var repeatDaysText by remember { mutableStateOf("30") }
     // Ввод суммы с открытой клавиатурой: лист на это время отдаёт всю высоту полю и кнопке.
     var typing by remember { mutableStateOf(false) }
+    val keyboardVisible = LocalKeyboardVisible.current
+    val compact = editingWithKeyboard(typing, keyboardVisible)
     // Лист закрылся или записал: клавиатуры больше нет, вкладки возвращаются на место.
-    DisposableEffect(typing) {
-        onTyping(typing)
-        onDispose { if (typing) onTyping(false) }
+    DisposableEffect(compact) {
+        onTyping(compact)
+        onDispose { if (compact) onTyping(false) }
     }
 
     /**
@@ -496,7 +500,7 @@ fun OpSheet(
         ExplainSheet(
             title = recordSheetTitle(type),
             onClose = onClose,
-            compact = typing,
+            compact = compact,
             bottom = {
                 val sum = parsed?.let { Kop(it) }
                 Column(
@@ -1751,6 +1755,8 @@ private fun OpAmountField(
                     onValueChange = onValueChange,
                     textStyle = TextStyle(color = Kit.Text, fontSize = sp.sp, fontWeight = FontWeight.Bold),
                     numeric = true,
+                    imeAction = ImeAction.Done,
+                    onDone = { focusManager.clearFocus() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("op-amount")

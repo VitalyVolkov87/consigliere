@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import com.wolfpaw.consigliere.ui.kit.FontStep
 import com.wolfpaw.consigliere.ui.kit.Kit
-import com.wolfpaw.consigliere.ui.kit.KitActionPair
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.cappedTextSp
 import com.wolfpaw.consigliere.ui.kit.KitIcon
@@ -268,15 +267,12 @@ fun PlanScreen(state: AppState) {
                     onPick = { id -> currentId = id },
                     onSettings = { settingsOpen = true },
                 )
-                Row(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    KitButton("Разбор", Modifier.weight(1f).testTag("plan-journal"), description = "Разбор месяца",
-                        secondary = true, small = true) { journalOpen = true }
-                    KitButton("График", Modifier.weight(1f).testTag("plan-chart-toggle"),
-                        small = true, secondary = !chartOpen) { chartOpen = !chartOpen }
-                    KitButton("Что, если?", Modifier.weight(1.25f).testTag("plan-compare"),
-                        secondary = true, small = true) { compare = true }
-                }
+                PlanActions(
+                    chartOpen = chartOpen,
+                    onJournal = { journalOpen = true },
+                    onChart = { chartOpen = !chartOpen },
+                    onCompare = { compare = true },
+                )
             }
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad)) {
@@ -758,4 +754,62 @@ private fun PlanFieldChecks(
             }
         }
     }
+}
+
+/**
+ * Три команды Плана: на обычном шрифте равные доли на всю ширину, на узком экране и при
+ * крупном шрифте столбец. Раньше вес приходился на внешний контейнер, а фон кита облегал
+ * только слово: кнопки стояли плашками разной ширины в пустых долях.
+ */
+@Composable
+private fun PlanActions(
+    chartOpen: Boolean,
+    onJournal: () -> Unit,
+    onChart: () -> Unit,
+    onCompare: () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad, vertical = 6.dp)) {
+        val stacked = maxWidth < 300.dp || fontStepOf(LocalDensity.current.fontScale) != FontStep.NORMAL
+        if (stacked) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                PlanActionButton("Разбор", "plan-journal", "Разбор месяца", Modifier.fillMaxWidth(), false, onJournal)
+                PlanActionButton("График", "plan-chart-toggle", if (chartOpen) "Скрыть график" else "Показать график",
+                    Modifier.fillMaxWidth(), chartOpen, onChart)
+                PlanActionButton("Что, если?", "plan-compare", "Что, если: сравнить изменения плана",
+                    Modifier.fillMaxWidth(), false, onCompare)
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Kit.Space8),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlanActionButton("Разбор", "plan-journal", "Разбор месяца", Modifier.weight(1f), false, onJournal)
+                PlanActionButton("График", "plan-chart-toggle", if (chartOpen) "Скрыть график" else "Показать график",
+                    Modifier.weight(1f), chartOpen, onChart)
+                PlanActionButton("Что, если?", "plan-compare", "Что, если: сравнить изменения плана",
+                    Modifier.weight(1f), false, onCompare)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanActionButton(
+    text: String,
+    tag: String,
+    description: String,
+    modifier: Modifier,
+    primary: Boolean,
+    onClick: () -> Unit,
+) {
+    KitButton(
+        text,
+        modifier.testTag(tag),
+        description = description,
+        secondary = !primary,
+        small = true,
+        fullWidth = true,
+        onClick = onClick,
+    )
 }

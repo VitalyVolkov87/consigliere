@@ -30,22 +30,35 @@ import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 
-/**
- * Лист «Стратегия»: прирост суммы на цели, порядок целей, день и вид досрочки.
- *
- * Месяц начала и сумма на цели живут в одном месте: в карточке «Деньги месяца» на экране «Цели»
- * ([MonthMoneyCard]). Второго выбора месяца и суммы на этом листе нет: карточка уже знает месяц
- * и число, и «Закрепить сумму» пишет `goalsFrom` и `goalsBudget` с выбранного месяца
- * (слова владельца 16.12: «Почему внутри Выбрать стратегию еще один выбор месяца и суммы?»).
- *
- * Числа считает движок: лист пишет профиль и показывает готовые подписи вариантов.
- */
+/** Прирост настраивается вместе с первым месяцем и суммой. */
+@Composable
+internal fun GrowthChoice(growth: GoalGrowth, choose: (GoalGrowth) -> Unit) {
+    KitLabel("Когда увеличивать взнос", color = Kit.Text)
+    KitChipFlow {
+        KitChip("Не увеличивать", growth == GoalGrowth.NONE, tag = "strategy-growth-none") {
+            choose(GoalGrowth.NONE)
+        }
+        KitChip("Освободившиеся платежи", growth == GoalGrowth.FREED, tag = "strategy-growth-freed") {
+            choose(GoalGrowth.FREED)
+        }
+        KitChip("После закрытия кредита", growth == GoalGrowth.AFTER_CLOSE, tag = "strategy-growth-close") {
+            choose(GoalGrowth.AFTER_CLOSE)
+        }
+    }
+    KitLabel(
+        when (growth) {
+            GoalGrowth.NONE -> "Взнос каждый месяц одинаковый."
+            GoalGrowth.FREED -> "К взносу добавляется разница между исходными и фактическими платежами по кредитам."
+            GoalGrowth.AFTER_CLOSE -> "Со следующего месяца платёж погашенного кредита прибавляется ко всем дальнейшим взносам."
+        },
+    )
+}
+
 @Composable
 fun StrategySheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
     val order = profile.goalOrderOn()
     var dayText by remember { mutableStateOf(profile.prepayDay.toString()) }
-    var growth by remember { mutableStateOf(profile.growth) }
     var effect by remember { mutableStateOf(profile.prepayEffect) }
     var problem by remember { mutableStateOf<String?>(null) }
     // Действия над ступенью порядка: тот же лист, что на «Порядке целей» (B-413).
@@ -75,28 +88,8 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
     ExplainSheet("Стратегия", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitLabel(
-                "Сумма на цели и месяц начала задаются в «Деньгах месяца» на экране «Цели».",
+                "Начало, сумму и увеличение взноса можно изменить в «Плане взносов» на экране «Цели».",
                 Modifier.fillMaxWidth().testTag("strategy-where"),
-            )
-
-            KitTitle("Прирост")
-            KitChipFlow {
-                KitChip("Нет", growth == GoalGrowth.NONE, tag = "strategy-growth-none") {
-                    growth = GoalGrowth.NONE
-                }
-                KitChip("Освободившиеся платежи", growth == GoalGrowth.FREED, tag = "strategy-growth-freed") {
-                    growth = GoalGrowth.FREED
-                }
-                KitChip("После закрытия кредита", growth == GoalGrowth.AFTER_CLOSE, tag = "strategy-growth-close") {
-                    growth = GoalGrowth.AFTER_CLOSE
-                }
-            }
-            KitLabel(
-                when (growth) {
-                    GoalGrowth.NONE -> "Сумма на цели стоит на месте."
-                    GoalGrowth.FREED -> "Любое уменьшение платежа по кредиту добавляет разницу к сумме: закрытые и уменьшенные кредиты."
-                    GoalGrowth.AFTER_CLOSE -> "Сумма растёт только когда кредит закрылся: его платёж добавляется целиком."
-                },
             )
 
             // Порядок ступеней на том же листе: он и есть стратегия, а не отдельная настройка.
@@ -134,14 +127,13 @@ fun StrategySheet(state: AppState, onClose: () -> Unit) {
                     problem = "День досрочки от 1 до 31."
                     return@KitButton
                 }
-                state.edit { p ->
+                val outcome = state.edit { p ->
                     p.copy(
-                        growth = growth,
                         prepayDay = day,
                         prepayEffect = effect,
                     )
                 }
-                onClose()
+                if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = outcome.message else onClose()
             }
         }
     }

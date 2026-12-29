@@ -22,8 +22,10 @@ internal fun LegacyStatementReview(state: AppState, account: Account) {
         if (record.due.ym > record.checked.ym.next())
             KitLabel("Эта запись может скрыть промежуточный ежемесячный платёж.", color = Kit.Warn)
         if (mode.isEmpty()) {
-            if (canMove) KitButton("Это сумма для льготы", fullWidth = true, small = true) { mode = "grace" }
-            KitButton("Убрать ручной минимум", secondary = true, small = true, fullWidth = true) { mode = "remove" }
+            if (canMove) KitButton("В льготу", fullWidth = true, small = true,
+                description = "Это сумма для льготы") { mode = "grace" }
+            KitButton("Убрать минимум", secondary = true, small = true, fullWidth = true,
+                description = "Убрать ручной минимум") { mode = "remove" }
         } else {
             val move = mode == "grace"
             KitLabel(if (move) "Сумма и срок останутся в расчёте льготы. Минимум будет рассчитан по условиям карты."

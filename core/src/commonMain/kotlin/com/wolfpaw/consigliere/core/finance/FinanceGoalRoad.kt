@@ -4,6 +4,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.AllocSide
 import com.wolfpaw.consigliere.core.model.GoalGrowth
 import com.wolfpaw.consigliere.core.model.Loan
 import com.wolfpaw.consigliere.core.model.LoanId
@@ -31,7 +32,7 @@ import com.wolfpaw.consigliere.core.model.SavingsMode
  *
  * Прирост суммы на цели (`Profile.growth`) считается по базовому графику без адресной досрочки:
  * `FREED` добавляет всё, на сколько месячный платёж стал меньше базового (включая месяцы после
- * закрытия кредита), `AFTER_CLOSE` добавляет базовый платёж только в месяц закрытия.
+ * закрытия кредита), `AFTER_CLOSE` добавляет платёж со следующего месяца после закрытия.
  * Взятая из суммы на цели в жизнь запись `Profile.goalCuts` уменьшает сумму своего месяца и
  * всех следующих (последняя запись не позже месяца, как `Profile.goalCutOn`), но не ниже нуля.
  *
@@ -206,6 +207,7 @@ internal data class FinanceQueuePlan(
     val queueLoans: Map<String, List<LoanId>>,
     val queueNames: Map<String, String>,
     val loanNames: Map<String, String>,
+    val contracts: Map<String, Loan> = emptyMap(),
     /** Цели погашения долга кредитной карты: ключ `card:<id>`, карта и название ступени. */
     val cardGoals: Map<String, FinanceCardGoal> = emptyMap(),
     /** Свои цели в порядке ступеней: цель, её сумма, отложенное, день взноса и счёт. */
@@ -301,17 +303,17 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
         // Старый порядок целей без суммы на цели не gap: у каждой активной цели свой месячный
         // взнос, его считает FinanceLegacyGoals и projection. Очереди, прирост и взятое из
         // суммы без самой суммы по-прежнему не входят в срез.
-        if (goalFieldsUsed && !financeLegacyGoalsOnly(profile)) {
+        // Пустое поле в карточке снимает закрепление, сохраняя настройки стратегии.
+        if (goalFieldsUsed && profile.allocSide != AllocSide.GOALS && !financeLegacyGoalsOnly(profile)) {
             gap("цели и очереди без суммы на цели не входят в срез")
         }
         return FinanceQueuePlanResult(gaps = gaps.toList())
     }
-    // Явный ноль в сумме на цели значит «стратегия не задана», а не «всё выключено»:
-    // старый расчёт при нуле оставляет деньги политике остатка месяца. Отрицательная сумма
-    // по-прежнему ошибка.
-    if (budget.v == 0L && !goalFieldsUsed) return FinanceQueuePlanResult()
-    if (budget.v <= 0L) {
-        gap("goalsBudget ${budget.v}: сумма на цели должна быть положительной")
+    // Ноль отключает взносы и оставляет остаток политике месяца. Сохранённые в старых
+    // версиях месяц начала и очередь при этом допустимы.
+    if (budget.v == 0L) return FinanceQueuePlanResult()
+    if (budget.v < 0L) {
+        gap("goalsBudget ${budget.v}: сумма на цели не может быть отрицательной")
         return FinanceQueuePlanResult(gaps = gaps.toList())
     }
     val from = maxOf(profile.startMonth, profile.goalsFrom ?: asOf.ym)
@@ -434,6 +436,7 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
             queueLoans = queueLoans,
             queueNames = queueNames,
             loanNames = loanNames,
+            contracts = profile.loans.associateBy { it.id.v },
             goals = goals,
             cardGoals = cardGoals,
             savings = savings,
@@ -478,9 +481,12 @@ internal fun financeQueueRoad(
     val closedParts = HashMap<String, YearMonth>()
     val roadMonths = ArrayList<FinanceGoalMonth>(months.size)
 
+    // В месяц закрытия платёж уже потрачен. Со следующего месяца он остаётся
+    // в плане даже после конца исходного графика. Последний взнос бывает неполным.
+    val released = mutableMapOf<String, Long>()
+    var closed = 0L
     for (ym in months) {
         var freed = 0L
-        var closed = 0L
         if (plan.growth != GoalGrowth.NONE) {
             for (id in plan.loanNames.keys) {
                 val b = baseBy[ym to id]
@@ -488,7 +494,9 @@ internal fun financeQueueRoad(
                 val bp = b?.payment?.v ?: 0L
                 val ap = a?.payment?.v ?: 0L
                 if (bp > ap) freed += bp - ap
-                if (b != null && a != null && b.closing.v > 0L && a.closing.v == 0L) closed += bp
+                if (a?.closed == true && a.opening.v > 0L && id !in released) {
+                    released[id] = plan.contracts[id]?.paymentOn(a.date)?.v ?: bp
+                }
             }
         }
         val add = when (plan.growth) {
@@ -599,6 +607,7 @@ internal fun financeQueueRoad(
                 }
             }
         }
+        val availableFromNextMonth = released.values.sum()
         roadMonths += FinanceGoalMonth(
             ym = ym,
             budget = Kop(budget),
@@ -606,6 +615,7 @@ internal fun financeQueueRoad(
             closed = Kop(closed),
             moves = moves,
         )
+        closed = availableFromNextMonth
     }
 
     // Итоги ступеней: числа на сегодня, взносы дороги и месяц закрытия по графику.

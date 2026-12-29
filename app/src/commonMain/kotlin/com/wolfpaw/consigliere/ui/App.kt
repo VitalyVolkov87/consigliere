@@ -156,6 +156,10 @@ private fun MainTabs(state: AppState) {
     // Сумма набирается с открытой клавиатурой: вкладки внизу на это время уступают место листу.
     // На 320 при шрифте 2,0 и в альбоме 900 на 411 вместе с ними поле и «Записать» не помещаются (`B-186`).
     var typing by remember { mutableStateOf(false) }
+    val keyboardVisible = LocalKeyboardVisible.current
+    val editing = editingWithKeyboard(typing, keyboardVisible)
+    // Ушли на другую вкладку: старый признак ввода с прошлого экрана не должен прятать новые вкладки.
+    LaunchedEffect(state.tab) { typing = false }
     Column(Modifier.fillMaxSize()) {
         // Жёлтая полоса учебных данных стоит выше всех вкладок и видна на каждой (слова владельца
         // 04.12). Она остаётся выше обзора: выйти из примера можно в любой момент, даже во время
@@ -178,7 +182,7 @@ private fun MainTabs(state: AppState) {
                 // Строка состояния стоит над вкладками: причина записи видна на любом экране.
                 NoticeBar(state)
                 SaveErrorBar(state)
-                if (!typing) BottomBar(state)
+                if (!editing) BottomBar(state)
             }
             // Обзор лежит поверх содержимого и нижних вкладок, но не поверх жёлтой полосы.
             // Пока человек читает шаг, экран под ним не нажимается; полоса остаётся живой.

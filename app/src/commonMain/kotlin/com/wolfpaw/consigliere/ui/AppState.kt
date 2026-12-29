@@ -734,7 +734,28 @@ class AppState(
     private fun editAs(reason: String, block: (Profile) -> Profile): SaveOutcome {
         val p = profile ?: return SaveOutcome.Failed("профиля нет")
         val next = block(p)
+        // Проверяем до записи. Для уже заблокированного профиля разрешаем поэтапное исправление.
+        // Книга предпросмотра используется повторно в журнале и после сохранения.
+        if (next != p && !bookFor(p).full.blocked) {
+            val proposed = try {
+                previewPlan(next)
+            } catch (error: IllegalArgumentException) {
+                return rejectEdit("Проверьте введённые значения.")
+            } catch (error: ArithmeticException) {
+                return rejectEdit("Проверьте суммы в плане.")
+            }
+            if (proposed.blocked) {
+                val detail = proposed.gaps.firstOrNull { it.blocking }?.detail
+                return rejectEdit(detail ?: "Проверьте параметры плана.")
+            }
+        }
         return update(recordMainChange(p, next, reason))
+    }
+
+    private fun rejectEdit(reason: String): SaveOutcome.Failed {
+        val message = "Изменение не сохранено. " + reason
+        notice = message
+        return SaveOutcome.Failed(message)
     }
 
     /**
