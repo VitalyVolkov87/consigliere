@@ -185,7 +185,7 @@ private fun JobCard(job: Job, accounts: List<Account>, open: () -> Unit) {
 /** Черновик периода: отпуска и больничного. Даты вводятся текстом, пустая строка это «нет даты». */
 private data class PeriodDraft(val start: String, val end: String)
 
-/** Черновик премии. Поля, которых нет в форме (коэффициенты и дата выплаты), сохраняются как были. */
+/** Черновик премии. Разовую выплату отличает указанная дата. */
 private data class BonusDraft(
     val name: String,
     val sum: Boolean,
@@ -194,7 +194,8 @@ private data class BonusDraft(
     val notGuaranteed: Boolean,
     val months: Set<Int>,
     val withCoefficients: Boolean = true,
-    val payDate: Date? = null,
+    val payDate: String = "",
+    val coefficientsWithSalary: Boolean = false,
 )
 
 /**
@@ -355,6 +356,8 @@ private fun JobForm(
         val bonusList = mutableListOf<Bonus>()
         bonuses.forEach { draft ->
             val bonusName = draft.name.trim().ifBlank { "Премия" }
+            if (draft.sum && draft.payDate.isNotBlank() && parseDateText(draft.payDate) == null)
+                problems.add("Проверьте дату выплаты «" + bonusName + "».")
             if (hasMinus(draft.value)) problems.add("Размер премии «" + bonusName + "» не может быть отрицательным.")
             if (draft.sum) {
                 bonusList.add(
@@ -365,7 +368,8 @@ private fun JobForm(
                         months = draft.months,
                         onWorked = draft.onWorked,
                         withCoefficients = draft.withCoefficients,
-                        payDate = draft.payDate,
+                        payDate = if (draft.sum) parseDateText(draft.payDate) else null,
+                        coefficientsWithSalary = draft.coefficientsWithSalary,
                     ),
                 )
             } else {
@@ -379,7 +383,8 @@ private fun JobForm(
                         months = draft.months,
                         onWorked = draft.onWorked,
                         withCoefficients = draft.withCoefficients,
-                        payDate = draft.payDate,
+                        payDate = if (draft.sum) parseDateText(draft.payDate) else null,
+                        coefficientsWithSalary = draft.coefficientsWithSalary,
                     ),
                 )
             }
@@ -1022,29 +1027,44 @@ private fun BonusCard(
         ) { text ->
             onChange(draft.copy(value = if (draft.sum) moneyInput(text) else numberInput(text)))
         }
-        JobToggle("За отработанные дни", draft.onWorked, prefix + "-worked") {
-            onChange(draft.copy(onWorked = it))
+        if (draft.sum) JobField("Дата разовой выплаты", draft.payDate, prefix + "-once", "ДД.ММ.ГГГГ", numeric = true) {
+            onChange(draft.copy(payDate = dateInput(it)))
         }
-        EditNote(if (draft.onWorked) "Премия за отработанные дни, а не за весь оклад." else "Премия от полного оклада.")
+        JobToggle("Районная и северная надбавки", draft.withCoefficients, prefix + "-regional") {
+            onChange(draft.copy(withCoefficients = it))
+        }
+        if (draft.sum && draft.payDate.isNotBlank()) {
+            if (draft.withCoefficients) JobToggle("Надбавки вместе с зарплатой", draft.coefficientsWithSalary, prefix + "-regional-later") {
+                onChange(draft.copy(coefficientsWithSalary = it))
+            }
+            EditNote("Разовая выплата не повторяется. Для льготы без надбавок отключите их выше.")
+        } else {
+            JobToggle("За отработанные дни", draft.onWorked, prefix + "-worked") {
+                onChange(draft.copy(onWorked = it))
+            }
+            EditNote(if (draft.onWorked) "Премия за отработанные дни, а не за весь оклад." else "Премия от полного оклада.")
+        }
         JobToggle("Не гарантирована", draft.notGuaranteed, prefix + "-unguaranteed") {
             onChange(draft.copy(notGuaranteed = it))
         }
         EditNote("Не гарантированную премию план не тратит заранее.")
-        Text("Месяцы", color = Kit.Muted, fontSize = KitType.Label.sp)
-        KitChipFlow {
-            (1..12).forEach { month ->
-                val on = month in draft.months
-                JobChip(
-                    text = Months.short(month),
-                    selected = on,
-                    tag = prefix + "-month-" + month,
-                    description = "Месяц " + monthTitle(month),
-                ) {
-                    onChange(draft.copy(months = if (on) draft.months - month else draft.months + month))
+        if (!draft.sum || draft.payDate.isBlank()) {
+            Text("Месяцы", color = Kit.Muted, fontSize = KitType.Label.sp)
+            KitChipFlow {
+                (1..12).forEach { month ->
+                    val on = month in draft.months
+                    JobChip(
+                        text = Months.short(month),
+                        selected = on,
+                        tag = prefix + "-month-" + month,
+                        description = "Месяц " + monthTitle(month),
+                    ) {
+                        onChange(draft.copy(months = if (on) draft.months - month else draft.months + month))
+                    }
                 }
             }
+            EditNote("Если не выбрать месяцы, премия повторяется каждый месяц.")
         }
-        EditNote("Премия каждый месяц: месяцы можно отметить.")
     }
 }
 
@@ -1232,7 +1252,8 @@ private fun Bonus.toDraft(): BonusDraft = BonusDraft(
     notGuaranteed = !guaranteed,
     months = months,
     withCoefficients = withCoefficients,
-    payDate = payDate,
+    payDate = payDate?.let { dateText(it) }.orEmpty(),
+    coefficientsWithSalary = coefficientsWithSalary,
 )
 
 /** Свободный номер работы: не повторяет уже занятые. */

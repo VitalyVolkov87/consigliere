@@ -135,7 +135,7 @@ internal object FinanceJournal {
         buysByMonth: Map<YearMonth, Kop>,
         span: Int = 12,
         months: Int = 13,
-        capFloorByMonth: Map<YearMonth, Kop> = emptyMap(),
+        frozenCaps: Map<YearMonth, Kop> = emptyMap(),
         alignment: List<AlignTerm> = emptyList(),
         levelByMonth: Map<YearMonth, Kop> = emptyMap(),
         financedByMonth: Map<YearMonth, Kop> = emptyMap(),
@@ -168,17 +168,17 @@ internal object FinanceJournal {
             val aligned = alignment.lastOrNull { it.from <= ym }?.align != false
             val top: FinanceBound
             val cap: Long
-            val floor = capFloorByMonth[ym]?.v ?: 0L
+            val frozen = frozenCaps[ym]?.v
             val recorded = levelByMonth[ym]?.v
             // Взнос под покупки уже попал в платежи. Для лимита нейтрализуем только
             // его часть, заменившую расход со своего счёта. Деньги и долг идут как есть.
             val capacity = Kop(balance - cashAdvance + (routedByMonth[ym]?.v ?: 0L))
             if (aligned) {
                 top = limits.bound(ym, capacity, length, dated)
-                cap = capWithLevel(base = maxOf(0L, top.limit.v), floor = floor, recorded = recorded)
+                cap = frozen ?: capWithLevel(maxOf(0L, top.limit.v), recorded)
             } else {
                 val limit = limits.withoutAlignment(ym, capacity, length)
-                cap = capWithLevel(base = maxOf(0L, limit.v), floor = floor, recorded = recorded)
+                cap = frozen ?: capWithLevel(maxOf(0L, limit.v), recorded)
                 top = FinanceBound(
                     limit = limit,
                     dateKey = ym.toString(),
@@ -226,16 +226,6 @@ internal object FinanceJournal {
 
 }
 
-/**
- * Предел месяца с записанным человеком уровнем жизни.
- *
- * Без записи это прежняя жизнь по расчёту: ёмкость, но не ниже закрытых частей.
- * С записью уровень сильнее ёмкости и держится, как в старом правиле FIN-LEVEL: записанная сумма
- * не поднимается ёмкостью. Месяц нехватки (ёмкость ноль и ниже) жизнь обнуляет, но закрытые части
- * остаются нижней границей: прошлое не переписывается.
- */
-private fun capWithLevel(base: Long, floor: Long, recorded: Long?): Long = when {
-    recorded == null -> maxOf(base, floor)
-    base <= 0L -> floor
-    else -> maxOf(recorded, floor)
-}
+/** Закрытая доля не повышает лимит открытого месяца. */
+private fun capWithLevel(base: Long, recorded: Long?): Long =
+    if (recorded == null || base == 0L) base else recorded.coerceAtLeast(0L)

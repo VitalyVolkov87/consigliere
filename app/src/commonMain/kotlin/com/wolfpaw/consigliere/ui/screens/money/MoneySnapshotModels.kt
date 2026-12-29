@@ -14,7 +14,7 @@ import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.finance.FinanceCardPayment
 import com.wolfpaw.consigliere.core.finance.FinanceCreditInterception
 import com.wolfpaw.consigliere.core.finance.FinanceCreditShortfall
-import com.wolfpaw.consigliere.core.finance.FinanceEngine
+import com.wolfpaw.consigliere.core.finance.purchaseAdvice
 import com.wolfpaw.consigliere.core.finance.FinanceMonth
 import com.wolfpaw.consigliere.core.finance.FinancePart
 import com.wolfpaw.consigliere.core.finance.FinancePartOpener
@@ -928,7 +928,7 @@ internal fun accountEstimatesOn(snapshot: FinanceSnapshot?, profile: Profile, on
             debt = card.debt
             limit = card.limit
         } else if (live && accById[acc.id] != null) {
-            own = accById.getValue(acc.id).own
+            own = rateFor(profile.rates, acc.currencyOn(on), on).minor(accById.getValue(acc.id).own)
             debt = if (isCard) lastObs?.debt ?: acc.debt else Kop(0)
             limit = if (isCard) acc.limitOn(on) else Kop(0)
         } else {
@@ -964,15 +964,8 @@ internal fun accountEstimatesOn(snapshot: FinanceSnapshot?, profile: Profile, on
 
 /** Тот же расчёт на конец выбранного месяца. Более поздние записи не являются
  * движениями этого месяца. Переносы сохраняются, чтобы не возвращать старую дату. */
-internal fun historicalFeedSnapshot(profile: Profile, ym: YearMonth): FinanceSnapshot {
-    val end = ym.last
-    val slice = profile.copy(
-        observations = profile.observations.filter { it.date <= end },
-        ops = profile.ops.filter { it.date <= end },
-        closedParts = profile.closedParts.filter { it.end < end },
-    )
-    return com.wolfpaw.consigliere.core.finance.FinanceEngine().calculate(slice, end)
-}
+internal fun historicalFeedSnapshot(profile: Profile, ym: YearMonth): FinanceSnapshot =
+    com.wolfpaw.consigliere.core.finance.FinanceBook.history(profile, ym)
 
 private fun shiftedYmOf(base: YearMonth, shift: Int): YearMonth {
     var ym = base
@@ -1351,32 +1344,11 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
     val available = daily.floor
     val monthAvailable = daily.monthAvailable
     val monthPlanLeft = view.monthLeft
-    val monthSafe = Kop(minOf(monthPlanLeft.v.coerceAtLeast(0L), monthAvailable.v.coerceAtLeast(0L)))
     val planLeft = daily.plan
     val amount = daily.amount
     val shortfall = daily.shortfall
-    val periodLife = if (part != null && view.ym.days > 0) {
-        divRound(view.month.level.v * part.days.toLong(), view.ym.days.toLong())
-    } else 0L
-    val lifeNeed = Kop((periodLife - view.spent(selected).v).coerceAtLeast(0L))
-    var borrow = 0L
-    var repayBy: Date? = null
-    if (available.v <= 0L && cards.v > 0L) {
-        val wanted = (shortfall.v + lifeNeed.v).coerceAtLeast(0L)
-        if (wanted > 0L) {
-            val take = minOf(cards.v, wanted)
-            var acc = 0L
-            for ((end, surplus) in fatPeriodsOf(snapshot, profile, today)) {
-                acc += surplus
-                if (acc < 0L) break
-                if (acc >= take) {
-                    repayBy = end
-                    break
-                }
-            }
-            if (repayBy != null) borrow = take
-        }
-    }
+    val (monthSafe, lifeNeed, borrow, repayBy) = snapshot.purchaseAdvice(
+        today, daily, cards, view.month.level, part?.days ?: 0, view.spent(selected), monthPlanLeft)
     return Spendable(
         today = today,
         until = daily.until,
@@ -1392,7 +1364,7 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
         budgetLeft = planLeft,
         amount = amount,
         shortfall = shortfall,
-        borrow = Kop(borrow),
+        borrow = borrow,
         repayBy = repayBy,
         lifeNeed = lifeNeed,
         monthAvailable = monthAvailable,
@@ -1404,23 +1376,6 @@ internal fun spendableOn(snapshot: FinanceSnapshot?, profile: Profile?, day: Dat
         shortAccounts = emptyList(),
         byCard = if (day == snapshot.asOf) snapshot.cardBudgetLeft else Kop(0),
     )
-}
-
-private fun fatPeriodsOf(snapshot: FinanceSnapshot, profile: Profile, from: Date): List<Pair<Date, Long>> {
-    val out = ArrayList<Pair<Date, Long>>()
-    for (month in snapshot.months) {
-        if (month.ym < from.ym) continue
-        val entries = snapshot.calendar.ofMonth(month.ym)
-        for (part in month.parts) {
-            if (part.end < from) continue
-            val income = entries.filter { it.isIncome && it.date in part.start..part.end }.sumOf { it.amount.v }
-            val obligations = entries.filter { it.isPayment && it.date in part.start..part.end }.sumOf { -it.amount.v }
-            val coveredSpend = minOf(part.purchase.v, part.allotted.v)
-            val surplus = income - obligations - part.allotted.v + coveredSpend
-            out += part.end to surplus
-        }
-    }
-    return out
 }
 
 /** Строка результата сверки для экрана «Остатки сверены». */

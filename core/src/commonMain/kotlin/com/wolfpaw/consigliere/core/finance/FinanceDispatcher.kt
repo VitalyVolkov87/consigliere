@@ -482,12 +482,13 @@ object FinanceDispatcher {
         plan: FinanceDispatchPlan,
         transfers: List<FinanceTransfer>,
     ): List<FinanceNeedPoint> {
+        val moves = movesFor(account, plan, transfers)
         val protection = if (account.reserve.v > 0L) {
-            mapOf(plan.asOf to account.reserve)
+            (moves.map { it.date } + plan.asOf).associateWith { account.reserve }
         } else {
             emptyMap()
         }
-        return FinanceFunding.need(account.opening, movesFor(account, plan, transfers), protection)
+        return FinanceFunding.need(account.opening, moves, protection)
     }
 
     private fun allPoints(

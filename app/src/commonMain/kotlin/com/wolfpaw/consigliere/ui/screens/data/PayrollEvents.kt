@@ -235,7 +235,7 @@ internal fun PayrollEventSheet(state: AppState, job: Job, ym: YearMonth, editor:
                         if (old == new) null else pay.date to (dateText(pay.date) + "   " +
                             rubAmount(old) + " → " + rubAmount(new))
                     }.sortedBy { it.first }.map { it.second }.let { rows ->
-                        rows.take(6) + if (rows.size > 6) listOf("Ещё выплат с изменениями — " + (rows.size - 6))
+                        rows.take(6) + if (rows.size > 6) listOf("Другие изменившиеся выплаты, всего " + (rows.size - 6))
                         else emptyList()
                     }.ifEmpty { listOf("В пределах прогноза выплаты не изменились.") }
                 }

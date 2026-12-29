@@ -128,7 +128,7 @@ object FinanceWorking {
         parts: List<FinanceWorkingPart>,
         thresholdBp: Int = DEFAULT_THRESHOLD_BP,
         monthlyMin: Kop = Kop(0),
-        nearestFirst: Boolean = false,
+        monthlyCap: Kop? = null,
     ): FinanceWorkingResult {
         require(thresholdBp in 0..10_000) { "порог перерасхода должен быть в базисных пунктах 0..10000" }
         val n = parts.size
@@ -163,7 +163,7 @@ object FinanceWorking {
             var need = -rem[i]
             rem[i] = 0L
             val threshold = mulDiv(maxOf(0L, parts[i].allotted.v), thresholdBp.toLong(), 10_000L)
-            if (nearestFirst || need <= threshold) {
+            if (need <= threshold) {
                 // Малый: ближайшие доступные части после перерасходованной, по календарю.
                 for (j in i + 1 until n) {
                     if (need == 0L) break
@@ -181,6 +181,13 @@ object FinanceWorking {
             }
         }
 
+        // Закрытые доли нужны для истории, но их сумма не создаёт новый ресурс.
+        val total = parts.sumOf { it.allotted.v }
+        val reduction = (total - (monthlyCap?.v ?: total)).coerceAtLeast(0L)
+        if (reduction > 0L) {
+            sum -= reduction
+            absorbByDays(reduction, rem, days)
+        }
         val left = maxOf(0L, sum)
         val over = maxOf(0L, -sum)
         val placed = rem.sum()
@@ -197,7 +204,7 @@ object FinanceWorking {
                 threshold = Kop(mulDiv(maxOf(0L, p.allotted.v), thresholdBp.toLong(), 10_000L)),
             )
         }
-        val plannedLeft = parts.sumOf { it.allotted.v } - parts.sumOf { it.purchase.v }
+        val plannedLeft = total - reduction - parts.sumOf { it.purchase.v }
         return FinanceWorkingResult(
             parts = resultParts,
             remainder = Kop(sum),

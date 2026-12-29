@@ -172,7 +172,7 @@ internal fun profileCreditCards(
 
         val card = a.card
         if (card == null) {
-            gap(FinanceGapCode.ACCOUNT_OUT_OF_SLICE, "счёт $key: вид CREDIT_CARD без условий карты")
+            gap(FinanceGapCode.ACCOUNT_OUT_OF_SLICE, "Карта «${a.name}» без условий карты. Откройте Данные, затем Счета и укажите условия банка.")
             continue
         }
         if (a.currency != "RUB") bad("валюта ${a.currency} вне среза")
@@ -190,7 +190,11 @@ internal fun profileCreditCards(
         }
         if (card.statements.any { it.remaining.v < 0L || it.checked > it.due } ||
             card.statements.distinctBy { it.due.ym }.size != card.statements.size) bad("проверьте сроки и суммы выписок")
-        if (card.lines.isNotEmpty() || card.linesAt != null) bad("строки банка и выписка вне среза")
+        val at = card.linesAt ?: profile.startDate
+        if (card.lines.any { it.amount.v < 0 || it.until < at } ||
+            card.lines.filter { it.min }.groupBy { it.until.ym }.any { (_, lines) ->
+                lines.distinctBy { it.until }.size > 1
+            }) bad("строки банка: проверьте остаток, дату и срок обязательного платежа")
         if (card.cashRateBp.v < 0 || card.cashCommissionBp.v < 0 || card.cashCommissionMin.v < 0L) {
             bad("отрицательные условия снятия")
         }
@@ -315,7 +319,16 @@ internal fun profileCreditCards(
 
     for (a in cardAccounts) {
         if (a.id.v !in valid) continue
-        val card = a.card ?: continue
+        val terms = a.card ?: continue
+        val checked = terms.linesAt ?: profile.startDate
+        val bills = terms.lines.filter { it.min && it.until >= profile.startDate }
+            .groupBy { it.until }.map { (date, lines) ->
+                com.wolfpaw.consigliere.core.model.CardStatement(checked, date, Kop(lines.sumOf { it.amount.v }))
+            }.filterNot { bill -> terms.statements.any { it.due.ym == bill.due.ym } }
+        val card = terms.copy(statements = terms.statements + bills)
+        val deadlines = card.lines.filter { !it.min && it.until >= profile.startDate && it.amount.v > 0L }
+            .sortedBy { it.until }
+        val lineDate = maxOf(checked, profile.startDate, planStart.first)
         val key = a.id.v
         val termsVersions = cardTermsVersions(a, card, planStart.first)
         val initialOwn = if (singleAccount) profile.startMoney else a.balance
@@ -436,6 +449,7 @@ internal fun profileCreditCards(
             .sortedBy { it.date }
         val boundarySet = HashSet<Date>()
         boundarySet += planStart.first
+        if (deadlines.isNotEmpty()) boundarySet += lineDate
         // Дата просмотра не является движением. Если её добавить в расчёт графика,
         // ставка округлится дважды и одно открытие приложения изменит будущий платёж.
         val viewAt = asOf.plusDays(1L)
@@ -604,6 +618,28 @@ internal fun profileCreditCards(
                         },
                     )
                 }
+            }
+            // Банк уточняет срок уже учтённого долга. Не создаём долг по строкам повторно.
+            if (boundary == lineDate && deadlines.isNotEmpty()) {
+                val eligible = state.groups.filter { it.kind == FinanceCreditDebtKind.PURCHASE ||
+                    it.kind == FinanceCreditDebtKind.OTHER || it.kind == FinanceCreditDebtKind.ADJUSTMENT }
+                val rebuilt = state.groups.filterNot { it in eligible }.toMutableList()
+                var next = (state.groups.maxOfOrNull { it.id } ?: 0L) + 1
+                var index = 0
+                var rest = deadlines.first().amount.v
+                for (group in eligible.sortedBy { it.formedOn }) {
+                    var left = group.principal.v
+                    while (left > 0 && index < deadlines.size) {
+                        val take = minOf(left, rest)
+                        rebuilt += group.copy(id = next++, principal = Kop(take),
+                            kind = FinanceCreditDebtKind.PURCHASE, graceEligible = true, dueOn = deadlines[index].until)
+                        left -= take
+                        rest -= take
+                        if (rest == 0L) rest = deadlines.getOrNull(++index)?.amount?.v ?: 0L
+                    }
+                    if (left > 0L) rebuilt += group.copy(principal = Kop(left))
+                }
+                state = state.copy(groups = rebuilt)
             }
             // Граница это конец предыдущего дня / начало этого дня: состояние на границу
             // запоминается до операций этого дня. Операции дня применяются сразу после

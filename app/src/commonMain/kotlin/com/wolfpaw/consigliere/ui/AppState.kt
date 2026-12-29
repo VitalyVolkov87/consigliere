@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui
 
+import com.wolfpaw.consigliere.core.finance.withNewClosures
 import com.wolfpaw.consigliere.ui.screens.money.PostingTarget
 import com.wolfpaw.consigliere.ui.screens.money.togglePosting
 import com.wolfpaw.consigliere.ui.screens.money.withPostings
@@ -787,8 +788,8 @@ class AppState(
         val p = profile ?: return
         val fresh = if (computedFor != null && computedFor != p) pendingClosedPartsNow() else parts
         if (fresh.isEmpty()) return
-        val completed = fresh.filter { it.end.ym < asOf.ym }.map { it.start.ym }.toSet()
-        update(p.copy(closedParts = p.closedParts.filterNot { it.start.ym in completed } + fresh))
+        val next = p.withNewClosures(fresh)
+        if (next !== p) update(next)
     }
 
     /** Перечитать профиль с диска: нужно после импорта файла. */

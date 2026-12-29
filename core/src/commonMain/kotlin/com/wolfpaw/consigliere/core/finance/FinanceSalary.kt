@@ -131,7 +131,7 @@ internal fun ndflTax(ytd: Long, amount: Long, scale: List<Pair<Long, Int>>): Lon
 /** Условие работы на дату: последнее с `from` не позже даты, до первой записи действует первая. */
 /** Выплата состоит только из дневной ставки за целое число дней и НДФЛ.
  * Копейки дневной ставки и целые рубли налога дают дополнительную проверку.
- * Несколько решений или прочие удержания — оставляем исходный прогноз. */
+ * Несколько решений или прочие удержания, оставляем исходный прогноз. */
 internal fun leaveGrossFromDeposit(base: Long, net: Long, days: Int): Long? {
     if (net !in 1..10000000000L || days <= 0) return null
     var due = 0L
@@ -456,7 +456,7 @@ private fun vacationGrossOf(
  * Чистый генератор доходов от работы из [Profile] по правилам, проверенным старым payroll,
  * но без его вызовов.
  *
- * В срезе одна работа (несколько работ дают gap): пятидневка или шестидневка без почасовой
+ * Расчёт ведётся независимо для каждой работы: пятидневка или шестидневка без почасовой
  * оплаты, смена графика берётся на первое число месяца; приём и увольнение [Job.endedOn] могут
  * быть внутри окна. Отпуск без сохранения [Job.unpaid] уменьшает отработанные дни
  * оклада и аванса за дни 1-15 так же, как отпуск, но не оплачивается и не даёт выплаты; если все
@@ -516,7 +516,23 @@ internal fun profileWorkIncome(
         gaps += FinanceGap(code = FinanceGapCode.JOB_OUT_OF_SLICE, blocking = true, detail = detail)
     }
 
-    if (profile.jobs.size > 1) gap("несколько работ: в срезе одна работа, ${profile.jobs.size} пока не поддержаны")
+    if (profile.jobs.size > 1) {
+        if (profile.jobs.distinctBy { it.id }.size != profile.jobs.size) {
+            gap("Две работы имеют одинаковый идентификатор. Проверьте список работ.")
+            return FinanceProfileWork(gaps = gaps)
+        }
+        val jobs = profile.jobs.map { job ->
+            profileWorkIncome(profile.copy(jobs = listOf(job)), planStart, calcLast, asOf)
+        }
+        val errors = jobs.flatMap { it.gaps }
+        if (errors.isNotEmpty()) return FinanceProfileWork(gaps = errors)
+        return FinanceProfileWork(
+            entries = jobs.flatMap { it.entries }.sortedBy { it.date },
+            operations = jobs.flatMap { it.operations }.sortedBy { it.date },
+            payments = jobs.flatMap { it.payments }.sortedBy { it.date },
+            payslips = jobs.flatMap { it.payslips }.sortedBy { it.ym },
+        )
+    }
     val job = profile.jobs.first()
     val key = job.id.v
     val slipStart = planStart.prev()
@@ -687,8 +703,8 @@ internal fun profileWorkIncome(
                 name = current.name,
                 payDate = payDate,
                 fixed = current.fixed,
-                districtBp = active.districtBp.v,
-                northBp = active.northBp.v,
+                districtBp = if (current.withCoefficients && !current.coefficientsWithSalary) active.districtBp.v else 0,
+                northBp = if (current.withCoefficients && !current.coefficientsWithSalary) active.northBp.v else 0,
                 shiftPayday = active.shiftPayday,
             )
             val shifted = if (active.shiftPayday) shift(payDate) else payDate
@@ -1389,6 +1405,15 @@ private fun accrueWorkMonth(
     }
     for ((name, amount) in bonusLines) {
         if (amount != 0L) lines += FinanceCalendarPayLine("Премия «$name»", Kop(amount), FinanceCalendarPayCode.BONUS)
+    }
+    // Отдельное зачисление не меняет аванс. Надбавки входят в расчёт за месяц один раз.
+    for (term in job.terms) for (b in term.bonuses) {
+        val date = b.payDate ?: continue
+        if (date.ym != ym || !b.guaranteed || !b.withCoefficients || !b.coefficientsWithSalary ||
+            term != termOn(job.terms, date) || job.startedAt?.let { date < it } == true ||
+            job.endedOn?.let { date > it } == true) continue
+        district += pctOf(b.fixed.v, term.districtBp.v)
+        north += pctOf(b.fixed.v, term.northBp.v)
     }
     if (district != 0L) lines += FinanceCalendarPayLine("Районный коэффициент", Kop(district), FinanceCalendarPayCode.DISTRICT)
     if (north != 0L) lines += FinanceCalendarPayLine("Северная надбавка", Kop(north), FinanceCalendarPayCode.NORTH)

@@ -248,7 +248,7 @@ internal fun PlanJournal(state: AppState, profile: Profile, forecast: FinanceSna
                                 if (historyOpen) {
                                     history.groupBy { it.start.ym }.entries.sortedByDescending { it.key }.forEach { (key, parts) ->
                                         JournalLine(monthTitle(key.m) + " " + key.y + " · закрытый бюджет",
-                                            Kop(parts.sumOf { it.allotted.v }))
+                                            parts.firstNotNullOfOrNull { it.monthCap } ?: Kop(parts.sumOf { it.allotted.v }))
                                     }
                                     if (base.checks.isNotEmpty()) KitTitle("Сверки и поправки")
                                     base.checks.asReversed().forEach { check ->

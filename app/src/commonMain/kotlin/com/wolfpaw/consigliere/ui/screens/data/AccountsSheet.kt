@@ -291,6 +291,7 @@ internal fun AccountForm(
     var kind by remember { mutableStateOf(startKind) }
     var savings by remember { mutableStateOf(account?.savings ?: initialSavings) }
     var currency by remember { mutableStateOf(account?.currency ?: Currencies.rub.code) }
+    var reserve by remember { mutableStateOf(account?.reserve?.takeIf { it.v > 0 }?.let { rubText(it) }.orEmpty()) }
     var balance by remember { mutableStateOf(account?.balance?.let { rubText(it) } ?: "") }
     var openedText by remember { mutableStateOf(dateText(account?.openedOn ?: state.asOf)) }
     var savedRate by remember { mutableStateOf(account?.rateBp?.let { com.wolfpaw.consigliere.ui.screens.money.bpText(it) } ?: "0") }
@@ -376,6 +377,12 @@ internal fun AccountForm(
                 return null
             }
         }
+        val protected = if (kind == Account.Kind.CREDIT_CARD || savings || !isRouble(currency) || reserve.isBlank())
+            Kop(0) else parseRubText(reserve)
+        if (protected == null || protected.v < 0L) {
+            error = "Укажите неотрицательный остаток для переводов"
+            return null
+        }
         val bal = parseRubText(balance) ?: Kop(0)
         val opened = parseDateText(openedText)
         if (opened == null) {
@@ -423,6 +430,7 @@ internal fun AccountForm(
             balance = bal,
             rateBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(savedRate) ?: Bp(0),
             savings = savings,
+            reserve = protected,
             debt = if (credit) d else Kop(0),
             limit = if (credit) lim else Kop(0),
             card = terms,
@@ -494,6 +502,10 @@ internal fun AccountForm(
                     expanded = section == "bill", onClick = { toggle("bill") })
                 if (section == "bill") StatementFields(statement)
             } else {
+                if (!savings && isRouble(currency)) {
+                    Field("Оставлять при переводах, ₽", reserve, "account-reserve") { reserve = it }
+                    KitLabel("Эту сумму приложение не предложит перевести на другие счета.")
+                }
                 Field("Остаток своих денег", balance, "account-balance") { balance = it }
                 Field("Ставка на остаток, % годовых", savedRate, "account-rate") { savedRate = it }
             }

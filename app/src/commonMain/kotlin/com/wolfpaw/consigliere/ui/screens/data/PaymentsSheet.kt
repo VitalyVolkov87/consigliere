@@ -50,7 +50,7 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
     val model = paymentsSheetModel(snapshot, selected)
     var editing by remember { mutableStateOf<String?>(null) }
     var choose by remember { mutableStateOf(false) }
-    var travel by remember { mutableStateOf(false) }
+    var travel by remember { mutableStateOf<JobId?>(null) }
     var editor by remember { mutableStateOf<Pair<JobId, PayEditor>?>(null) }
     val active = editor
     val currentJob = profile.jobs.firstOrNull { it.id == active?.first }
@@ -58,16 +58,15 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
         PayrollEventSheet(state, currentJob, selected, active.second) { editor = null }
         return
     }
-    val jobForTravel = profile.jobs.singleOrNull()
-    if (travel && jobForTravel != null) {
-        TravelSheet(state, jobForTravel, selected) { travel = false }
+    val travelJob = profile.jobs.firstOrNull { it.id == travel }
+    if (travelJob != null) {
+        TravelSheet(state, travelJob, selected) { travel = null }
         return
     }
     val months = (model?.months.orEmpty().map { it.ym } + profile.payslipFacts.map { it.ym } +
-        jobForTravel?.travel.orEmpty().map { it.ym } +
+        profile.jobs.flatMap { it.travel }.map { it.ym } +
         generateSequence(snapshot.asOf.ym) { it.next() }.take(13).toList()).distinct().sortedDescending()
     val shown = model?.months?.firstOrNull { it.ym == selected }
-    val document = profile.payslipFacts.firstOrNull { it.ym == selected }
     val current = slip
     if (current != null) {
         PayslipSheet(state, current.first, current.second) { slip = null }
@@ -99,32 +98,30 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
         for (job in profile.jobs) {
             if (profile.jobs.size > 1) KitTitle(job.name)
             PayrollEvents(job, selected) { editor = job.id to it }
-        }
-        if (jobForTravel != null) {
-            val allowance = jobForTravel.travel.singleOrNull { it.ym == selected }
-            val extra = jobForTravel.sheets.firstOrNull { it.ym == selected }?.taxableExtra
+            val allowance = job.travel.singleOrNull { it.ym == selected }
+            val extra = job.sheets.firstOrNull { it.ym == selected }?.taxableExtra
             KitRow("Суточные", Modifier.testTag("pay-travel"),
                 value = when {
                     allowance != null -> rubAmount(allowance.total)
                     extra != null && extra.v > 0L -> "Сверх нормы " + rubAmount(extra)
                     else -> "Россия и зарубежье"
-                }, onClick = { travel = true })
-        }
-        if (document != null) {
-            KitCard {
-                KitLabel("По листку за " + monthTitle(selected.m).lowercase())
-                KitTitle(rubAmount(document.gross))
-                KitLabel("Начислено до удержаний · НДФЛ " + rubAmount(document.ndfl))
-                KitRow("Поступления по листку", value = rubAmount(Kop(document.payments.sumOf { it.amount.v })))
-                KitButton("Проверить статьи", Modifier.testTag("open-pay-audit"), fullWidth = true) {
-                    slip = document.job to selected
+                }, onClick = { travel = job.id })
+            val document = profile.payslipFacts.firstOrNull { it.ym == selected && it.job == job.id }
+            if (document != null) {
+                KitCard {
+                    KitLabel("По листку за " + monthTitle(selected.m).lowercase())
+                    KitTitle(rubAmount(document.gross))
+                    KitLabel("Начислено до удержаний · НДФЛ " + rubAmount(document.ndfl))
+                    KitRow("Поступления по листку", value = rubAmount(Kop(document.payments.sumOf { it.amount.v })))
+                    KitButton("Проверить статьи", Modifier.testTag("open-pay-audit"), fullWidth = true) {
+                        slip = document.job to selected
+                    }
                 }
-            }
-        } else {
-            val job = profile.jobs.firstOrNull()
-            if (job != null && snapshot.payslips.any { it.ym == selected }) KitCard {
-                KitLabel("Расчётный листок за этот месяц ещё не загружен.")
-                KitRow("Посмотреть начисления", value = "Прогноз", onClick = { slip = job.id to selected })
+            } else {
+                if (snapshot.payslips.any { it.ym == selected && it.jobId == job.id.v }) KitCard {
+                    KitLabel("Расчётный листок за этот месяц ещё не загружен.")
+                    KitRow("Посмотреть начисления", value = "Прогноз", onClick = { slip = job.id to selected })
+                }
             }
         }
         if (model == null) KitEmpty("Расчёт неполный. Проверьте данные профиля.")
@@ -178,7 +175,7 @@ fun PaymentsSheet(state: AppState, onClose: () -> Unit) {
                 }
             }
             KitLabel("Всего в журнале за месяц · " + rubAmount(shown.total))
-        } else if (document == null) KitEmpty("В этом месяце пока нет поступлений.")
+        } else if (profile.payslipFacts.none { it.ym == selected }) KitEmpty("В этом месяце пока нет поступлений.")
         model?.vacations.orEmpty().filter { it.date.ym == selected }.forEach { v ->
             KitCard {
                 KitTitle("Отпуск с " + shortDateText(v.start))

@@ -75,6 +75,8 @@ data class Account(
      * Имя, банк и цвет истории не имеют: они только подписывают счёт.
      */
     val changes: List<AccountChange> = emptyList(),
+    /** Неснижаемый остаток для автоматических предложений переводов. */
+    val reserve: Kop = Kop(0),
 ) {
     /**
      * Вид счёта. Наличные, расчётный счёт, вклад, дебетовая карта, кредитная карта, кошелёк, брокерский счёт.
@@ -363,6 +365,8 @@ data class Bonus(
     val withCoefficients: Boolean = true,
     /** Приходит отдельной выплатой в эту дату; null - вместе с зарплатой. */
     val payDate: Date? = null,
+    /** Работодатель перечисляет саму премию отдельно, а надбавки с зарплатой. */
+    val coefficientsWithSalary: Boolean = false,
 )
 
 /** Условия работы с даты [from]. Меняются только новой записью: прошлое не переписывается. */
@@ -615,7 +619,11 @@ data class JournalTarget(val ym: YearMonth, val amount: Kop) {
 }
 
 @Serializable
-data class ClosedPart(val start: Date, val end: Date, val allotted: Kop, val closedAt: Date)
+data class ClosedPart(
+    val start: Date, val end: Date, val allotted: Kop, val closedAt: Date,
+    /** Заполняется при фиксации последнего периода. Сумма старых долей может быть выше предела. */
+    val monthCap: Kop? = null,
+)
 
 /** Изменение главного числа: было, стало и причина (решение владельца 17.12, `B-609`). */
 @Serializable
@@ -1838,28 +1846,17 @@ fun Profile.cashAccountId(): AccountId =
  * первый остаток даст сверка). Если позже, остатки и деньги на начало сохраняются.
  */
 /**
- * Чистка старых снимков частей (решение владельца 17.12, `B-616`): в прошлых месяцах периодов больше
- * нет (B-601), поэтому снимки частей прошлых месяцев кроме одного на весь месяц отбрасываются.
- * Снимки текущего и будущих месяцев остаются: по ним считается закрытая часть своего месяца.
- * Повторы по дате начала заменяются последней записью, порядок по возрастанию даты.
+ * Смена месяца не удаляет снимки. В старом файле могут одновременно лежать общий
+ * итог и подробные части. Детализация важнее, итог не дублирует те же дни.
  */
+@Suppress("UNUSED_PARAMETER")
 fun Profile.cleanClosedParts(today: Date): Profile {
-    if (closedParts.isEmpty()) return this
-    val kept = closedParts
-        .filter { c ->
-            if (c.end < c.start || c.start < startDate) return@filter false
-            val ym = c.start.ym
-            if (ym < today.ym) {
-                val from = if (ym == startMonth) startDate else ym.first
-                c.start == from && c.end == ym.last
-            } else {
-                true
-            }
-        }
-        .sortedBy { it.start }
-        .associateBy { it.start }
-        .values
-        .toList()
+    val kept = closedParts.filter { it.start >= startDate && it.end >= it.start && it.start.ym == it.end.ym }
+        .groupBy { it.start.ym }.flatMap { (ym, parts) ->
+            val from = maxOf(startDate, ym.first)
+            val detail = parts.filterNot { it.start == from && it.end == ym.last }
+            detail.ifEmpty { parts }.associateBy { it.start }.values
+        }.sortedBy { it.start }
     return if (kept == closedParts) this else copy(closedParts = kept)
 }
 

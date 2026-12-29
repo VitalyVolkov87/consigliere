@@ -47,7 +47,7 @@ object FinanceMigration {
         val payslipFacts: Int = 0,
         /** Отдельные выплаты внутри фактов листков. */
         val payslipPayments: Int = 0,
-        /** Закрытые части месяцев; при записи старые снимки прошлых месяцев чистящий кодек отбрасывает. */
+        /** Закрытые части месяцев; при записи исключаются повторы и записи до начала расчёта. */
         val closedParts: Int = 0,
         val ops: Int = 0,
         val oneOffs: Int = 0,
@@ -170,7 +170,7 @@ object FinanceMigration {
         differences += "схема: $version → $TARGET_SCHEMA"
         if (sourceProfile.closedParts != targetProfile.closedParts) {
             differences += "снимки закрытых частей: ${sourceProfile.closedParts.size} → ${targetProfile.closedParts.size} " +
-                "(старые снимки прошлых месяцев отброшены правилом записи; остатки и операции не меняются)"
+                "(убраны повторы и записи до начала расчёта; остатки и операции не меняются)"
         }
         var problem: String? = null
         // Всё, кроме снимков частей, обязано совпасть поле в поле: порядок, даты, версии условий, настройки.

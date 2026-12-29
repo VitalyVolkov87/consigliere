@@ -134,7 +134,7 @@ object FinanceBalance {
          * ниже этой суммы, а открытые части получают только остаток (или ноль). Без записей
          * поведение прежнее: предел равен ёмкости.
          */
-        capFloorByMonth: Map<YearMonth, Kop> = emptyMap(),
+        frozenCaps: Map<YearMonth, Kop> = emptyMap(),
         /**
          * История выбора выравнивания ([AlignTerm], по возрастанию даты). Последняя запись не
          * позже месяца решает его судьбу: `false` ведёт месяц по ТЗ 7.3 (L = max(0, X - Z),
@@ -154,7 +154,7 @@ object FinanceBalance {
         routedByMonth: Map<YearMonth, Kop> = emptyMap(),
         cashReserves: List<FinanceMove> = emptyList(),
     ): List<FinanceMonthRow> = FinanceJournal.walkMonths(
-        moves, startMonth, opening, spentByMonth, buysByMonth, span, months, capFloorByMonth,
+        moves, startMonth, opening, spentByMonth, buysByMonth, span, months, frozenCaps,
         alignment, levelByMonth, financedByMonth, routedByMonth, cashReserves,
     )
 

@@ -127,7 +127,7 @@ fun PlanScreen(state: AppState) {
         earliest >= current -> "Учёт начался в текущем месяце. Прошлых месяцев нет."
         loadedFrom > earliest -> "Загружаю прошлые месяцы · " + planShift(loadedFrom, current) +
             " из " + planShift(earliest, current)
-        skipped > 0 -> "Не удалось восстановить месяцев — " + skipped
+        skipped > 0 -> "Пропущено месяцев из-за ошибок расчёта · " + skipped
         else -> null
     }
     val plan = remember(all, history, includeHistory, horizon, state.monthShift) {

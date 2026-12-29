@@ -85,6 +85,11 @@ class FinanceEngine private constructor(
 ) {
     constructor(window: FinanceWindow = FinanceWindow()) : this(window, Kop(0))
 
+    internal fun history(profile: Profile, day: Date, limit: Kop?): FinanceSnapshot {
+        val fixed = if (limit == null) emptyMap() else mapOf(day.ym to limit)
+        return FinanceEngine(window, Kop(0), fixed).calculate(profile, day)
+    }
+
     /**
      * Единственная дверь. Дата и профиль снаружи; время, файлы и сеть не читаются.
      *
@@ -97,12 +102,12 @@ class FinanceEngine private constructor(
         }
         val monthsToClose = mutableListOf<ClosedPart>()
         val prior = unreportedBudget(profile, asOf, monthsToClose)
-        val calculated = FinanceEngine(window, prior).calculateWindow(profile, asOf)
+        val calculated = FinanceEngine(window, prior, historicalLimits).calculateWindow(profile, asOf)
         val snapshot = if (calculated.blocked || monthsToClose.isEmpty()) calculated
             else calculated.copy(priorClosed = monthsToClose.toList())
         if (snapshot.blocked || window.months >= 13) return snapshot
         // У короткой выдачи тот же контрольный календарь, включая покупки за её краем.
-        val horizon = FinanceEngine(FinanceWindow(13, window.span), prior).calculateWindow(profile, asOf)
+        val horizon = FinanceEngine(FinanceWindow(13, window.span), prior, historicalLimits).calculateWindow(profile, asOf)
         return snapshot.copy(availability = horizon.availability)
     }
 
@@ -118,8 +123,16 @@ class FinanceEngine private constructor(
         val last = profile.observations.map { it.forLedger() }.filter { it.date <= asOf.ym.first && it.account in ids }
             .groupBy { it.date }.filterValues { batch -> batch.map { it.account }.distinct().size == ids.size }
             .keys.maxOrNull()
-        if (last != null && last >= through) return Kop(0)
-        val anchor = if (last != null && last == last.ym.last) last.ym.next() else last?.ym ?: profile.startMonth
+        // Полная сверка заменяет денежную оценку. Она не завершает запись истории.
+        val settledThrough = last != null && last >= through
+        val anchor = when {
+            settledThrough -> through.ym
+            last == null -> profile.startMonth
+            last == last.ym.last && profile.closedParts.none { it.start.ym == last.ym } -> last.ym.next()
+            else -> last.ym
+        }
+        if (settledThrough && completedMonthCap(profile, anchor,
+                profile.closedParts.filter { it.start.ym == anchor }) != null) return Kop(0)
         val count = (asOf.y - anchor.y) * 12 + asOf.m - anchor.m
         if (count !in 1..240) return Kop(0)
         val cutoff = anchor.last
@@ -128,19 +141,32 @@ class FinanceEngine private constructor(
             closedParts = profile.closedParts.filter { it.end < cutoff },
             ops = profile.ops.filter { it.date <= cutoff || it.recordedAt <= cutoff },
         )
-        val locked = profile.closedParts.filter { it.start == maxOf(profile.startDate, it.start.ym.first) &&
-            it.end == it.start.ym.last && it.end <= through }.associate { it.start.ym to it.allotted }
+        val frozen = profile.closedParts.groupBy { it.start.ym }
+        val locked = frozen.mapNotNull { (ym, parts) ->
+            if (ym.last > through) null else completedMonthCap(profile, ym, parts)?.let { ym to it }
+        }.toMap()
         val old = FinanceEngine(FinanceWindow(count, window.span), Kop(0), locked).calculateWindow(before, cutoff)
         if (old.blocked) return Kop(0)
-        val frozen = profile.closedParts.groupBy { it.start.ym }
         var previous = 0L
         for (m in old.months) {
-            if (last == m.ym.last) continue
             val closed = frozen[m.ym].orEmpty()
-            val start = maxOf(profile.startDate, m.ym.first)
-            val full = closed.singleOrNull { it.start == start && it.end == m.ym.last }
-            val limit = full?.allotted?.v ?: m.row.cap.v
-            if (full == null) pending += ClosedPart(start, m.ym.last, Kop(limit), asOf)
+            val limit = locked[m.ym]?.v ?: m.row.cap.v
+            if (m.ym !in locked) {
+                val plans = financePartPlans(m.ym, closed, profile).filter { it.allotted == null }
+                val open = plans.map { part ->
+                    FinanceOpenPart((part.end.epochDay - part.start.epochDay + 1).toInt(),
+                        Kop(m.plannedSpends.filter { it.date in part.start..part.end }.sumOf { it.amount.v }))
+                }
+                val portions = FinanceParts.allocate(Kop(limit), closed.map { it.allotted }, open,
+                    profile.minFreeOn(m.ym) ?: Kop(0), m.ym.days)
+                for ((i, part) in plans.withIndex()) {
+                    if (closed.none { it.start <= part.end && it.end >= part.start }) {
+                        pending += ClosedPart(part.start, part.end, portions[i].allotted, asOf,
+                            if (part.end == m.ym.last) Kop(limit) else null)
+                    }
+                }
+            }
+            if (last != null && last >= m.ym.last) continue
             val later = profile.ops.filter { it.date.ym == m.ym && it.date > cutoff && it.recordedAt > cutoff }
                 .sumOf { if (it.kind == com.wolfpaw.consigliere.core.model.OpKind.SPEND) -it.amount.v else 0L }
             previous += (limit - m.row.used.v - later).coerceAtLeast(0L)
@@ -148,7 +174,11 @@ class FinanceEngine private constructor(
         return Kop(previous)
     }
 
-    private fun calculateWindow(source: Profile, asOf: Date): FinanceSnapshot {
+    private fun calculateWindow(input: Profile, asOf: Date): FinanceSnapshot {
+        val source = input.rubleWindow(asOf) ?: return blockedSnapshot(asOf, listOf(FinanceGap(
+            if (input.accounts.any { it.currency != "RUB" && it.kind == com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD })
+                FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE else FinanceGapCode.ACCOUNT_OUT_OF_SLICE,
+            detail = "Проверьте счёт и курс на дату расчёта. Неизвестная валюта, смена валюты или валютный кредит не поддерживаются.")))
         // Будущие назначения за границей расчёта остаются в профиле. Длинный план их увидит.
         val profile = if (window.months !in 1..240 || window.span !in 1..240) source else {
             val end = asOf.ym.shiftBy(window.calculationMonths - 1).last
@@ -393,9 +423,7 @@ class FinanceEngine private constructor(
             listOf(FinanceGap(FinanceGapCode.OPENING_UNKNOWN, detail = "нет остатка на конец дня $asOf")),
         )
 
-        // Закрытая часть месяца это снимок прошлого: её лимит заморожен и не отменяется ни
-        // ёмкостью, ни нехваткой. Жизнь месяца не ниже суммы закрытых частей (нижняя граница
-        // предела), а открытые части получают только остаток по дням.
+        // Лимиты закрытых частей сохраняются, но рабочий остаток ограничен ресурсом месяца.
         val completed = settled(profile, projection, asOf)
         val unverified = if (completed == null) priorEstimate else Kop(0)
         val closedByMonth = projection.closedPartsByMonth
@@ -450,7 +478,8 @@ class FinanceEngine private constructor(
                         purchase = Kop(purchase[i]),
                     )
                 },
-                nearestFirst = true,
+                thresholdBp = profile.overspendBp.v.coerceIn(0, 10000),
+                monthlyCap = row.cap,
                 monthlyMin = monthlyMin,
             )
             FinanceMonth(
@@ -600,7 +629,6 @@ class FinanceEngine private constructor(
         val covered = settled(profile, projection, asOf)?.second
         val spending = if (covered == null) projection.spentByMonth else projection.spentByMonth +
             (asOf.ym to Kop((projection.spentByMonth[asOf.ym]?.v ?: 0L) - covered))
-        val capFloors = projection.closedPartsByMonth.mapValues { (_, list) -> Kop(list.sumOf { it.allotted.v }) }
         return FinanceJournal.walkMonths(
             moves = projection.calendar.moves(),
             startMonth = asOf.ym,
@@ -612,9 +640,9 @@ class FinanceEngine private constructor(
             buysByMonth = projection.buysByMonth,
             span = window.span,
             months = window.months,
-            capFloorByMonth = capFloors + historicalLimits,
+            frozenCaps = historicalLimits,
             alignment = profile.alignTimeline(),
-            levelByMonth = financeLevels(profile, asOf.ym, window.months) + historicalLimits,
+            levelByMonth = financeLevels(profile, asOf.ym, window.months),
         )
     }
 

@@ -79,7 +79,7 @@ fun financeDispatchPlanFromSnapshot(
         FinanceAccount(
             id = FinanceAccountId(a.id.v),
             opening = opening.getValue(a.id.v),
-            reserve = Kop(0),
+            reserve = a.reserve,
             payments = payments[a.id.v].orEmpty(),
             incomes = incomes[a.id.v].orEmpty(),
         )

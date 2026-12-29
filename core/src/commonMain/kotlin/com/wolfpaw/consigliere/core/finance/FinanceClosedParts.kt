@@ -24,3 +24,27 @@ fun financePendingClosedParts(
         .distinctBy { it.start }
         .map { ClosedPart(start = it.start, end = it.end, allotted = it.allotted, closedAt = asOf) }
 }
+
+/** Полный месяц определяется непрерывным покрытием, в том числе несколькими снимками. */
+internal fun completedMonthCap(profile: Profile, month: com.wolfpaw.consigliere.core.YearMonth,
+    parts: List<ClosedPart>): com.wolfpaw.consigliere.core.Kop? {
+    var next = maxOf(month.first, profile.startDate)
+    for (part in parts.sortedBy { it.start }) {
+        if (part.start != next || part.end.ym != month || part.end < part.start || part.allotted.v < 0L) return null
+        next = part.end.plusDays(1)
+    }
+    if (next != month.next().first || parts.isEmpty()) return null
+    return parts.firstOrNull { it.end == month.last }?.monthCap?.takeIf { it.v >= 0L }
+        ?: com.wolfpaw.consigliere.core.Kop(parts.sumOf { it.allotted.v })
+}
+
+/** Запуск не может заменить записанный отрезок, даже если получил устаревшую подборку. */
+fun Profile.withNewClosures(incoming: List<ClosedPart>): Profile {
+    val result = closedParts.toMutableList()
+    for (part in incoming) {
+        if (part.start > part.end || part.start.ym != part.end.ym || part.allotted.v < 0L ||
+            part.start < startDate || part.end >= part.closedAt) continue
+        if (result.none { it.start <= part.end && part.start <= it.end }) result += part
+    }
+    return if (result.size == closedParts.size) this else copy(closedParts = result)
+}
