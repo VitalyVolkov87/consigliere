@@ -368,6 +368,9 @@ internal fun profileCreditCards(
         val deadlines = card.lines.filter { !it.min && it.until >= profile.startDate && it.amount.v > 0L }
             .sortedBy { it.until }
         val lineDate = maxOf(checked, profile.startDate, planStart.first)
+        // Сохранённая разбивка банка задаёт точку перехода. До неё воспроизводим
+        // прежнюю историю этой карты, чтобы не менять уже прошедшие платежи.
+        val graceAnchor = lineDate.takeIf { deadlines.isNotEmpty() }
         val key = a.id.v
         val termsVersions = cardTermsVersions(a, card, planStart.first)
         val initialOwn = if (singleAccount) profile.startMoney else a.balance
@@ -662,6 +665,18 @@ internal fun profileCreditCards(
                         break
                     }
                     state = reconciled.state
+                    // Только новый необъяснённый прирост. Повторная сверка не двигает
+                    // срок прежних покупок и не меняет снятия, комиссии и проценты.
+                    val deadline = cardPurchaseDeadline(card, boundary)
+                    if (diff > 0L && deadline != null && (graceAnchor == null || boundary >= graceAnchor)) {
+                        val added = state.groups.last()
+                        if (added.kind == FinanceCreditDebtKind.ADJUSTMENT) {
+                            state = state.copy(groups = state.groups.dropLast(1) + added.copy(
+                                kind = FinanceCreditDebtKind.PURCHASE, dueOn = deadline,
+                                graceEligible = true, estimatedGrace = true,
+                            ))
+                        }
+                    }
                 }
                 // Срез долга задаёт новую точку отсчёта: начисленные до него проценты
                 // входят в названный долг и больше не считаются отдельным процентом периода.
@@ -690,12 +705,23 @@ internal fun profileCreditCards(
                     while (left > 0 && index < deadlines.size) {
                         val take = minOf(left, rest)
                         rebuilt += group.copy(id = next++, principal = Kop(take),
-                            kind = FinanceCreditDebtKind.PURCHASE, graceEligible = true, dueOn = deadlines[index].until)
+                            kind = FinanceCreditDebtKind.PURCHASE, graceEligible = true,
+                            estimatedGrace = false, dueOn = deadlines[index].until)
                         left -= take
                         rest -= take
                         if (rest == 0L) rest = deadlines.getOrNull(++index)?.amount?.v ?: 0L
                     }
-                    if (left > 0L) rebuilt += group.copy(principal = Kop(left))
+                    if (left > 0L) {
+                        // В старой выписке известна лишь ближайшая льготная сумма.
+                        // Для остатка без дат покупок оцениваем срок на дату выписки.
+                        // Даты реальных покупок не переписываем.
+                        val fallback = cardPurchaseDeadline(card, checked)
+                        val unknown = group.estimatedGrace || group.kind == FinanceCreditDebtKind.ADJUSTMENT
+                        rebuilt += if (unknown && fallback != null) group.copy(
+                            principal = Kop(left), kind = FinanceCreditDebtKind.PURCHASE,
+                            graceEligible = true, estimatedGrace = true, dueOn = maxOf(fallback, deadlines.last().until)
+                        ) else group.copy(principal = Kop(left))
+                    }
                 }
                 state = state.copy(groups = rebuilt)
             }
@@ -707,17 +733,21 @@ internal fun profileCreditCards(
             for (due in dueAt[boundary].orEmpty()) {
                 val bank = statements[due.planDate.ym]
                 val from = bank?.checked ?: maxOf(planStart.first, statementFor(card, due.planDate))
-                // При сверке без выписки банк сообщает более свежую базу долга.
-                // Если уже было погашение, нельзя одновременно уменьшить базу и вычесть его.
-                val baseDay = if (bank != null || evs.any { it.kind == FinanceCardEventKind.PAYMENT && it.date in from..boundary })
-                    from else latestObservations.lastOrNull { it.date !in unchanged && it.date in from..boundary }?.date ?: from
+                // И тело, и проценты фиксируются на начало выписки. Пополнения
+                // после неё уменьшают остаток, новые начисления попадут в следующую.
+                val historical = graceAnchor != null && boundary < graceAnchor
+                val baseDay = if (historical && bank == null && evs.none {
+                        it.kind == FinanceCardEventKind.PAYMENT && it.date in from..boundary
+                    }) latestObservations.lastOrNull { it.date !in unchanged && it.date in from..boundary }?.date ?: from
+                    else from
                 val opening = stateAt[baseDay] ?: state
                 val principal = opening.groups.filter { it.kind != FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
-                val interest = state.groups.filter { it.kind == FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
+                val interest = (if (historical) state else opening).groups.filter { it.kind == FinanceCreditDebtKind.INTEREST }.sumOf { it.principal.v }
                 val debt = FinanceCredit.totalDebt(state).v
+                val termsDay = if (historical) boundary else baseDay
                 val estimate = if (principal == 0L) interest else
-                    minOf(principal, maxOf(card.minFixedOn(boundary).v,
-                        roundMulDiv(principal, card.minPctOn(boundary).v.toLong(), 10_000L))) + interest
+                    minOf(principal, maxOf(card.minFixedOn(termsDay).v,
+                        roundMulDiv(principal, card.minPctOn(termsDay).v.toLong(), 10_000L))) + interest
                 val requested = due.amount ?: bank?.remaining ?: Kop(estimate)
                 var credited = 0L
                 var planned = 0L

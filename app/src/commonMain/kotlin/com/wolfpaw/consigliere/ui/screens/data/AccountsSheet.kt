@@ -515,7 +515,7 @@ internal fun AccountForm(
                     Field("Не меньше, ₽", minFixed, "card-min-fixed") { minFixed = it }
                     Field("День выписки", statementDay, "card-statement-day") { statementDay = it }
                     Field("День платежа", minDay, "card-min-day") { minDay = it }
-                    KitLabel("Берём большее из доли и нижней границы, добавляем проценты и вычитаем обычные пополнения после выписки. Взнос из целей идёт отдельно.")
+                    KitLabel("Минимум считаем на дату выписки. Добавляем проценты, начисленные к этой дате, и вычитаем последующие пополнения. Взнос из целей идёт отдельно.")
                 }
                 KitRow("Льгота и проценты", expanded = section == "grace", onClick = { toggle("grace") })
                 if (section == "grace") {

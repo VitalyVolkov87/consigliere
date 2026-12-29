@@ -111,6 +111,8 @@ data class FinanceCreditGroup(
     val dueOn: Date? = null,
     val graceEligible: Boolean = false,
     val priority: Int? = null,
+    /** Срок покупки восстановлен по сверке, пока нет более точных данных. */
+    val estimatedGrace: Boolean = false,
 ) {
     init {
         require(id >= 0L) { "id группы не может быть отрицательным" }

@@ -93,8 +93,8 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
                     if (bill.basis != null) {
                         val terms = card.card ?: CardTerms()
                         KitLabel("На " + dateText(bill.since) + " долг без процентов " + rubText(requireNotNull(bill.basis)) +
-                            " ₽. Берём " + com.wolfpaw.consigliere.ui.screens.money.bpText(terms.minPctOn(bill.date)) +
-                            "%, минимум " + rubText(terms.minFixedOn(bill.date)) + " ₽ в пределах долга. Проценты " +
+                            " ₽. Берём " + com.wolfpaw.consigliere.ui.screens.money.bpText(terms.minPctOn(bill.since)) +
+                            "%, минимум " + rubText(terms.minFixedOn(bill.since)) + " ₽ в пределах долга. Проценты на дату выписки " +
                             rubText(bill.interest) + " ₽. Проверьте сумму в банке.")
                     }
                     if (bill.credited.v + bill.planned.v > 0) {
@@ -139,6 +139,9 @@ fun CardSheet(state: AppState, id: String, onClose: () -> Unit) {
                 if (next != null && next.date != model.minimumPlan?.date) {
                     KitRow("Пополнение в плане", Modifier.testTag("card-next-payment"),
                         value = dateText(next.date) + " · " + rubText(next.amount) + " ₽", wide = true)
+                }
+                if (snapshot?.cards?.firstOrNull { it.id == card.id }?.state?.groups?.any { it.estimatedGrace } == true) {
+                    KitLabel("Часть покупок известна только по сверке. Срок льготы для них приблизительный.")
                 }
                 model.graceDeadline?.let { due ->
                         KitRow(
