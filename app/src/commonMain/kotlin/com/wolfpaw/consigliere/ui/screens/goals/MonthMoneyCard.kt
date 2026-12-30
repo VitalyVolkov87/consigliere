@@ -212,6 +212,8 @@ internal fun contributionPlan(
     return pinnedProfile(profile, PinnedSide.GOALS, first, amount).copy(
         goalsFrom = first.takeIf { amount.v > 0L },
         growth = growth,
+        // Старая поправка бессрочна и иначе уменьшит даже новый взнос.
+        goalCuts = emptyList(),
         // Исключения из старого журнала не должны менять новый план. История остаётся.
         journalTargets = profile.journalTargets.filter { it.ym < now },
     )
@@ -277,6 +279,13 @@ private fun ContributionCard(
                 }
                 KitText(status, color = Kit.Green, size = KitType.Label, weight = FontWeight.SemiBold)
             }
+        }
+        if (profile.goalCuts.isNotEmpty()) {
+            val cut = profile.goalCutOn(start.coerceAtLeast(now))
+            if (cut.v > 0L && amount != null) {
+                KitLabel("На свободные траты перенесено " + rubText(cut) + " ₽ в месяц.", color = Kit.Warn)
+            }
+            KitLabel("При сохранении нового плана или отмене взносов прежние уменьшения будут сброшены.")
         }
         if (profile.journalTargets.any { it.ym >= now }) {
             KitLabel("В старом плане есть суммы по месяцам. При сохранении или отмене взносов они будут заменены.", color = Kit.Warn)

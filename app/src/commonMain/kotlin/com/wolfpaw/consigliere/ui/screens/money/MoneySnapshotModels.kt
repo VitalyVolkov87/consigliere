@@ -10,7 +10,6 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.finance.cardAllowances
 import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
-import com.wolfpaw.consigliere.core.divRound
 import com.wolfpaw.consigliere.core.finance.FinanceCardPayment
 import com.wolfpaw.consigliere.core.finance.FinanceCreditInterception
 import com.wolfpaw.consigliere.core.finance.FinanceCreditShortfall
@@ -1303,25 +1302,40 @@ internal fun closeSumOn(snapshot: FinanceSnapshot?, loanId: com.wolfpaw.consigli
 
 }
 
-/** Подбор суммы на цели, при которой жизнь месяца [ym] закрывается уровнем [level]. */
-internal fun goalCutToClose(ym: YearMonth, level: Kop, profile: Profile, asOf: Date): Kop {
-    val monthly = profile.goalMonthly.v
-    if (monthly <= 0L) return Kop(0)
-    fun capacity(cut: Kop): Long {
-        val test = profile.withGoalCut(ym, cut)
-        val snap = FinanceBook.calculate(test, asOf).full
-        return snap.months.firstOrNull { it.ym == ym }?.row?.cap?.v ?: 0L
+/** Остаток базового взноса, который ещё можно высвободить в выбранном месяце. */
+internal fun Profile.availableGoalCut(ym: YearMonth, asOf: Date): Long {
+    val monthly = goalsBudget?.v ?: return 0L
+    if (ym < asOf.ym || ym < (goalsFrom ?: asOf.ym) || journalTargets.any { it.ym == ym }) return 0L
+    return (monthly - goalCutOn(ym).v).coerceAtLeast(0L)
+}
+
+/** Результат является полной поправкой, а не прибавкой к ранее сохранённой.
+ * Предлагаем только сумму, для которой проверен прогноз. Ограничиваем число расчётов на телефоне. */
+internal fun closingGoalCut(previous: Long, remaining: Long, level: Long, capacity: (Long) -> Long?): Kop {
+    if (remaining <= 0L) return Kop(0)
+    val start = capacity(previous) ?: return Kop(0)
+    if (start < 0L || start >= level) return Kop(0)
+    var high = previous + remaining
+    val trial = previous + minOf(remaining, level - start)
+    val first = capacity(trial) ?: return Kop(0)
+    if (first >= level) return Kop(trial)
+    if (trial == high || (capacity(high) ?: return Kop(0)) < level) return Kop(0)
+    var low = trial
+    repeat(5) {
+        if (high - low <= 1L) return Kop(high)
+        val middle = low + (high - low) / 2L
+        if ((capacity(middle) ?: return Kop(0)) >= level) high = middle else low = middle
     }
-    val start = capacity(Kop(0))
-    val need = level.v - start
-    if (need <= 0L) return Kop(0)
-    val first = minOf(monthly, need)
-    if (capacity(Kop(first)) >= level.v) return Kop(first)
-    val gain = (capacity(Kop(first)) - start).coerceAtLeast(1L)
-    val estimate = divRound(divRound(need * first, gain) * 11L, 10L)
-    val cut = estimate.coerceIn(0L, monthly)
-    if (capacity(Kop(cut)) >= level.v) return Kop(cut)
-    return Kop(monthly)
+    return Kop(high)
+}
+
+internal fun goalCutToClose(ym: YearMonth, level: Kop, profile: Profile, asOf: Date): Kop {
+    val previous = profile.goalCutOn(ym).v
+    return closingGoalCut(previous, profile.availableGoalCut(ym, asOf), level.v) { cut ->
+        val test = if (cut == previous) profile else profile.withGoalCut(ym, Kop(cut))
+        val snap = FinanceBook.calculate(test, asOf).full
+        if (snap.blocked) null else snap.months.firstOrNull { it.ym == ym }?.row?.cap?.v
+    }
 }
 
 /** Кредиты профиля: сумма закрытия на дату по снимку или ноль, если снимок blocked. */

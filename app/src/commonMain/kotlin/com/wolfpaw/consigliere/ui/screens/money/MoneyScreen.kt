@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -1043,7 +1044,7 @@ private fun LifeCard(
         Box(Modifier.fillMaxWidth().background(background)
             .accessibleClick({ onExplain(info) }, headline + ", " + rubAmount(shownValue) + ". " + hint)) {
             val accent = Kit.PeriodText
-            androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+            androidx.compose.foundation.Canvas(Modifier.matchParentSize().clipToBounds()) {
                 val center = androidx.compose.ui.geometry.Offset(size.width, 0f)
                 for (radius in listOf(68, 96, 124)) {
                     drawCircle(accent.copy(alpha = 0.045f), radius.dp.toPx(), center,
@@ -1441,11 +1442,14 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
     val gap = now.levelGap
     // Второй путь есть только тогда, когда есть что урезать: без регулярной досрочки
     // кнопка обещала бы то, чего нет.
-    val monthly = state.profile?.goalMonthly?.v ?: 0L
+    val profile = state.profile ?: return
+    val monthly = profile.availableGoalCut(now.ym, state.asOf)
     val canCut = monthly > 0L && gap.v > 0L
     // Подбор суммы строит несколько планов и на телефоне занимает секунды: считаем его
     // в фоне, а кнопки на это время гаснут. Иначе нажатие замораживает экран (пойман ANR).
     var busy by remember { mutableStateOf(false) }
+    var problem by remember(profile, now.ym, state.asOf) { mutableStateOf<String?>(null) }
+    var proposed by remember(profile, now.ym, state.asOf) { mutableStateOf(Kop(0)) }
     val scope = rememberCoroutineScope()
     Column(
         Modifier
@@ -1469,6 +1473,11 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
             fontSize = KitType.Label.sp,
             lineHeight = 18.sp,
         )
+        if (proposed.v > 0L) {
+            KitLabel("С " + dateText(now.ym.first) + " взнос на цели уменьшится на " +
+                rubText(Kop(proposed.v - profile.goalCutOn(now.ym).v)) +
+                " ₽. Общее уменьшение составит " + rubText(proposed) + " ₽ в месяц.")
+        }
         // Две кнопки одной ширины: первая понижает жизнь, вторая забирает разрыв из досрочки.
         // Ряд из двух подписей на 360 dp режет «Взять из досрочки», поэтому кнопки стоят
         // друг под другом и выровнены по ширине блока.
@@ -1477,40 +1486,67 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
                 "Понизить траты",
                 Modifier.fillMaxWidth().testTag("level-lower"),
                 fullWidth = true,
-                enabled = !busy,
+                enabled = !busy && proposed.v == 0L,
             ) {
-                state.edit { p -> p.withLevel(now.today, capacity) }
+                val result = state.edit { p -> p.withLevel(now.today, capacity) }
+                problem = (result as? SaveOutcome.Failed)?.message
             }
             if (canCut) {
                 KitButton(
-                    if (busy) "Считаю" else "Из досрочки",
+                    if (busy) "Считаю" else if (proposed.v > 0L) "Подтвердить" else "Из досрочки",
                     Modifier.fillMaxWidth().testTag("level-from-prepay"),
                     secondary = true,
                     fullWidth = true,
                     enabled = !busy,
-                    description = "Взять из досрочки: сумма на цели уменьшится, жизнь останется прежней",
+                    description = if (proposed.v > 0L) "Подтвердить уменьшение взноса" else "Взять из досрочки: рассчитать уменьшение взноса",
                 ) {
                     // Сумму подбирает расчёт: урезание досрочки поднимает жизнь не на свою
                     // величину, часть освободившихся денег уходит в проценты банку.
                     val profileForCut = state.profile ?: return@KitButton
+                    if (proposed.v > 0L) {
+                        val cut = proposed
+                        val result = state.edit { p -> p.withGoalCut(now.ym, cut) }
+                        problem = (result as? SaveOutcome.Failed)?.message
+                        proposed = Kop(0)
+                        return@KitButton
+                    }
+                    val date = state.asOf
                     busy = true
+                    problem = null
                     scope.launch {
-                        val cut = withContext(Dispatchers.Default) {
-                            goalCutToClose(now.ym, now.month.level, profileForCut, state.asOf)
+                        try {
+                            val cut = withContext(Dispatchers.Default) {
+                                goalCutToClose(now.ym, now.month.level, profileForCut, date)
+                            }
+                            if (state.profile !== profileForCut || date != state.asOf) {
+                                problem = "План изменился. Повторите расчёт."
+                            } else if (cut.v > 0L) {
+                                proposed = cut
+                            } else {
+                                problem = "Уменьшение взноса не закроет разрыв. План не изменён."
+                            }
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            problem = "Не удалось пересчитать взнос. Повторите попытку."
+                        } finally {
+                            busy = false
                         }
-                        if (cut.v > 0L && state.profile === profileForCut) state.edit { p -> p.withGoalCut(now.ym, cut) }
-                        busy = false
+                    }
+                }
+                if (proposed.v > 0L) {
+                    KitButton("Отмена", Modifier.fillMaxWidth(), fullWidth = true, secondary = true) {
+                        proposed = Kop(0)
                     }
                 }
             }
+            problem?.let { KitLabel(it, color = Kit.Danger) }
         }
         Text(
             if (canCut) {
-                "Взять из досрочки значит уменьшить сумму на цели с этого месяца. Доля " +
-                    "освободившихся денег уйдёт в проценты банку: долг закроется позже, " +
-                    "поэтому цели урежутся больше разрыва. Жизнь останется прежней."
+                "Сначала покажем, на сколько нужно уменьшить взнос на цели. Изменение действует с выбранного месяца до следующей поправки. Срок погашения кредита может увеличиться."
             } else {
-                "Регулярной досрочки в этом месяце нет: перенести цель можно в «Целях»."
+                "Проверьте размер взноса и месяц начала в разделе «Цели»."
             },
             color = Kit.Muted,
             fontSize = KitType.Small.sp,

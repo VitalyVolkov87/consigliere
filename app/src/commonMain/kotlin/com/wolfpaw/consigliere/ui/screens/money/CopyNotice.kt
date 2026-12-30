@@ -1,6 +1,11 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.wolfpaw.consigliere.ui.kit.Kit
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -18,7 +23,8 @@ import com.wolfpaw.consigliere.ui.kit.KitTitle
  * Записи при этом не теряются: они идут в ту же копию, из которой профиль прочитан.
  */
 @Composable
-internal fun CopyNotice(name: String, onPromote: () -> Unit) {
+internal fun CopyNotice(name: String, onPromote: () -> String?) {
+    var problem by remember(name) { mutableStateOf<String?>(null) }
     KitCard(Modifier.testTag("money-copy-notice")) {
         KitTitle("Профиль прочитан из копии")
         KitLabel(copyNoticeText(name))
@@ -26,7 +32,8 @@ internal fun CopyNotice(name: String, onPromote: () -> Unit) {
             "Сделать основным",
             Modifier.testTag("money-copy-promote"),
             description = "Сделать копию основным файлом профиля",
-        ) { onPromote() }
+        ) { problem = onPromote() }
+        problem?.let { KitLabel(it, color = Kit.Danger) }
     }
 }
 
