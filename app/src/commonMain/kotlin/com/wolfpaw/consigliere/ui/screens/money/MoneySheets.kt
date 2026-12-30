@@ -1551,7 +1551,7 @@ private fun OpRepeatPicker(
         OpLabel("Каждые сколько дней")
         KitTextInput(
             value = daysText,
-            onValueChange = { text -> onDays(text.filter { it.isDigit() }.take(3)) },
+            onValueChange = { text -> onDays(text.trim()) },
             modifier = Modifier.fillMaxWidth().heightIn(min = Kit.Touch).kitInputBox().testTag("op-repeat-days"),
             textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Emphasis.sp),
             numeric = true,

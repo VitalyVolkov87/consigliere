@@ -110,7 +110,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
     // Сумма записи живёт в валюте её счёта: у долларового счёта это доллары, а не копейки.
     val currency = profile.accounts.firstOrNull { it.id == account }?.currency
         ?: com.wolfpaw.consigliere.core.Currencies.rub.code
-    val parsedAmount = parseMoneyText(amountText, currency)
+    val parsedAmount = operationAmount(amountText, currency)
     // Валюта и сумма перевода живут в выбранных полях, а не в старой записи: подсказки меняются вместе с ними.
     val transferFrom = if (op.kind == OpKind.TRANSFER) profile.accounts.firstOrNull { it.id == account } else null
     val transferToAccount = if (op.kind == OpKind.TRANSFER) profile.accounts.firstOrNull { it.id == transferTo } else null
@@ -130,7 +130,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
 
     /** Сохранение меняет одну запись по идентификатору: остальные не трогаются. */
     fun save() {
-        val sum = parseMoneyText(amountText, currency)?.let { Kop(it) }
+        val sum = operationAmount(amountText, currency)?.let { Kop(it) }
         if (sum == null) {
             hint = "Введите сумму: без неё сохранять нечего"
             return
@@ -186,7 +186,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
             EditAmountField(
                 value = amountText,
                 onValueChange = { text ->
-                    amountText = moneyTyping(text)
+                    amountText = if (operationAmount(text, currency) != null) moneyTyping(text) else text
                     hint = null
                 },
                 onClear = { amountText = "" },

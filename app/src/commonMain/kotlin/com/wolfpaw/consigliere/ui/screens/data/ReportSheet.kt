@@ -1,6 +1,9 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.ui.kit.KitType
+import com.wolfpaw.consigliere.ui.kit.KitText
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,8 +90,8 @@ state: AppState, onClose: () -> Unit) {
                 val first = monthTitle(months.first().ym.m)
                 val last = monthTitle(months.last().ym.m)
                 KitTitle(if (months.size == 12) "Итог за " + year
-                    else (if (months.size == 1) first else first + " – " + last) + " " + year)
-                if (months.size < 12) KitLabel("В отчёте только месяцы доступного плана. Это не итог за полный год.")
+                    else (if (months.size == 1) first else first + " – " + last).replaceFirstChar { it.uppercase() } + " " + year)
+                if (months.size < 12) KitLabel("Показана часть года по доступным месяцам плана.")
                 for ((period, group) in months.groupBy { reportPeriod(it.ym, state.asOf.ym) }) {
                     val t = annualTotals(snapshot, group)
                     val from = monthTitle(group.first().ym.m)
@@ -99,8 +102,14 @@ state: AppState, onClose: () -> Unit) {
                         "текущий" -> "report-current-period"
                         else -> "report-fact-period"
                     }
-                    KitLabel(if (period == "текущий") "Текущий месяц · прогноз до конца месяца"
-                        else "Расчёт · " + from + if (to == from) "" else " – " + to, Modifier.testTag(periodTag))
+                    val periodTitle = when (period) {
+                        "текущий" -> "Прогноз до конца месяца"
+                        "план" -> "Прогноз"
+                        else -> "Прошедшие месяцы"
+                    }
+                    KitText(periodTitle + " · " + from + if (to == from) "" else " – " + to,
+                        Modifier.testTag(periodTag).padding(top = Kit.Space4),
+                        color = Kit.Accent, weight = FontWeight.SemiBold)
                     Line("На начало", money(t.opening), tag + "start")
                     Line("Доходы", money(t.income), tag + "income")
                     if (t.correction.v != 0L) Line("Разница сверки", money(t.correction), tag + "check")
@@ -109,7 +118,11 @@ state: AppState, onClose: () -> Unit) {
                     if (t.borrowed.v != 0L) Line("Получено в долг", money(t.borrowed), tag + "borrowed")
                     Line("Платежи", money(-t.payments), tag + "obligations")
                     Line("На жизнь со счетов", money(-t.cashForLife), tag + "life")
-                    Line("На конец", money(t.closing), tag + "end")
+                    KitCard(Modifier.testTag(tag + "end"), tint = Kit.SurfaceHigh) {
+                        KitLabel("На конец периода")
+                        KitText(money(t.closing), size = KitType.Title, weight = FontWeight.Bold,
+                            color = if (t.closing.v < 0L) Kit.Danger else Kit.Text)
+                    }
                     if (t.big.v > 0L || t.financed.v > 0L) KitLabel("Справочно · повторно не вычитать")
                     if (t.big.v > 0L) Line("Крупные траты и досрочки", money(t.big), tag + "big")
                     if (t.financed.v > 0L) Line("Покупки в долг", money(t.financed), tag + "credit")
@@ -125,14 +138,11 @@ state: AppState, onClose: () -> Unit) {
                             color = Kit.Muted,
                             fontSize = KitType.Small.sp,
                         )
-                        Text(
-                            "Доход " + rubText(m.row.income) +
-                                (if (m.row.otherCash.v == 0L) "" else ", прочие движения " + rubText(m.row.otherCash)) +
-                                ", со счетов " + rubText(m.row.payments + m.row.cashForLife) +
-                                ", остаток " + rubText(m.row.closing),
-                            color = Kit.Text,
-                            fontSize = KitType.Label.sp,
-                        )
+                        val prefix = "report-month-" + m.ym.m + "-"
+                        Line("Доходы", money(m.row.income), prefix + "income")
+                        if (m.row.otherCash.v != 0L) Line("Прочие движения", money(m.row.otherCash), prefix + "other")
+                        Line("Со счетов", money(m.row.payments + m.row.cashForLife), prefix + "payments")
+                        Line("Остаток", money(m.row.closing), prefix + "closing")
                     }
                 }
             }
@@ -219,13 +229,23 @@ state: AppState, onClose: () -> Unit) {
 
 @Composable
 private fun Line(label: String, value: String, tag: String) {
-    Row(Modifier.fillMaxWidth().testTag(tag), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Kit.Muted, fontSize = KitType.Label.sp)
-        Text(value, color = Kit.Text, fontSize = KitType.Body.sp)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = Kit.Space4).testTag(tag)) {
+        val scale = LocalDensity.current.fontScale
+        if (maxWidth.value < (label.length * 7 + value.length * 9 + 20) * scale) {
+            Column(verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+                KitLabel(label)
+                KitText(value, weight = FontWeight.SemiBold)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                KitLabel(label, Modifier.weight(1f))
+                KitText(value, weight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 
-private fun money(k: Kop): String = rubText(k) + " руб"
+private fun money(k: Kop): String = rubText(k) + " ₽"
 
 /** Причина, по которой снимок заблокирован: словами из его gap, а не пустая строка. */
 internal fun blockedReason(snapshot: FinanceSnapshot): String =

@@ -112,9 +112,10 @@ fun AccountsListSheet(
     // История остатков это тот же вход, а не второй экран с главного (`B-254`).
     var historyOpen by remember { mutableStateOf(false) }
 
+    val inputProblem = balanceInputProblem(rows, draft)
     val save: () -> Unit = {
         val day = parseDateText(dateValue)
-        hint = balanceSaveHint(day, state.asOf, profile.startDate)
+        hint = balanceSaveHint(day, state.asOf, profile.startDate) ?: inputProblem
         if (hint == null && day != null && day != on) {
             on = day
             hint = "Дата изменилась. Проверьте остатки на выбранный день и сохраните ещё раз."
@@ -270,12 +271,13 @@ fun AccountsListSheet(
             }
             BalanceCards(
                 rows, draft, touched,
-                onEdit = { key, value -> edits[key] = value },
+                onEdit = { key, value -> edits[key] = value; hint = null },
                 onTouch = { id -> touched[id.v] = true },
                 hintOf = { id -> monthlyWithoutIncome[id] },
                 onTransfer = onTransferTo,
                 onRate = { id, text ->
-                    edits[rateKey(id)] = text
+                    val code = rows.first { it.account.id == id }.account.currency
+                    rows.filter { it.account.currency == code }.forEach { edits[rateKey(it.account.id)] = text }
                     touched[id.v] = true
                     hint = null
                 },
@@ -287,9 +289,7 @@ fun AccountsListSheet(
                 color = Kit.Muted,
                 fontSize = KitType.Small.sp,
             )
-            // Курс не блокирует сохранение: остаток пишется всё равно, а счёт без курса остаётся в валюте.
-            rateProblem(rows, draft)?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
-            hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
+            (inputProblem ?: hint)?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
             // Одна основная кнопка на всю ширину: ширину задаёт только fullWidth, модификатор
             // с fillMaxWidth кит намеренно не слушает.
             if (confirmEstimate) KitLabel(
@@ -300,6 +300,7 @@ fun AccountsListSheet(
                 if (confirmEstimate) "Подтвердить суммы" else "Сохранить остатки",
                 Modifier.testTag("accounts-save"),
                 fullWidth = true,
+                enabled = inputProblem == null,
                 onClick = save,
             )
             KitLabel("Суммы на счетах это последние введённые остатки и записи. Сверка уточняет, что лежит в банке.")

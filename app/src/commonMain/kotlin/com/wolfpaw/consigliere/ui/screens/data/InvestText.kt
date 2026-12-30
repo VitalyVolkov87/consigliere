@@ -71,15 +71,13 @@ internal fun unitsText(milli: Long): String {
  * null значит «не разобрано»: больше одного разделителя или больше трёх знаков после запятой.
  */
 internal fun parseUnits(text: String): Long? {
-    // Пробелы и буквы в поле количества не значат ничего; разделитель один, знаков после него до трёх.
-    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }.replace(',', '.')
+    val cleaned = text.trim().replace(',', '.')
     if (cleaned.isEmpty()) return 0L
-    if (cleaned.count { it == '.' } > 1) return null
-    val parts = cleaned.split('.')
-    val whole = if (parts[0].isEmpty()) 0L else parts[0].toLongOrNull() ?: return null
-    val frac = if (parts.size == 2) parts[1] else ""
-    if (frac.length > 3 || frac.any { !it.isDigit() }) return null
-    return whole * 1000 + frac.padEnd(3, '0').toLong()
+    val whole = cleaned.substringBefore('.').filterNot { it.isWhitespace() }
+    val frac = cleaned.substringAfter('.', "")
+    if (whole.isEmpty() && frac.isEmpty()) return null
+    if (whole.any { !it.isDigit() } || frac.any { !it.isDigit() } || frac.length > 3) return null
+    return (whole + frac.padEnd(3, '0')).toLongOrNull()
 }
 
 /**
@@ -149,7 +147,7 @@ internal fun sharesSumText(sumBp: Int): String = "Итого " + percentText(sum
  * Минус принимается и обычный, и типографский: человек набирает на телефоне то, что видит.
  */
 private fun percentInput(text: String, min: Int, max: Int): Int? {
-    val cleaned = text.trim().replace(" ", "").replace("\u00A0", "").replace("\u202F", "")
+    val cleaned = text.trim().removeSuffix("%").trim().replace(" ", "").replace("\u00A0", "").replace("\u202F", "")
     if (cleaned.isEmpty()) return null
     val negative = cleaned.startsWith("-") || cleaned.startsWith("−")
     val body = if (negative) cleaned.substring(1) else cleaned
@@ -160,9 +158,7 @@ private fun percentInput(text: String, min: Int, max: Int): Int? {
     if (wholePart.isEmpty() && fracPart.isEmpty()) return null
     if (wholePart.any { !it.isDigit() } || fracPart.any { !it.isDigit() }) return null
     if (fracPart.length > 2) return null
-    val whole = wholePart.toIntOrNull() ?: 0
-    val frac = (fracPart + "00").substring(0, 2).toIntOrNull() ?: 0
-    val bp = whole * 100 + frac
+    val bp = (wholePart + fracPart.padEnd(2, '0')).toIntOrNull() ?: return null
     val signed = if (negative) -bp else bp
     return if (signed in min..max) signed else null
 }

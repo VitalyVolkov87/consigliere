@@ -194,7 +194,7 @@ private fun WizardCalendarBody(draft: WizardDraft, asOf: Date) {
                 value = hours,
                 tag = "wizard-calendar-overtime-hours",
                 placeholder = "2",
-            ) { v -> hours = v.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(4) }
+            ) { v -> hours = v }
             WizardNote("Оплата по статье 152 ТК: первые два часа в полуторном размере, дальше в двойном.")
         }
     }

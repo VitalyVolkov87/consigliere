@@ -54,6 +54,7 @@ import com.wolfpaw.consigliere.core.model.withAccountAndFact
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.deletionProblem
 import com.wolfpaw.consigliere.ui.moveFutureBills
+import com.wolfpaw.consigliere.ui.billProblem
 import com.wolfpaw.consigliere.ui.canPayBills
 import com.wolfpaw.consigliere.ui.canMoveFrom
 import com.wolfpaw.consigliere.ui.currencyLocked
@@ -654,7 +655,7 @@ internal fun AccountForm(
                     if (kind == Account.Kind.CREDIT_CARD) {
                         Field("Новый лимит карты, ₽", histLimit, "account-hist-limit") { histLimit = it }
                     }
-                    ChoiceChips(
+                    if (kind != Account.Kind.CREDIT_CARD) ChoiceChips(
                         options = listOf<Boolean?>(null, true, false),
                         selected = histSavings,
                         label = { when (it) { null -> "Накопления не менять"; true -> "Накопления"; false -> "Обычный счёт" } },
@@ -681,7 +682,7 @@ internal fun AccountForm(
                                 if (it == null) problem = "Ставка не разобрана: пишите 12,5."
                             }
                             val limitKop = if (histLimit.isBlank()) null else parseRubText(histLimit).also {
-                                if (it == null) problem = "Лимит не разобран: пишите 150 000."
+                                if (it == null || it.v <= 0L) problem = "Укажите лимит больше нуля."
                             }
                             val cashBp = if (histCashback.isBlank()) null else com.wolfpaw.consigliere.ui.screens.money.parseBpText(histCashback).also {
                                 if (it?.v !in 0..10000) problem = "Кэшбэк от 0 до 100%."
@@ -867,7 +868,9 @@ internal fun AccountForm(
             if (account != null && section == "account") {
                 val reason = profile.deletionProblem(account)
                 val future = profile.bills.filter { it.canMoveFrom(account.id, state.asOf) }
-                val options = profile.accounts.filter { it.id != account.id && it.canPayBills() }
+                val options = profile.accounts.filter { target ->
+                    target.id != account.id && target.canPayBills() && future.all { target.billProblem(it, state.asOf) == null }
+                }
                 if (reason != null) {
                     KitLabel(reason, Modifier.testTag("account-delete-reason"))
                     if (future.isNotEmpty() && options.isNotEmpty()) {

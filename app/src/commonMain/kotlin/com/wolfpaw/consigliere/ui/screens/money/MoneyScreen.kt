@@ -3,7 +3,6 @@ package com.wolfpaw.consigliere.ui.screens.money
 import com.wolfpaw.consigliere.core.finance.changePayment
 import com.wolfpaw.consigliere.core.finance.matchesPayment
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
-import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import androidx.compose.foundation.background
@@ -1036,36 +1035,67 @@ private fun LifeCard(
         else -> "С учётом платежей до " + dayMonth(spendable.until)
     }
     val info = if (current) ExplainTarget.BOTH else ExplainTarget.MONTH
-    val big = metricsStacked(LocalDensity.current.fontScale)
-    val background = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Kit.PeriodBg, Kit.PeriodEnd))
+    val background = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Kit.PeriodBg, Kit.PeriodEnd, Kit.Cobalt))
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Kit.RadiusBig))
-            .background(background).testTag("now-life-card").tourTarget("now-life-card")
-            .padding(horizontal = 16.dp),
+            .background(Kit.Surface).testTag("now-life-card").tourTarget("now-life-card"),
     ) {
-        Column(Modifier.fillMaxWidth().accessibleClick({ onExplain(info) }, headline + ", " + rubAmount(shownValue) + ". " + hint)) {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(headline, Modifier.weight(1f), color = Kit.PeriodText,
-                    fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.SemiBold)
-                KitIconView(KitIcon.INFO, Kit.PeriodMuted, 19.dp)
+        Box(Modifier.fillMaxWidth().background(background)
+            .accessibleClick({ onExplain(info) }, headline + ", " + rubAmount(shownValue) + ". " + hint)) {
+            val accent = Kit.PeriodText
+            androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                val center = androidx.compose.ui.geometry.Offset(size.width, 0f)
+                for (radius in listOf(68, 96, 124)) {
+                    drawCircle(accent.copy(alpha = 0.045f), radius.dp.toPx(), center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(16.dp.toPx()))
+                }
             }
-            BudgetNumber(rubAmount(shownValue), if (shownValue.v < 0L) Kit.CurrentPeriodDanger else Kit.PeriodText,
-                36f, 50, FontWeight.Bold)
-            Text(hint, color = Kit.PeriodMuted, fontSize = KitType.Small.sp, lineHeight = 18.sp,
-                minLines = if (big) 2 else 1, maxLines = if (big) 3 else 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.fillMaxWidth().padding(Kit.Space16)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                    KitIconView(KitIcon.WALLET, Kit.OnPeriodGood, 20.dp)
+                    KitText(headline, Modifier.weight(1f), color = Kit.PeriodText,
+                        size = KitType.Emphasis, weight = FontWeight.SemiBold)
+                    KitIconView(KitIcon.INFO, Kit.PeriodMuted, 21.dp)
+                }
+                BudgetNumber(if (shownValue.v % 100L == 0L) rubAmountRound(shownValue) else rubAmount(shownValue), if (shownValue.v < 0L) Kit.CurrentPeriodDanger else Kit.PeriodText,
+                    36f, 50, FontWeight.Bold)
+                KitText(hint, color = if (current && spendable?.shortfall?.v?.let { it > 0L } == true)
+                    Kit.CurrentPeriodDanger else Kit.PeriodMuted, size = KitType.Label)
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        BudgetTabs(now, slice.selection, onPickPeriod)
-        Spacer(Modifier.height(6.dp))
-        Column(Modifier.fillMaxWidth().testTag(if (slice.selection == null) "now-month-column" else "now-part-column")
-            .accessibleClick({ onExplain(target) }, "Расчёт бюджета. " + slice.resultLabel(close) + " " + rubAmount(slice.balance))) {
-            BudgetLine("Бюджет на покупки", slice.budget)
-            BudgetLine("Уже потрачено", -slice.paid)
-            BudgetLine("Ещё запланировано", -slice.planned)
-            Spacer(Modifier.height(5.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.PeriodLine))
-            BudgetLine(slice.resultLabel(close), if (slice.balance.v < 0L) -slice.balance else slice.balance,
-                total = true, deficit = slice.balance.v < 0L)
+        Column(Modifier.fillMaxWidth().padding(horizontal = Kit.Space16, vertical = Kit.Space12),
+            verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+            BudgetTabs(now, slice.selection, onPickPeriod)
+            Column(Modifier.fillMaxWidth().testTag(if (slice.selection == null) "now-month-column" else "now-part-column")
+                .accessibleClick({ onExplain(target) }, "Расчёт бюджета. " + slice.resultLabel(close) + " " + rubAmount(slice.balance)),
+                verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                val untouched = slice.paid.v == 0L && slice.planned.v == 0L && slice.balance == slice.budget
+                val deficit = slice.balance.v < 0L
+                val remaining = if (deficit) Kit.Danger else Kit.Green
+                if (untouched && !close && !deficit) {
+                    if (shownValue != slice.budget || !current) {
+                        BudgetLine("Бюджет на покупки", slice.budget, Kit.Green, total = true)
+                    }
+                    if (slice.budget.v > 0L) BudgetMeter(slice)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                        KitIconView(KitIcon.INFO, Kit.Muted, 17.dp)
+                        KitText(if (slice.budget.v > 0L) "Расходов по бюджету пока нет" else "Бюджет на покупки равен нулю",
+                            Modifier.weight(1f), color = Kit.Muted, size = KitType.Label)
+                        KitIconView(KitIcon.RIGHT, Kit.Muted, 16.dp)
+                    }
+                } else {
+                    BudgetLine("Бюджет на покупки", slice.budget, Kit.Text)
+                    if (slice.budget.v > 0L) BudgetMeter(slice)
+                    if (slice.paid.v != 0L) BudgetLine(if (slice.paid.v > 0L) "Уже потрачено" else "Возвраты сверх трат",
+                        if (slice.paid.v > 0L) slice.paid else -slice.paid, Kit.Accent, marker = true)
+                    if (slice.planned.v != 0L) BudgetLine("Ещё запланировано", slice.planned, Kit.Violet, marker = true)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
+                    BudgetLine(slice.resultLabel(close), if (deficit) -slice.balance else slice.balance,
+                        remaining, marker = true, total = true)
+                }
+            }
         }
     }
     if (today && spendable != null) SpendableWarning(spendable, onPlanRepay)
@@ -1083,27 +1113,45 @@ private fun BudgetNumber(value: String, ink: Color, size: Float, height: Int, we
     }
 }
 
+/** Доли задают длину цветных участков. Размер перерасхода показан отдельно в рублях. */
+internal fun BudgetSlice.meter(): List<Int> {
+    if (budget.v <= 0L) return listOf(0, 0, 0)
+    val used = moneyLimitPermille(paid, budget)
+    val left = moneyLimitPermille(balance, budget).coerceAtMost(1000 - used)
+    val pending = if (planned.v > 0L) 1000 - used - left else 0
+    return listOf(used, pending, 1000 - used - pending)
+}
+
 @Composable
-private fun BudgetLine(label: String, amount: Kop, total: Boolean = false, deficit: Boolean = false) {
-    val ink = when {
-        deficit -> Kit.CurrentPeriodDanger
-        total -> Kit.OnPeriodGood
-        else -> Kit.PeriodText
+private fun BudgetMeter(slice: BudgetSlice) {
+    val colors = listOf(Kit.Accent, Kit.Violet, Kit.Green)
+    Row(Modifier.fillMaxWidth().height(Kit.Space8).clip(RoundedCornerShape(Kit.Space4)).testTag("budget-meter")) {
+        slice.meter().forEachIndexed { index, part ->
+            if (part > 0) Box(Modifier.weight(part.toFloat()).fillMaxHeight().background(colors[index]))
+        }
     }
+}
+
+@Composable
+private fun BudgetLine(label: String, amount: Kop, tint: Color, marker: Boolean = false, total: Boolean = false) {
+    val value = rubAmount(amount)
+    val ink = if (total) tint else Kit.Text
     val scale = LocalDensity.current.fontScale
-    val compact = amount.v % 100L == 0L
-    val shownValue = amount
-    val value = if (compact) rubAmountRound(shownValue) else rubAmount(shownValue)
-    val big = metricsStacked(scale)
-    Row(Modifier.fillMaxWidth().heightIn(min = if (total) 46.dp else 26.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, Modifier.weight(1f), color = if (total) ink else Kit.PeriodMuted,
-            fontWeight = if (total) FontWeight.Bold else FontWeight.Normal,
-            fontSize = if (total) KitType.Label.sp else KitType.Small.sp,
-            minLines = if (big) 2 else 1, maxLines = if (big) 3 else 2, overflow = TextOverflow.Ellipsis)
-        Text(value, color = ink, fontWeight = if (total) FontWeight.Bold else FontWeight.Medium,
-            fontSize = com.wolfpaw.consigliere.ui.kit.moneyAmountSp(if (total) 17f else 15f, scale).sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val weight = if (total) FontWeight.Bold else FontWeight.SemiBold
+    val size = com.wolfpaw.consigliere.ui.kit.moneyAmountSp(if (total) 18f else 15f, scale)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stack = maxWidth.value < label.length * 7f * scale + value.length * (if (total) 11 else 9) + 32
+        Column(verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                if (marker) Box(Modifier.size(Kit.Space8).background(tint, RoundedCornerShape(Kit.Space4)))
+                KitText(label, Modifier.weight(1f), color = if (total) ink else Kit.Muted, size = KitType.Label,
+                    weight = if (total) FontWeight.SemiBold else FontWeight.Normal)
+                if (!stack) KitText(value, color = ink, weight = weight, size = size)
+            }
+            if (stack) KitText(value, Modifier.padding(start = if (marker) Kit.Space16 else 0.dp),
+                color = ink, weight = weight, size = size)
+        }
     }
 }
 
@@ -1114,7 +1162,7 @@ private fun BudgetTabs(now: MoneyView, selected: Int?, pick: (Int?) -> Unit) {
     val scroll = rememberScrollState()
     LaunchedEffect(now.ym, selected) { if (selected == null) scroll.scrollTo(0) }
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("now-month-bar").tourTarget("now-month-bar")
-        .background(Kit.PeriodBg.copy(alpha = 0.68f), RoundedCornerShape(13.dp)).padding(3.dp)) {
+        .background(Kit.SurfaceHigh, RoundedCornerShape(13.dp)).padding(3.dp)) {
         val fit = !large && periods.size <= 3 && maxWidth >= 273.dp
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BudgetTab("Месяц", selected == null, false, "Весь месяц", "now-month-tab",
@@ -1135,14 +1183,14 @@ private fun BudgetTab(
     label: String, active: Boolean, current: Boolean, talk: String, tag: String, modifier: Modifier, onPick: () -> Unit,
 ) {
     Box(modifier.heightIn(min = Kit.Touch).clip(RoundedCornerShape(10.dp))
-        .background(if (active) Kit.PeriodText else Color.Transparent)
+        .background(if (active) Kit.Cobalt else Color.Transparent)
         .selectable(selected = active, onClick = onPick, role = androidx.compose.ui.semantics.Role.Tab)
         .testTag(tag).semantics { contentDescription = talk + if (current) ", сегодня" else "" }
         .padding(horizontal = 6.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (active) Kit.PeriodBg else Kit.PeriodText, fontWeight = FontWeight.SemiBold,
+        Text(label, color = if (active) Kit.OnCobalt else Kit.Muted, fontWeight = FontWeight.SemiBold,
             fontSize = KitType.Label.sp, maxLines = 1, softWrap = false)
         if (current) Box(Modifier.align(Alignment.BottomCenter).size(4.dp)
-            .background(if (active) Kit.PeriodBg else Kit.OnPeriodGood, RoundedCornerShape(2.dp)))
+            .background(if (active) Kit.OnCobalt else Kit.Accent, RoundedCornerShape(2.dp)))
     }
 }
 
@@ -1155,8 +1203,12 @@ private fun BudgetTab(
  */
 internal fun moneyLimitPermille(spent: Kop, budget: Kop): Int {
     if (budget.v <= 0L || spent.v <= 0L) return 0
-    val part = spent.v * 1_000L / budget.v
-    return part.coerceIn(0L, 1_000L).toInt()
+    if (spent >= budget) return 1000
+    if (spent.v <= Long.MAX_VALUE / 1000) return (spent.v * 1000 / budget.v).toInt()
+    // Сравниваем с границами тысячных, не умножая большой остаток на тысячу.
+    val whole = budget.v / 1000
+    val tail = budget.v % 1000
+    return (999 downTo 1).firstOrNull { spent.v >= whole * it + (tail * it + 999) / 1000 } ?: 0
 }
 
 /** Перерасход: трата больше бюджета. Нулевой бюджет не перерасход, а отсутствие лимита. */
@@ -2153,7 +2205,7 @@ internal fun FlowDetails(
     )
     KitTextInput(
         value = amountText,
-        onValueChange = { amountText = moneyTyping(it) },
+        onValueChange = { amountText = nonNegativeInput(it) },
         textStyle = androidx.compose.ui.text.TextStyle(color = Kit.Text, fontSize = 24.sp),
         numeric = true,
         modifier = Modifier
@@ -2167,9 +2219,9 @@ internal fun FlowDetails(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         KitButton(if (saved) "Сохранено" else "Сохранить сумму", Modifier.testTag("flow-fact-save")) {
             val value = if (cardMin) parseRubSumText(amountText) else parseRubText(amountText)
-            if (value == null) {
+            if (value == null || value.v < 0L || amountText.any { it == '-' || it == '−' }) {
                 error = if (cardMin) "Введите сумму: 0 отменяет платёж этого месяца"
-                else "Введите сумму: ноль или пустое поле не сохраняются"
+                else "Введите сумму больше нуля с точностью до копейки"
                 return@KitButton
             }
             // В профиль идёт величина без знака: движок сам знает, что платёж уменьшает деньги (K12).

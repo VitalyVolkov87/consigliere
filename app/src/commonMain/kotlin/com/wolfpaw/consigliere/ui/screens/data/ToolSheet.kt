@@ -93,22 +93,10 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
 
     // Что получается прямо в форме, до сохранения: стоимость, вложенное и прибыль.
     val quantity = parseUnits(quantityText)
-    val typedPrice = if (priceText.isBlank()) null else parseRubText(priceText)
-    val typedBuy = if (buyPriceText.isBlank()) null else parseRubText(buyPriceText)
-    val liveValue = if (quantity != null && quantity > 0L && typedPrice != null) {
-        com.wolfpaw.consigliere.core.Kop(
-            com.wolfpaw.consigliere.core.divRound(quantity * typedPrice.v, 1000),
-        )
-    } else {
-        null
-    }
-    val liveCost = if (quantity != null && quantity > 0L && typedBuy != null) {
-        com.wolfpaw.consigliere.core.Kop(
-            com.wolfpaw.consigliere.core.divRound(quantity * typedBuy.v, 1000),
-        )
-    } else {
-        liveValue
-    }
+    val typedPrice = if (priceText.isBlank()) null else positivePrice(priceText)
+    val typedBuy = if (buyPriceText.isBlank()) null else positivePrice(buyPriceText)
+    val liveValue = previewPosition(quantity, typedPrice)
+    val liveCost = if (buyPriceText.isBlank()) liveValue else previewPosition(quantity, typedBuy)
     val liveProfit = if (liveValue != null && liveCost != null) {
         com.wolfpaw.consigliere.core.Kop(liveValue.v - liveCost.v)
     } else {
@@ -140,13 +128,13 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
         KitCard {
             KitTitle("Позиция")
             Field("Количество", quantityText, "tool-quantity", "Количество единиц") { text ->
-                quantityText = text.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' }
+                quantityText = text
             }
             Field("Цена покупки, за единицу", buyPriceText, "tool-buy", "Цена покупки за единицу") { text ->
-                buyPriceText = text.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' }
+                buyPriceText = text
             }
             Field("Текущая цена, за единицу", priceText, "tool-price", "Текущая цена за единицу") { text ->
-                priceText = text.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' }
+                priceText = text
             }
             Text(
                 "Цена на " + com.wolfpaw.consigliere.ui.screens.money.dateText(priceOn),
@@ -184,7 +172,7 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
                     "tool-amount",
                     "Сумма вложения в валюте счёта",
                 ) { text ->
-                    amountText = text.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' }
+                    amountText = text
                 }
             } else {
                 KitLabel(
@@ -216,13 +204,13 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
         KitCard {
             KitTitle("Доходность за год")
             Field("Базовая доходность, %", normal, "tool-normal", "Базовая доходность за год в процентах, можно пусто") {
-                normal = percentInputText(it, minus = false)
+                normal = it
             }
             Field("Пессимистичный год, %", worst, "tool-worst", "Пессимистичный год в процентах, можно с минусом") {
-                worst = percentInputText(it, minus = true)
+                worst = it
             }
             Field("Оптимистичный год, %", best, "tool-best", "Оптимистичный год в процентах") {
-                best = percentInputText(it, minus = false)
+                best = it
             }
             EditNote("Пессимистичный и оптимистичный это границы: в плохой год все вложения падают сразу.")
         }
@@ -230,7 +218,7 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
         KitCard {
             KitTitle("Риск")
             Field("Шанс почти полной потери, %", loss, "tool-loss", "Оценка шанса почти полной потери") {
-                loss = percentInputText(it, minus = false)
+                loss = it
             }
             EditNote("Это ваша оценка, а не гарантия. Ноль значит, что потерять всё вы не допускаете.")
         }
@@ -297,6 +285,9 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
  * обе ошибки называют, что дописать, а не молчат.
  */
 internal fun positionProblem(quantity: Long, price: com.wolfpaw.consigliere.core.Kop?): String? = when {
+    quantity < 0L || (price != null && price.v <= 0L) -> "Проверьте количество и цену."
+    // divRound удваивает произведение и прибавляет делитель перед округлением.
+    price != null && quantity > (Long.MAX_VALUE - 1000L) / 2L / price.v -> "Стоимость слишком велика. Проверьте количество и цену."
     quantity > 0L && price == null -> "Укажите текущую цену: без неё стоимость не посчитать."
     quantity == 0L && price != null -> "Укажите количество: цена без количества ни о чём не говорит."
     else -> null
@@ -339,15 +330,16 @@ private fun saveTool(
     if (lossBp == null) return "Шанс потери не распознан: от 0 до 100 процентов."
     if (worstBp.v > bestBp.v) return "Пессимистичный год не может быть лучше оптимистичного."
     val quantity = parseUnits(quantityText) ?: return "Количество не разобрано: пишите 10 или 0,015."
-    val price = if (priceText.isBlank()) null else parseRubText(priceText)
+    val price = if (priceText.isBlank()) null else positivePrice(priceText)
     if (priceText.isNotBlank() && price == null) return "Текущая цена не разобрана: пишите 3 100 или 3100,50."
-    val buyPrice = if (buyPriceText.isBlank()) null else parseRubText(buyPriceText)
+    val buyPrice = if (buyPriceText.isBlank()) null else positivePrice(buyPriceText)
     if (buyPriceText.isNotBlank() && buyPrice == null) return "Цена покупки не разобрана: пишите 2 500 или 2500,50."
     positionProblem(quantity, price)?.let { return it }
+    if (buyPrice != null) positionProblem(quantity, buyPrice)?.let { return it }
     val manual = if (quantity > 0L || amountText.isBlank()) {
         com.wolfpaw.consigliere.core.Kop(0)
     } else {
-        parseRubText(amountText)
+        positivePrice(amountText)
     }
     if (manual == null) return "Сумма не разобрана: пишите 50 000 или 50000,50."
     // Вложенное на счёте это стоимость: без счёта ей не к чему привязываться.
@@ -430,6 +422,9 @@ private fun KindChips(selected: InvestmentKind, onPick: (InvestmentKind) -> Unit
     }
 }
 
-/** В поле процента остаются цифры, минус и разделитель дробной части: остальное человек не набирал. */
-private fun percentInputText(text: String, minus: Boolean): String =
-    text.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' || (minus && (ch == '-' || ch == '−')) }.take(9)
+private fun positivePrice(text: String) = parseRubText(text)?.takeIf { it.v > 0L }
+
+private fun previewPosition(quantity: Long?, price: com.wolfpaw.consigliere.core.Kop?) =
+    if (quantity != null && price != null && positionProblem(quantity, price) == null) {
+        InvestmentTool.positionValue(quantity, price)
+    } else null

@@ -51,7 +51,7 @@ fun LevelSheet(state: AppState, onClose: () -> Unit) {
                 KitLabel("Ниже этой суммы свободные траты месяца не должны опускаться. Это не желаемая сумма на жизнь, а нижняя граница тревоги: если трата её пробивает, месяц помечается нехваткой.")
                 MoneyField(
                     value = minText,
-                    onValueChange = { minText = it.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
+                    onValueChange = { minText = it },
                     label = "Минимум на месяц",
                     tag = "minfree-amount",
                     hint = "Например, 30 000,00",

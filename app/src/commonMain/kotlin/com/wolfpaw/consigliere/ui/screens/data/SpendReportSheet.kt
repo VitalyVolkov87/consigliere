@@ -98,19 +98,21 @@ fun SpendReportSheet(state: AppState, onClose: () -> Unit) {
             val row = openRow
             if (row == null) {
                 val current = state.financeSnapshot?.months?.firstOrNull { it.ym == ym }
-                if (current != null && ym == state.asOf.ym) KitCard {
-                    KitTitle("Бюджет на жизнь")
-                    KitRow("Учтено в журнале", value = rubText(current.row.used) + " ₽")
-                    KitRow("Из них по сверкам", value = rubText(
-                        com.wolfpaw.consigliere.core.finance.FinanceLedger.spentByChecks(
-                            state.financeSnapshot?.checks.orEmpty().filter { it.date.ym == ym })) + " ₽")
-                    KitLabel("В журнал входят также расходы без отдельных записей и запланированные покупки.")
+                if (current != null && ym == state.asOf.ym) KitCard(tint = Kit.PeriodBg) {
+                    KitText("Учтено в журнале", color = Kit.PeriodMuted, weight = FontWeight.SemiBold)
+                    KitText(rubText(current.row.used) + " ₽", color = Kit.PeriodText,
+                        size = KitType.Title, weight = FontWeight.Bold)
+                    val byChecks = com.wolfpaw.consigliere.core.finance.FinanceLedger.spentByChecks(
+                        state.financeSnapshot?.checks.orEmpty().filter { it.date.ym == ym })
+                    if (byChecks.v != 0L) KitText("Из них по сверкам " + rubText(byChecks) + " ₽", color = Kit.PeriodText)
+                    KitText("Включает покупки по плану и расходы без отдельных записей.",
+                        color = Kit.PeriodMuted, size = KitType.Label)
                 }
                 KitCard {
-                    KitTitle("Записи за " + monthTitle(ym.m))
+                    KitTitle("Покупки за " + monthTitle(ym.m))
                     KitRow("Записано расходов", value = rubText(report.total) + " ₽", valueColor = Kit.Text)
                     if (report.spent.v == 0L && report.refunded.v == 0L) {
-                        KitLabel("Покупок по категориям нет. Чтобы вести бюджет, записывать каждую трату не нужно.")
+                        KitLabel("Добавьте расход с категорией, чтобы увидеть его в разбивке.")
                     } else {
                         KitLabel("Траты " + rubText(report.spent) + " ₽, возвраты " + rubText(report.refunded) + " ₽.")
                     }

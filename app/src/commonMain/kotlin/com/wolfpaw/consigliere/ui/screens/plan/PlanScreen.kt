@@ -256,7 +256,7 @@ fun PlanScreen(state: AppState) {
                         start = Kit.ScreenPad,
                         end = Kit.ScreenPad,
                         top = 4.dp,
-                        bottom = 0.dp,
+                        bottom = Kit.Space8,
                     ),
                     order = order,
                     currentId = set.id,
@@ -268,8 +268,8 @@ fun PlanScreen(state: AppState) {
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad)) {
             val sideBySide = planBodyLandscape(maxWidth.value, maxHeight.value)
             // Предел верха запоминается числом: внутри Column имя maxHeight перекрыто оболочкой.
-            val topLimit = maxHeight * 0.6f
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            val topLimit = maxHeight * if (fontStepOf(LocalDensity.current.fontScale) == com.wolfpaw.consigliere.ui.kit.FontStep.HUGE) 0.45f else 0.6f
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
                 // Верх (диаграмма и сценарий) берёт не больше трёх пятых высоты и листается вниз.
                 // На 320 dp со шрифтом 2,0 они вдвоём выше тела плана (403 dp и 287 dp при 703 dp),
                 // и без предела полоска таблицы сжималась до 6 dp, а команда «Развернуть»
@@ -473,10 +473,10 @@ private fun PlanSetRow(
     // При крупном шрифте ряд снова листается: пять слов в узкую ячейку не влезают.
     val oneRowByFont = planSetsOneRow(scale)
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val narrow = maxWidth < 360.dp
+        val narrow = maxWidth < 328.dp
         // На узком экране пять слов в одну строку не влезают: ряд снова листается.
         val oneRow = oneRowByFont && !narrow
-        val labelMin = if (narrow) 9f else 10f
+        val labelMin = if (!oneRow) 9f else 10f
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -494,7 +494,11 @@ private fun PlanSetRow(
                     PlanSetCell(
                         item = item,
                         selected = item.id == currentId,
-                        modifier = if (oneRow) Modifier.weight(1f) else Modifier.widthIn(min = 52.dp),
+                        modifier = if (oneRow) Modifier.weight(when (item.id) {
+                            "all" -> 0.76f
+                            "life" -> 1.14f
+                            else -> 1f
+                        }) else Modifier.widthIn(min = 52.dp),
                         labelMinSp = labelMin,
                         onPick = { onPick(item.id) },
                     )
@@ -523,7 +527,7 @@ private fun PlanSetCell(
             .heightIn(min = Kit.Touch)
             .background(if (selected) Kit.Selected else Kit.Surface, RoundedCornerShape(Kit.RadiusSmall))
             .accessibleClick(onPick, planSetDescription(item.name, selected), role = androidx.compose.ui.semantics.Role.Tab)
-            .padding(horizontal = SetChipPad.dp, vertical = 4.dp)
+            .padding(horizontal = if (labelMinSp < 10f) Kit.Space8 else SetChipPad.dp, vertical = 4.dp)
             .testTag("plan-set-" + item.id),
         contentAlignment = Alignment.Center,
     ) {
@@ -540,7 +544,7 @@ private fun PlanSetCell(
 }
 
 /** Отступ в наборе по бокам и просвет между наборами: ужаты, чтобы пять вкладок встали в ряд. */
-private const val SetChipPad = 3
+private const val SetChipPad = 2
 private const val SetGap = 4
 
 /**

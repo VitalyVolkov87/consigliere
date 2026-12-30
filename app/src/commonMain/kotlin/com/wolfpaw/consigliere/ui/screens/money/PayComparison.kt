@@ -101,9 +101,9 @@ internal fun PayDifferenceEditor(
                 })
             ChoiceChips(listOf(false, true), decrease, { if (it) "− Уменьшает" else "+ Увеличивает" },
                 { "pay-sign-" + it }, { decrease = it })
-            KitTextInput(extra, { onPending(moneyTyping(it)) }, Modifier.fillMaxWidth().kitInputBox().testTag("pay-delta"),
+            KitTextInput(extra, { onPending(nonNegativeInput(it)) }, Modifier.fillMaxWidth().kitInputBox().testTag("pay-delta"),
                 numeric = true, placeholder = "Разница в рублях")
-            val delta = parseRubText(extra)
+            val delta = parseRubText(extra)?.takeIf { it.v > 0L }
             KitButton("Добавить статью", secondary = true, enabled = delta != null) {
                 if (delta != null) {
                     onRows(rows + PayDifference(category, if (decrease) -delta else delta))

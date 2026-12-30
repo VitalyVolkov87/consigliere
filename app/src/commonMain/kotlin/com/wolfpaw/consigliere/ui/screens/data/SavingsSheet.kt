@@ -110,8 +110,8 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
                 if (!inFeed && !configured) {
                     feedProblem = "Сначала задайте сумму или дату цели накоплений."
                 } else {
-                    feedProblem = null
-                    state.edit { p -> p.withGoalInFeed("savings", !inFeed) }
+                    val outcome = state.edit { p -> p.withGoalInFeed("savings", !inFeed) }
+                    feedProblem = (outcome as? SaveOutcome.Failed)?.message
                 }
             }
             KitLabel("В ленте", color = Kit.Text)
@@ -128,7 +128,7 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
             open = accountsOpen,
             onToggle = { accountsOpen = !accountsOpen },
         ) {
-            profile.accountsInDisplayOrder().forEach { account -> SavingsAccountRow(state, account) }
+            profile.accountsInDisplayOrder().filter { it.kind != Account.Kind.CREDIT_CARD }.forEach { account -> SavingsAccountRow(state, account) }
             KitButton(
                 "Завести счёт",
                 Modifier.fillMaxWidth().testTag("savings-account-add"),
@@ -178,6 +178,7 @@ private fun SavingsGoalBlock(state: AppState) {
     val saved = snapshot?.takeIf { !it.blocked }?.let { s ->
         step?.saved ?: financeSavingsSaved(profile, s.accounts)
     }
+    var mode by remember { mutableStateOf(profile.savingsMode) }
     var target by remember { mutableStateOf(profile.savingsTarget?.takeIf { it.v > 0L }?.let { rubText(it) } ?: "") }
     var until by remember { mutableStateOf(profile.savingsUntil?.let { it.m.toString().padStart(2, '0') + "." + it.y } ?: "") }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -185,18 +186,20 @@ private fun SavingsGoalBlock(state: AppState) {
     KitCard(Modifier.testTag("savings-goal")) {
         KitTitle("Цель накоплений")
         KitChipFlow {
-            KitChip("Знаю сумму", profile.savingsMode == SavingsMode.SUM, tag = "savings-mode-sum") {
-                state.edit { p -> p.copy(savingsMode = SavingsMode.SUM) }
+            KitChip("Знаю сумму", mode == SavingsMode.SUM, tag = "savings-mode-sum") {
+                mode = SavingsMode.SUM
+                problem = null
             }
-            KitChip("Знаю дату", profile.savingsMode == SavingsMode.DATE, tag = "savings-mode-date") {
-                state.edit { p -> p.copy(savingsMode = SavingsMode.DATE) }
+            KitChip("Знаю дату", mode == SavingsMode.DATE, tag = "savings-mode-date") {
+                mode = SavingsMode.DATE
+                problem = null
             }
         }
         KitRow(
             "уже на копилке",
             value = if (saved == null) "не рассчитано" else rubRoundText(saved) + " ₽",
         )
-        if (profile.savingsMode == SavingsMode.SUM) {
+        if (mode == SavingsMode.SUM) {
             KitField(
                 "Сколько нужно",
                 target,
@@ -219,17 +222,7 @@ private fun SavingsGoalBlock(state: AppState) {
         }
         problem?.let { KitLabel(it, Modifier.testTag("savings-goal-problem"), color = Kit.Danger) }
         KitButton("Сохранить", Modifier.fillMaxWidth().testTag("savings-goal-save"), fullWidth = true) {
-            val sum = if (target.isBlank()) null else parseRubText(target)
-            if (target.isNotBlank() && (sum == null || sum.v <= 0L)) {
-                problem = "Сумма не разобрана: пишите 500 000 или 500000,50."
-                return@KitButton
-            }
-            val month = if (until.isBlank()) null else com.wolfpaw.consigliere.ui.screens.goals.parseMonthOf(until)
-            if (until.isNotBlank() && month == null) {
-                problem = "Месяц не разобран: пишите 01.2029."
-                return@KitButton
-            }
-            problem = (state.edit { p -> p.copy(savingsTarget = sum, savingsUntil = month) } as? SaveOutcome.Failed)?.message
+            problem = saveSavingsGoal(state, mode, target, until)
         }
     }
 }
@@ -272,6 +265,7 @@ private fun SavingsRow(
 /** Один счёт в строке накоплений: название и галочка «Накопления». */
 @Composable
 private fun SavingsAccountRow(state: AppState, account: Account) {
+    var issue by remember(account.id) { mutableStateOf<String?>(null) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -291,13 +285,32 @@ private fun SavingsAccountRow(state: AppState, account: Account) {
             tag = "savings-check-" + account.id.v,
             talk = "Счёт «" + account.name + "», накопления",
         ) {
-            state.edit { p ->
+            val result = state.edit { p ->
                 p.copy(
                     accounts = p.accounts.map { a ->
                         if (a.id == account.id) a.copy(savings = !account.savings) else a
                     },
                 )
             }
+            issue = (result as? SaveOutcome.Failed)?.message
         }
     }
+    issue?.let { KitLabel(it, color = Kit.Danger) }
+}
+
+/** Режим и его значение записываются вместе. Скрытое поле не меняет профиль. */
+internal fun saveSavingsGoal(state: AppState, mode: SavingsMode, target: String, until: String): String? {
+    val result = when (mode) {
+        SavingsMode.SUM -> {
+            val sum = parseRubText(target)?.takeIf { it.v > 0L } ?: return "Введите сумму больше нуля."
+            state.edit { it.copy(savingsMode = mode, savingsTarget = sum) }
+        }
+        SavingsMode.DATE -> {
+            val month = com.wolfpaw.consigliere.ui.screens.goals.parseMonthOf(until)
+                ?: return "Введите месяц и год, например 01.2029."
+            if (month < state.asOf.ym) return "Выберите текущий или будущий месяц."
+            state.edit { it.copy(savingsMode = mode, savingsUntil = month) }
+        }
+    }
+    return (result as? SaveOutcome.Failed)?.message
 }

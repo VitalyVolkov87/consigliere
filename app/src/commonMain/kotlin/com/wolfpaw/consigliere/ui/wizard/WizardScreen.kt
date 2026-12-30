@@ -176,7 +176,9 @@ fun WizardScreen(state: AppState, onDone: (Profile) -> String?, onCancel: () -> 
             WizardNote(skipNote(step), Modifier.fillMaxWidth().testTag("wizard-skip-note"))
             Spacer(Modifier.height(8.dp))
         }
-        Footer(step)
+        val issue = draft.inputProblem(state.asOf, step, WizardDraftStore.branchAt)
+        if (issue == null) Footer(step)
+        else WizardNote(issue, Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("wizard-input-error"), color = Kit.Danger)
     }
 }
 
@@ -331,8 +333,21 @@ private fun ResultStep(
                 color = Kit.Danger,
             )
         }
+        val problem = draft.inputProblem(asOf)
+        if (problem != null) {
+            WizardNote(problem, Modifier.padding(Kit.ScreenPad), color = Kit.Danger)
+            WizardButton("Исправить", "wizard-fix") {
+                WizardDraftStore.goTo(MAIN_ROUTE.first { draft.inputProblem(asOf, it) != null })
+            }
+            return@Column
+        }
+        val checked = remember(draft, asOf) { runCatching { draft.toProfile(asOf) }.getOrNull() }
+        if (checked == null) {
+            WizardNote("Проверьте условия доходов и платежей. Черновик сохранён.", color = Kit.Danger)
+            return@Column
+        }
         WizardResult(
-            profile = draft.toProfile(asOf),
+            profile = checked,
             asOf = asOf,
             // Тема из черновика: вопрос стоит на самом итоге, выбор виден сразу (`B-142`).
             theme = draft.theme,
@@ -342,7 +357,7 @@ private fun ResultStep(
             onOpen = {
                 // «Открыть» пишет профиль одной операцией и стирает черновик: следующий проход с начала.
                 // Стирание черновика живёт в одном месте с записью профиля (AppState.openAfterWizard).
-                openError = onDone(draft.toProfile(asOf))
+                openError = onDone(checked)
             },
         )
     }
@@ -391,9 +406,9 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
     ) {
         WizardDraftStore.change { it.copy(accounts = it.accounts + DraftAccount()) }
     }
-    val money = draft.summary(asOf)
+    val money = accountsMoney(draft.accounts)
     KitLabel(
-        "Деньги на начало: " + rubText(money.profile.startMoney) + " ₽ по остаткам на счетах",
+        "Деньги на начало: " + rubText(money) + " ₽ по остаткам на счетах",
         Modifier.fillMaxWidth().testTag("wizard-money-total"),
     )
 }

@@ -179,7 +179,7 @@ internal fun PayrollEventSheet(state: AppState, job: Job, ym: YearMonth, editor:
                 value = dateText(start), onClick = { picking = if (trip) "С" else "День работы" })
             if (trip) KitRow("По", Modifier.testTag("event-end"), value = dateText(end), onClick = { picking = "До" })
             if (work) {
-                MoneyField(hours, { hours = it.filter { c -> c.isDigit() }.take(2) }, "Часов", "event-hours")
+                MoneyField(hours, { hours = it }, "Часов", "event-hours")
                 KitSwitchRow("Двойная оплата", twice) { twice = it }
                 KitSwitchRow("Районная и северная", regional) { regional = it }
                 KitLabel(if (away) "Выходной в командировке. Проверьте условия оплаты." else
@@ -202,7 +202,7 @@ internal fun PayrollEventSheet(state: AppState, job: Job, ym: YearMonth, editor:
             }
             val label = if (trip) "Если известна ставка, ₽ в день" else "Сумма, ₽"
             KitLabel(label)
-            KitTextInput(sum, { sum = moneyTyping(it) },
+            KitTextInput(sum, { sum = com.wolfpaw.consigliere.ui.screens.money.nonNegativeInput(it) },
                 Modifier.fillMaxWidth().kitInputBox().testTag("event-sum").semantics { contentDescription = label },
                 numeric = true, placeholder = if (trip) "Автоматически" else "0")
             if (trip) {

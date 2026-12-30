@@ -346,12 +346,26 @@ fun WizardDraft.withAccount(index: Int, block: (DraftAccount) -> DraftAccount): 
     copy(accounts = accounts.mapIndexed { i, a -> if (i == index) block(a) else a })
 
 fun WizardDraft.withoutAccount(index: Int): WizardDraft =
-    copy(accounts = accounts.filterIndexed { i, _ -> i != index })
+    if (index !in accounts.indices) this else copy(
+        accounts = accounts.filterIndexed { i, _ -> i != index },
+        jobs = jobs.map { it.copy(accountAt = afterRemoval(it.accountAt, index)) },
+        incomes = incomes.map { it.copy(accountAt = afterRemoval(it.accountAt, index)) },
+    )
+
+private fun afterRemoval(at: Int, removed: Int): Int = when {
+    at == removed -> -1
+    at > removed -> at - 1
+    else -> at
+}
 
 fun WizardDraft.withJob(index: Int, block: (DraftJob) -> DraftJob): WizardDraft =
     copy(jobs = jobs.mapIndexed { i, j -> if (i == index) block(j) else j })
 
-fun WizardDraft.withoutJob(index: Int): WizardDraft = copy(jobs = jobs.filterIndexed { i, _ -> i != index })
+fun WizardDraft.withoutJob(index: Int): WizardDraft =
+    if (index !in jobs.indices) this else copy(
+        jobs = jobs.filterIndexed { i, _ -> i != index },
+        absences = absences.filterNot { it.jobAt == index }.map { it.copy(jobAt = afterRemoval(it.jobAt, index)) },
+    )
 
 /**
  * Работы с табелем вместе с их местом в черновике: график, календарь и даты выплат есть
@@ -410,56 +424,28 @@ fun workModeTitle(mode: WorkMode): String = when (mode) {
 // Разбор чисел: без Double, деньги в копейках
 // ---------------------------------------------------------------------------------------------
 
-/** Потолок ввода: сто миллиардов рублей. Дальше копейки уже не нужны человеку. */
-private const val MAX_RUBLES = 99_999_999_999L
+/** В предварительном расчёте пустые поля дают ноль. До открытия профиля проверяем весь ввод. */
+fun parseKop(text: String): Kop = com.wolfpaw.consigliere.ui.screens.money.parseRubSumText(text) ?: Kop(0)
 
-/**
- * «196 369,44» → копейки. Рубли и копейки разбираются по отдельности как целые, поэтому
- * копейка не теряется и не появляется лишняя. Пустое поле даёт ноль: мастер ничего не требует, кроме суммы.
- */
-fun parseKop(text: String): Kop {
-    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' || it == '-' }
-    val negative = cleaned.startsWith('-')
-    val parts = cleaned.removePrefix("-").replace(',', '.').split('.')
-    val rubles = (parts.getOrNull(0)?.toLongOrNull() ?: 0L).coerceIn(0L, MAX_RUBLES)
-    val kop = parts.getOrNull(1)?.take(2)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
-    val value = rubles * 100 + kop
-    return Kop(if (negative) -value else value)
-}
+fun parseBp(text: String): Bp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(text) ?: Bp(0)
 
-/** «19,9» → 1990 базисных пунктов: проценты вводятся как привычно, а хранятся в сотых долях процента. */
-fun parseBp(text: String): Bp {
-    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }.replace(',', '.')
-    if (cleaned.isEmpty()) return Bp(0)
-    val parts = cleaned.split('.')
-    val whole = (parts.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, 1000)
-    val frac = parts.getOrNull(1)?.take(2)?.padEnd(2, '0')?.toIntOrNull() ?: 0
-    return Bp(whole * 100 + frac)
-}
+fun parseDay(text: String, fallback: Int): Int = parseCount(text, fallback, 1..31)
 
-/** День месяца: пусто или неверно значит «как обычно». Ошибкой это не считается. */
-fun parseDay(text: String, fallback: Int): Int {
-    val n = text.filter { it.isDigit() }.take(2).toIntOrNull() ?: return fallback
-    return if (n in 1..31) n else fallback
-}
-
-/** Целое из поля: месяцы льготы, дни цикла. Значение прижимается к тому, что примет модель. */
-fun parseCount(text: String, fallback: Int, range: IntRange): Int {
-    val n = text.filter { it.isDigit() }.take(4).toIntOrNull() ?: return fallback
-    return if (n in range) n else fallback
-}
+fun parseCount(text: String, fallback: Int, range: IntRange): Int =
+    text.trim().toIntOrNull()?.takeIf { it in range } ?: fallback
 
 /** Дата из поля, или null, если текст не похож на дату. */
 fun parseDateOrNull(text: String): Date? {
     val t = text.trim()
     if (t.isEmpty()) return null
-    val dotted = t.contains('.')
+    val dotted = t.contains('.') || t.contains('/')
     val parts = t.replace('/', '.').split(if (dotted) '.' else '-')
     if (parts.size != 3) return null
     val year = parts[if (dotted) 2 else 0].toIntOrNull() ?: return null
     val month = parts[1].toIntOrNull() ?: return null
     val day = parts[if (dotted) 0 else 2].toIntOrNull() ?: return null
     val full = if (year in 0..99) 2000 + year else year
+    if (full !in 1900..2200) return null
     return runCatching { Date(full, month, day) }.getOrNull()
 }
 
@@ -717,7 +703,7 @@ private fun DraftAccount.historyObservations(index: Int, acc: Account): List<Obs
 private fun DraftAccount.toAccount(index: Int, openedOn: Date? = null): Account? {
     val card = kind == Account.Kind.CREDIT_CARD
     val bal = parseKop(balance)
-    val lim = if (card) parseKop(limit) else Kop(0)
+    val lim = if (card) parseKop(limit).takeIf { it.v >= 0L } ?: Kop(0) else Kop(0)
     val debtKop = if (card) Kop(parseKop(debt).v.coerceAtLeast(0L)) else Kop(0)
     if (name.isBlank() && bal.v == 0L && lim.v == 0L && debtKop.v == 0L) return null
     val title = name.trim().ifBlank { if (card) "Карта ${index + 1}" else "Счёт ${index + 1}" }
@@ -750,7 +736,7 @@ private fun DraftAccount.cardTerms(): CardTerms? {
         statementDay = parseDay(statementDay, 1),
         rateBp = parseBp(rate),
         minPctBp = parseBp(minPct),
-        minFixed = parseKop(minFixed),
+        minFixed = parseKop(minFixed).takeIf { it.v >= 0L } ?: Kop(0),
         minDay = parseDay(minDay, 25),
     )
 }
@@ -779,7 +765,7 @@ internal fun DraftAbsence.overtimeOf(): Overtime? {
 /** «2», «2,5», «1.5» в минуты; мусор и минус дают null. */
 internal fun parseHoursMinutes(text: String): Int? {
     val t = text.trim().replace(',', '.').replace(" ", "")
-    if (t.isEmpty() || t.startsWith("-")) return null
+    if (t.isEmpty() || t.any { !it.isDigit() && it != '.' }) return null
     val value = t.toDoubleOrNull() ?: return null
     if (value <= 0.0 || value > 24.0) return null
     return kotlin.math.round(value * 60).toInt()
@@ -811,8 +797,8 @@ private fun DraftJob.toJob(index: Int, from: Date, absences: List<DraftAbsence>)
     // Доходные типы и пенсия работой с табелем не становятся: в профиль они идут
     // доходом (см. `toIncomeSource`) или пенсией (см. `toPension`).
     if (!kind.hasTable) return null
-    val salaryKop = if (kind == DraftJobKind.EMPLOYMENT) parseKop(salary) else Kop(0)
-    val hourlyKop = if (kind == DraftJobKind.HOURLY) parseKop(hourlyRate) else Kop(0)
+    val salaryKop = if (kind == DraftJobKind.EMPLOYMENT) parseKop(salary).takeIf { it.v >= 0L } ?: Kop(0) else Kop(0)
+    val hourlyKop = if (kind == DraftJobKind.HOURLY) parseKop(hourlyRate).takeIf { it.v >= 0L } ?: Kop(0) else Kop(0)
     val districtBp = parseBp(district)
     val northBp = parseBp(north)
     val cycleOnDays = parseCount(cycleOn, 0, 0..30)
@@ -975,7 +961,7 @@ private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAcc
 
 private fun DraftWithholding.toWithholding(index: Int, from: Date): Withholding? {
     val shareBp = parseBp(share)
-    val amountKop = parseKop(amount)
+    val amountKop = parseKop(amount).takeIf { it.v >= 0L } ?: return null
     // Удержание без доли и без суммы модель не принимает: из чего удерживать, непонятно.
     if (shareBp.v <= 0 && amountKop.v <= 0L) return null
     val start = parseDate(this.from, from)

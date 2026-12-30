@@ -215,22 +215,29 @@ internal fun rateKey(id: AccountId): String = id.v + "/rate"
  */
 internal fun amountOf(text: String, currency: String = Currencies.rub.code): Kop? {
     if (text.isBlank()) return null
-    val negative = isNegative(text)
-    // У йены и воны нет мелких разрядов (B-673): «1000» это 1000 единиц, а не 10,00.
-    // Дробная часть для них ошибка ввода, а не копейки.
-    if (minorDigitsOf(currency) == 0) {
-        val digits = text.filter { it.isDigit() }
-        if (digits.isEmpty()) return null
-        if (text.any { it == ',' || it == '.' }) return null
-        val value = digits.toLongOrNull() ?: return null
-        if (value == 0L) return Kop(0)
-        return Kop(if (negative) -value else value)
+    if (minorDigitsOf(currency) != 0) return parseRubSumText(text)
+    val raw = text.trim()
+    val negative = isNegative(raw)
+    val body = if (negative) raw.drop(1) else raw
+    val digits = body.filterNot { it.isWhitespace() }
+    if (digits.any { !it.isDigit() }) return null
+    val value = digits.toLongOrNull() ?: return null
+    return Kop(if (negative) -value else value)
+}
+
+internal fun balanceInput(text: String): String =
+    if (parseRubSumText(text) == null) text else filterAmount(text)
+
+internal fun balanceInputProblem(rows: List<BalanceRow>, draft: Map<String, String>): String? {
+    for (row in rows) {
+        val account = row.account
+        val text = draft[amountKey(account.id)].orEmpty()
+        if (text.isNotBlank() && amountOf(text, account.currency) == null) {
+            val example = if (minorDigitsOf(account.currency) == 0) "1 200" else "1 200,50"
+            return "Проверьте остаток на счёте «" + account.name + "». Пример суммы " + example + "."
+        }
     }
-    // parseRubText уже сохраняет знак: второй раз его переворачивать нельзя.
-    parseRubText(text)?.let { return it }
-    val digits = text.filter { it.isDigit() }
-    val zero = if (digits.isNotEmpty() && digits.all { it == '0' }) Kop(0) else null
-    return if (negative && zero != null) Kop(-zero.v) else zero
+    return rateProblem(rows, draft)
 }
 
 /** Знак минуса впереди: подходят оба знака, обычный с клавиатуры и типографский из подсказки. */
@@ -312,11 +319,11 @@ internal fun rateChanges(rows: List<BalanceRow>, draft: Map<String, String>, on:
     .mapNotNull { row ->
         val typed = draft[rateKey(row.account.id)].orEmpty().trim()
         if (typed.isEmpty()) return@mapNotNull null
-        val ppm = parsePpm(typed) ?: return@mapNotNull null
+        val ppm = balanceRate(typed) ?: return@mapNotNull null
         // Подставленный курс без правки это не новая запись: ничего не пишем и историю не трогаем.
         if (ppm == parsePpm(row.ratePrefill)) return@mapNotNull null
         Rate(on, Currencies.code(row.account.currency), ppm)
-    }
+    }.distinctBy { it.currency }
 
 /**
  * Счета этой сверки, у которых нет курса на её дату: их остаток сохранён, но деньгами не стал (`FIN-RATE`).
@@ -326,16 +333,25 @@ internal fun noRateSaved(profile: Profile, accounts: List<AccountId>, on: Date):
     .filter { it.id in accounts && rateFor(profile.rates, it.currency, on).missing }
     .map { it.name }
 
-/**
- * Что сказать про введённый курс до сохранения: null значит всё разбирается.
- * Курс не блокирует сохранение: остаток пишется всё равно, а счёт без курса остаётся в валюте.
- */
+private fun balanceRate(text: String): Long? {
+    val raw = text.trim().removeSuffix("₽").trim()
+    if (raw.any { !it.isDigit() && !it.isWhitespace() && it !in ",." }) return null
+    return parsePpm(raw)
+}
+
 internal fun rateProblem(rows: List<BalanceRow>, draft: Map<String, String>): String? {
-    val bad = rows.firstOrNull { row ->
-        val typed = draft[rateKey(row.account.id)].orEmpty().trim()
-        row.foreign && typed.isNotEmpty() && parsePpm(typed) == null
-    } ?: return null
-    return "Курс счёта «" + bad.account.name + "» не распознан: нужны рубли за единицу, например 92,5431"
+    val rates = mutableMapOf<String, Long>()
+    for (row in rows) {
+        if (!row.foreign) continue
+        val typed = draft[rateKey(row.account.id)].orEmpty()
+        if (typed.isBlank()) continue
+        val ppm = balanceRate(typed)
+            ?: return "Курс счёта «" + row.account.name + "» не распознан: нужны рубли за единицу, например 92,5431"
+        val code = Currencies.code(row.account.currency)
+        val previous = rates.put(code, ppm)
+        if (previous != null && previous != ppm) return "Укажите один курс " + code + " для всех счетов на эту дату."
+    }
+    return null
 }
 
 @Composable
@@ -662,7 +678,7 @@ private fun AmountField(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         KitTextInput(
             value = value,
-            onValueChange = { text -> onValueChange(filterAmount(text)) },
+            onValueChange = { text -> onValueChange(balanceInput(text)) },
             textStyle = TextStyle(
                 color = Kit.Text,
                 fontSize = 20.sp,
@@ -709,7 +725,7 @@ private fun RateField(
             )
             KitTextInput(
                 value = value,
-                onValueChange = { text -> onValueChange(filterRate(text)) },
+                onValueChange = { text -> onValueChange(if (balanceRate(text) == null) text else filterRate(text)) },
                 textStyle = TextStyle(
                     color = Kit.Text,
                     fontSize = KitType.Body.sp,

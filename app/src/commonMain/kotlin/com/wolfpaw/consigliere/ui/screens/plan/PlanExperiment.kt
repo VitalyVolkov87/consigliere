@@ -67,7 +67,7 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                 runCatching { if (history) FinanceBook.calculate(target, state.asOf).full else draft.financePlanSnapshot }.getOrNull()
             }
             result = calculated
-            failed = calculated == null
+            failed = calculated == null || calculated.months.isEmpty()
         }
     }
     fun leave() {
@@ -89,7 +89,7 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
             if (!history) KitLabel("Черновик в памяти · основной профиль не меняется",
                 Modifier.padding(horizontal = Kit.ScreenPad, vertical = 4.dp), color = Kit.Accent)
             val exit: () -> Unit = { editor = null }
-            val ready = result
+            val ready = result?.takeIf { it.months.isNotEmpty() }
             val last = minOf(original.months.last().ym, ready?.months?.lastOrNull()?.ym ?: original.months.last().ym)
             LaunchedEffect(last) { if (month > last) month = last }
             if (profile !== base) {
@@ -116,7 +116,8 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                     when (editor) {
                         Editor.STRATEGY -> if (ready != null && !ready.blocked) {
                             StrategyComparison(candidate, ready) { order ->
-                                draft.update(candidate.copy(goalOrder = order))
+                                val result = draft.update(candidate.copy(goalOrder = order))
+                                error = (result as? SaveOutcome.Failed)?.message
                                 editor = null
                             }
                         }

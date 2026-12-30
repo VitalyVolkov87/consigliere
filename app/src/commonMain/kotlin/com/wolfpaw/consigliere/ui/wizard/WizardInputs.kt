@@ -27,12 +27,8 @@ import com.wolfpaw.consigliere.ui.kit.KitIconView
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitField
-import com.wolfpaw.consigliere.ui.kit.countTyping
 import com.wolfpaw.consigliere.ui.kit.labelMaxLines
 import com.wolfpaw.consigliere.ui.kit.labelWraps
-import com.wolfpaw.consigliere.ui.kit.dayTyping
-import com.wolfpaw.consigliere.ui.kit.moneyTyping
-import com.wolfpaw.consigliere.ui.kit.percentTyping
 
 /**
  * Поля мастера: подпись сверху, ввод снизу, тонкая линия под ним. Свои, а не из `Kit`, потому что мастер
@@ -240,14 +236,13 @@ internal fun WizardCheck(
 // Фильтры ввода: одно правило на всё приложение, живёт в ките
 // ---------------------------------------------------------------------------------------------
 
-/** В поле суммы только цифры и один разделитель, разряды разделяются узким пробелом. */
-internal fun moneyInput(text: String): String = moneyTyping(text)
+/** Не обрезаем ввод. Иначе 105 превращается в 10, а отрицательный платёж становится положительным. */
+internal fun moneyInput(text: String): String =
+    if (com.wolfpaw.consigliere.ui.screens.money.parseRubSumText(text) == null) text
+    else com.wolfpaw.consigliere.ui.kit.signedMoneyTyping(text)
 
-/** Проценты: цифры и один разделитель, до двух знаков после запятой. */
-internal fun percentInput(text: String): String = percentTyping(text)
+internal fun percentInput(text: String): String = text.replace('.', ',')
 
-/** День месяца: не больше двух цифр. */
-internal fun dayInput(text: String): String = dayTyping(text)
+internal fun dayInput(text: String): String = text.trim()
 
-/** Счётное поле: дни цикла, месяцы льготы. Четырёх цифр хватает с запасом. */
-internal fun countInput(text: String): String = countTyping(text)
+internal fun countInput(text: String): String = text.trim()

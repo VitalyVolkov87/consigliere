@@ -34,8 +34,6 @@ import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
-import com.wolfpaw.consigliere.ui.kit.KitCard
-import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.GoalGrowth
 import com.wolfpaw.consigliere.ui.kit.KitField
@@ -234,6 +232,21 @@ private fun MonthSelector(
     }
 }
 
+/** Календарь с монетой отмечает регулярный взнос. Числа прогноза остаются в отдельной карточке. */
+@Composable
+private fun ContributionMark() {
+    Box(Modifier.size(54.dp)) {
+        Box(Modifier.size(46.dp).background(Kit.Green.copy(alpha = 0.13f), RoundedCornerShape(Kit.RadiusSmall)),
+            contentAlignment = Alignment.Center) {
+            KitIconView(KitIcon.CAL, Kit.Green, 30.dp)
+        }
+        Box(Modifier.align(Alignment.BottomEnd).size(28.dp).background(Kit.Surface, CircleShape)
+            .padding(3.dp).background(Kit.Green, CircleShape), contentAlignment = Alignment.Center) {
+            KitText("₽", color = Kit.Surface, size = 14f / LocalDensity.current.fontScale, weight = FontWeight.Bold)
+        }
+    }
+}
+
 @Composable
 private fun ContributionCard(
     state: AppState, profile: Profile, snapshot: FinanceSnapshot, now: YearMonth,
@@ -243,36 +256,73 @@ private fun ContributionCard(
     val last = snapshot.months.last().ym
     var editing by remember { mutableStateOf(false) }
     var cancelling by remember { mutableStateOf(false) }
-    KitCard(Modifier.testTag("goals-contributions")) {
-        KitTitle("План взносов")
+    var cancelError by remember { mutableStateOf<String?>(null) }
+    Column(
+        Modifier.fillMaxWidth().testTag("goals-contributions").clip(RoundedCornerShape(Kit.Radius))
+            .background(Kit.Surface)
+            .background(Brush.linearGradient(listOf(Kit.Green.copy(alpha = 0.12f), Kit.Surface, Kit.Accent.copy(alpha = 0.06f))))
+            .padding(Kit.Space16),
+        verticalArrangement = Arrangement.spacedBy(Kit.Space12),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Kit.Space12)) {
+            ContributionMark()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+                KitText("План взносов", color = Kit.Text, size = KitType.Title, weight = FontWeight.Bold)
+                val status = when {
+                    editing -> "Настройка"
+                    amount == null && profile.goalsBudget != null -> "Взносы отключены"
+                    amount == null -> "Ежемесячно"
+                    else -> "С " + monthFrom(start)
+                }
+                KitText(status, color = Kit.Green, size = KitType.Label, weight = FontWeight.SemiBold)
+            }
+        }
         if (profile.journalTargets.any { it.ym >= now }) {
             KitLabel("В старом плане есть суммы по месяцам. При сохранении или отмене взносов они будут заменены.", color = Kit.Warn)
         }
         if (!editing) {
             if (amount == null) {
-                KitLabel(if (profile.goalsBudget == null) "Выберите первый месяц и сумму для всех следующих взносов." else "Взносы отключены.")
+                KitText("Выберите месяц старта и сумму. После погашения кредита его платёж можно добавлять к взносу.",
+                    color = Kit.Muted, size = KitType.Body)
             } else {
-                KitRow("Первый месяц", value = monthWords(start))
-                KitRow("Взнос в месяц", value = rubText(amount) + " ₽")
-                KitLabel(when (profile.growth) {
-                    GoalGrowth.NONE -> "Взнос остаётся постоянным."
-                    GoalGrowth.AFTER_CLOSE -> "После погашения каждого кредита его платёж увеличивает взнос со следующего месяца."
-                    GoalGrowth.FREED -> "Разница при снижении кредитных платежей добавляется к взносу."
-                })
+                ForecastDivider()
+                KitLabel("Базовый взнос в месяц")
+                val value = rubText(amount) + " ₽"
+                KitText(value, Modifier.testTag("goals-base-amount"), weight = FontWeight.Bold,
+                    size = moneyAmountSp(if (value.length < 15) 28f else 22f, LocalDensity.current.fontScale))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+                    KitIconView(if (profile.growth == GoalGrowth.NONE) KitIcon.LOCK else KitIcon.BARS, Kit.Green, 20.dp)
+                    KitText(when (profile.growth) {
+                        GoalGrowth.NONE -> "Фиксированная сумма"
+                        GoalGrowth.AFTER_CLOSE -> "После закрытия кредита его платёж добавится со следующего месяца."
+                        GoalGrowth.FREED -> "При снижении платежей по кредитам разница добавится к взносу."
+                    }, Modifier.weight(1f), color = Kit.Muted, size = KitType.Label)
+                }
             }
             if (cancelling) {
                 KitLabel("Отключить взносы по всему плану? Цели, их порядок и проведённые операции сохранятся.")
-                KitButton("Отключить взносы", Modifier.fillMaxWidth().testTag("goals-pin-confirm"), fullWidth = true) {
+                cancelError?.let { KitLabel(it, color = Kit.Danger) }
+                KitButton("Отключить взносы", Modifier.fillMaxWidth().testTag("goals-pin-confirm"), fullWidth = true, danger = true) {
                     val outcome = state.edit { contributionPlan(it, start, Kop(0), it.growth, now) }
-                    if (outcome !is SaveOutcome.Failed) cancelling = false
+                    cancelError = (outcome as? SaveOutcome.Failed)?.message
+                    if (cancelError == null) cancelling = false
                 }
                 KitButton("Оставить план", secondary = true, fullWidth = true) { cancelling = false }
+            } else if (amount == null) {
+                KitButton("Настроить взносы", Modifier.fillMaxWidth().testTag("goals-plan-edit"),
+                    icon = KitIcon.SLIDERS, fullWidth = true) { editing = true }
             } else {
-                KitButton(if (amount == null) "Настроить взносы" else "Изменить план",
-                    Modifier.fillMaxWidth().testTag("goals-plan-edit"), fullWidth = true) { editing = true }
-                if (amount != null) {
-                    KitButton("Отменить взносы", Modifier.fillMaxWidth().testTag("goals-pin-cancel"),
-                        secondary = true, fullWidth = true) { cancelling = true }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val stacked = maxWidth.value < 264f * LocalDensity.current.fontScale
+                    val actions: @Composable (Modifier) -> Unit = { modifier ->
+                        KitButton("Изменить", modifier.testTag("goals-plan-edit"), fullWidth = true,
+                            description = "Изменить план взносов") { editing = true }
+                        KitButton("Отключить", modifier.testTag("goals-pin-cancel"), fullWidth = true,
+                            description = "Отключить взносы", secondary = true) { cancelError = null; cancelling = true }
+                    }
+                    if (stacked) Column(verticalArrangement = Arrangement.spacedBy(Kit.Space8)) { actions(Modifier) }
+                    else Row(horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) { actions(Modifier.weight(1f)) }
                 }
             }
         } else {

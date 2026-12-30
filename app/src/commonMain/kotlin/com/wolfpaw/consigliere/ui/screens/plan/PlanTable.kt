@@ -308,6 +308,7 @@ fun PlanTable(
             .background(Kit.Surface),
     ) {
         val layout = rememberPlanLayout(columns, shown, maxWidth, wide)
+        val roomForHint = maxHeight >= 240.dp
         // Один ScrollState на шапку и все строки: они едут вбок вместе.
         // Позиция не переживает уход с экрана и смену набора: таблица открывается с «Месяца»
         // и «Дохода», а не там, где её оставили в наборе «Кредиты» (слова владельца 10.12).
@@ -341,9 +342,9 @@ fun PlanTable(
             if (historyStatus != null) {
                 Text(historyStatus, Modifier.padding(horizontal = TablePad, vertical = 2.dp)
                     .testTag("plan-history-status"), color = Kit.Muted, fontSize = KitType.Caption.sp)
-            } else if (scroll.maxValue > 0) {
+            } else if (roomForHint && scroll.maxValue > 0 && scroll.value == 0) {
                 Text(
-                    "Таблицу можно листать вбок. Для смены месяца смахните дату.",
+                    "Таблицу можно листать вбок.",
                     Modifier
                         .fillMaxWidth()
                         .padding(start = 14.dp, top = 2.dp, bottom = 2.dp)

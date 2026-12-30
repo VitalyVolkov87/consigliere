@@ -35,9 +35,34 @@ internal fun Bill.canMoveFrom(id: AccountId, today: Date): Boolean {
     return account == id && start.day(day.coerceIn(1, start.days)) > today
 }
 
+/** Ближайшее списание после начала действия условий, включая сам день изменения. */
+private fun Bill.firstOnOrAfter(on: Date): Date? {
+    val anchor = from ?: com.wolfpaw.consigliere.core.YearMonth(2000, 1)
+    var month = maxOf(on.ym, from ?: on.ym)
+    if (month.day(day.coerceAtMost(month.days)) < on) month = month.next()
+    val elapsed = (month.y - anchor.y) * 12L + month.m - anchor.m
+    val skip = ((-elapsed % every) + every) % every
+    val n = month.m - 1 + skip
+    val due = com.wolfpaw.consigliere.core.YearMonth(month.y + (n / 12).toInt(), (n % 12).toInt() + 1)
+    if (until != null && due > requireNotNull(until)) return null
+    return due.day(day.coerceAtMost(due.days))
+}
+
+internal fun Account.billProblem(bill: Bill, today: Date): String? {
+    val first = bill.firstOnOrAfter(today) ?: return null
+    if (openedOn?.let { first < it } == true) return "Первый платёж раньше открытия счёта."
+    // Между двумя изменениями условия постоянны. Достаточно проверить первое списание каждого интервала.
+    val dates = listOf(first) + changes.mapNotNull { if (it.from > first) bill.firstOnOrAfter(it.from) else null }
+    if (dates.any { savingsOn(it) || Currencies.code(currencyOn(it)) != "RUB" } || kind == Account.Kind.CREDIT_CARD) {
+        return "На дату платежа нужен обычный рублёвый счёт."
+    }
+    return null
+}
+
 internal fun Profile.moveFutureBills(source: AccountId, target: AccountId, today: Date): Profile {
     require(source != target && accounts.any { it.id == source })
-    require(accounts.any { it.id == target && it.canPayBills() })
+    val destination = requireNotNull(accounts.firstOrNull { it.id == target && it.canPayBills() })
+    require(bills.none { it.canMoveFrom(source, today) && destination.billProblem(it, today) != null })
     return copy(bills = bills.map { if (it.canMoveFrom(source, today)) it.copy(account = target) else it })
 }
 
@@ -58,6 +83,17 @@ internal fun Profile.currencyLocked(account: Account): Boolean =
 /** Проверяем также правки из сценария и журнала, которые не проходят через форму счёта. */
 internal fun accountChangeProblem(old: Profile, next: Profile, today: Date): String? {
     if (old.startDate != next.startDate && next.startDate > today) return "Начало плана позже сегодняшнего дня."
+    if (old.accounts != next.accounts || old.bills != next.bills) {
+        for (bill in next.bills) {
+            val account = next.accounts.firstOrNull { it.id == bill.account } ?: continue
+            val previous = old.bills.firstOrNull { it.id == bill.id }
+            val before = old.accounts.firstOrNull { it.id == account.id }
+            if (previous == bill && before == account) continue
+            val issue = account.billProblem(bill, today) ?: continue
+            if (previous?.account == account.id && before?.billProblem(previous, today) == issue) continue
+            return "Платёж «" + bill.name + "». " + issue
+        }
+    }
     if (old.accounts == next.accounts && old.rates == next.rates) return null
     for (before in old.accounts) {
         val after = next.accounts.firstOrNull { it.id == before.id }
@@ -69,8 +105,8 @@ internal fun accountChangeProblem(old: Profile, next: Profile, today: Date): Str
         if (Currencies.code(before.currency) != Currencies.code(after.currency) && old.currencyLocked(before)) {
             return before.name + ". Для другой валюты создайте отдельный счёт. Это сохранит суммы прошлых операций."
         }
-        if (after.savings && !before.savings && next.bills.any { it.account == after.id }) {
-            return before.name + ". Сначала смените счёт в регулярных платежах."
+        if (after.changes.any { it !in before.changes && (it.limit?.v ?: 0L) < 0L }) {
+            return before.name + ". Лимит карты не может быть отрицательным."
         }
     }
     for (account in next.accounts) {

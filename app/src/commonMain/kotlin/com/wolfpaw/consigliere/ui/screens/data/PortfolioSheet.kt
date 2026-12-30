@@ -65,7 +65,7 @@ import com.wolfpaw.consigliere.ui.screens.money.MoneyField
 import com.wolfpaw.consigliere.ui.screens.money.OpCalendar
 import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.screens.money.nextOpId
-import com.wolfpaw.consigliere.ui.screens.money.parseMoneyText
+import com.wolfpaw.consigliere.ui.screens.money.operationAmount
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 
 /**
@@ -118,13 +118,13 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
                 Field("Название", name, "portfolio-name", "Название портфеля") { name = it }
                 MoneyField(
                     value = amount,
-                    onValueChange = { text -> amount = text.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' } },
+                    onValueChange = { text -> amount = text },
                     label = "Сумма",
                     tag = "portfolio-amount",
                     hint = "Например, 100 000",
                 )
                 Field("Инфляция за год, %", inflation, "portfolio-inflation", "Ожидаемая инфляция за год") {
-                    inflation = it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' }
+                    inflation = it
                 }
                 Text(
                     "с " + dateText(from),
@@ -166,7 +166,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
                 EditNote("В процентах от суммы. Пустое поле значит, что инструмента в составе нет.")
                 tools.forEach { tool ->
                     Field(tool.name + ", %", shares[tool.id.v].orEmpty(), "portfolio-share-" + tool.id.v, "Доля " + tool.name) {
-                        shares = shares + (tool.id.v to it.filter { ch -> ch.isDigit() || ch == ',' || ch == '.' })
+                        shares = shares + (tool.id.v to it)
                     }
                 }
                 KitLabel(sharesSumText(sumBp), color = if (sumBp == 10_000) Kit.Green else Kit.Muted)
@@ -220,7 +220,7 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
                     MoneyField(
                         value = transferAmount,
                         onValueChange = { text ->
-                            transferAmount = text.filter { ch -> ch.isDigit() || ch == ' ' || ch == ',' || ch == '.' }
+                            transferAmount = text
                             transferHint = null
                         },
                         label = "Сумма перевода",
@@ -294,7 +294,7 @@ internal fun savePortfolio(
     onClose: () -> Unit,
 ): String? {
     if (name.isBlank()) return "Введите название: без него портфель не найти в списке."
-    val sum = parseRubText(amount) ?: return "Введите сумму портфеля: без неё считать нечего."
+    val sum = parseRubText(amount)?.takeIf { it.v > 0L } ?: return "Введите сумму портфеля: без неё считать нечего."
     val inflationBp = parseShareBp(inflation) ?: return "Инфляция это число процентов, например 8."
     val shares = mutableListOf<ToolShare>()
     for (tool in tools) {
@@ -350,12 +350,12 @@ internal fun transferToBroker(
     val source = from?.let { id -> profile.accounts.firstOrNull { it.id == id } }
         ?: return "Выберите счёт, с которого перевести."
     if (source.id == target.id) return "Перевод самому себе: выберите другой счёт."
-    val sum = parseMoneyText(amountText, source.currency)?.let { Kop(it) }
+    val sum = operationAmount(amountText, source.currency)?.let { Kop(it) }
         ?: return "Введите сумму перевода: без неё переводить нечего."
     if (transferBreakdown(source, target, sum, profile.rates, on) == null) {
         return "Перевод между разными валютами без курса не записывается: сначала добавьте курс."
     }
-    state.addOp(
+    val outcome = state.addOp(
         Op(
             id = nextOpId(profile),
             date = on,
@@ -369,7 +369,7 @@ internal fun transferToBroker(
             ratePpm = rateSnapshot(profile.rates, source.currency, on),
         ),
     )
-    return null
+    return (outcome as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
 }
 
 /** Поле ввода с подписью: название, проценты, доля. */

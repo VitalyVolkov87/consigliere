@@ -317,7 +317,7 @@ fun parseBpText(text: String): com.wolfpaw.consigliere.core.model.Bp? {
         .replace(" ", "")
         .replace("\u00A0", "")
         .replace("\u202F", "")
-        .replace("%", "")
+        .removeSuffix("%")
     if (cleaned.isEmpty()) return null
     val onlyDigits = cleaned.replace(',', '.')
     val dot = onlyDigits.indexOf('.')
@@ -348,3 +348,9 @@ internal fun operationAmount(text: String, currency: String): Long? {
     if (split >= 0 && text.substring(split + 1).trim().length > 2) return null
     return parseMoneyText(text, currency)?.takeIf { it > 0L }
 }
+
+/** Сумму со знаком и лишние разряды оставляем видимыми до исправления. */
+internal fun nonNegativeInput(text: String): String =
+    if (parseRubSumText(text)?.v?.let { it >= 0L } == true && '-' !in text && '−' !in text) {
+        com.wolfpaw.consigliere.ui.kit.moneyTyping(text)
+    } else text

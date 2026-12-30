@@ -84,6 +84,7 @@ internal fun IncomeStep(draft: WizardDraft, asOf: Date) {
     draft.jobs.forEachIndexed { i, job -> SourceCard(i, job) }
     // Доход не по окладу из черновика прежней версии: карточка остаётся на месте и правится здесь же,
     // чтобы бросок мастера не потерял ввод. Новый доход заводится веткой через «Добавить работу».
+    draft.withholdings.forEachIndexed { i, w -> WithholdingCard(i, w, draft.startOn(asOf)) }
     draft.incomes.forEachIndexed { i, income -> LegacyIncomeCard(i, income, draft.accounts, asOf) }
     // Кнопка стоит сразу после карточек и до пояснений: на низком экране прежняя ссылка
     // уходила за нижнюю панель, и работу было некуда добавить (слова владельца 04.12).
@@ -1018,8 +1019,7 @@ private fun dayProblem(label: String, text: String): String? {
 }
 
 /** Текст в поле даты: цифры и разделители, больше десяти знаков не нужно. */
-internal fun dateInput(text: String): String =
-    text.filter { it.isDigit() || it == '.' || it == '-' || it == '/' }.take(10)
+internal fun dateInput(text: String): String = text.trim()
 
 /** Что останется на руки с суммы, которая идёт в план: диапазон берёт выбранную оценку. */
 private fun incomeNet(income: DraftIncome, asOf: Date): Kop? {

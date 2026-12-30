@@ -195,7 +195,7 @@ fun GoalsScreen(state: AppState) {
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Приоритеты", Modifier.weight(1f))
-            KitQuietButton(
+            if (road.isNotEmpty()) KitQuietButton(
                 "Изменить",
                 Modifier.testTag("goals-order-open"),
                 description = "Изменить порядок распределения денег",

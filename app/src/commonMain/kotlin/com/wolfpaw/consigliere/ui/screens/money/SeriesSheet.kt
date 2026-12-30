@@ -1,7 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
 import com.wolfpaw.consigliere.ui.kit.KitTextInput
-import com.wolfpaw.consigliere.ui.kit.moneyTyping
 import com.wolfpaw.consigliere.ui.kit.KitType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -155,7 +154,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                     }, "series-amount", "Сумма операции")
                     KitLabel("Новая дата")
                     SeriesField(dateInput, { text ->
-                        dateInput = text.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' || ch == ' ' }
+                        dateInput = text.trim()
                         hint = null
                     }, "series-date", "Дата операции")
                     // Вопрос над кнопками называет выбор целиком, на кнопках две слова (`B-85`).
