@@ -14,6 +14,18 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.*
 import com.wolfpaw.consigliere.ui.screens.money.*
 
+internal fun travelProblem(homeDays: String, homeRate: String, awayDays: String, awayRate: String): String? {
+    fun days(value: String) = if (value.isBlank()) 0 else value.trim().toIntOrNull()?.takeIf { it in 0..366 }
+    val home = days(homeDays) ?: return "Дни по России должны быть целым числом от 0 до 366."
+    val away = days(awayDays) ?: return "Дни за границей должны быть целым числом от 0 до 366."
+    if (home + away !in 1..366) return "Укажите от 1 до 366 дней в сумме."
+    fun valid(value: String, count: Int) = (value.isBlank() && count == 0) ||
+        parseRubSumText(value)?.v in 0L..100_000_000L
+    if (!valid(homeRate, home)) return "Проверьте ставку по России. Допустимо от 0 до 1 000 000 ₽."
+    if (!valid(awayRate, away)) return "Проверьте ставку за границей. Допустимо от 0 до 1 000 000 ₽."
+    return null
+}
+
 @Composable
 internal fun TravelSheet(state: AppState, job: Job, month: YearMonth, close: () -> Unit) {
     val old = job.travel.singleOrNull { it.ym == month }
@@ -41,17 +53,11 @@ internal fun TravelSheet(state: AppState, job: Job, month: YearMonth, close: () 
         if (old == null && recent != null) KitLabel("Ставки подставлены из предыдущего месяца с поездками. Их можно изменить.")
         CountryInputs("Россия", "ru", homeDays, homeRate, { homeDays = it }, { homeRate = it })
         CountryInputs("За границей", "abroad", awayDays, awayRate, { awayDays = it }, { awayRate = it })
-        val home = homeDays.toIntOrNull() ?: 0
-        val abroad = awayDays.toIntOrNull() ?: 0
+        val home = homeDays.trim().toIntOrNull() ?: 0
+        val abroad = awayDays.trim().toIntOrNull() ?: 0
         val ru = parseRubSumText(homeRate)
         val kz = parseRubSumText(awayRate)
-        val problem = when {
-            home + abroad !in 1..366 -> "Укажите число дней, за которые начислены суточные."
-            home > 0 && ru == null -> "Введите ставку по России."
-            abroad > 0 && kz == null -> "Введите ставку за границей в рублях."
-            (ru?.v ?: 0L) > 100000000L || (kz?.v ?: 0L) > 100000000L -> "Проверьте размер дневной ставки."
-            else -> null
-        }
+        val problem = travelProblem(homeDays, homeRate, awayDays, awayRate)
         if (problem != null) KitLabel(problem)
         else {
             val item = TravelMonth(month, home, ru ?: Kop(0), abroad, kz ?: Kop(0))
@@ -81,14 +87,14 @@ private fun CountryInputs(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(2f)) {
                 KitLabel("Дней")
-                KitTextInput(days, { changeDays(it.filter { c -> c.isDigit() }.take(3)) },
+                KitTextInput(days, { changeDays(it) },
                     Modifier.fillMaxWidth().kitInputBox().testTag("travel-days-" + key)
                         .semantics { contentDescription = title + ", число дней" },
                     numeric = true, placeholder = "0")
             }
             Column(Modifier.weight(3f)) {
                 KitLabel("₽ за день")
-                KitTextInput(rate, { changeRate(moneyTyping(it)) },
+                KitTextInput(rate, { changeRate(it) },
                     Modifier.fillMaxWidth().kitInputBox().testTag("travel-rate-" + key)
                         .semantics { contentDescription = title + ", ставка в рублях" },
                     numeric = true, placeholder = "Ставка")

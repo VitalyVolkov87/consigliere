@@ -46,6 +46,7 @@ import com.wolfpaw.consigliere.core.model.goalNeedAt
 import com.wolfpaw.consigliere.core.model.goalOrderOn
 import com.wolfpaw.consigliere.core.model.withGoalInFeed
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.canPayBills
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitCheck
 import com.wolfpaw.consigliere.ui.kit.KitButton
@@ -301,8 +302,8 @@ private fun GoalForm(
     val need = parseRubText(needText) ?: Kop(0)
     val saved = parseRubSumText(savedText) ?: Kop(0)
     val until = parseMonthText(untilText)
-    val free = profile.accountsInDisplayOrder().filter { !it.savings }
-    val savingsTied = accountId?.let { id -> profile.accounts.firstOrNull { it.id == id }?.savings } == true
+    val free = profile.accountsInDisplayOrder().filter { it.canPayBills() }
+    val invalidSource = accountId != null && free.none { it.id == accountId }
 
     fun build(): Goal? {
         val title = name.trim()
@@ -355,8 +356,8 @@ private fun GoalForm(
             error = "Месяц окончания не может быть раньше текущего: " + monthTitle(now.m) + " " + now.y + "."
             return null
         }
-        if (savingsTied) {
-            error = "На накопления цель не привязать: с защищённого счёта платить нельзя, выберите свободный счёт."
+        if (invalidSource) {
+            error = "Выберите рублёвый счёт для взносов. Кредитные карты и накопления недоступны."
             return null
         }
         // Срок по дороге считает снимок: новая цель получает остаток суммы на цели после верхних ступеней.
@@ -371,6 +372,10 @@ private fun GoalForm(
             return null
         }
 
+        if (fromDate != null && fromDate.ym > finish) {
+            error = "Первый взнос позже срока цели. Измените дату начала или месяц окончания."
+            return null
+        }
         return Goal(
             id = goal?.id ?: nextGoalId(profile.goals),
             name = title,
@@ -449,7 +454,7 @@ private fun GoalForm(
             EditNote("Месяц и год, например 06.2027. Пусто: срок посчитается по общей сумме на цели и порядку ленты.")
 
             Field("День взноса", dayText, "goal-day", "День взноса, от 1 до 31") { text ->
-                dayText = text.filter { it.isDigit() }.take(2)
+                dayText = text
             }
 
             EditNote("Счёт, с которого идёт взнос")
@@ -464,8 +469,8 @@ private fun GoalForm(
                 }
             }
             if (free.isEmpty()) EditNote(ACCOUNT_FIRST)
-            if (savingsTied) {
-                EditHint("К цели привязаны накопления. С защищённого счёта платить нельзя, выберите свободный счёт.")
+            if (invalidSource) {
+                EditHint("Выберите доступный рублёвый счёт для этой цели.")
             }
 
             if (goal != null) {
@@ -812,7 +817,7 @@ private fun accountName(accounts: List<Account>, id: AccountId?): String? =
 
 /** Свободный счёт: с него можно платить. Накопления сюда не входят, с них платить нельзя. */
 private fun freeAccount(profile: Profile): Account? =
-    profile.accounts.firstOrNull { !it.savings }
+    profile.accounts.firstOrNull { it.canPayBills() }
 
 /** День взноса по умолчанию: после зарплаты, если работа известна. */
 private fun contributionDay(profile: Profile): Int =

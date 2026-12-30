@@ -54,6 +54,7 @@ import com.wolfpaw.consigliere.core.model.LoanView
 import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.PrepayEffect
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.canPayBills
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitQuietButton
@@ -330,7 +331,7 @@ private fun LoanForm(
             return
         }
         val rest = parseRubText(balanceText)
-        if (rest == null) {
+        if (rest == null || rest.v <= 0L) {
             error = "Введите остаток: он должен быть больше нуля."
             return
         }
@@ -359,7 +360,7 @@ private fun LoanForm(
             0
         }
         val payTyped = if (kind == PaymentKind.DIFFERENTIATED) Kop(0) else parseRubText(paymentText)
-        if (kind == PaymentKind.ANNUITY && payTyped == null) {
+        if (kind == PaymentKind.ANNUITY && (payTyped == null || payTyped.v <= 0L)) {
             error = "Платёж должен быть больше нуля."
             return
         }
@@ -401,13 +402,13 @@ private fun LoanForm(
             return
         }
         val amount = if (amountText.isBlank()) Kop(0) else parseRubText(amountText)
-        if (amount == null) {
+        if (amount == null || amount.v < 0L) {
             error = "Исходную сумму не удалось прочитать. Пишите числом."
             return
         }
         val chosen = accountId
-        if (profile.accounts.none { it.id == chosen && it.kind != Account.Kind.CREDIT_CARD && !it.savings }) {
-            error = "Выберите обычный счёт для списания."
+        if (profile.accounts.none { it.id == chosen && it.canPayBills() }) {
+            error = "Выберите рублёвый счёт без кредитного лимита и отметки «Накопления»."
             return
         }
         // У дифференцированного платежа поле платежа в модели это первый платёж: его считает ядро,
@@ -508,7 +509,7 @@ private fun LoanForm(
             current.paymentOn(from)
         } else {
             val typed = parseRubText(termsPayment)
-            if (typed == null) {
+            if (typed == null || typed.v <= 0L) {
                 termsOk = false
                 termsMessage = "Платёж должен быть больше нуля."
                 return
@@ -729,24 +730,14 @@ private fun LoanForm(
                 Text("Счёт списания", color = Kit.Muted, fontSize = KitType.Label.sp)
                 if (profile.accounts.isEmpty()) KitLabel(ACCOUNT_FIRST)
                 KitChipFlow {
-                    profile.accountsInDisplayOrder().filter { it.kind != Account.Kind.CREDIT_CARD && !it.savings }.forEach { acc ->
-                        val savings = acc.savings
-                        LoanChip(
-                            text = if (savings) acc.name + " (накопления)" else acc.name,
-                            selected = accountId == acc.id,
-                            tag = "loan-account-" + acc.id.v,
-                            onClick = {
-                                if (savings) {
-                                    accountProblem =
-                                        "Выберите обычный счёт для списания."
-                                } else {
-                                    accountId = acc.id
-                                    accountProblem = null
-                                }
-                            },
-                        )
+                    profile.accountsInDisplayOrder().filter { it.canPayBills() }.forEach { acc ->
+                        LoanChip(acc.name, accountId == acc.id, "loan-account-" + acc.id.v) {
+                            accountId = acc.id
+                            accountProblem = null
+                        }
                     }
                 }
+                if (profile.accounts.any { !it.canPayBills() }) KitLabel("Для списаний подходят рублёвые счета без кредитного лимита и отметки «Накопления».")
                 accountProblem?.let {
                     Text(
                         it,

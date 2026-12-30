@@ -38,6 +38,11 @@ data class FinanceIncomeTopUp(
     val unfunded: Boolean = false,
     val sourceName: String = "",
     val immediate: Boolean = false,
+    /** Первый день нехватки, даже если деньги предложено отложить раньше. */
+    val shortageDate: Date = payments.firstOrNull()?.date ?: incomeDate,
+    val beforeIncome: Boolean = false,
+    /** Общая нехватка получателя до разделения между несколькими источниками. */
+    val totalNeed: Kop = amount,
 ) {
     /** Сумма платежей периода до вычета остатка на счёте получателя. */
     val paymentsTotal: Kop get() = Kop(payments.sumOf { it.amount.v })
@@ -189,6 +194,8 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
                     recipientName = names.getValue(id), amount = Kop(amount),
                     payments = lines.ifEmpty { listOf(FinanceIncomeTopUpLine(first, "Нехватка на счёте", Kop(need))) },
                     periodEnd = periodEnd, unfunded = unfunded, sourceName = names.getValue(source), immediate = d == on,
+                    shortageDate = first, beforeIncome = first == next && incomes.containsKey(first),
+                    totalNeed = Kop(need),
                 )
             }
             for (source in donors) {

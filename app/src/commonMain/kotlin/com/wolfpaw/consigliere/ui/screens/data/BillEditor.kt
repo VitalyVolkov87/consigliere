@@ -19,6 +19,7 @@ import com.wolfpaw.consigliere.core.model.NewIds
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
 import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.canPayBills
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitChip
@@ -57,7 +58,7 @@ internal fun BillEditor(state: AppState, old: Bill?, close: () -> Unit) {
     val profile = state.profile ?: return
     val today = state.asOf
     val accounts = profile.accountsInDisplayOrder().filter {
-        it.kind != Account.Kind.CREDIT_CARD && !it.savings && it.currency == "RUB"
+        it.canPayBills()
     }
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var amount by remember { mutableStateOf(old?.amountOn(today)?.let { rubText(it) }.orEmpty()) }
@@ -84,6 +85,13 @@ internal fun BillEditor(state: AppState, old: Bill?, close: () -> Unit) {
         }
         if (account != null && accounts.none { it.id == account }) {
             error = "Выберите рублёвый счёт для расходов или общий бюджет."
+            return
+        }
+        val source = accounts.firstOrNull { it.id == account }
+        val opened = source?.openedOn
+        if (opened != null && start != null && start.day(requireNotNull(number).coerceAtMost(start.days)) < opened &&
+            (old == null || account != old.account || start != old.from || number != old.day)) {
+            error = "Первый платёж раньше открытия счёта. Выберите другой счёт или измените дату платежа."
             return
         }
         val sum = parseRubText(amount) ?: return
@@ -118,6 +126,7 @@ internal fun BillEditor(state: AppState, old: Bill?, close: () -> Unit) {
         KitField("Первый месяц", first, { first = it }, placeholder = "ММ.ГГГГ", tag = "bill-from")
         KitField("Последний месяц", last, { last = it }, placeholder = "Бессрочно", tag = "bill-until")
         KitLabel("Откуда списывать")
+        if (accounts.size < profile.accounts.size) KitLabel("Для платежей подходят рублёвые счета без кредитного лимита и отметки «Накопления».")
         KitChipFlow {
             KitChip("Общий бюджет", account == null, tag = "bill-unbound") { account = null }
             accounts.forEach { a -> KitChip(a.name, account == a.id, tag = "bill-" + a.id.v) { account = a.id } }

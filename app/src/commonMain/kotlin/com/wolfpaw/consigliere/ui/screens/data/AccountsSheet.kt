@@ -52,6 +52,13 @@ import com.wolfpaw.consigliere.core.model.CashbackCategory
 import com.wolfpaw.consigliere.core.model.GraceMode
 import com.wolfpaw.consigliere.core.model.withAccountAndFact
 import com.wolfpaw.consigliere.ui.AppState
+import com.wolfpaw.consigliere.ui.deletionProblem
+import com.wolfpaw.consigliere.ui.moveFutureBills
+import com.wolfpaw.consigliere.ui.canPayBills
+import com.wolfpaw.consigliere.ui.canMoveFrom
+import com.wolfpaw.consigliere.ui.currencyLocked
+import com.wolfpaw.consigliere.ui.kit.KitChipFlow
+import com.wolfpaw.consigliere.ui.kit.KitConfirm
 import com.wolfpaw.consigliere.ui.cashback.CASHBACK_DEBT_HINT
 import com.wolfpaw.consigliere.ui.cashback.CASHBACK_HINT
 import com.wolfpaw.consigliere.ui.cashback.cashbackMonthText
@@ -123,7 +130,7 @@ fun AccountsSheet(
             initialKind = onlyKind ?: Account.Kind.ACCOUNT,
             onClose = { if (openId != null) onClose() else { editing = null; adding = false } },
             onDelete = { acc ->
-                val problem = usageOf(profile, acc.id)
+                val problem = profile.deletionProblem(acc)
                 if (problem != null) problem else {
                     val result = state.edit { p -> p.copy(accounts = p.accounts.filterNot { it.id == acc.id }) }
                     if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) result.message else {
@@ -265,34 +272,6 @@ private fun accountLabel(acc: Account): String {
 }
 
 /**
- * Чем счёт занят: привязки, которые нельзя терять при удалении. */private fun usageOf(profile: com.wolfpaw.consigliere.core.model.Profile, id: AccountId): String? {
-    val jobs = profile.jobs.count { it.account == id }
-    val incomes = profile.incomes.count { it.account == id }
-    val pensions = profile.pensions.count { it.account == id }
-    val loans = profile.loans.count { it.account == id }
-    val bills = profile.bills.count { it.account == id }
-    val goals = profile.goals.count { it.account == id }
-    val ops = profile.ops.count { it.account == id }
-    val oneOffs = profile.oneOffs.count { it.account == id || it.card == id || it.to == id }
-    val obs = profile.observations.count { it.account == id }
-    val deduction = if (profile.deduction.account == id) 1 else 0
-    val parts = buildList {
-        if (jobs > 0) add("работ: $jobs")
-        if (incomes > 0) add("доходов: $incomes")
-        if (pensions > 0) add("пенсий: $pensions")
-        if (loans > 0) add("кредитов: $loans")
-        if (bills > 0) add("платежей: $bills")
-        if (goals > 0) add("целей: $goals")
-        if (ops > 0) add("записей: $ops")
-        if (oneOffs > 0) add("разовых операций: $oneOffs")
-        if (deduction > 0) add("возврата вычета: $deduction")
-        if (obs > 0) add("сверок: $obs")
-    }
-    if (parts.isEmpty()) return null
-    return "Счёт нельзя удалить: к нему привязано " + parts.joinToString(", ") + ". Сначала переназначьте их."
-}
-
-/**
  * Форма счёта. Вид выбирается из семи, накопления отдельной галочкой. Для кредитной карты спрашиваются
  * долг, лимит и все условия расчёта: льгота, ставка после льготы, минимальный платёж, дни выписки и платежа
  * (требование владельца 22.11). У остальных видов этих полей нет: в модели у них долг, лимит и условия
@@ -359,6 +338,8 @@ internal fun AccountForm(
     var cashbackCats by remember {
         mutableStateOf<Map<String, String>>(account?.cashback?.categories?.associate { it.categoryId to bpText(it.bp) } ?: emptyMap())
     }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var moveTo by remember { mutableStateOf<AccountId?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     // История параметров с даты (волна 329, `B-581`).
     var histDate by remember { mutableStateOf("") }
@@ -594,7 +575,10 @@ internal fun AccountForm(
             if (!creditCard) {
                 CheckToggle("Накопления", savings, "account-savings") { savings = it }
                 if (savings) KitLabel("С накопительного счёта можно только переводить деньги.")
-                CurrencyPick(currency, startOpen = account?.currency?.let { !isRouble(it) } ?: false, "account-currency") {
+                if (account != null && profile.currencyLocked(account)) {
+                    KitLabel("Валюта счёта · " + currency)
+                    KitLabel("Для другой валюты добавьте отдельный счёт. Так сохранятся суммы и история.")
+                } else CurrencyPick(currency, startOpen = account?.currency?.let { !isRouble(it) } ?: false, "account-currency") {
                     currency = it
                 }
                 if (needsRate) {
@@ -880,16 +864,48 @@ internal fun AccountForm(
                     }
                 }
             }
-            if (!isNew && section == "account") {
-                // «Наличные» создаются автоматически и не удаляются (слова владельца 04.12).
-                if (account!!.kind == Account.Kind.CASH) {
-                    KitLabel("Счёт «Наличные» создаётся автоматически и не удаляется: без него трата не к чему привязать.")
+            if (account != null && section == "account") {
+                val reason = profile.deletionProblem(account)
+                val future = profile.bills.filter { it.canMoveFrom(account.id, state.asOf) }
+                val options = profile.accounts.filter { it.id != account.id && it.canPayBills() }
+                if (reason != null) {
+                    KitLabel(reason, Modifier.testTag("account-delete-reason"))
+                    if (future.isNotEmpty() && options.isNotEmpty()) {
+                        KitLabel("Перенести будущие платежи")
+                        KitLabel(future.joinToString(", ") { it.name } + ". Действующие расписания и история останутся на этом счёте.")
+                        KitChipFlow {
+                            options.forEach { target ->
+                                KitChip(target.name, moveTo == target.id, tag = "account-move-" + target.id.v) {
+                                    moveTo = target.id
+                                    error = null
+                                }
+                            }
+                        }
+                        val target = options.firstOrNull { it.id == moveTo }
+                        if (target != null) KitButton("Перенести платежи", secondary = true, fullWidth = true) {
+                            val result = state.edit { it.moveFutureBills(account.id, target.id, state.asOf) }
+                            error = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
+                            if (error == null) {
+                                moveTo = null
+                                state.showNotice("Будущие платежи перенесены на счёт «" + target.name + "».")
+                            }
+                        }
+                    }
                 } else {
-                    KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), danger = true, fullWidth = true) { error = onDelete(account) }
+                    KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), danger = true, fullWidth = true) {
+                        confirmDelete = true
+                    }
                 }
             }
         }
     }
+    if (confirmDelete && account != null) KitConfirm(
+        tag = "account-remove", title = "Удалить счёт?",
+        sub = "Счёт «" + account.name + "» исчезнет из профиля.",
+        confirmTag = "account-delete-confirm", cancelTag = "account-delete-cancel",
+        onCancel = { confirmDelete = false },
+        onConfirm = { confirmDelete = false; error = onDelete(account) },
+    )
 }
 
 /** Отметка с подписью: обычная галочка, а не чип вида. Нажал и видно, что выбрано. */

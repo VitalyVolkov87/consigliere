@@ -561,6 +561,7 @@ class AppState(
     fun promoteBackup(): String? {
         val p = profile ?: return null
         val copy = backupSource ?: return null
+        incomingProfileProblem(p, asOf)?.let { return "Копия не заменит основной профиль. " + it }
         when (val outcome = store.promoteBackupOutcome(copy, p, asOf.toString())) {
             is SaveOutcome.Failed -> return outcome.message
             else -> {
@@ -738,8 +739,12 @@ class AppState(
         val checked = try {
             val next = block(p)
             if (next != p) {
+                accountChangeProblem(p, next, asOf)?.let { return rejectEdit(it) }
                 val previous = bookFor(p).full
                 val proposed = previewPlan(next)
+                if (!previous.blocked && !proposed.blocked && proposed.months.size < previous.months.size) {
+                    return rejectEdit("После правки прогноз стал короче. Проверьте даты и условия платежей.")
+                }
                 if (proposed.blocked) {
                     // Уже известные ошибки можно устранять по одной. Новые до записи не допускаем.
                     val remaining = previous.gaps.filter { it.blocking }.toMutableList()
@@ -1018,6 +1023,7 @@ class AppState(
         store.adopt(profileId, next)
         profile?.let { persist(it) }?.let { outcome ->
             if (outcome is SaveOutcome.Failed) {
+                store.adopt(profileId, profileName)
                 saveError = outcome.message
                 return outcome.message
             }
@@ -1138,7 +1144,10 @@ class AppState(
                 if (migrated != r.profile) update(migrated.withCashAccount()) else onSaved()
                 null
             }
-            is LoadResult.Failed -> r.reason
+            is LoadResult.Failed -> {
+                store.adopt(profileId, profileName)
+                r.reason
+            }
             LoadResult.Empty -> "копия пуста"
         }
     }
@@ -1152,20 +1161,21 @@ class AppState(
      * не создаёт: профиль собирается из того же черновика целиком, с теми же номерами счетов.
      */
     fun openAfterWizard(p: Profile): String? {
-        incomingProfileProblem(p, asOf)?.let { return it }
+        val ready = p.prepayNotGoal().withCashAccount()
+        incomingProfileProblem(ready, asOf)?.let { return it }
         // Новый профиль это новая база: номер прежнего ему не достаётся, имя выбирается из свободных.
         // Прежний профиль к этому времени уже сохранён копией под своим именем, поэтому обычно
         // свободно именно «Основной» (`B-518`).
         val name = store.freeProfileName()
         store.adopt("", name)
-        val outcome = persist(p)
+        val outcome = persist(ready)
         if (outcome is SaveOutcome.Failed) {
             store.adopt(profileId, profileName)
             saveError = outcome.message
             return outcome.message
         }
         lastEdit = null
-        profile = p
+        profile = ready
         applySaveMessage(outcome)
         // Имя выбрано до записи: в файле оно уже лежит вместе с данными.
         profileName = name

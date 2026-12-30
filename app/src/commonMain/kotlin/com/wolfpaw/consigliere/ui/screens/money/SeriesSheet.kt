@@ -150,7 +150,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                     KitTitle("Изменить операцию")
                     KitLabel("Сумма")
                     SeriesField(amountText, { text ->
-                        amountText = com.wolfpaw.consigliere.ui.kit.signedMoneyTyping(text)
+                        amountText = if (parseRubText(text) == null) text else com.wolfpaw.consigliere.ui.kit.signedMoneyTyping(text)
                         hint = null
                     }, "series-amount", "Сумма операции")
                     KitLabel("Новая дата")

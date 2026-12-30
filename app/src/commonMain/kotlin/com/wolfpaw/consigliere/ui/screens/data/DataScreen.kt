@@ -259,6 +259,11 @@ private fun SectionView(
         is Section.Account -> AccountsSheet(state, close, openId = opened.id)
         Section.CARDS -> AccountsSheet(state, close, onlyKind = Account.Kind.CREDIT_CARD)
         is Section.Card -> CardSheet(state, opened.id, close)
+        is Section.Payment -> {
+            val payment = state.profile?.bills?.firstOrNull { it.id.v == opened.id }
+            if (payment != null) BillEditor(state, payment, close)
+            else DataList(state, true, close)
+        }
         is Section.Series -> com.wolfpaw.consigliere.ui.screens.money.SeriesSheet(
             state,
             com.wolfpaw.consigliere.core.model.SeriesId(opened.id),
@@ -656,6 +661,7 @@ internal sealed interface Section {
      * дохода, цели, кредита, счёта или карты ведёт в свою форму. Одинаковые на вид строки
      * реагируют одинаково.
      */
+    data class Payment(val id: String) : Section
     data class Series(val id: String) : Section
     data class Portfolio(val id: String) : Section
     data class Job(val id: String) : Section

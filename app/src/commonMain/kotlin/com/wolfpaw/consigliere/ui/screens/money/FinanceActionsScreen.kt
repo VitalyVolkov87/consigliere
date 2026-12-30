@@ -87,6 +87,8 @@ data class FinanceActionCard(
      * У риска, перевода и обеспеченного списания кнопки закрытия нет.
      */
     val dismissible: Boolean = false,
+    val paymentRows: List<Pair<String, String>> = emptyList(),
+    val paymentsLabel: String = "",
 )
 
 /** Название вида действия для строки статуса и для диктора. */
@@ -457,6 +459,20 @@ private fun FinanceActionCardView(card: FinanceActionCard, callbacks: FinanceAct
                     size = KitType.Label,
                     lineHeight = KitType.NoteLine,
                 )
+            }
+        }
+        if (card.paymentRows.isNotEmpty()) {
+            var showPayments by rememberSaveable(card.id) { mutableStateOf(false) }
+            KitQuietButton(if (showPayments) "Скрыть списания" else "Показать списания",
+                Modifier.fillMaxWidth().testTag("payment-details-" + card.id)) { showPayments = !showPayments }
+            if (showPayments) {
+                KitText(card.paymentsLabel, color = Kit.Text, weight = FontWeight.SemiBold)
+                for ((label, amount) in card.paymentRows) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+                        KitLabel(label)
+                        KitText(amount, color = Kit.Text, weight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
         FinanceActionButtons(card, callbacks)

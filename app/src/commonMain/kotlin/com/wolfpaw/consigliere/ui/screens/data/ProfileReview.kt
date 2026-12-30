@@ -27,6 +27,16 @@ internal fun issueLink(p: Profile, issue: FinanceGap): ReviewLink {
     }
     fun mentions(id: String) = id.isNotBlank() && (" " + id + ":" in text || " " + id + " " in text ||
         text.endsWith(" " + id) || ":" + id + ":" in text)
+    if (issue.code == FinanceGapCode.BILL_OUT_OF_SLICE) {
+        p.bills.firstOrNull { mentions(it.id.v) }?.let {
+            return ReviewLink(it.name, "Проверьте сумму, даты и счёт платежа.", Section.Payment(it.id.v))
+        }
+    }
+    if (issue.code == FinanceGapCode.INCOME_OUT_OF_SLICE) {
+        p.incomes.firstOrNull { mentions(it.id.v) }?.let {
+            return ReviewLink(it.name, "Проверьте даты и счёт зачисления.", Section.Income(it.id.v))
+        }
+    }
     p.loans.firstOrNull { mentions(it.id.v) }?.let {
         return ReviewLink(it.name, "Проверьте счёт списания, сумму и даты договора.", Section.Loan(it.id.v))
     }

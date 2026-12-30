@@ -247,7 +247,7 @@ internal fun parseDateText(text: String): Date? {
  *
  * Запятая всегда отделяет копейки: «1,25» это 1 рубль 25 копеек, «1,250» тоже 1,25 ₽
  * (трёх знаков после запятой не бывает, лишний отбрасывается).
- * Точка с тремя знаками после себя это разделитель разрядов: «1.250» это 1 250 ₽, как и «1 250».
+ * После запятой или точки допускаются только рублёвые копейки, не больше двух цифр.
  * Точка с одним или двумя знаками отделяет копейки: «1.25» это 1,25 ₽.
  * Пробелы, неразрывные пробелы и знак ₽ выбрасываются: они разделяют разряды, а не число (K12).
  */
@@ -260,38 +260,20 @@ fun parseRubText(text: String): Kop? = parseRubAmount(text, zeroIsSum = false)
 fun parseRubSumText(text: String): Kop? = parseRubAmount(text, zeroIsSum = true)
 
 private fun parseRubAmount(text: String, zeroIsSum: Boolean): Kop? {
-    // Минус сохраняется, а не выбрасывается: «-500» это минус 500, а не плюс 500.
-    // Минус допустим только один и только в начале; «1-000» это ошибка ввода, а не число.
-    val minus = text.filter { it == '-' || it == '−' }
-    if (minus.isNotEmpty()) {
-        val first = text.indexOfFirst { it == '-' || it == '−' }
-        if (minus.length > 1 || text.take(first).any { it.isDigit() }) return null
-    }
-    val negative = minus.isNotEmpty()
-    // Всё, что не цифра и не разделитель, в том числе пробелы и знак рубля, к числу не относится.
-    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }
-    if (cleaned.none { it.isDigit() }) return null
-
-    val lastSeparator = cleaned.indexOfLast { it == ',' || it == '.' }
-    if (lastSeparator < 0) {
-        // Разделителей нет: всё число это рубли.
-        val rubles = cleaned.toLongOrNull() ?: return null
-        return kopecks(rubles, 0L, negative, zeroIsSum)
-    }
-
-    val separator = cleaned[lastSeparator]
-    val head = cleaned.substring(0, lastSeparator)
-    val tail = cleaned.substring(lastSeparator + 1)
-    val digits = head.filter { it.isDigit() }
-    val rubles = if (digits.isEmpty()) 0L else digits.toLongOrNull() ?: return null
-
-    // Точка перед ровно тремя цифрами это разряды, а не копейки: 1.250 и 1 250 читаются одинаково.
-    if (separator == '.' && tail.length == 3) {
-        return kopecks(cleaned.filter { it.isDigit() }.toLongOrNull() ?: return null, 0L, negative, zeroIsSum)
-    }
-
-    // Копеек не больше двух: третий знак отбрасывается, один знак дополняется нулём.
-    val kopeks = tail.take(2).padEnd(2, '0').toLongOrNull() ?: return null
+    // Разрешаем скопированную сумму со знаком рубля только в конце.
+    // Буквы, лишние разделители и дробные копейки нельзя молча выбрасывать.
+    val input = text.trim().removeSuffix("₽").trim()
+    val negative = input.startsWith('-') || input.startsWith('−')
+    val body = if (negative) input.drop(1).trimStart() else input
+    if (body.any { !it.isDigit() && !it.isWhitespace() && it !in ",." }) return null
+    val pieces = body.replace(',', '.').split('.')
+    if (pieces.size > 2) return null
+    val whole = pieces.first().filterNot { it.isWhitespace() }
+    val fraction = pieces.getOrNull(1).orEmpty()
+    if (whole.isEmpty() && fraction.isEmpty()) return null
+    if (fraction.length > 2 || fraction.any { !it.isDigit() }) return null
+    val rubles = whole.ifEmpty { "0" }.toLongOrNull() ?: return null
+    val kopeks = fraction.padEnd(2, '0').toLongOrNull() ?: return null
     return kopecks(rubles, kopeks, negative, zeroIsSum)
 }
 

@@ -315,10 +315,9 @@ private fun JobForm(
             northBp > 10_000 -> problems.add("Северная надбавка не больше 100%.")
         }
 
+        paydayProblem(advanceDay, salaryDay)?.let { problems.add(it) }
         val advanceDayValue = advanceDay.trim().toIntOrNull()
-        if (advanceDayValue == null || advanceDayValue !in 1..31) problems.add("День аванса от 1 до 31.")
         val salaryDayValue = salaryDay.trim().toIntOrNull()
-        if (salaryDayValue == null || salaryDayValue !in 1..31) problems.add("День зарплаты от 1 до 31.")
         val decSalaryDayValue = if (decSalary) parseDecSalaryDay(decSalaryDay) else null
         if (decSalary) decSalaryProblem(decSalaryDay)?.let { problems.add(it) }
 
@@ -397,6 +396,14 @@ private fun JobForm(
         }
         val sickList = periodList(sick, "Больничный", "Больничный кончается раньше, чем начинается.", problems) { from, to ->
             SickLeave(from, to)
+        }
+
+        if (seniorityYears.isNotBlank() && seniorityYears.toIntOrNull() !in 0..99) problems.add("Укажите стаж от 0 до 99 полных лет.")
+        if (seniorityExtraMonths.isNotBlank() && seniorityExtraMonths.toIntOrNull() !in 0..11) problems.add("Дополнительные месяцы стажа от 0 до 11.")
+        // Невалидные дни и оклад нельзя передавать в конструктор условий.
+        if (problems.isNotEmpty()) {
+            error = problems.joinToString(" ")
+            return null
         }
 
         val indexing = raiseByPercent && (indexPct.isNotBlank() || indexMonth.isNotBlank())
@@ -636,7 +643,7 @@ private fun JobForm(
                         tag = "job-hourly-rate",
                         description = "Ставка в час",
                         numeric = true,
-                    ) { hourlyRate = moneyInput(it) }
+                    ) { hourlyRate = it }
                     EditNote("Норму часов берём из графика работы: пятидневка, смены или вахта.")
                 } else {
                     JobField(
@@ -645,10 +652,10 @@ private fun JobForm(
                         tag = "job-salary",
                         description = "Оклад в месяц",
                         numeric = true,
-                    ) { salary = moneyInput(it) }
+                    ) { salary = it }
                 }
-                JobField("Начало работы", started, "job-started", "Дата начала работы") { started = dateInput(it) }
-                JobField("Окончание, если уволились", ended, "job-ended", "Дата окончания работы") { ended = dateInput(it) }
+                JobField("Начало работы", started, "job-started", "Дата начала работы") { started = it }
+                JobField("Окончание, если уволились", ended, "job-ended", "Дата окончания работы") { ended = it }
                 EditNote("Пусто в окончании: работа ещё идёт. Законченная работа остаётся в истории с датой.")
 
                 com.wolfpaw.consigliere.ui.kit.RevealSection("Районные и северные надбавки", "job-options-region", initial = false) {
@@ -658,7 +665,7 @@ private fun JobForm(
                         "job-district",
                         "Районный коэффициент, множитель",
                         numeric = true,
-                    ) { district = numberInput(it) }
+                    ) { district = it }
                     EditNote("Множитель: 1,2 значит надбавка 20% к начислению.")
                     JobField(
                         "Северная надбавка, %",
@@ -666,21 +673,22 @@ private fun JobForm(
                         "job-north",
                         "Северная надбавка, процентов",
                         numeric = true,
-                    ) { north = numberInput(it) }
+                    ) { north = it }
                 }
                 EditLabel("Дни выплат")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.weight(1f)) {
                         JobField("Аванс, число", advanceDay, "job-advance-day", "День аванса", numeric = true) {
-                            advanceDay = digitsInput(it)
+                            advanceDay = it
                         }
                     }
                     Box(Modifier.weight(1f)) {
                         JobField("Зарплата, число", salaryDay, "job-salary-day", "День зарплаты", numeric = true) {
-                            salaryDay = digitsInput(it)
+                            salaryDay = it
                         }
                     }
                 }
+                paydayProblem(advanceDay, salaryDay)?.let { KitLabel(it, color = Kit.Danger) }
                 com.wolfpaw.consigliere.ui.kit.RevealSection("Выходные и декабрь", "job-options-calendar", initial = false) {
                     JobToggle(
                         text = "Переносить с выходного",
@@ -695,7 +703,7 @@ private fun JobForm(
                     ) { decSalary = it }
                     if (decSalary) {
                         JobField(DEC_SALARY_DAY_LABEL, decSalaryDay, "job-dec-day", DEC_SALARY_DAY_HINT, numeric = true) {
-                            decSalaryDay = digitsInput(it)
+                            decSalaryDay = it
                         }
                     }
                     EditNote(
@@ -724,7 +732,7 @@ private fun JobForm(
                             "job-advance-pct",
                             "Доля аванса в процентах",
                             numeric = true,
-                        ) { advancePct = numberInput(it) }
+                        ) { advancePct = it }
                     }
                     EditNote(
                         if (advanceByPercent) {
@@ -753,17 +761,17 @@ private fun JobForm(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.weight(1f)) {
                                 JobField("Рабочих дней", cycleOn, "job-cycle-on", "Рабочих дней в цикле", numeric = true) {
-                                    cycleOn = digitsInput(it)
+                                    cycleOn = it
                                 }
                             }
                             Box(Modifier.weight(1f)) {
                                 JobField("Выходных дней", cycleOff, "job-cycle-off", "Выходных дней в цикле", numeric = true) {
-                                    cycleOff = digitsInput(it)
+                                    cycleOff = it
                                 }
                             }
                         }
                         JobField("Начало цикла", cycleStart, "job-cycle-start", "Дата начала цикла") {
-                            cycleStart = dateInput(it)
+                            cycleStart = it
                         }
                         EditNote("Цикл повторяется: рабочие дни подряд, потом выходные.")
                     }
@@ -779,7 +787,7 @@ private fun JobForm(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(Modifier.weight(1f)) {
                             JobField("Полных лет", seniorityYears, "job-seniority-years", "Полных лет стажа", numeric = true) {
-                                seniorityYears = digitsInput(it)
+                                seniorityYears = it
                             }
                         }
                         Box(Modifier.weight(1f)) {
@@ -789,7 +797,7 @@ private fun JobForm(
                                 "job-seniority-months",
                                 "Месяцев стажа сверх полных лет",
                                 numeric = true,
-                            ) { seniorityExtraMonths = digitsInput(it) }
+                            ) { seniorityExtraMonths = it }
                         }
                     }
                     EditNote("До 5 лет больничный платят 60 процентов, до 8 лет 80, дальше 100. Пусто значит стаж неизвестен, считаем 60 процентов.")
@@ -915,7 +923,7 @@ private fun JobForm(
                         EditNote(RAISE_RULE)
                         if (!raiseByPercent) {
                             JobField("Новая ставка с даты", newFrom, "job-terms-from", "Дата новых условий") {
-                                newFrom = dateInput(it)
+                                newFrom = it
                             }
                             EditNote("Пусто: условия не меняются. Новое условие дописывается, прошлое остаётся.")
                         } else {
@@ -927,11 +935,11 @@ private fun JobForm(
                                         "job-index-pct",
                                         INDEX_PERCENT_HINT,
                                         numeric = true,
-                                    ) { indexPct = numberInput(it) }
+                                    ) { indexPct = it }
                                 }
                                 Box(Modifier.weight(1f)) {
                                     JobField(INDEX_MONTH_LABEL, indexMonth, "job-index-month", INDEX_MONTH_HINT) {
-                                        indexMonth = monthInput(it)
+                                        indexMonth = it
                                     }
                                 }
                             }
@@ -1033,10 +1041,10 @@ private fun BonusCard(
             description = if (draft.sum) "Сумма премии" else "Процент премии",
             numeric = true,
         ) { text ->
-            onChange(draft.copy(value = if (draft.sum) moneyInput(text) else numberInput(text)))
+            onChange(draft.copy(value = text))
         }
         if (draft.sum) JobField("Дата разовой выплаты", draft.payDate, prefix + "-once", "ДД.ММ.ГГГГ", numeric = true) {
-            onChange(draft.copy(payDate = dateInput(it)))
+            onChange(draft.copy(payDate = it))
         }
         JobToggle("Районная и северная надбавки", draft.withCoefficients, prefix + "-regional") {
             onChange(draft.copy(withCoefficients = it))
@@ -1106,12 +1114,12 @@ private fun PeriodCard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) {
                 JobField("С", draft.start, prefix + "-start", hint + ": дата начала") {
-                    onChange(draft.copy(start = dateInput(it)))
+                    onChange(draft.copy(start = it))
                 }
             }
             Box(Modifier.weight(1f)) {
                 JobField("По", draft.end, prefix + "-end", hint + ": дата конца") {
-                    onChange(draft.copy(end = dateInput(it)))
+                    onChange(draft.copy(end = it))
                 }
             }
         }
@@ -1326,23 +1334,11 @@ private fun modeTitle(mode: WorkMode): String = when (mode) {
     WorkMode.WATCH -> "вахта"
 }
 
-/** Что можно набрать в денежном поле: цифры, запятая, точка и пробелы между разрядами. */
-private fun moneyInput(text: String): String =
-    text.filter { it.isDigit() || it == ',' || it == '.' || it == ' ' }.take(14)
-
-/** Что можно набрать в поле процента или множителя. */
-private fun numberInput(text: String): String = text.filter { it.isDigit() || it == ',' || it == '.' }.take(6)
-
-/** Что можно набрать в поле дня месяца. */
-private fun digitsInput(text: String): String = text.filter { it.isDigit() }.take(2)
-
-/** Что можно набрать в поле даты. */
-private fun dateInput(text: String): String =
-    text.filter { it.isDigit() || it == '.' || it == '-' || it == '/' }.take(10)
-
-/** Что можно набрать в поле месяца: цифры и разделитель между месяцем и годом. */
-private fun monthInput(text: String): String =
-    text.filter { it.isDigit() || it == '.' || it == '-' || it == '/' || it == ' ' }.take(8)
+internal fun paydayProblem(advance: String, salary: String): String? = when {
+    advance.trim().toIntOrNull() !in 1..31 -> "День аванса от 1 до 31."
+    salary.trim().toIntOrNull() !in 1..31 -> "День зарплаты от 1 до 31."
+    else -> null
+}
 
 /**
  * Подпись под полями индексации: что станет с окладом до сохранения. Новую сумму считает ядро

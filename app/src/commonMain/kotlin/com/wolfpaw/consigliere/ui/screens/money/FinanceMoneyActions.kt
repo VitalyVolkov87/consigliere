@@ -71,14 +71,17 @@ internal fun financeIncomeTopUpCardId(t: FinanceIncomeTopUp): String =
 /** Карточки агрегированных пополнений: сумма, дата прихода и состав платежей готовыми строками. */
 internal fun financeIncomeTopUpCards(topUps: List<FinanceIncomeTopUp>): List<FinanceActionCard> =
     topUps.map { t ->
-        val pays = t.payments.joinToString(", ") {
-            dateText(it.date) + " " + it.title.removePrefix("Платёж: ") + " " + rubAmount(it.amount)
+        val rows = t.payments.map {
+            (dateText(it.date) + " · " + it.title.removePrefix("Платёж: ")) to rubAmount(it.amount)
         }
-        val applied = Kop(t.paymentsTotal.v - t.amount.v)
-        val tail = if (applied.v > 0L) {
-            " Всего " + rubAmount(t.paymentsTotal) + ", на счёте уже " + rubAmount(applied) + "."
-        } else {
-            " Всего " + rubAmount(t.paymentsTotal) + "."
+        val covered = Kop(t.paymentsTotal.v - t.totalNeed.v)
+        val due = dateText(t.shortageDate)
+        val explanation = buildList {
+            add(if (t.beforeIncome) "Денег не хватит " + due + " до зачисления дохода. Сначала учтены списания."
+                else "Первая нехватка по прогнозу · " + due)
+            if (t.unfunded) add("На других счетах нет свободной суммы для этого перевода.")
+            if (t.amount != t.totalNeed) add("Всего не хватает " + rubAmount(t.totalNeed) + ".")
+            if (covered.v > 0L) add("Из " + rubAmount(t.paymentsTotal) + " по плану покрыто " + rubAmount(covered) + ".")
         }
         FinanceActionCard(
             id = financeIncomeTopUpCardId(t),
@@ -86,17 +89,16 @@ internal fun financeIncomeTopUpCards(topUps: List<FinanceIncomeTopUp>): List<Fin
             title = t.recipientName,
             amountText = rubAmount(t.amount),
             dateText = when {
-                t.unfunded -> "к " + dateText(t.payments.first().date)
-                t.immediate -> "сегодня · " + t.sourceName
-                t.incomeRef.startsWith("balance:") -> dateText(t.incomeDate) + " · " + t.sourceName
-                else -> incomePrefix(t.incomeRef) + " " + dateText(t.incomeDate)
+                t.unfunded -> "К " + due
+                t.immediate -> "Сегодня · " + t.sourceName
+                t.incomeRef.startsWith("balance:") -> "Перевод " + dateText(t.incomeDate) + " со счёта «" + t.sourceName + "»"
+                else -> incomePrefix(t.incomeRef) + " " + dateText(t.incomeDate) +
+                    if (t.sourceName.isBlank()) "" else " · " + t.sourceName
             },
             statusText = if (t.unfunded) "Не хватает на платёж" else "",
-            detailText = when {
-                t.unfunded -> "Нет свободного остатка для перевода. " + pays
-                t.sourceName.isNotBlank() -> "Со счёта «" + t.sourceName + "». " + pays + "." + tail
-                else -> "Платежи: " + pays + "." + tail
-            },
+            detailText = explanation.joinToString("\n"),
+            paymentRows = rows,
+            paymentsLabel = "Списания · " + rubAmount(t.paymentsTotal),
             tone = if (t.unfunded) FinanceActionTone.DANGER else FinanceActionTone.ATTENTION,
         )
     }
