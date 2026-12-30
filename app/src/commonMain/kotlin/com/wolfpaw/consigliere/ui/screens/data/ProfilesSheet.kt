@@ -86,10 +86,10 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     "Редактировать",
                     Modifier.testTag("profile-current-rename-open"),
                 ) {
-                    editing = current
+                    editing = "active"
                     editText = current
                 }
-                if (editing == current) {
+                if (editing == "active") {
                     Field("Новое имя", editText, "profile-current-rename", "Новое имя текущего профиля") {
                         editText = it
                     }
@@ -114,14 +114,15 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                 }
 
                 others.forEach { entry ->
-                    val nameOf = entry.name
+                    val nameOf = entry.fileName
                     val problemOf = entry.problem
                     Row(
                         Modifier.fillMaxWidth().padding(top = 8.dp).testTag("profile-" + nameOf),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            KitLabel(nameOf)
+                            KitLabel(entry.name)
+                            if (entry.name != nameOf) KitLabel("Файл «" + nameOf + "»")
                             if (problemOf != null) {
                                 // Нечитаемый файл не прячем: человек видит причину и может удалить его.
                                 KitLabel(problemOf, Modifier.testTag("profile-problem-" + nameOf), color = Kit.Danger)
@@ -140,14 +141,14 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                             ) {
                                 when (val problem = state.openProfile(nameOf)) {
                                     null -> onClose()
-                                    else -> hint = problem
+                                    else -> { hint = problem; reload() }
                                 }
                             }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         KitQuietButton("Редактировать", Modifier.testTag("profile-rename-" + nameOf)) {
-                            editing = nameOf
+                            editing = "file:" + nameOf
                             editText = nameOf
                         }
                         KitQuietButton(
@@ -158,7 +159,7 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                             deleting = nameOf
                         }
                     }
-                    if (editing == nameOf) {
+                    if (editing == "file:" + nameOf) {
                         Field("Новое имя", editText, "profile-rename-field-" + nameOf, "Новое имя профиля") {
                             editText = it
                         }
@@ -273,9 +274,8 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
                     if (problem != null) {
                         hint = problem
                     } else {
-                        onClose()
-                        // Новый профиль начинается с чистого черновика, а не продолжает прежний (`B-226`).
-                        state.startFresh()
+                        val failure = state.startFresh()
+                        if (failure == null) onClose() else { hint = failure; reload() }
                     }
                 }
             }

@@ -1015,17 +1015,23 @@ class AppState(
         val next = name.trim()
         if (next.isEmpty()) return "Введите имя профиля"
         if (next == profileName) return null
-        val problem = store.renameProfile(profileName, next)
-        val missing = problem != null && problem.startsWith("профиль " + profileName + " не найден")
-        if (problem != null && !missing) return problem
+        val entries = store.profiles()
+        val own = entries.singleOrNull { profileId.isNotBlank() && it.id == profileId }
+        if (entries.any { it != own && (it.fileName.equals(next, true) || it.name.equals(next, true)) }) {
+            return "Профиль с таким именем уже есть. Выберите другое имя."
+        }
+        val original = own?.fileName
+        if (original != null) store.renameProfile(original, next)?.let { return it }
         // Имя хранится в самом файле: после перезапуска открыт тот же профиль, а не «Основной».
         // В памяти имя меняется только после успешной записи (`B-469`).
         store.adopt(profileId, next)
         profile?.let { persist(it) }?.let { outcome ->
             if (outcome is SaveOutcome.Failed) {
                 store.adopt(profileId, profileName)
-                saveError = outcome.message
-                return outcome.message
+                val rollback = original?.let { store.renameProfile(next, it) }
+                val message = if (rollback == null) outcome.message else outcome.message + " " + rollback
+                saveError = message
+                return message
             }
             applySaveMessage(outcome)
         }
@@ -1079,14 +1085,24 @@ class AppState(
         // а открытым стал бы другой профиль.
         val current = profile
         if (current != null) {
-            val problem = store.saveAs(profileName, current, asOf.toString(), replace = true)
+            // Название внутри файла может совпадать у разных профилей. Заменяем только свой снимок.
+            val entries = store.profiles()
+            val own = entries.singleOrNull { profileId.isNotBlank() && it.id == profileId }
+            val occupied = name.equals(profileName, true) || entries.any { it.fileName.equals(profileName, true) }
+            val problem = when {
+                own != null && !own.fileName.equals(name, true) ->
+                    store.saveAs(own.fileName, current, asOf.toString(), replace = true)
+                occupied -> saveProfileCopy()
+                else -> store.saveAs(profileName, current, asOf.toString())
+            }
             if (problem != null) {
                 saveError = problem
                 return problem
             }
         }
         // Номер и подпись едут с данными: следующий файл основного профиля будет уже этим профилем.
-        val id = loaded.profileId.ifBlank { profileId }
+        // Для старого файла без номера хранилище создаст новый при записи.
+        val id = loaded.profileId
         store.adopt(id, name)
         when (val outcome = store.saveOutcome(loaded.profile, asOf.toString())) {
             is SaveOutcome.Failed -> {
