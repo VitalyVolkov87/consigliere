@@ -2,6 +2,7 @@ package com.wolfpaw.consigliere.ui.screens.data
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -162,18 +163,38 @@ internal fun PayrollEventSheet(state: AppState, job: Job, ym: YearMonth, editor:
             Kop(if (deduct) -amount else amount), early, net))
     }
     fun candidate(j: Job) = profile.copy(jobs = profile.jobs.map { if (it.id == j.id) j else it })
-    fun save(j: Job) {
-        val next = candidate(j)
-        val snapshot = state.previewSnapshot(next)
-        if (snapshot == null || snapshot.blocked) {
-            error = snapshot?.gaps?.firstOrNull { it.blocking }?.detail?.takeIf { it.isNotBlank() }
-                ?: "Не удалось рассчитать выплаты. Проверьте сумму и даты."
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    val draft = remember(profile, update) { update?.let { candidate(it) } }
+    fun save(next: Profile) {
+        if (saving) return
+        if (job !in profile.jobs) {
+            error = "Условия работы изменились. Откройте запись заново."
             return
         }
-        val result = state.edit { next }
-        if (result is SaveOutcome.Failed) error = result.message else close()
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                val snapshot = state.preparePreview(profile, next)
+                if (state.profile !== profile) {
+                    error = "Профиль изменился. Откройте запись заново."
+                } else if (snapshot == null || snapshot.blocked) {
+                    error = "Не удалось рассчитать выплаты. Проверьте сумму и даты."
+                } else {
+                    val result = state.edit { next }
+                    if (result is SaveOutcome.Failed) error = result.message else close()
+                }
+            } finally {
+                saving = false
+            }
+        }
     }
     ExplainSheet(title, close) {
+        if (saving) {
+            KitLabel("Проверяем выплаты и остатки по счетам…")
+            return@ExplainSheet
+        }
         if (!correction) KitCard {
             KitRow(if (trip) "С" else "День работы", Modifier.testTag("event-start"),
                 value = dateText(start), onClick = { picking = if (trip) "С" else "День работы" })
@@ -220,11 +241,15 @@ internal fun PayrollEventSheet(state: AppState, job: Job, ym: YearMonth, editor:
             KitLabel(installment(credited, early) + if (early) "" else " · выплата в следующем месяце")
         }
         if (problem != null) KitLabel(problem, color = Kit.Warn)
-        if (update != null) {
-            var preview by remember(update) { mutableStateOf<List<String>?>(null) }
-            if (preview == null) KitButton("Проверить выплаты", secondary = true, fullWidth = true) {
+        if (draft != null) {
+            var preview by remember(draft) { mutableStateOf<List<String>?>(null) }
+            var checking by remember(draft) { mutableStateOf(false) }
+            if (preview == null) KitButton(if (checking) "Проверяем" else "Проверить выплаты",
+                secondary = true, fullWidth = true, enabled = !checking) { checking = true }
+            if (checking) LaunchedEffect(draft) {
+                val check = state.preparePreview(profile, draft)
                 val before = state.financeSnapshot?.salaryPayments.orEmpty().associateBy { it.ref }
-                val check = state.previewSnapshot(candidate(update))
+                checking = false
                 preview = if (check == null || check.blocked) listOf("Проверьте сумму и даты.")
                 else {
                     val after = check.salaryPayments.associateBy { it.ref }
@@ -244,11 +269,11 @@ internal fun PayrollEventSheet(state: AppState, job: Job, ym: YearMonth, editor:
                 KitTitle("Изменения на руки")
                 for (line in lines) KitLabel(line)
             } }
-            KitButton("Сохранить", Modifier.testTag("event-save"), fullWidth = true) { save(update) }
+            KitButton("Сохранить", Modifier.testTag("event-save"), fullWidth = true, enabled = !checking) { save(draft) }
         }
         if (editor.existing) KitButton(if (confirm) "Подтвердить удаление" else "Удалить", secondary = true,
             danger = true, fullWidth = true) {
-            if (confirm) save(job.copy(trips = trips, weekendWork = weekends, payChanges = changes))
+            if (confirm) save(candidate(job.copy(trips = trips, weekendWork = weekends, payChanges = changes)))
             else confirm = true
         }
         error?.let { KitLabel(it, color = Kit.Warn) }

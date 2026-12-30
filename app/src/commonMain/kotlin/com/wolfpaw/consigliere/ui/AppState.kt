@@ -317,7 +317,7 @@ class AppState(
         val fresh = previewBook?.takeIf { it.first === p }?.second ?: FinanceBook.calculate(p, asOf)
         if (profile === p) {
             currentBook = p to fresh
-            previewBook = null
+            if (previewBook?.first === p) previewBook = null
         }
         return fresh
     }
@@ -325,7 +325,35 @@ class AppState(
     private fun snapshotFor(p: Profile): FinanceSnapshot = bookFor(p).overview
     val financeSnapshot: FinanceSnapshot? get() = profile?.let { snapshotFor(it) }
 
-    fun previewSnapshot(next: Profile): FinanceSnapshot? = runCatching { snapshotFor(next) }.getOrNull()
+    fun previewSnapshot(next: Profile): FinanceSnapshot? = runCatching {
+        val book = bookFor(next)
+        if (profile !== next) previewBook = next to book
+        book.overview
+    }.getOrNull()
+
+    /** В фоне только расчёт неизменяемых данных. Публикация результата и сохранение идут на экране. */
+    internal suspend fun preparePreview(base: Profile, next: Profile): FinanceSnapshot? {
+        if (profile !== base) return null
+        val current = currentBook?.takeIf { it.first === base }?.second
+        val prepared = previewBook?.takeIf { it.first === next }?.second
+        val (before, after) = try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val old = current ?: FinanceBook.calculate(base, asOf)
+                val fresh = prepared ?: FinanceBook.calculate(next, asOf)
+                old.overview
+                fresh.overview
+                old to fresh
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return null
+        }
+        if (profile !== base) return null
+        currentBook = base to before
+        previewBook = next to after
+        return after.overview
+    }
 
     fun previewPlan(next: Profile): FinanceSnapshot {
         val book = bookFor(next)

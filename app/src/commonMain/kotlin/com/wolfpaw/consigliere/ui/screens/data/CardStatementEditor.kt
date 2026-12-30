@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.BankLine
 import com.wolfpaw.consigliere.data.SaveOutcome
@@ -13,6 +14,8 @@ import com.wolfpaw.consigliere.ui.screens.money.dateText
 internal fun LegacyStatementReview(state: AppState, account: Account) {
     val terms = account.card ?: return
     for (record in terms.statements.filter { it.due >= state.asOf }) key(account.id, record) {
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
         var mode by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }
         val canMove = record.included.isEmpty() && (terms.lines.isEmpty() || terms.linesAt == record.checked)
@@ -30,7 +33,7 @@ internal fun LegacyStatementReview(state: AppState, account: Account) {
             val move = mode == "grace"
             KitLabel(if (move) "Сумма и срок останутся в расчёте льготы. Минимум будет рассчитан по условиям карты."
                 else "Минимум будет рассчитан по условиям карты. Запись выписки будет удалена. Все переводы сохранятся.")
-            KitButton("Подтвердить", fullWidth = true) {
+            KitButton(if (busy) "Проверяем" else "Подтвердить", fullWidth = true, enabled = !busy) {
                 val changed = terms.copy(
                     statements = terms.statements - record,
                     linesAt = if (move) record.checked else terms.linesAt,
@@ -39,14 +42,23 @@ internal fun LegacyStatementReview(state: AppState, account: Account) {
                 val p = state.profile ?: return@KitButton
                 if (account !in p.accounts) return@KitButton
                 val next = p.copy(accounts = p.accounts.map { if (it.id == account.id) it.copy(card = changed) else it })
-                val preview = state.previewSnapshot(next)
-                if (preview == null || preview.blocked) error = "Не удалось пересчитать карту. Данные не изменены."
-                else {
-                    val outcome = state.edit { next }
-                    if (outcome is SaveOutcome.Failed) error = outcome.message
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        val preview = state.preparePreview(p, next)
+                        if (preview == null || preview.blocked) {
+                            error = "Не удалось пересчитать карту. Данные не изменены."
+                        } else {
+                            val outcome = state.edit { next }
+                            if (outcome is SaveOutcome.Failed) error = outcome.message
+                        }
+                    } finally {
+                        busy = false
+                    }
                 }
             }
-            KitButton("Отмена", secondary = true, small = true) { mode = ""; error = null }
+            KitButton("Отмена", secondary = true, small = true, enabled = !busy) { mode = ""; error = null }
             error?.let { KitLabel(it, color = Kit.Danger) }
         }
     }
