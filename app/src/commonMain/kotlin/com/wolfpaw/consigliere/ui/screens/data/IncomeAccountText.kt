@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.ui.canReceiveIncome
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Profile
 
@@ -17,7 +18,7 @@ import com.wolfpaw.consigliere.core.model.Profile
  *
  * Слова живут отдельно от экрана, чтобы их можно было проверить строкой, как подписи вычета и сводки.
  */
-internal fun accountIdsOf(accounts: List<Account>): List<AccountId> = accounts.map { it.id }
+internal fun accountIdsOf(accounts: List<Account>): List<AccountId> = accounts.filter { it.canReceiveIncome() }.map { it.id }
 
 /**
  * Замечание к счёту дохода: null значит «счёт выбран, сохранять можно».
@@ -26,8 +27,11 @@ internal fun accountIdsOf(accounts: List<Account>): List<AccountId> = accounts.m
  * а не пишет общее «поле не заполнено»: по строке должно быть понятно, что именно требуется.
  * У профиля без счетов отказ другой: выбирать не из чего, и это говорится прямо.
  */
-internal fun incomeAccountProblem(profile: Profile, subject: String, account: AccountId?): String? = when {
+internal fun incomeAccountProblem(profile: Profile, subject: String, account: AccountId?, salary: Boolean = false): String? = when {
     profile.accounts.isEmpty() -> noAccountsHint()
+    profile.accounts.none { it.canReceiveIncome() } -> "Добавьте обычный рублёвый счёт в разделе «Счета»."
+    salary && profile.accounts.any { it.id == account && it.savings } -> "Для зарплаты выберите счёт без отметки «Накопления»."
+    account != null && account !in accountIdsOf(profile.accounts) -> "Выберите рублёвый счёт без кредитного лимита."
     account == null -> "Выберите счёт, на который приходит " + subject + "."
     else -> null
 }

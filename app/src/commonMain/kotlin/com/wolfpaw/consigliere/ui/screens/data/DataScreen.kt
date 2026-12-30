@@ -317,7 +317,7 @@ private fun IncomeCard(state: AppState, p: Profile, open: (Section) -> Unit) {
                 }) {
                     KitRow(
                         s.name.ifBlank { s.kind.label },
-                        value = incomeRowText(s),
+                        value = incomeRowText(s, state.asOf.ym),
                         onClick = { open(Section.Income(s.id.v)) },
                         wide = true,
                     )

@@ -1347,10 +1347,10 @@ data class IncomeSource(
     /** История по возрастанию даты. */
     private val incomeHistory: List<IncomeChange> get() = changes.sortedBy { it.from }
 
-    fun amountOn(ym: YearMonth): Kop = incomeHistory.lastOrNull { it.from.ym <= ym }?.amount ?: amount
+    fun amountOn(ym: YearMonth): Kop = incomeHistory.lastOrNull { it.from.ym <= ym && it.amount != null }?.amount ?: amount
     fun amountToOn(ym: YearMonth): Kop? = incomeHistory.lastOrNull { it.from.ym <= ym && it.amountTo != null }?.amountTo ?: amountTo
-    fun taxOn(ym: YearMonth): Bp = incomeHistory.lastOrNull { it.from.ym <= ym }?.taxBp ?: taxBp
-    fun dayOn(ym: YearMonth): Int = incomeHistory.lastOrNull { it.from.ym <= ym }?.day ?: day
+    fun taxOn(ym: YearMonth): Bp = incomeHistory.lastOrNull { it.from.ym <= ym && it.taxBp != null }?.taxBp ?: taxBp
+    fun dayOn(ym: YearMonth): Int = incomeHistory.lastOrNull { it.from.ym <= ym && it.day != null }?.day ?: day
     fun accountOn(ym: YearMonth): AccountId? = incomeHistory.lastOrNull { it.from.ym <= ym && it.account != null }?.account ?: account
 
     /** Сумма, которая идёт в план месяца [ym]: с учётом истории сумм. */

@@ -28,6 +28,8 @@ internal fun Profile.accountLinks(id: AccountId): List<String> = buildList {
     if ("card:" + id.v in goalOrder) add("Цель погашения карты")
 }
 
+internal fun Account.canReceiveIncome() = kind != Account.Kind.CREDIT_CARD && Currencies.code(currency) == "RUB"
+
 internal fun Account.canPayBills() = holdsFreeMoney && Currencies.code(currency) == "RUB"
 
 internal fun Bill.canMoveFrom(id: AccountId, today: Date): Boolean {

@@ -487,7 +487,7 @@ private fun JobForm(
             }
         }
 
-        incomeAccountProblem(profile, "зарплата", account)?.let { problems.add(it) }
+        incomeAccountProblem(profile, "зарплата", account, salary = true)?.let { problems.add(it) }
 
         if (problems.isNotEmpty()) {
             error = problems.joinToString(" ")
@@ -604,7 +604,7 @@ private fun JobForm(
                 if (profile.accounts.isEmpty()) {
                     EditNote(noAccountsHint())
                 } else {
-                    val accountChoices: List<AccountId?> = accountIdsOf(profile.accountsInDisplayOrder().filter { !it.savings && it.kind != Account.Kind.CREDIT_CARD })
+                    val accountChoices: List<AccountId?> = accountIdsOf(profile.accountsInDisplayOrder().filterNot { it.savings })
                     ChoiceChips(
                         options = accountChoices,
                         selected = account,
@@ -613,13 +613,13 @@ private fun JobForm(
                         onPick = { account = it },
                     )
                     val chosen = account
-                    if (chosen != null) {
+                    if (chosen != null && chosen in accountChoices) {
                         EditNote(
                             "Зарплата, аванс, премия, отпускные и больничный придут на счёт «" +
                                 accountName(profile.accounts, chosen) + "».",
                         )
                     } else {
-                        EditNote(incomeAccountHint())
+                        EditNote(if (accountChoices.isEmpty()) "Добавьте обычный рублёвый счёт в разделе «Счета»." else incomeAccountHint())
                     }
                 }
 

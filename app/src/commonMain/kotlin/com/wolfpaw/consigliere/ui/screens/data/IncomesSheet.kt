@@ -79,7 +79,7 @@ fun IncomesSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
                     profile.incomesInDisplayOrder().forEach { s ->
                         KitRow(
                             s.name.ifBlank { s.kind.label },
-                            value = incomeRowText(s),
+                            value = incomeRowText(s, state.asOf.ym),
                             onClick = { editing = s.id.v },
                             wide = true,
                         )
@@ -180,10 +180,10 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                     onPick = { account = it },
                 )
                 val chosen = account
-                if (chosen != null) {
+                if (chosen != null && chosen in accountChoices) {
                     EditNote("Доход придёт на счёт «" + accountName(profile.accounts, chosen) + "».")
                 } else {
-                    EditNote(incomeAccountHint())
+                    EditNote(if (accountChoices.isEmpty()) "Добавьте обычный рублёвый счёт в разделе «Счета»." else incomeAccountHint())
                 }
             }
             MoneyField(
@@ -204,7 +204,7 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                 KitCard(Modifier.fillMaxWidth().testTag("income-history")) {
                     KitTitle("История дохода с даты")
                     KitLabel(
-                        "Новое значение действует с указанной даты до следующей записи. Пустое поле значит «не менять». " +
+                        "Изменения действуют с начала указанного месяца. Пустое поле сохраняет последнее значение. " +
                             "Прошлые месяцы не пересчитываются.",
                     )
                     existing.changes.sortedBy { it.from }.forEach { ch ->
@@ -264,12 +264,16 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                                 histOk = false
                                 histMsg = "История только дописывается: дата должна быть позже " + dateText(last) + "."
                             }
+                            !existing.active(from.ym) -> {
+                                histOk = false
+                                histMsg = "Дата изменения выходит за срок дохода. Сначала продлите его."
+                            }
                             !any -> {
                                 histOk = false
                                 histMsg = "Заполните хотя бы одно новое значение."
                             }
                             else -> {
-                                var problem: String? = null
+                                var problem = histAccount?.let { incomeAccountProblem(profile, "доход", it) }
                                 val sum = if (histAmount.isBlank()) null else parseRubText(histAmount).also {
                                     if (it == null || it.v <= 0L) problem = "Укажите доход больше нуля."
                                 }
@@ -286,7 +290,7 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                                 } else {
                                     val change = IncomeChange(
                                         from = from, amount = sum, day = dayV, taxBp = taxV,
-                                        account = histAccount?.takeIf { it != existing.account },
+                                        account = histAccount,
                                     )
                                     val outcome = state.edit { p ->
                                         p.copy(incomes = p.incomes.map { if (it.id == existing.id) it.withIncomeChange(change) else it })

@@ -159,10 +159,10 @@ private fun PensionForm(state: AppState, existing: Pension?, onClose: () -> Unit
                     onPick = { account = it },
                 )
                 val chosen = account
-                if (chosen != null) {
+                if (chosen != null && chosen in accountChoices) {
                     EditNote("Пенсия придёт на счёт «" + accountName(profile.accounts, chosen) + "».")
                 } else {
-                    EditNote(incomeAccountHint())
+                    EditNote(if (accountChoices.isEmpty()) "Добавьте обычный рублёвый счёт в разделе «Счета»." else incomeAccountHint())
                 }
             }
 

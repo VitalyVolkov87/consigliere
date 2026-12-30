@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui.screens.data
 
+import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.IncomeSource
 import com.wolfpaw.consigliere.ui.kit.rateText
 import com.wolfpaw.consigliere.ui.kit.rubText
@@ -16,13 +17,13 @@ import com.wolfpaw.consigliere.ui.kit.rubText
  * Показывается одна сумма: та, которая идёт в план. Диапазон «от и до» больше не вводится
  * (решение владельца 12.12, `B-483`, `B-512`), а у старого дохода с диапазоном видно число плана.
  */
-internal fun incomeRowText(source: IncomeSource): String {
-    val tax = if (source.taxBp.v > 0) " · налог " + rateText(source.taxBp) else ""
-    return source.kind.label + " · " + incomeSumText(source) + " · " + source.day + " числа" + tax
+internal fun incomeRowText(source: IncomeSource, month: YearMonth = source.from.ym): String {
+    val tax = if (source.taxOn(month).v > 0) " · налог " + rateText(source.taxOn(month)) else ""
+    return source.kind.label + " · " + incomeSumText(source, month) + " · " + source.dayOn(month) + " числа" + tax
 }
 
 /** Сумма дохода словами: одна примерная сумма в месяц, ровно та, что попадает в план. */
-internal fun incomeSumText(source: IncomeSource): String = rubText(source.planned()) + "\u00A0₽"
+internal fun incomeSumText(source: IncomeSource, month: YearMonth = source.from.ym): String = rubText(source.plannedOn(month)) + "\u00A0₽"
 
 /**
  * Сумма для поля формы: та же, что стоит в плане. Старый доход с диапазоном 8 000 - 15 000

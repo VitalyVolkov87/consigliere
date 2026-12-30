@@ -9,6 +9,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Currencies
+import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.data.SaveOutcome
+import com.wolfpaw.consigliere.ui.billProblem
+import com.wolfpaw.consigliere.ui.canPayBills
+import com.wolfpaw.consigliere.ui.canReceiveIncome
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -46,6 +57,7 @@ internal class UnboundItem(
     /** Сумма, если она есть у записи: у работы своя в условиях выплат. */
     val amount: String?,
     val account: AccountId?,
+    val accepts: (Account, Date) -> Boolean = { a, _ -> a.canPayBills() },
     /** Чем привязка станет для профиля. */
     val assign: (Profile, AccountId) -> Profile,
 )
@@ -73,8 +85,9 @@ internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym
             UnboundItem(
                 title = income.name.ifBlank { "Доход" },
                 kind = "Доход",
-                amount = rubText(income.planned()) + "\u00A0₽",
+                amount = rubText(income.plannedOn(ym)) + "\u00A0₽",
                 account = income.account,
+                accepts = { a, _ -> a.canReceiveIncome() },
                 assign = { p, a -> p.copy(incomes = p.incomes.map { if (it.id == income.id) it.copy(account = a) else it }) },
             ),
         )
@@ -86,6 +99,7 @@ internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym
                 kind = "Пенсия",
                 amount = rubText(pension.amount) + "\u00A0₽",
                 account = pension.account,
+                accepts = { a, _ -> a.canReceiveIncome() },
                 assign = { p, a -> p.copy(pensions = p.pensions.map { if (it.id == pension.id) it.copy(account = a) else it }) },
             ),
         )
@@ -97,6 +111,7 @@ internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym
                 kind = "Платёж",
                 amount = rubText(bill.amount) + "\u00A0₽",
                 account = bill.account,
+                accepts = { a, today -> a.canPayBills() && a.billProblem(bill, today) == null },
                 assign = { p, a -> p.copy(bills = p.bills.map { if (it.id == bill.id) it.copy(account = a) else it }) },
             ),
         )
@@ -132,6 +147,11 @@ internal fun unboundItems(profile: Profile, ym: YearMonth = profile.startDate.ym
                 kind = "Разовая",
                 amount = rubText(one.amount) + "\u00A0₽",
                 account = one.linkedAccount(profile),
+                accepts = { a, _ ->
+                    a.kind != Account.Kind.CREDIT_CARD && a.openedOn?.let { it > one.date } != true &&
+                        Currencies.code(a.currencyOn(one.date)) == "RUB" &&
+                        (one.kind == OneOffKind.INCOME || !a.savingsOn(one.date))
+                },
                 assign = { p, a ->
                     p.copy(oneOffs = p.oneOffs.map { if (it.id == one.id) it.bindAccount(a) else it })
                 },
@@ -170,15 +190,19 @@ internal fun UnboundAttachSheet(state: AppState, onClose: () -> Unit) {
         }
         KitLabel("Выберите счёт для записи: остатки и проверка нехватки сразу его увидят.")
         items.forEach { item ->
+            val suitable = accounts.filter { item.accepts(it, state.asOf) }
+            var problem by remember(item.title, item.kind, item.amount, profile) { mutableStateOf<String?>(null) }
             Column(Modifier.fillMaxWidth().testTag("unbound-" + item.kind)) {
                 KitText(item.title, color = Kit.Text, size = KitType.Body)
                 KitLabel(listOfNotNull(item.kind, item.amount).joinToString(" · "))
+                if (suitable.isEmpty()) KitLabel("Нет подходящего счёта. Проверьте дату открытия и добавьте обычный рублёвый счёт в разделе «Счета».")
+                problem?.let { KitText(it, color = Kit.Danger, size = KitType.Label) }
                 FlowRow(
                     Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    accounts.forEach { acc ->
+                    suitable.forEach { acc ->
                         val on = item.account == acc.id
                         val mark = Modifier
                             .heightIn(min = Kit.Touch)
@@ -187,7 +211,16 @@ internal fun UnboundAttachSheet(state: AppState, onClose: () -> Unit) {
                                 androidx.compose.foundation.shape.RoundedCornerShape(Kit.RadiusChip),
                             )
                             .accessibleClick(
-                                onClick = { state.edit { p -> item.assign(p, acc.id) } },
+                                onClick = {
+                                    val result = state.edit { p ->
+                                        val target = p.accounts.firstOrNull { it.id == acc.id }
+                                        require(target != null && item.accepts(target, state.asOf)) {
+                                            "Счёт изменился. Выберите доступный счёт."
+                                        }
+                                        item.assign(p, acc.id)
+                                    }
+                                    problem = (result as? SaveOutcome.Failed)?.message
+                                },
                                 description = item.title + ": счёт " + acc.name + if (on) ", выбран" else "",
                             )
                             .padding(horizontal = 10.dp, vertical = 8.dp)
