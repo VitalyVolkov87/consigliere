@@ -404,6 +404,7 @@ fun OpSheet(
         type = next
         hint = null
         // Полное погашение живёт только у карты и кредита: уйдя на другой вид, человек его не имеет в виду.
+        if (next != OpType.TRANSFER) repeatMode = com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED
         if (next != OpType.CARD_PAY) fullPay = false
         if (next != OpType.PREPAY) fullLoan = false
         repeatPeriod = repeatAfterTypeChange(repeatPeriod, next)
@@ -424,9 +425,45 @@ fun OpSheet(
         OpType.CASH -> cardTarget?.currency ?: Currencies.rub.code
         else -> profile.accounts.firstOrNull { it.id == account }?.currency ?: Currencies.rub.code
     }
-    val parsed = operationAmount(amountText, currency)
+    val autoCover = type == OpType.TRANSFER && repeatPeriod != RepeatPeriod.NONE &&
+        repeatMode == com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL
+    val parsed = if (autoCover) null else operationAmount(amountText, currency)
     val transferTo = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == toAccount } else null
     val transferFrom = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == account } else null
+    val coverVersion = remember(profile, autoCover, repeatPeriod, repeatDaysText, day, account, toAccount) {
+        if (!autoCover || account == toAccount || repeatPeriodProblem(repeatPeriod, repeatDaysText) != null ||
+            transferFrom == null || transferTo == null ||
+            transferFrom.kind == Account.Kind.CREDIT_CARD || transferTo.kind == Account.Kind.CREDIT_CARD ||
+            transferFrom.currencyOn(day) != "RUB" || transferTo.currencyOn(day) != "RUB" ||
+            listOf(transferFrom, transferTo).any { a -> a.openedOn?.let { it > day } == true }
+        ) null else SeriesVersion(
+            seriesId = newSeriesId(profile), validFrom = day, anchorMonth = day.ym, day = day.d,
+            everyMonths = repeatEveryMonths(repeatPeriod), everyDays = repeatEveryDays(repeatPeriod, repeatDaysText),
+            kind = OpKind.TRANSFER, accountId = account, to = toAccount, mode = repeatMode,
+            // Положительное значение нужно только для пробной версии. В план попадёт рассчитанная сумма.
+            amount = Kop(1),
+        )
+    }
+    var firstCover by remember(profile, coverVersion) { mutableStateOf<Kop?>(null) }
+    var coverError by remember(profile, coverVersion) { mutableStateOf<String?>(null) }
+    if (coverVersion != null) LaunchedEffect(profile, coverVersion) {
+        kotlinx.coroutines.delay(220)
+        val trial = profile.copy(seriesVersions = profile.seriesVersions + coverVersion)
+        val check = state.preparePreview(profile, trial)
+        val preview = if (check == null) null else state.previewPlan(trial)
+        val id = coverVersion.seriesId.v
+        coverError = coverSeriesZeroHint(preview, id, coverVersion.validFrom)
+        if (coverError == null) firstCover = firstCoverEntry(preview, id)?.paid
+    }
+    val coverHint = when {
+        !autoCover -> null
+        account == toAccount -> TRANSFER_SELF_HINT
+        repeatPeriodProblem(repeatPeriod, repeatDaysText) != null -> repeatPeriodProblem(repeatPeriod, repeatDaysText)
+        coverVersion == null -> "Выберите два рублёвых счёта без кредитного лимита, открытых к дате перевода."
+        coverError != null -> coverError
+        firstCover == null -> "Рассчитываем первый перевод…"
+        else -> null
+    }
     val transfer = if (parsed != null && transferFrom != null && transferTo != null) {
         transferBreakdown(transferFrom, transferTo, Kop(parsed), profile.rates, day)
     } else {
@@ -503,13 +540,17 @@ fun OpSheet(
             onClose = onClose,
             compact = compact,
             bottom = {
-                val sum = parsed?.let { Kop(it) }
+                val sum = if (autoCover) firstCover else parsed?.let { Kop(it) }
                 Column(
                     Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     // Сумма стоит отдельной строкой: в подписи кнопки она теряла цифры на узком экране.
-                    if (fullCardPay) {
+                    if (autoCover) {
+                        KitText(coverHint ?: ("Первый перевод " + dateLabel(day) + " · " + rubText(firstCover ?: Kop(0)) + " ₽"),
+                            Modifier.testTag("op-cover-first"), color = if (coverHint == null) Kit.Green else Kit.Muted,
+                            size = KitType.Label, lineHeight = KitType.NoteLine)
+                    } else if (fullCardPay) {
                         KitText(
                             "Весь долг на " + dateLabel(day) +
                                 (fullCardAmount?.let { ": " + moneyText(it.v, currency) } ?: ""),
@@ -606,6 +647,7 @@ fun OpSheet(
                     KitButton(
                         text = opSaveLabel(type),
                         modifier = Modifier.testTag("op-save"),
+                        enabled = coverHint == null,
                         fullWidth = true,
                     ) {
                         if (sum == null && !fullPayoff) {
@@ -622,7 +664,7 @@ fun OpSheet(
                             hint = "Выберите карту: снимать не с чего"
                         } else if (type == OpType.CARD_PAY && cardTarget == null) {
                             hint = "Выберите карту: погашать нечего"
-                        } else if (type == OpType.TRANSFER && transfer == null) {
+                        } else if (type == OpType.TRANSFER && !autoCover && transfer == null) {
                             hint = TRANSFER_NO_RATE_HINT
                         } else if (
                             opTypeRepeatsInMode(type, fullPayoff) &&
@@ -665,6 +707,11 @@ fun OpSheet(
                                         }
                                     } else if (repeatPeriod != RepeatPeriod.NONE) {
                                     // Серия это правило на будущее: сетка месяцев, а не одна запись.
+                                    val amountRub = scheduleRub(rateFor(profile.rates, currency, day), saveSum.v)
+                                    if (amountRub == null) {
+                                        hint = "Проверьте курс и сумму. После пересчёта нужна хотя бы одна копейка."
+                                        return@KitButton
+                                    }
                                     val seriesId = newSeriesId(profile)
                                     val version = SeriesVersion(
                                         seriesId = seriesId,
@@ -675,11 +722,7 @@ fun OpSheet(
                                         everyDays = repeatEveryDays(repeatPeriod, repeatDaysText),
                                         // Повтор живёт в плане, а план считается в рублях: сумма
                                         // переводится курсом на день записи один раз, как снимок.
-                                        amount = com.wolfpaw.consigliere.core.rateFor(
-                                            profile.rates,
-                                            currency,
-                                            day,
-                                        ).rub(saveSum.v),
+                                        amount = amountRub,
                                         kind = when (type) {
                                             OpType.SPEND -> OpKind.SPEND
                                             OpType.INCOME -> OpKind.INCOME
@@ -709,27 +752,10 @@ fun OpSheet(
                                             }
                                         },
                                     )
-                                    // Покрытие нехватки сохраняется только тогда, когда первый же день
-                                    // реально что-то переводит: иначе человек видит пустоту и жмёт снова.
-                                    val preview = if (
-                                        type == OpType.TRANSFER &&
-                                        repeatMode == com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL
-                                    ) {
-                                        state.previewSnapshot(
-                                            profile.copy(seriesVersions = profile.seriesVersions + version),
-                                        )
+                                    outcome = if (state.profile !== profile) {
+                                        SaveOutcome.Failed("Данные изменились. Откройте операцию заново.")
                                     } else {
-                                        null
-                                    }
-                                    val emptyCover = coverSeriesZeroHint(preview, seriesId.v)
-                                    if (emptyCover != null) {
-                                        hint = emptyCover
-                                        // Форма остаётся открытой: человек меняет день, а не ищет пустой перевод.
-                                        outcome = SaveOutcome.Failed(emptyCover)
-                                    } else {
-                                        outcome = state.edit { p ->
-                                            p.copy(seriesVersions = p.seriesVersions + version)
-                                        }
+                                        state.edit { p -> p.copy(seriesVersions = p.seriesVersions + version) }
                                     }
                                 } else if (type == OpType.CARD_PAY) {
                                     record(
@@ -821,7 +847,10 @@ fun OpSheet(
                             }
                             // Отказ записи оставляет форму открытой: введённое не теряется,
                             // причина уже стоит в строке состояния (B-267).
-                            if (outcome !is SaveOutcome.Failed) {
+                            val saved = outcome
+                            if (saved is SaveOutcome.Failed) {
+                                hint = saved.message
+                            } else {
                                 justSaved?.let(onSaved)
                                 onClose()
                             }
@@ -853,7 +882,7 @@ fun OpSheet(
             }
 
             // При полном погашении сумму не вводят: её считает день платежа.
-            if (!fullPayoff) {
+            if (!fullPayoff && !autoCover) {
                 OpAmountField(
                     value = amountText,
                     sign = signOf(currency),
@@ -869,7 +898,7 @@ fun OpSheet(
                 )
             }
 
-            if (!fullPayoff) {
+            if (!fullPayoff && !autoCover) {
                 // Быстрые суммы: частые траты набираются одним нажатием, копейки не теряются.
                 // Только для записи: правка начинается с уже готовой суммы.
                 // В один ряд, пока все три подписи помещаются в треть ширины; иначе плитки
@@ -1166,21 +1195,22 @@ fun OpSheet(
             // С волны 129 повтор есть и у перевода: «каждый месяц часть зарплаты на другую карту».
             // У полного погашения повтора нет: это разовое закрытие долга (`B-276`).
             if (opTypeRepeatsInMode(type, fullPayoff)) {
-                OpRepeatPicker(repeatPeriod, repeatDaysText, { repeatPeriod = it }, { repeatDaysText = it })
+                OpRepeatPicker(repeatPeriod, repeatDaysText, { repeatPeriod = it; hint = null }, { repeatDaysText = it; hint = null })
                 // Режим суммы нужен только переводу: трата и доход всегда одной суммой.
                 if (type == OpType.TRANSFER && repeatPeriod != RepeatPeriod.NONE) {
                     OpLabel("Сумма перевода")
+                    if (autoCover) OpInfo("В каждый срок перевод закроет нехватку получателя до конца месяца в пределах свободных денег отправителя.")
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OpChip(
                             "Одна сумма",
                             repeatMode == com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED,
                             "op-repeat-fixed",
-                        ) { repeatMode = com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED }
+                        ) { hint = null; repeatMode = com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED }
                         OpChip(
                             "Покрывать нехватку",
                             repeatMode == com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL,
                             "op-repeat-cover",
-                        ) { repeatMode = com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL }
+                        ) { hint = null; repeatMode = com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL }
                     }
                 }
                 repeatPeriodProblem(repeatPeriod, repeatDaysText)?.let { problem ->
@@ -1603,25 +1633,32 @@ internal fun defaultTransferSource(profile: Profile, target: com.wolfpaw.consigl
         defaultSpendAccount(profile),
     ).first()
 
-/**
- * Причина не сохранять серию «покрыть нехватку», если в первом вхождении движок не перевёл
- * ни копейки: человек видит, что перевод в этот день пустой, и выбирает другой день.
- */
+/** Отказываем до создания серии, если после пересчёта нет положительной суммы. */
+internal fun scheduleRub(rate: com.wolfpaw.consigliere.core.CurrencyRate, minor: Long): Kop? =
+    if (rate.missing || rate.ppm <= 0L) null else rate.toRub(minor)?.takeIf { it.v > 0L }
+
+private fun firstCoverEntry(
+    preview: com.wolfpaw.consigliere.core.finance.FinanceSnapshot?,
+    seriesId: String,
+) = preview?.seriesEntries?.filter {
+    it.seriesId == seriesId &&
+        it.kind == com.wolfpaw.consigliere.core.finance.FinanceSeriesKind.TRANSFER
+}?.minByOrNull { it.date }
+
+/** Проверяется именно первое вхождение серии, включая день старта. */
 internal fun coverSeriesZeroHint(
     preview: com.wolfpaw.consigliere.core.finance.FinanceSnapshot?,
     seriesId: String,
+    expected: Date? = null,
 ): String? {
-    if (preview == null || preview.blocked) return null
-    val first = preview.seriesEntries
-        .filter {
-            it.seriesId == seriesId &&
-                it.kind == com.wolfpaw.consigliere.core.finance.FinanceSeriesKind.TRANSFER
-        }
-        .minByOrNull { it.date }
-        ?: return null
+    if (preview == null || preview.blocked) return "Не удалось рассчитать перевод. Проверьте счета и дату."
+    val first = firstCoverEntry(preview, seriesId)
+    if (first == null || expected != null && first.date != expected) {
+        return "Первый перевод вне прогноза. Выберите другую дату."
+    }
     if (first.mode != com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL) return null
     if (first.paid.v > 0L) return null
-    return "Перевод в этот день ничего не переведёт: нехватка получателя до конца месяца 0 ₽. " +
+    return "Первый перевод составит 0 ₽. До конца месяца нет нехватки или у отправителя нет свободных денег. " +
         "Выберите другой день или «Одна сумма»."
 }
 
