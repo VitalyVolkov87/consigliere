@@ -266,9 +266,9 @@ fun PortfolioSheet(state: AppState, id: String?, onClose: () -> Unit, onDeleted:
             cancelTag = "portfolio-delete-cancel",
             onCancel = { askDelete = false },
             onConfirm = {
-                state.edit { p -> p.copy(portfolios = p.portfolios.filterNot { it.id == existing.id }) }
+                val outcome = state.edit { p -> p.copy(portfolios = p.portfolios.filterNot { it.id == existing.id }) }
                 askDelete = false
-                onDeleted()
+                if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else onDeleted()
             },
         )
     }
@@ -317,12 +317,13 @@ internal fun savePortfolio(
         from = from,
         accounts = picked,
     )
-    state.edit { p ->
+    val outcome = state.edit { p ->
         p.copy(
             portfolios = if (existing == null) p.portfolios + portfolio
             else p.portfolios.map { if (it.id == portfolio.id) portfolio else it },
         )
     }
+    if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) return outcome.message
     onClose()
     return null
 }

@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 
 private enum class Editor(val label: String) {
     STRATEGY("Сравнить стратегии"), MONTH("Покупка или разовый доход"), JOB("Работа и зарплата"), INCOME("Другие доходы"),
-    PAYMENT("Трата, перевод или повтор"), SALARY("Расчётные листки"), LOAN("Кредиты"), CARD("Счета и кредитные карты"),
+    PAYMENT("Трата, перевод или повтор"), SALARY("Расчётные листки"), LOAN("Кредиты"), ACCOUNT("Счета"), CARD("Кредитные карты"),
     GOALS("Цели и досрочка"), PENSION("Пенсии")
 }
 
@@ -121,7 +121,8 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                         Editor.JOB -> JobsSheet(draft, exit)
                         Editor.INCOME -> IncomesSheet(draft, exit)
                         Editor.LOAN -> LoansSheet(draft, exit)
-                        Editor.CARD -> AccountsSheet(draft, exit)
+                        Editor.ACCOUNT -> AccountsSheet(draft, exit)
+                        Editor.CARD -> AccountsSheet(draft, exit, onlyKind = com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD)
                         Editor.PAYMENT -> com.wolfpaw.consigliere.ui.screens.money.OpSheet(draft, state.asOf,
                             startDay = maxOf(state.asOf, month.first), onClose = exit)
                         Editor.SALARY -> PaymentsSheet(draft, exit)

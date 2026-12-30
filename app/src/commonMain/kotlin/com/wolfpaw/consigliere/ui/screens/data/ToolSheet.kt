@@ -282,9 +282,9 @@ fun ToolSheet(state: AppState, id: String?, onClose: () -> Unit) {
             cancelTag = "tool-delete-cancel",
             onCancel = { askDelete = false },
             onConfirm = {
-                state.edit { p -> p.copy(tools = p.tools.filterNot { it.id == existing.id }) }
+                val outcome = state.edit { p -> p.copy(tools = p.tools.filterNot { it.id == existing.id }) }
                 askDelete = false
-                onClose()
+                if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else onClose()
             },
         )
     }
@@ -376,9 +376,10 @@ private fun saveTool(
         price = price,
         priceOn = if (price != null) priceOn else null,
     )
-    state.edit { p ->
+    val outcome = state.edit { p ->
         p.copy(tools = if (existing == null) p.tools + tool else p.tools.map { if (it.id == tool.id) tool else it })
     }
+    if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) return outcome.message
     onClose()
     return null
 }

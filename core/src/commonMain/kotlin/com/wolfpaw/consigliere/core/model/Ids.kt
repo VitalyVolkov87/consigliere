@@ -45,13 +45,8 @@ class SeqIds(private val prefix: String = "id") : IdSource {
     override fun next(prefix: String): String = "$prefix-${this.prefix}-${n++}"
 }
 
-/** Номер создания для новых сущностей без отдельного счётчика: время в миллисекундах и счётчик. */
+/** Номер новой записи не должен повторяться после перезапуска или импорта другого профиля. */
 object NewIds {
-    private var n = 0L
-
-    /** Уникальный идентификатор: префикс, число и порядковый номер в рамках запуска. */
-    fun next(prefix: String): String {
-        n += 1
-        return prefix + "-" + n
-    }
+    @OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+    fun next(prefix: String): String = prefix + "-" + kotlin.uuid.Uuid.random()
 }

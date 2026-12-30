@@ -299,7 +299,7 @@ private fun JobForm(
         if (hourly && !byNorm && hourlyRate.isNotBlank() && hourlyKop.v <= 0L) {
             problems.add("Ставка в час больше нуля: иначе работе нечего дать плану.")
         }
-        if ((!hourly || byNorm) && salary.isBlank()) problems.add("Впишите оклад в месяц.")
+        if ((!hourly || byNorm) && money.v <= 0L && !hasMinus(salary)) problems.add("Укажите оклад больше нуля.")
         if (hourly && !byNorm && hourlyRate.isBlank()) problems.add("Впишите ставку в час.")
 
         val districtBp = parseFactorBp(district)
@@ -360,6 +360,7 @@ private fun JobForm(
                 problems.add("Проверьте дату выплаты «" + bonusName + "».")
             if (hasMinus(draft.value)) problems.add("Размер премии «" + bonusName + "» не может быть отрицательным.")
             if (draft.sum) {
+                if (parseRubText(draft.value) == null) problems.add("Проверьте сумму премии «" + bonusName + "».")
                 bonusList.add(
                     Bonus(
                         name = bonusName,
@@ -374,6 +375,7 @@ private fun JobForm(
                 )
             } else {
                 val bp = parsePercentBp(draft.value) ?: 0
+                if (bp == 0) problems.add("Укажите положительный процент премии «" + bonusName + "».")
                 if (bp > 10_000) problems.add("Премия «" + bonusName + "» не больше 100% от оклада.")
                 bonusList.add(
                     Bonus(
@@ -552,12 +554,16 @@ private fun JobForm(
 
     fun save() {
         val built = build() ?: return
-        state.edit { p ->
+        val outcome = state.edit { p ->
             if (isNew) {
                 p.copy(jobs = p.jobs + built)
             } else {
                 p.copy(jobs = p.jobs.map { if (it.id == built.id) built else it })
             }
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            error = outcome.message
+            return
         }
         val before = job?.terms?.lastOrNull()
         val added = built.terms.lastOrNull()
@@ -975,10 +981,12 @@ private fun JobForm(
                 cancelTag = "job-delete-cancel",
                 onCancel = { confirmDelete = false },
                 onConfirm = {
-                    state.edit { p -> p.copy(jobs = p.jobs.filterNot { it.id == removing.id }) }
+                    val outcome = state.edit { p -> p.copy(jobs = p.jobs.filterNot { it.id == removing.id }) }
                     confirmDelete = false
-                    onDeleted(removing.name)
-                    onClose()
+                    if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else {
+                        onDeleted(removing.name)
+                        onClose()
+                    }
                 },
             )
         }
@@ -1278,28 +1286,15 @@ private fun hasMinus(text: String): Boolean = text.contains('-') || text.contain
  */
 private fun parseFactorBp(text: String): Int? {
     if (text.isBlank()) return 0
-    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }.replace(',', '.')
-    if (cleaned.none { it.isDigit() }) return null
-    val parts = cleaned.split('.')
-    val whole = parts[0].toLongOrNull() ?: return null
-    val frac = parts.getOrNull(1)?.take(2)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
-    val bonus = whole * 100 + frac - 100
-    if (bonus < 0L) return null
-    if (bonus > 10_000L) return 10_001
-    return (bonus * 100).toInt()
+    val factor = com.wolfpaw.consigliere.ui.screens.money.parseBpText(text)?.v ?: return null
+    if (factor < 100 || '%' in text) return null
+    return (factor - 100) * 100
 }
 
 /** Проценты в базисные пункты: 16 значит 1600. Пустое поле это ноль. */
 private fun parsePercentBp(text: String): Int? {
     if (text.isBlank()) return 0
-    val cleaned = text.filter { it.isDigit() || it == ',' || it == '.' }.replace(',', '.')
-    if (cleaned.none { it.isDigit() }) return null
-    val parts = cleaned.split('.')
-    val whole = parts[0].toLongOrNull() ?: return null
-    val frac = parts.getOrNull(1)?.take(2)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
-    val value = whole * 100 + frac
-    if (value > 100_000L) return 100_001
-    return value.toInt()
+    return com.wolfpaw.consigliere.ui.screens.money.parseBpText(text)?.v
 }
 
 /** Проценты для поля: 16 вместо 16,00, 19,90 пишется как 19,9. */

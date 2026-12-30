@@ -25,12 +25,16 @@ internal fun OverviewPanel(title: String, amount: String, caption: String, negat
 }
 
 @Composable
-internal fun MenuLine(icon: KitIcon, title: String, detail: String, tag: String, click: () -> Unit) {
+internal fun MenuLine(
+    icon: KitIcon, title: String, detail: String, tag: String,
+    tint: androidx.compose.ui.graphics.Color = Kit.Accent,
+    click: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().heightIn(min = Kit.Touch).accessibleClick(click, title + ". " + detail)
         .padding(vertical = Kit.Space8).testTag(tag),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Kit.Space12)) {
-        Box(Modifier.size(40.dp).background(Kit.Selected, RoundedCornerShape(Kit.RadiusSmall)),
-            contentAlignment = Alignment.Center) { KitIconView(icon, Kit.Accent, 21.dp) }
+        Box(Modifier.size(40.dp).background(tint.copy(alpha = 0.12f), RoundedCornerShape(Kit.RadiusSmall)),
+            contentAlignment = Alignment.Center) { KitIconView(icon, tint, 21.dp) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
             KitText(title, weight = FontWeight.SemiBold, size = KitType.Title)
             KitText(detail, color = Kit.Muted, size = KitType.Label)

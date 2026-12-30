@@ -77,7 +77,7 @@ fun SavingsSheet(state: AppState, onClose: () -> Unit) {
             account = null,
             initialSavings = true,
             onClose = { newAccount = false },
-            onDelete = {},
+            onDelete = { null },
         )
         return
     }

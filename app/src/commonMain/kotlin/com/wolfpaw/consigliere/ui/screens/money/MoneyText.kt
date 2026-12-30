@@ -282,7 +282,8 @@ private fun parseRubAmount(text: String, zeroIsSum: Boolean): Kop? {
     val separator = cleaned[lastSeparator]
     val head = cleaned.substring(0, lastSeparator)
     val tail = cleaned.substring(lastSeparator + 1)
-    val rubles = head.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    val digits = head.filter { it.isDigit() }
+    val rubles = if (digits.isEmpty()) 0L else digits.toLongOrNull() ?: return null
 
     // Точка перед ровно тремя цифрами это разряды, а не копейки: 1.250 и 1 250 читаются одинаково.
     if (separator == '.' && tail.length == 3) {
@@ -341,7 +342,9 @@ fun parseBpText(text: String): com.wolfpaw.consigliere.core.model.Bp? {
     val (wholePart, fracPart) = if (dot < 0) onlyDigits to "" else onlyDigits.substring(0, dot) to onlyDigits.substring(dot + 1)
     if (wholePart.any { !it.isDigit() } || fracPart.any { !it.isDigit() }) return null
     if (fracPart.length > 2) return null
-    val whole = wholePart.toIntOrNull() ?: 0
+    if (wholePart.isEmpty() && fracPart.isEmpty()) return null
+    val whole = if (wholePart.isEmpty()) 0 else wholePart.toIntOrNull() ?: return null
+    if (whole > 1000) return null
     val frac = (fracPart + "00").substring(0, 2).toIntOrNull() ?: 0
     val bp = whole * 100 + frac
     if (bp < 0 || bp > 100_000) return null

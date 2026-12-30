@@ -271,7 +271,7 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                             else -> {
                                 var problem: String? = null
                                 val sum = if (histAmount.isBlank()) null else parseRubText(histAmount).also {
-                                    if (it == null) problem = "Сумма не разобрана: пишите 50 000."
+                                    if (it == null || it.v <= 0L) problem = "Укажите доход больше нуля."
                                 }
                                 val dayV = if (histDay.isBlank()) null else histDay.trim().toIntOrNull()?.takeIf { it in 1..31 }.also {
                                     if (it == null) problem = "День прихода от 1 до 31."
@@ -288,16 +288,21 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
                                         from = from, amount = sum, day = dayV, taxBp = taxV,
                                         account = histAccount?.takeIf { it != existing.account },
                                     )
-                                    state.edit { p ->
+                                    val outcome = state.edit { p ->
                                         p.copy(incomes = p.incomes.map { if (it.id == existing.id) it.withIncomeChange(change) else it })
                                     }
-                                    histDate = ""
-                                    histAmount = ""
-                                    histDay = ""
-                                    histTax = ""
-                                    histAccount = null
-                                    histOk = true
-                                    histMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                    if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+                                        histOk = false
+                                        histMsg = outcome.message
+                                    } else {
+                                        histDate = ""
+                                        histAmount = ""
+                                        histDay = ""
+                                        histTax = ""
+                                        histAccount = null
+                                        histOk = true
+                                        histMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                    }
                                 }
                             }
                         }
@@ -341,9 +346,11 @@ private fun IncomeForm(state: AppState, existing: IncomeSource?, onClose: () -> 
             cancelTag = "income-delete-cancel",
             onCancel = { askDelete = false },
             onConfirm = {
-                state.edit { p -> p.copy(incomes = p.incomes.filterNot { it.id == existing.id }) }
+                val outcome = state.edit { p -> p.copy(incomes = p.incomes.filterNot { it.id == existing.id }) }
                 askDelete = false
-                onClose()
+                if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else {
+                    onClose()
+                }
             },
         )
     }
@@ -366,7 +373,7 @@ private fun saveIncome(
     account: AccountId?,
 ): String? {
     val profile = state.profile ?: return "Профиль не открыт."
-    val sum = parseRubText(amount) ?: return "Введите сумму дохода: без неё доход нулевой."
+    val sum = parseRubText(amount)?.takeIf { it.v > 0L } ?: return "Введите сумму дохода: без неё доход нулевой."
     val dayValue = day.trim().toIntOrNull()?.takeIf { it in 1..31 }
         ?: return "День дохода: число от 1 до 31."
     val bp = if (tax.isBlank()) Bp(0) else parseBpText(tax) ?: return "Ставка налога не распознана: нужно число процентов."
@@ -392,11 +399,11 @@ private fun saveIncome(
         account = account,
         changes = existing?.changes.orEmpty(),
     )
-    state.edit { p ->
+    val outcome = state.edit { p ->
         p.copy(
             incomes = if (existing == null) p.incomes + source
             else p.incomes.map { if (it.id == source.id) source else it },
         )
     }
-    return null
+    return (outcome as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
 }

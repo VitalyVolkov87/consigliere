@@ -733,23 +733,29 @@ class AppState(
     /** Правка с причиной для журнала главного числа (B-609): было, стало и почему. */
     private fun editAs(reason: String, block: (Profile) -> Profile): SaveOutcome {
         val p = profile ?: return SaveOutcome.Failed("профиля нет")
-        val next = block(p)
-        // Проверяем до записи. Для уже заблокированного профиля разрешаем поэтапное исправление.
-        // Книга предпросмотра используется повторно в журнале и после сохранения.
-        if (next != p && !bookFor(p).full.blocked) {
-            val proposed = try {
-                previewPlan(next)
-            } catch (error: IllegalArgumentException) {
-                return rejectEdit("Проверьте введённые значения.")
-            } catch (error: ArithmeticException) {
-                return rejectEdit("Проверьте суммы в плане.")
+        val checked = try {
+            val next = block(p)
+            if (next != p) {
+                val previous = bookFor(p).full
+                val proposed = previewPlan(next)
+                if (proposed.blocked) {
+                    // Уже известные ошибки можно устранять по одной. Новые до записи не допускаем.
+                    val remaining = previous.gaps.filter { it.blocking }.toMutableList()
+                    val issue = proposed.gaps.firstOrNull { it.blocking && !remaining.remove(it) }
+                    if (issue != null) {
+                        val link = com.wolfpaw.consigliere.ui.screens.data.issueLink(next, issue)
+                        return rejectEdit(link.label + ". " + link.hint)
+                    }
+                    if (!previous.blocked) return rejectEdit("Проверьте параметры плана.")
+                }
             }
-            if (proposed.blocked) {
-                val detail = proposed.gaps.firstOrNull { it.blocking }?.detail
-                return rejectEdit(detail ?: "Проверьте параметры плана.")
-            }
+            recordMainChange(p, next, reason)
+        } catch (error: IllegalArgumentException) {
+            return rejectEdit("Проверьте введённые значения.")
+        } catch (error: ArithmeticException) {
+            return rejectEdit("Проверьте суммы в плане.")
         }
-        return update(recordMainChange(p, next, reason))
+        return update(checked)
     }
 
     private fun rejectEdit(reason: String): SaveOutcome.Failed {
@@ -800,7 +806,7 @@ class AppState(
             transfers = transfers,
         )
         // Отказ записи не отменяет профиль в памяти, но и не становится успехом (`B-726`).
-        val save = if (outcome.written > 0) update(outcome.profile) else SaveOutcome.Saved
+        val save = if (outcome.written > 0) editAs("импорт выписки") { outcome.profile } else SaveOutcome.Saved
         return StatementImportResult(outcome, save)
     }
 

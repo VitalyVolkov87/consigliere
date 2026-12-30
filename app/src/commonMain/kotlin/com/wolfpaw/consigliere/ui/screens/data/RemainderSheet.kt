@@ -34,7 +34,10 @@ import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 fun RemainderSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
     var choice by remember { mutableStateOf(profile.remainderPolicy) }
-    val reason = remainderSheetReason(profile, choice)
+    var target by remember { mutableStateOf(profile.savingsAccount) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val draft = profile.copy(remainderPolicy = choice, savingsAccount = target)
+    val reason = if (target == profile.savingsAccount) remainderSheetReason(profile, choice) else remainderSheetReason(draft, choice)
 
     ExplainSheet("Остаток месяца", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
@@ -58,16 +61,16 @@ fun RemainderSheet(state: AppState, onClose: () -> Unit) {
                     if (open.isEmpty()) {
                         KitLabel("Счетов в рублях нет: накоплениям некуда идти.")
                     } else {
-                        KitLabel(savingsTargetHint(profile))
+                        KitLabel(savingsTargetHint(draft))
                         // Выбранным считается только явный выбор: «по умолчанию» это не выбор человека,
                         // и подсвечивать счёт за него нельзя.
                         com.wolfpaw.consigliere.ui.kit.KitChipFlow {
                             open.forEach { acc ->
                                 com.wolfpaw.consigliere.ui.kit.KitChip(
                                     text = acc.name,
-                                    selected = profile.savingsAccount == acc.id,
+                                    selected = target == acc.id,
                                     tag = "remainder-target-" + acc.id.v,
-                                ) { state.edit { p -> p.copy(savingsAccount = acc.id) } }
+                                ) { target = acc.id; problem = null }
                             }
                         }
                         KitLabel("После закрытия всех долгов сюда же можно пускать платежи и досрочку: выберите «В накопления» выше.")
@@ -86,11 +89,12 @@ fun RemainderSheet(state: AppState, onClose: () -> Unit) {
                     size = KitType.Label,
                 )
             }
+            problem?.let { KitLabel(it, color = Kit.Danger) }
             KitButton("Сохранить", Modifier.fillMaxWidth().testTag("remainder-save"), fullWidth = true) {
-                if (choice != profile.remainderPolicy) {
-                    state.edit { p -> p.copy(remainderPolicy = choice) }
+                val result = state.edit { p ->
+                    p.copy(remainderPolicy = choice, savingsAccount = if (choice == RemainderPolicy.SAVINGS) target else p.savingsAccount)
                 }
-                onClose()
+                if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else onClose()
             }
             KitLabel("Правило работает только при заданной сумме на жизнь: без неё на жизнь идёт всё, что остаётся.")
         }

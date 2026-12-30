@@ -516,7 +516,7 @@ private fun LoanForm(
             typed
         }
         val record = LoanTerms(from, Bp(bp), pay)
-        state.edit { p ->
+        val outcome = state.edit { p ->
             p.copy(
                 loans = p.loans.map { l ->
                     if (l.id == current.id) {
@@ -526,6 +526,11 @@ private fun LoanForm(
                     }
                 },
             )
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            termsOk = false
+            termsMessage = outcome.message
+            return
         }
         termsDate = ""
         termsRate = ""
@@ -551,8 +556,13 @@ private fun LoanForm(
             skipMessage = problem
             return
         }
-        state.edit { p ->
+        val outcome = state.edit { p ->
             p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withSkipMonth(month) else l })
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            skipOk = false
+            skipMessage = outcome.message
+            return
         }
         skipText = ""
         skipOk = true
@@ -586,8 +596,13 @@ private fun LoanForm(
             graceMessage = problem
             return
         }
-        state.edit { p ->
+        val outcome = state.edit { p ->
             p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withGracePeriod(from, months) else l })
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            graceOk = false
+            graceMessage = outcome.message
+            return
         }
         graceOk = true
         graceMessage = graceSetMessage(from, months)
@@ -596,8 +611,13 @@ private fun LoanForm(
     /** Снять период целиком. Так можно, только пока он не начался: прожитое не переписывается. */
     fun removeGrace() {
         val current = old ?: return
-        state.edit { p ->
+        val outcome = state.edit { p ->
             p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withoutGracePeriod() else l })
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            graceOk = false
+            graceMessage = outcome.message
+            return
         }
         graceOk = true
         graceMessage = graceRemoveMessage()
@@ -612,8 +632,13 @@ private fun LoanForm(
             removeGrace()
             return
         }
-        state.edit { p ->
+        val outcome = state.edit { p ->
             p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withGracePeriod(from, months) else l })
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            graceOk = false
+            graceMessage = outcome.message
+            return
         }
         graceOk = true
         graceMessage = graceEndMessage(graceLastOf(from, months))
@@ -627,8 +652,13 @@ private fun LoanForm(
             skipMessage = "Прожитый месяц не правится: прошлое не пересчитывается."
             return
         }
-        state.edit { p ->
+        val outcome = state.edit { p ->
             p.copy(loans = p.loans.map { l -> if (l.id == current.id) l.withoutSkipMonth(month) else l })
+        }
+        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+            skipOk = false
+            skipMessage = outcome.message
+            return
         }
         skipOk = true
         skipMessage = "Отсрочка на " + skipMonthTitle(month) + " снята: платёж вернулся в график."
@@ -967,16 +997,21 @@ private fun LoanForm(
                                             from = from, day = dayV,
                                             prepayDay = prepayDayV, prepayMinimum = prepayMinV, mortgage = loanHistMortgage,
                                         )
-                                        state.edit { p ->
+                                        val outcome = state.edit { p ->
                                             p.copy(loans = p.loans.map { l -> if (l.id == old.id) l.withLoanChange(change) else l })
                                         }
-                                        loanHistDate = ""
-                                        loanHistDay = ""
-                                        loanHistPrepayDay = ""
-                                        loanHistPrepayMin = ""
-                                        loanHistMortgage = null
-                                        loanHistOk = true
-                                        loanHistMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+                                            loanHistOk = false
+                                            loanHistMsg = outcome.message
+                                        } else {
+                                            loanHistDate = ""
+                                            loanHistDay = ""
+                                            loanHistPrepayDay = ""
+                                            loanHistPrepayMin = ""
+                                            loanHistMortgage = null
+                                            loanHistOk = true
+                                            loanHistMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                        }
                                     }
                                 }
                             }
@@ -1104,11 +1139,11 @@ private fun LoanForm(
                 onCancel = { askDelete = false },
                 onConfirm = {
                     val id = old?.id
-                    if (id != null) {
-                        state.edit { p -> p.copy(loans = p.loans.filterNot { it.id == id }) }
-                    }
                     askDelete = false
-                    onClose()
+                    if (id != null) {
+                        val outcome = state.edit { p -> p.copy(loans = p.loans.filterNot { it.id == id }) }
+                        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else onClose()
+                    }
                 },
             )
         }
@@ -1202,10 +1237,10 @@ private fun Loan.withoutGracePeriod(): Loan = copy(graceFrom = null, graceMonths
 
 /** «14,9» в базисные пункты: 1490. Мусор и минус дают null. */
 private fun parseBp(text: String): Int? {
-    val cleaned = text.trim().replace(',', '.').filter { it.isDigit() || it == '.' || it == '-' }
-    if (cleaned.isEmpty()) return null
+    val cleaned = text.trim().removeSuffix("%").trim().replace(',', '.')
+    if (cleaned.isEmpty() || cleaned.any { !it.isDigit() && it != '.' }) return null
     val parts = cleaned.split('.')
-    if (parts.size > 2) return null
+    if (parts.size > 2 || parts.getOrNull(1).orEmpty().length > 2) return null
     val whole = parts[0].toIntOrNull() ?: return null
     if (whole < 0) return null
     if (whole > 10_000) return 10_001

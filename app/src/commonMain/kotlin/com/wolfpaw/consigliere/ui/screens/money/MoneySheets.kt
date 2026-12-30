@@ -343,6 +343,7 @@ fun OpSheet(
      * на низком экране вместе с ними поле и «Записать» не помещаются (`B-186`).
      */
     onTyping: (Boolean) -> Unit = {},
+    startMonthly: Boolean = false,
     onClose: () -> Unit,
 ) {
     val profile = state.profile ?: return
@@ -378,7 +379,7 @@ fun OpSheet(
     var day by remember { mutableStateOf(startDay ?: asOf) }
     var calendarOpen by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
-    var repeatPeriod by remember { mutableStateOf(RepeatPeriod.NONE) }
+    var repeatPeriod by remember { mutableStateOf(if (startMonthly) RepeatPeriod.MONTH else RepeatPeriod.NONE) }
     // Как считается сумма повторяющегося перевода: одна и та же или по разрыву получателя.
     var repeatMode by remember { mutableStateOf(com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED) }
     var repeatDaysText by remember { mutableStateOf("30") }

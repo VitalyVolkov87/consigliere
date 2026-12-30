@@ -246,9 +246,11 @@ private fun PensionForm(state: AppState, existing: Pension?, onClose: () -> Unit
             cancelTag = "pension-delete-cancel",
             onCancel = { askDelete = false },
             onConfirm = {
-                state.edit { p -> p.copy(pensions = p.pensions.filterNot { it.id == existing.id }) }
+                val outcome = state.edit { p -> p.copy(pensions = p.pensions.filterNot { it.id == existing.id }) }
                 askDelete = false
-                onClose()
+                if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else {
+                    onClose()
+                }
             },
         )
     }
@@ -273,7 +275,7 @@ private fun savePension(
     drafts: List<IndexDraft>,
 ): String? {
     val profile = state.profile ?: return "Профиль не открыт."
-    val sum = parseRubText(amount) ?: return "Введите сумму из выписки СФР: без суммы пенсии нет."
+    val sum = parseRubText(amount)?.takeIf { it.v > 0L } ?: return "Введите сумму из выписки СФР: без суммы пенсии нет."
     val dayValue = day.trim().toIntOrNull()?.takeIf { it in 1..31 }
         ?: return "День доставки: число от 1 до 31."
     val start = parseDateText(from) ?: return "Дата начала не распознана: нужно 01.03.2027."
@@ -304,11 +306,11 @@ private fun savePension(
         account = account,
         note = note.trim(),
     )
-    state.edit { p ->
+    val outcome = state.edit { p ->
         p.copy(
             pensions = if (existing == null) p.pensions + pension
             else p.pensions.map { if (it.id == pension.id) pension else it },
         )
     }
-    return null
+    return (outcome as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
 }

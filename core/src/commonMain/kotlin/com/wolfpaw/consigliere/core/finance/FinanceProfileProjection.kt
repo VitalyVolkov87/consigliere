@@ -102,7 +102,7 @@ internal data class FinanceProfileProjection(
  *   активный месяц по правилам Bill.active: `from` и `until` включительно, `every` от якоря
  *   `from` (январь 2000 без `from`). День платежа зажимается по длине месяца, сумма берётся
  *   на дату платежа по истории `terms`, платежи раньше `profile.startDate` не входят.
- * - Ручные Op только `source == USER`: SPEND с отрицательной суммой, INCOME и REFUND с
+ * - Операции пользователя и строки выписки с сохранённым происхождением: SPEND с отрицательной суммой, INCOME и REFUND с
  *   положительной, TRANSFER с отрицательной суммой, `to` на другой поддерживаемый счёт, без
  *   комиссии. REFUND с `refundOf` ссылается на SPEND этого профиля. Даты от месяца старта до
  *   [asOf]. RECONCILE, FEE, IMPORT, будущие даты и `ratePpm != 0` - gap; операции с кредитной
@@ -538,7 +538,11 @@ internal fun projectFinance(
     val manualOps = ArrayList<FinanceOperation>()
     val advanceSpends = ArrayList<Op>()
     val opIds = HashSet<String>()
-    val spendOpIds = profile.ops.filter { it.kind == OpKind.SPEND && it.source == OpSource.USER }
+    // У выписки свои признаки для защиты от повторного ввода. Проверки проводки общие.
+    fun Op.isRecorded(): Boolean = source == OpSource.USER ||
+        (source == OpSource.IMPORT && origin != null &&
+            (kind == OpKind.SPEND || kind == OpKind.INCOME || kind == OpKind.TRANSFER))
+    val spendOpIds = profile.ops.filter { it.kind == OpKind.SPEND && it.isRecorded() }
         .mapTo(HashSet()) { it.id.v }
     for (op: Op in profile.ops) {
         val id = op.id.v
@@ -546,7 +550,7 @@ internal fun projectFinance(
             gap(FinanceGapCode.OPERATION_OUT_OF_SLICE, "повтор id $id")
             continue
         }
-        if (op.source != OpSource.USER) {
+        if (!op.isRecorded()) {
             gap(FinanceGapCode.OPERATION_OUT_OF_SLICE, "op $id: source=${op.source}")
             continue
         }

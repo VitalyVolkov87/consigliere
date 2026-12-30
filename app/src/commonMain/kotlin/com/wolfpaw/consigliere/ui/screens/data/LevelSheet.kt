@@ -71,11 +71,11 @@ fun LevelSheet(state: AppState, onClose: () -> Unit) {
                 }
                 KitQuietButton("Сохранить минимум", Modifier.testTag("minfree-save")) {
                     val value = parseRubText(minText)
-                    if (value == null) {
-                        minError = "Введите сумму: без неё менять нечего."
+                    if (value == null || value.v < 0L) {
+                        minError = "Введите положительную сумму."
                     } else {
-                        state.edit { p -> p.withMinFree(minFrom, value) }
-                        onClose()
+                        val outcome = state.edit { p -> p.withMinFree(minFrom, value) }
+                        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) minError = outcome.message else onClose()
                     }
                 }
             }

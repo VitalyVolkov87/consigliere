@@ -69,10 +69,13 @@ fun WithholdingsSheet(state: AppState, onClose: () -> Unit) {
     if (editing != null || adding) {
         val current = profile.withholdings.firstOrNull { it.id.v == editing }
         WithholdingForm(state, current, onClose = { editing = null; adding = false }) { wh ->
-            state.edit { p -> p.copy(withholdings = p.withholdings.filterNot { it.id == wh.id }) }
-            editing = null
-            adding = false
-            message = "Удержание удалено: в следующих месяцах его не будет"
+            val outcome = state.edit { p -> p.copy(withholdings = p.withholdings.filterNot { it.id == wh.id }) }
+            if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) outcome.message else {
+                editing = null
+                adding = false
+                message = "Удержание удалено: в следующих месяцах его не будет"
+                null
+            }
         }
         return
     }
@@ -114,7 +117,7 @@ private fun WithholdingForm(
     state: AppState,
     wh: Withholding?,
     onClose: () -> Unit,
-    onDelete: (Withholding) -> Unit,
+    onDelete: (Withholding) -> String?,
 ) {
     var name by remember { mutableStateOf(wh?.name.orEmpty()) }
     var kind by remember { mutableStateOf(wh?.kind ?: WithholdKind.ALIMONY) }
@@ -153,17 +156,17 @@ private fun WithholdingForm(
                     from = from, until = until, payee = payee,
                 )
                 if (built == null) {
-                    error = "Нужны доля или сумма, название и правильные даты"
+                    error = "Проверьте название и даты. Укажите долю до 100% или положительную сумму."
                 } else {
-                    state.edit { p ->
+                    val outcome = state.edit { p ->
                         if (wh == null) p.copy(withholdings = p.withholdings + built)
                         else p.copy(withholdings = p.withholdings.map { if (it.id == built.id) built else it })
                     }
-                    onClose()
+                    if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else onClose()
                 }
             }
             if (wh != null) {
-                KitButton("Удалить", Modifier.fillMaxWidth().testTag("withhold-delete"), danger = true, fullWidth = true) { onDelete(wh) }
+                KitButton("Удалить", Modifier.fillMaxWidth().testTag("withhold-delete"), danger = true, fullWidth = true) { error = onDelete(wh) }
             }
         }
     }
@@ -197,7 +200,7 @@ private fun Chip(text: String, selected: Boolean, tag: String, onClick: () -> Un
 }
 
 /** Собирает удержание из полей формы. null - есть ошибка, её покажет экран. */
-private fun buildWithholding(
+internal fun buildWithholding(
     id: WithholdId?,
     name: String,
     kind: WithholdKind,
@@ -209,14 +212,16 @@ private fun buildWithholding(
 ): Withholding? {
     val title = name.trim()
     if (title.isEmpty()) return null
-    val shareBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(share) ?: com.wolfpaw.consigliere.core.model.Bp(0)
-    val sum = parseRubText(amount) ?: Kop(0)
+    val shareBp = if (share.isBlank()) com.wolfpaw.consigliere.core.model.Bp(0)
+        else com.wolfpaw.consigliere.ui.screens.money.parseBpText(share) ?: return null
+    val sum = if (amount.isBlank()) Kop(0) else parseRubText(amount) ?: return null
+    if (shareBp.v !in 0..10000 || sum.v < 0L || '-' in amount || '−' in amount) return null
     if (shareBp.v == 0 && sum.v == 0L) return null
     val start = parseDateText(from) ?: return null
     val end = if (until.isBlank()) null else (parseDateText(until) ?: return null)
     if (end != null && end < start) return null
     return Withholding(
-        id = id ?: WithholdId("wh-" + title.lowercase().replace(' ', '-')),
+        id = id ?: WithholdId(com.wolfpaw.consigliere.core.model.NewIds.next("wh")),
         name = title,
         kind = kind,
         from = start,

@@ -102,9 +102,6 @@ fun AccountsSheet(
     // Открытие с выбранного счёта: строка списка и карточка карты ведут в ту же форму.
     var editing by remember { mutableStateOf<String?>(openId) }
     var adding by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    // Отказ удаления показывается прямо в форме: список в этот момент закрыт.
-    var reuseProblem by remember { mutableStateOf<String?>(null) }
     val profile = state.profile ?: return
     // Долг карт берётся из того же снимка, что и главный: в профиле лежит число с прошлой сверки.
     val snapshot = state.financeSnapshot
@@ -112,49 +109,71 @@ fun AccountsSheet(
 
     if (editing != null || adding) {
         val current = profile.accounts.firstOrNull { it.id.v == editing }
-        if (onlyKind == Account.Kind.CREDIT_CARD && current != null) {
+        if (!adding && current == null) {
+            androidx.compose.runtime.LaunchedEffect(editing) { if (openId != null) onClose() else editing = null }
+            return
+        }
+        if (openId == null && current?.kind == Account.Kind.CREDIT_CARD) {
             CardSheet(state, current.id.v) { editing = null }
             return
         }
         AccountForm(
             state = state,
             account = current,
-            initialError = if (adding) reuseProblem else null,
             initialKind = onlyKind ?: Account.Kind.ACCOUNT,
-            onClose = { if (openId != null) onClose() else { editing = null; adding = false; reuseProblem = null } },
+            onClose = { if (openId != null) onClose() else { editing = null; adding = false } },
             onDelete = { acc ->
                 val problem = usageOf(profile, acc.id)
-                if (problem != null) {
-                    message = problem
-                    editing = null
-                    adding = true
-                    reuseProblem = problem
-                } else {
-                    state.edit { p -> p.copy(accounts = p.accounts.filterNot { it.id == acc.id }) }
-                    editing = null
+                if (problem != null) problem else {
+                    val result = state.edit { p -> p.copy(accounts = p.accounts.filterNot { it.id == acc.id }) }
+                    if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) result.message else {
+                        if (openId != null) onClose() else editing = null
+                        null
+                    }
                 }
             },
         )
         return
     }
 
+    if (onlyKind == Account.Kind.CREDIT_CARD) {
+        ExplainSheet("Кредитные карты", onClose) {
+            val cards = profile.accountsInDisplayOrder().filter { it.kind == onlyKind }
+            KitButton("Добавить карту", Modifier.fillMaxWidth().testTag("accounts-add"), fullWidth = true) { adding = true }
+            if (cards.isEmpty()) KitLabel("Добавьте карту, чтобы следить за долгом, лимитом и датой платежа.")
+            cards.forEach { card ->
+                val minimum = snapshot?.cards?.find { it.id == card.id }?.nextMinimum
+                val caption = listOf(card.name, card.bank).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                val numbers = sheetModel?.card(card.id)
+                val debt = numbers?.let { amountInCurrency(it.debt, card.currency) } ?: "Нет расчёта"
+                val available = numbers?.let { amountInCurrency(it.available, card.currency) }
+                val due = minimum?.let { (if (it.bank) "По банку " else "По плану ") +
+                    rubText(it.left) + " ₽ до " + dateText(it.date) }
+                KitCard(Modifier.testTag("credit-card-" + card.id.v), onClick = { editing = card.id.v },
+                    talk = listOfNotNull(caption, "Долг " + debt, available?.let { CARD_AVAILABLE_LABEL + " " + it }, due).joinToString(". ")) {
+                    KitTitle(caption)
+                    KitRow("Долг", value = debt)
+                    if (available != null) KitRow(CARD_AVAILABLE_LABEL, value = available)
+                    if (due != null) KitLabel(due)
+                }
+            }
+        }
+        return
+    }
     ExplainSheet(onlyKind?.title ?: "Счета", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             val accounts = profile.accountsInDisplayOrder()
-            if (onlyKind == null && accounts.isEmpty()) {
-                KitLabel("Ни одного счёта: деньги считаются общей суммой, заводить счёт необязательно.")
+            if (onlyKind == null && accounts.none { it.kind != Account.Kind.CREDIT_CARD }) {
+                KitLabel("Добавьте счёт для своих денег. Кредитные карты находятся в отдельном списке.")
             }
             if (onlyKind != null && accounts.none { it.kind == onlyKind }) {
                 KitLabel("нет")
             }
-            val kinds = if (onlyKind != null) listOf(onlyKind) else accountKinds
+            val kinds = if (onlyKind != null) listOf(onlyKind) else accountKinds.filterNot { it == Account.Kind.CREDIT_CARD }
             kinds.forEach { kind ->
                 group(kind, accounts.filter { it.kind == kind }, sheetModel) { editing = it }
             }
 
-            message?.let {
-                Text(it, Modifier.fillMaxWidth().testTag("accounts-message"), color = Kit.Danger, fontSize = KitType.Label.sp, lineHeight = 18.sp)
-            }
             KitButton(
                 if (onlyKind == null) "Добавить счёт" else "Добавить карту",
                 Modifier.fillMaxWidth().testTag("accounts-add"),
@@ -191,6 +210,14 @@ internal fun accountAmountsProblem(fields: List<String>): String? =
 internal fun amountInCurrency(minor: Kop, currency: String): String =
     if (Currencies.code(currency) == Currencies.rub.code) rubText(minor) + "\u00A0₽"
     else fmtMoney(minor.v, currency)
+
+internal fun accountBalanceInput(text: String, currency: String): Kop? {
+    if (text.isBlank()) return Kop(0)
+    val amount = parseRubSumText(text) ?: return null
+    if (com.wolfpaw.consigliere.core.minorDigitsOf(currency) != 0) return amount
+    if (text.any { it == ',' || it == '.' }) return null
+    return Kop(amount.v / 100L)
+}
 
 @Composable
 private fun ColumnScope.group(
@@ -275,13 +302,12 @@ private fun accountLabel(acc: Account): String {
 internal fun AccountForm(
     state: AppState,
     account: Account?,
-    initialError: String? = null,
     /** Новый счёт сразу с галочкой «Накопления»: так его заводит лист «Накопления». */
     initialSavings: Boolean = false,
     /** Вид нового счёта: лист «Кредитные карты» заводит сразу карту. */
     initialKind: Account.Kind = Account.Kind.ACCOUNT,
     onClose: () -> Unit,
-    onDelete: (Account) -> Unit,
+    onDelete: (Account) -> String?,
 ) {
     val isNew = account == null
     val profile = state.profile ?: return
@@ -296,8 +322,15 @@ internal fun AccountForm(
     var kind by remember { mutableStateOf(startKind) }
     var savings by remember { mutableStateOf(account?.savings ?: initialSavings) }
     var currency by remember { mutableStateOf(account?.currency ?: Currencies.rub.code) }
+    var rateInput by remember(currency) { mutableStateOf("") }
+    val needsRate = kind != Account.Kind.CREDIT_CARD && !isRouble(currency) &&
+        com.wolfpaw.consigliere.core.rateFor(profile.rates, currency, state.asOf).missing
     var reserve by remember { mutableStateOf(account?.reserve?.takeIf { it.v > 0 }?.let { rubText(it) }.orEmpty()) }
-    var balance by remember { mutableStateOf(account?.balance?.let { rubText(it) } ?: "") }
+    var balance by remember {
+        mutableStateOf(account?.let {
+            if (com.wolfpaw.consigliere.core.minorDigitsOf(it.currency) == 0) it.balance.v.toString() else rubText(it.balance)
+        } ?: "")
+    }
     var openedText by remember { mutableStateOf(dateText(account?.openedOn ?: state.asOf)) }
     var savedRate by remember { mutableStateOf(account?.rateBp?.let { com.wolfpaw.consigliere.ui.screens.money.bpText(it) } ?: "0") }
     var debt by remember { mutableStateOf(account?.debt?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
@@ -326,13 +359,12 @@ internal fun AccountForm(
     var cashbackCats by remember {
         mutableStateOf<Map<String, String>>(account?.cashback?.categories?.associate { it.categoryId to bpText(it.bp) } ?: emptyMap())
     }
-    var error by remember { mutableStateOf(initialError) }
+    var error by remember { mutableStateOf<String?>(null) }
     // История параметров с даты (волна 329, `B-581`).
     var histDate by remember { mutableStateOf("") }
     var histRate by remember { mutableStateOf("") }
     var histLimit by remember { mutableStateOf("") }
     var histSavings by remember { mutableStateOf<Boolean?>(null) }
-    var histCurrency by remember { mutableStateOf("") }
     var histCashback by remember { mutableStateOf("") }
     var histMsg by remember { mutableStateOf<String?>(null) }
     var histOk by remember { mutableStateOf(false) }
@@ -362,17 +394,34 @@ internal fun AccountForm(
         day = parseCashbackDay(cashbackDay) ?: 10,
     )
 
-    var section by remember { mutableStateOf("") }
+    var section by remember { mutableStateOf(if (initialKind == Account.Kind.CREDIT_CARD && isNew) "forecast" else "") }
 
     fun build(): Account? {
         val title = name.trim()
+        if (needsRate && enteredRate(rateInput) == null) {
+            section = "account"
+            error = "Введите положительный курс " + currency + " в разделе счёта."
+            return null
+        }
         if (title.isEmpty()) { error = "Введите название счёта"; return null }
         if (accountAmountsProblem(listOf(balance, debt, limit, minFixed, cashFeeMin, cashbackLimit)) != null) {
             error = "Проверьте суммы в полях счёта"
             return null
         }
+        if (savedRate.isNotBlank() && (parseBpText(savedRate)?.v ?: -1) < 0) {
+            error = "Проверьте ставку на остаток."
+            return null
+        }
+        if (kind == Account.Kind.CREDIT_CARD || kind == Account.Kind.DEBIT_CARD) {
+            if ((cashbackCats.values + cashbackRate).any { it.isNotBlank() && parseBpText(it)?.v !in 0..10000 } ||
+                (parseRubSumText(cashbackLimit)?.v ?: 0L) < 0L) {
+                error = "Кэшбэк должен быть от 0 до 100%, лимит от нуля."
+                return null
+            }
+        }
         if (kind == Account.Kind.CREDIT_CARD) {
-            if (debt.contains('-') || limit.contains('-') || minFixed.contains('-') ||
+            if ((parseBpText(cashFeePct)?.v ?: 0) > 10000 || (parseRubSumText(cashFeeMin)?.v ?: 0L) < 0L ||
+                listOf(debt, limit, minFixed).any { '-' in it || '−' in it } ||
                 listOf(minPct, rate, cashRate, cashFeePct).any { it.isNotBlank() && (it.contains('-') || parseBpText(it) == null) } ||
                 (parseBpText(minPct)?.v ?: 0) > 10000 || minDay.toIntOrNull() !in 1..31 ||
                 statementDay.toIntOrNull() !in 1..31 || (grace.isNotBlank() && grace.toIntOrNull() !in 0..120)) {
@@ -386,7 +435,11 @@ internal fun AccountForm(
             error = "Укажите неотрицательный остаток для переводов"
             return null
         }
-        val bal = parseRubSumText(balance) ?: Kop(0)
+        val bal = accountBalanceInput(balance, currency)
+        if (bal == null) {
+            error = "Проверьте остаток. Для " + currency + " нужна сумма без дробной части."
+            return null
+        }
         val opened = parseDateText(openedText)
         if (opened == null) {
             error = "Дата открытия не распознана. Пишите так: 21.11.2026."
@@ -425,19 +478,19 @@ internal fun AccountForm(
             null
         }
         return Account(
-            id = account?.id ?: AccountId("acc-" + title.lowercase().replace(' ', '-') + "-" + (0..999).random()),
+            id = account?.id ?: AccountId(com.wolfpaw.consigliere.core.model.NewIds.next("acc")),
             name = title,
             bank = bank.trim(),
             colorIndex = colorIndex,
             kind = kind,
             balance = bal,
             rateBp = com.wolfpaw.consigliere.ui.screens.money.parseBpText(savedRate) ?: Bp(0),
-            savings = savings,
+            savings = !credit && savings,
             reserve = protected,
             debt = if (credit) d else Kop(0),
             limit = if (credit) lim else Kop(0),
             card = terms,
-            currency = currency,
+            currency = if (credit) Currencies.rub.code else currency,
             openedOn = opened,
             changes = account?.changes.orEmpty(),
             // Кэшбэк только у карт. Пустой объект в профиле не нужен: он занимает место в файле
@@ -452,22 +505,12 @@ internal fun AccountForm(
         )
     }
 
-    ExplainSheet(if (isNew) "Новый счёт" else "Счёт", onClose) {
+    ExplainSheet(if (isNew && initialKind == Account.Kind.CREDIT_CARD) "Новая кредитная карта" else if (isNew) "Новый счёт" else "Счёт", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             Field("Название", name, "account-name") { name = it }
             val creditCard = kind == Account.Kind.CREDIT_CARD
             fun toggle(key: String) { section = if (section == key) "" else key }
-            if (isNew && initialKind != Account.Kind.CREDIT_CARD) {
-            Text("Вид счёта", color = Kit.Muted, fontSize = KitType.Label.sp)
-            accountKinds.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { k ->
-                        KindChip(k.title, kind == k, "account-kind-" + k.name.lowercase(), Modifier.weight(1f)) { kind = k }
-                    }
-                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-            }
+            if (isNew && !creditCard) AccountKindPicker(kind) { kind = it }
             if (creditCard) {
                 // Переплата это свои деньги карты: излишек погашения не сгорает и не становится долгом.
                 val existing = if (isNew) null else account
@@ -502,7 +545,7 @@ internal fun AccountForm(
                     Field("Оставлять при переводах, ₽", reserve, "account-reserve") { reserve = it }
                     KitLabel("Эту сумму приложение не предложит перевести на другие счета.")
                 }
-                Field("Остаток своих денег", balance, "account-balance") { balance = it }
+                Field("Остаток, " + currency, balance, "account-balance") { balance = it }
                 Field("Ставка на остаток, % годовых", savedRate, "account-rate") { savedRate = it }
             }
             if (creditCard) {
@@ -545,25 +588,21 @@ internal fun AccountForm(
             if (section == "account") {
             Field("Банк", bank, "account-bank") { bank = it }
             AccountColorRow(colorIndex) { colorIndex = it }
-            if (!isNew || initialKind == Account.Kind.CREDIT_CARD) {
-            Text("Вид счёта", color = Kit.Muted, fontSize = KitType.Label.sp)
-            accountKinds.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { k ->
-                        KindChip(k.title, kind == k, "account-kind-" + k.name.lowercase(), Modifier.weight(1f)) { kind = k }
-                    }
-                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+            if (!creditCard && !isNew && startKind != Account.Kind.CASH) {
+                AccountKindPicker(kind) { kind = it }
+            }
+            if (!creditCard) {
+                CheckToggle("Накопления", savings, "account-savings") { savings = it }
+                if (savings) KitLabel("С накопительного счёта можно только переводить деньги.")
+                CurrencyPick(currency, startOpen = account?.currency?.let { !isRouble(it) } ?: false, "account-currency") {
+                    currency = it
                 }
-            }
-            }
-            CheckToggle("Накопления", savings, "account-savings") { savings = it }
-            if (savings) {
-                KitLabel("Счёт защищён: жизнь его не трогает, платить с него нельзя, только переводить.")
-            }
-
-            // Для рубля список валют свёрнут: это обычный случай. Счёт в чужой валюте открывается развёрнутым.
-            CurrencyPick(currency, startOpen = account?.currency?.let { !isRouble(it) } ?: false, "account-currency") {
-                currency = it
+                if (needsRate) {
+                    Field("Рублей за 1 " + currency, rateInput, "account-first-rate") { rateInput = it }
+                    KitLabel("Курс на " + dateText(state.asOf) + " сохранится вместе со счётом.")
+                }
+            } else {
+                KitLabel("Кредитная карта в рублях")
             }
             Field("Дата открытия", openedText, "account-opened") { openedText = it }
             if (creditCard) {
@@ -638,7 +677,6 @@ internal fun AccountForm(
                         tag = { "account-hist-savings-" + (it?.toString() ?: "keep") },
                         onPick = { histSavings = it },
                     )
-                    Field("Новая валюта, код (RUB, USD)", histCurrency, "account-hist-currency") { histCurrency = it }
                     Field("Новый кэшбэк, % годовых", histCashback, "account-hist-cashback") { histCashback = it }
                     histMsg?.let {
                         KitLabel(it, Modifier.fillMaxWidth().testTag("account-hist-msg"), color = if (histOk) Kit.Green else Kit.Warn)
@@ -649,7 +687,7 @@ internal fun AccountForm(
                             histOk = false
                             histMsg = "Дата не распознана. Пишите так: 21.11.2026."
                         } else if (histRate.isBlank() && histLimit.isBlank() && histSavings == null &&
-                            histCurrency.isBlank() && histCashback.isBlank()
+                            histCashback.isBlank()
                         ) {
                             histOk = false
                             histMsg = "Заполните хотя бы одно новое значение."
@@ -661,10 +699,8 @@ internal fun AccountForm(
                             val limitKop = if (histLimit.isBlank()) null else parseRubText(histLimit).also {
                                 if (it == null) problem = "Лимит не разобран: пишите 150 000."
                             }
-                            val cur = histCurrency.trim().uppercase().takeIf { it.isNotEmpty() }
-                            if (cur != null && Currencies.all.none { it.code == cur }) problem = "Неизвестный код валюты: " + cur + "."
                             val cashBp = if (histCashback.isBlank()) null else com.wolfpaw.consigliere.ui.screens.money.parseBpText(histCashback).also {
-                                if (it == null) problem = "Кэшбэк не разобран: пишите 1 или 1,5."
+                                if (it?.v !in 0..10000) problem = "Кэшбэк от 0 до 100%."
                             }
                             if (problem != null) {
                                 histOk = false
@@ -675,20 +711,23 @@ internal fun AccountForm(
                                     rateBp = rateBp,
                                     limit = limitKop,
                                     savings = histSavings,
-                                    currency = cur,
                                     cashback = cashBp?.let { (current.cashback ?: Cashback()).copy(rateBp = it) },
                                 )
-                                state.edit { p ->
+                                val outcome = state.edit { p ->
                                     p.copy(accounts = p.accounts.map { if (it.id == current.id) it.withAccountChange(change) else it })
                                 }
-                                histDate = ""
-                                histRate = ""
-                                histLimit = ""
-                                histSavings = null
-                                histCurrency = ""
-                                histCashback = ""
-                                histOk = true
-                                histMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+                                    histOk = false
+                                    histMsg = outcome.message
+                                } else {
+                                    histDate = ""
+                                    histRate = ""
+                                    histLimit = ""
+                                    histSavings = null
+                                    histCashback = ""
+                                    histOk = true
+                                    histMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                }
                             }
                         }
                     }
@@ -752,16 +791,16 @@ internal fun AccountForm(
                                     if (it == null) problem = "День платежа от 1 до 31."
                                 }
                                 val pctV = if (cardHistMinPct.isBlank()) null else com.wolfpaw.consigliere.ui.screens.money.parseBpText(cardHistMinPct).also {
-                                    if (it == null) problem = "Процент минимума не разобран."
+                                    if (it?.v !in 0..10000) problem = "Минимум от 0 до 100%."
                                 }
-                                val fixedV = if (cardHistMinFixed.isBlank()) null else parseRubText(cardHistMinFixed).also {
-                                    if (it == null) problem = "Твёрдый минимум не разобран."
+                                val fixedV = if (cardHistMinFixed.isBlank()) null else parseRubSumText(cardHistMinFixed).also {
+                                    if (it == null || it.v < 0L) problem = "Твёрдый минимум не разобран."
                                 }
                                 val feeV = if (cardHistFeePct.isBlank()) null else com.wolfpaw.consigliere.ui.screens.money.parseBpText(cardHistFeePct).also {
-                                    if (it == null) problem = "Процент комиссии не разобран."
+                                    if (it?.v !in 0..10000) problem = "Комиссия от 0 до 100%."
                                 }
-                                val feeMinV = if (cardHistFeeMin.isBlank()) null else parseRubText(cardHistFeeMin).also {
-                                    if (it == null) problem = "Минимум комиссии не разобран."
+                                val feeMinV = if (cardHistFeeMin.isBlank()) null else parseRubSumText(cardHistFeeMin).also {
+                                    if (it == null || it.v < 0L) problem = "Минимум комиссии не разобран."
                                 }
                                 if (problem != null) {
                                     cardHistOk = false
@@ -773,22 +812,27 @@ internal fun AccountForm(
                                         minPctBp = pctV, minFixed = fixedV,
                                         cashCommissionBp = feeV, cashCommissionMin = feeMinV,
                                     )
-                                    state.edit { p ->
+                                    val outcome = state.edit { p ->
                                         p.copy(accounts = p.accounts.map { a ->
                                             if (a.id == current.id && a.card != null) a.copy(card = a.card!!.withCardChange(change)) else a
                                         })
                                     }
-                                    cardHistDate = ""
-                                    cardHistGrace = ""
-                                    cardHistMode = null
-                                    cardHistStmt = ""
-                                    cardHistMinDay = ""
-                                    cardHistMinPct = ""
-                                    cardHistMinFixed = ""
-                                    cardHistFeePct = ""
-                                    cardHistFeeMin = ""
-                                    cardHistOk = true
-                                    cardHistMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                    if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+                                        cardHistOk = false
+                                        cardHistMsg = outcome.message
+                                    } else {
+                                        cardHistDate = ""
+                                        cardHistGrace = ""
+                                        cardHistMode = null
+                                        cardHistStmt = ""
+                                        cardHistMinDay = ""
+                                        cardHistMinPct = ""
+                                        cardHistMinFixed = ""
+                                        cardHistFeePct = ""
+                                        cardHistFeeMin = ""
+                                        cardHistOk = true
+                                        cardHistMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."
+                                    }
                                 }
                             }
                         }
@@ -825,11 +869,14 @@ internal fun AccountForm(
                     } else {
                         // Правка остатка это факт: она становится наблюдением на сегодня, иначе
                         // «Свои деньги» её не увидят (решение владельца 11.12, `B-440`).
-                        state.edit { p ->
-                            val next = p.withAccountAndFact(acc, state.asOf) { state.newObservationId() }
-                            next
+                        val outcome = state.edit { p ->
+                            val rated = if (!needsRate) p else {
+                                val ppm = requireNotNull(enteredRate(rateInput))
+                                p.copy(rates = p.rates + com.wolfpaw.consigliere.core.model.Rate(state.asOf, currency, ppm))
+                            }
+                            rated.withAccountAndFact(acc, state.asOf) { state.newObservationId() }
                         }
-                        onClose()
+                        if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else onClose()
                     }
                 }
             }
@@ -838,7 +885,7 @@ internal fun AccountForm(
                 if (account!!.kind == Account.Kind.CASH) {
                     KitLabel("Счёт «Наличные» создаётся автоматически и не удаляется: без него трата не к чему привязать.")
                 } else {
-                    KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), danger = true, fullWidth = true) { onDelete(account) }
+                    KitButton("Удалить счёт", Modifier.fillMaxWidth().testTag("account-delete"), danger = true, fullWidth = true) { error = onDelete(account) }
                 }
             }
         }
@@ -928,6 +975,19 @@ private fun CurrencyPick(current: String, startOpen: Boolean, tag: String, onPic
 
 /** Счёт в рублях: пересчёт не нужен, суммы уже в копейках. */
 private fun isRouble(currency: String): Boolean = Currencies.code(currency) == Currencies.rub.code
+
+@Composable
+private fun AccountKindPicker(kind: Account.Kind, select: (Account.Kind) -> Unit) {
+    KitLabel("Вид счёта")
+    accountKinds.filterNot { it == Account.Kind.CREDIT_CARD || it == Account.Kind.CASH }.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
+            row.forEach { k ->
+                KindChip(k.title, kind == k, "account-kind-" + k.name.lowercase(), Modifier.weight(1f)) { select(k) }
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
 
 @Composable
 private fun KindChip(

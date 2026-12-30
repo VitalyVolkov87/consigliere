@@ -47,7 +47,7 @@ internal fun issueLink(p: Profile, issue: FinanceGap): ReviewLink {
         FinanceGapCode.LOAN_OUT_OF_SLICE -> ReviewLink("Кредиты","Проверьте условия и счета списания.",Section.LOANS)
         FinanceGapCode.INCOME_OUT_OF_SLICE -> ReviewLink("Доходы","Проверьте даты и счета зачисления.",Section.INCOMES)
         FinanceGapCode.BILL_OUT_OF_SLICE, FinanceGapCode.SERIES_OUT_OF_SLICE ->
-            ReviewLink("Платежи","Проверьте суммы и счета списания.",Section.Part(DataJump.DEBTS))
+            ReviewLink("Платежи","Проверьте суммы и счета списания.",Section.SCHEDULE)
         else -> ReviewLink("Настройки расчёта",
             if ("startDate" in text) "Начало плана позже сегодняшнего дня. Измените дату начала."
             else "Откройте подробности, чтобы найти запись.",Section.SETTINGS)
