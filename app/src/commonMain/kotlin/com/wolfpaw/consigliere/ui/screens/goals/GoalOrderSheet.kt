@@ -290,8 +290,7 @@ internal fun StepActionsSheet(
                 "Убрать из ленты",
                 Modifier.testTag("order-action-drop"),
                 onClick = {
-                    state.edit { p -> p.withGoalInFeed(key, false) }
-                    onClose()
+                    if (state.edit { p -> p.withGoalInFeed(key, false) } !is com.wolfpaw.consigliere.data.SaveOutcome.Failed) onClose()
                 },
             )
         }
@@ -403,7 +402,7 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
                 }
                 val id = queue?.id ?: nextQueueId(profile.loanQueues)
                 val next = LoanQueue(id, title, picked, monthly = null, strategy = strategy)
-                state.edit { p ->
+                val result = state.edit { p ->
                     // Кредит входит только в одну цель досрочного погашения: из других он уходит,
                     // а цель без единого кредита больше не показывается и удаляется.
                     val others = p.loanQueues.filterNot { it.id == id }.mapNotNull { q ->
@@ -416,7 +415,7 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
                     val withFeed = if (queue == null) updated.withGoalInFeed("queue:" + id, true) else updated
                     withFeed.copy(goalOrder = withFeed.goalOrder.filter { withFeed.goalKeyExists(it) })
                 }
-                onClose()
+                if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else onClose()
             }
             if (queue != null) {
                 KitButton(
@@ -425,11 +424,11 @@ internal fun QueueForm(state: AppState, queue: LoanQueue?, onClose: () -> Unit) 
                     secondary = true,
                     fullWidth = true,
                 ) {
-                    state.edit { p ->
+                    val result = state.edit { p ->
                         p.copy(loanQueues = p.loanQueues.filterNot { it.id == queue.id })
                             .withGoalInFeed("queue:" + queue.id, false)
                     }
-                    onClose()
+                    if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else onClose()
                 }
                 KitLabel("Кредиты остаются в «Данных»: они просто выходят из целей досрочного погашения.")
             }
@@ -486,8 +485,8 @@ internal fun CardGoalForm(state: AppState, onClose: () -> Unit) {
                     problem = "Выберите кредитную карту."
                     return@KitButton
                 }
-                state.edit { p -> p.withGoalInFeed("card:" + id, true) }
-                onClose()
+                val result = state.edit { p -> p.withGoalInFeed("card:" + id, true) }
+                if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else onClose()
             }
         }
     }

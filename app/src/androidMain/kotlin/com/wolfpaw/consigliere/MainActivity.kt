@@ -154,6 +154,9 @@ class MainActivity : ComponentActivity() {
         // на входе: оно не должно закрывать первый экран. Без разрешения напоминание просто молчит.
         // Выключенное напоминание помнит настройка, иначе будильник возвращался бы после каждого запуска.
         val prefs = getSharedPreferences("consigliere-settings", MODE_PRIVATE)
+        state.planChart.bind(prefs.getBoolean("plan-chart-open", true)) { open ->
+            prefs.edit().putBoolean("plan-chart-open", open).apply()
+        }
         ReminderSettings.bindDays(prefs.getInt(Reminders.KEY_DAYS, ReminderSettings.DEFAULT_DAYS)) { days ->
             prefs.edit().putInt(Reminders.KEY_DAYS, days).apply()
         }

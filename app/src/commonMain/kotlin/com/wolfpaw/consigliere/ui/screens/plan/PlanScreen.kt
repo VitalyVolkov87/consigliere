@@ -169,11 +169,7 @@ fun PlanScreen(state: AppState) {
     val selectedState = remember(selected, observedMonths, state.asOf.ym) {
         monthState(selected, state.asOf.ym, observedMonths)
     }
-    // Сценарий дохода открывается блоком под диаграммой (решение владельца, `B-123`):
-    // это тот же расчёт на копии профиля, что и в листе «Что будет, если».
-    // Свёрнутость диаграммы это вид экрана, а не данные профиля: переключение не должно
-    // запускать пересчёт плана на полминуты.
-    var chartOpen by rememberSaveable { mutableStateOf(false) }
+    val chartOpen = state.planChart.open
     fun toggleHistory(visible: Boolean) {
         if (!visible && selected < current) selectMonth(current)
         showPast = visible
@@ -267,12 +263,6 @@ fun PlanScreen(state: AppState) {
                     onPick = { id -> currentId = id },
                     onSettings = { settingsOpen = true },
                 )
-                PlanActions(
-                    chartOpen = chartOpen,
-                    onJournal = { journalOpen = true },
-                    onChart = { chartOpen = !chartOpen },
-                    onCompare = { compare = true },
-                )
             }
         }
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal = Kit.ScreenPad)) {
@@ -287,7 +277,7 @@ fun PlanScreen(state: AppState) {
                 // оставлял под таблицей пустое место, когда верх был ниже своей доли (слова
                 // владельца 04.12: «таблицы обрезаются, остаётся промежуток до вкладок»).
                 // Таблица теперь забирает весь остаток высоты и доходит до нижней полосы.
-                if (chartOpen && plan.any { it.ym == selected }) Column(
+                if (plan.isNotEmpty()) Column(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = topLimit)
@@ -309,7 +299,9 @@ fun PlanScreen(state: AppState) {
                                 selected = selected,
                                 selectedPart = selectedPart,
                                 open = chartOpen,
-                                onToggle = { chartOpen = !chartOpen },
+                                onToggle = state.planChart::toggle,
+                                onJournal = { journalOpen = true },
+                                onCompare = { compare = true },
                                 onPickMonth = { ym ->
                                     selectMonth(ym)
                                     selectedPart = null
@@ -329,7 +321,9 @@ fun PlanScreen(state: AppState) {
                             selected = selected,
                             selectedPart = selectedPart,
                             open = chartOpen,
-                            onToggle = { chartOpen = !chartOpen },
+                            onToggle = state.planChart::toggle,
+                            onJournal = { journalOpen = true },
+                            onCompare = { compare = true },
                             onPickMonth = { ym ->
                                 selectMonth(ym)
                                 selectedPart = null
@@ -752,68 +746,6 @@ private fun PlanFieldChecks(
                 }
                 if (pair.size == 1) Box(Modifier.weight(1f))
             }
-        }
-    }
-}
-
-/** Три действия в одной строке. Зона касания шире видимой подложки по вертикали. */
-internal fun planActionIcons(width: Float, scale: Float): Boolean =
-    width >= 300f * maxOf(1f, scale)
-
-@Composable
-private fun PlanActions(
-    chartOpen: Boolean,
-    onJournal: () -> Unit,
-    onChart: () -> Unit,
-    onCompare: () -> Unit,
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Kit.ScreenPad)) {
-        val scale = LocalDensity.current.fontScale
-        val icons = planActionIcons(maxWidth.value, scale)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PlanActionButton("Разбор", "plan-journal", "Разбор месяца", Modifier.weight(1f),
-                if (icons) KitIcon.SEARCH else null, false, onJournal)
-            ActionDivider()
-            PlanActionButton("График", "plan-chart-toggle", if (chartOpen) "Скрыть график" else "Показать график",
-                Modifier.weight(1f), if (icons) KitIcon.BARS else null, chartOpen, onChart)
-            ActionDivider()
-            PlanActionButton("Что, если?", "plan-compare", "Что, если? Сравнить изменения плана",
-                Modifier.weight(1f), if (icons) KitIcon.LIGHT else null, false, onCompare)
-        }
-    }
-}
-
-@Composable
-private fun ActionDivider() {
-    Spacer(Modifier.size(1.dp, Kit.Space16).background(Kit.Line))
-}
-
-@Composable
-private fun PlanActionButton(
-    text: String,
-    tag: String,
-    description: String,
-    modifier: Modifier,
-    icon: KitIcon?,
-    active: Boolean,
-    onClick: () -> Unit,
-) {
-    val scale = LocalDensity.current.fontScale
-    Box(modifier.heightIn(min = Kit.Touch).testTag(tag)
-        .accessibleClick(onClick, description, selected = if (tag == "plan-chart-toggle") active else null),
-        contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Kit.Space4)
-                .then(if (active) Modifier.background(Kit.Cobalt, RoundedCornerShape(Kit.RadiusSmall)) else Modifier)
-                .heightIn(min = Kit.CompactButton),
-            horizontalArrangement = Arrangement.spacedBy(Kit.Space4, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val ink = if (active) Kit.OnCobalt else Kit.Accent
-            if (icon != null) KitIconView(icon, ink, Kit.Space16, stroke = 1.65f)
-            KitText(text, color = ink, size = cappedTextSp(KitType.Label, scale, 9f),
-                weight = FontWeight.SemiBold, align = androidx.compose.ui.text.style.TextAlign.Center,
-                lineHeight = cappedTextSp(KitType.NoteLine, scale, 12f))
         }
     }
 }

@@ -74,7 +74,7 @@ import com.wolfpaw.consigliere.ui.screens.money.monthTitle
 private val TablePad = 6.dp
 
 /** Просвет между числами соседних колонок. */
-private val CellGap = 4.dp
+private val CellGap = 10.dp
 
 /** Просвет между закреплённым месяцем и лентой чисел. */
 private val MonthGap = 6.dp
@@ -618,7 +618,7 @@ private fun ActionPill(text: String, active: Boolean, tag: String, description: 
 @Composable
 private fun PlanHead(layout: PlanLayout, scroll: ScrollState) {
     Row(
-        Modifier.fillMaxWidth().background(Kit.SurfaceHigh),
+        Modifier.fillMaxWidth().heightIn(min = 32.dp).background(Kit.SurfaceHigh),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -668,6 +668,7 @@ private fun PlanMonthRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 36.dp)
             .background(background)
             .accessibleClick(onClick, rowDescription(row, columns, current, expanded))
             .testTag(monthKey(row.month.ym)),

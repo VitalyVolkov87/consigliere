@@ -215,7 +215,7 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                 if (day == null || day !in 1..31) {
                     error = "День месяца от 1 до 31"
                 } else {
-                    state.edit { p ->
+                    val result = state.edit { p ->
                         p.copy(
                             // Суммы здесь нет: она живёт в «Плане взносов» на экране «Цели». Старое поле prepay
                             // не трогаем, иначе можно потерять сумму у учебного профиля.
@@ -237,7 +237,7 @@ fun PrepaySheet(state: AppState, onClose: () -> Unit) {
                                     fixedSide = if (rest) com.wolfpaw.consigliere.core.model.FixedSide.LIFE else p.fixedSide,
                         )
                     }
-                    onClose()
+                    if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = result.message else onClose()
                 }
             }
 

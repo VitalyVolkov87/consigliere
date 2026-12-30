@@ -357,3 +357,12 @@ fun bpText(bp: com.wolfpaw.consigliere.core.model.Bp): String {
     val frac = bp.v % 100
     return if (frac == 0) whole.toString() else whole.toString() + "," + frac.toString().padStart(2, '0').trimEnd('0')
 }
+
+/** Вставленный минус или лишний разделитель нельзя превращать в другую сумму. */
+internal fun operationAmount(text: String, currency: String): Long? {
+    if (text.any { !it.isDigit() && !it.isWhitespace() && it !in ",." }) return null
+    if (text.count { it == '.' || it == ',' } > 1) return null
+    val split = text.indexOfFirst { it == '.' || it == ',' }
+    if (split >= 0 && text.substring(split + 1).trim().length > 2) return null
+    return parseMoneyText(text, currency)?.takeIf { it > 0L }
+}

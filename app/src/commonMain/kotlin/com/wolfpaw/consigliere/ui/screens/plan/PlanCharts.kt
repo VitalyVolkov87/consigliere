@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -587,6 +588,8 @@ fun PlanChart(
     selectedPart: Int?,
     open: Boolean,
     onToggle: () -> Unit,
+    onJournal: () -> Unit,
+    onCompare: () -> Unit,
     onPickMonth: (YearMonth) -> Unit,
     modifier: Modifier = Modifier,
     /** Состояние выбранного месяца словами: «сверено», «оценка по движениям» или «план». */
@@ -597,97 +600,121 @@ fun PlanChart(
     debtNote: String = "",
 ) {
     if (plan.isEmpty()) return
-    // Период месяца "B-192": заголовок водопада называет день начала и конца, а не только месяц.
-    val part = plan.firstOrNull { it.ym == selected }?.parts?.let { parts -> selectedPart?.let { parts.getOrNull(it) } }
-    val content = remember(kind, plan, capital, selected, selectedPart, debtWithout) {
-        chartContent(kind, plan, capital, selected, selectedPart, debtWithout)
-    }
-    if (!open) {
-        Row(
-            modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
-                .padding(start = 16.dp, end = 8.dp)
-                .accessibleClick(onClick = onToggle, description = "Диаграмма свёрнута. Развернуть"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(chartTitle(kind, selected, part), color = Kit.Text, fontSize = KitType.Body.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                Text(summaryOf(kind, plan, capital, selected), color = Kit.Muted, fontSize = KitType.Small.sp, maxLines = 1)
+    Column(modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius))) {
+        ChartHeader(open, onToggle, onJournal, onCompare)
+        if (!open || plan.none { it.ym == selected }) return@Column
+        // Период месяца "B-192": заголовок водопада называет день начала и конца, а не только месяц.
+        val part = plan.firstOrNull { it.ym == selected }?.parts?.let { parts -> selectedPart?.let { parts.getOrNull(it) } }
+        val content = remember(kind, plan, capital, selected, selectedPart, debtWithout) {
+            chartContent(kind, plan, capital, selected, selectedPart, debtWithout)
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            .testTag("plan-chart-" + kind.name.lowercase())) {
+            // Заголовок и единица шкалы стоят одной строкой с командами. На крупном шрифте
+            // заголовок не обрезается, а переносится: место строки задаёт высота подписи.
+            Row(Modifier.fillMaxWidth().heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    chartTitle(kind, selected, part),
+                    Modifier.weight(1f),
+                    color = Kit.Text,
+                    fontSize = cappedTextSp(KitType.Body, LocalDensity.current.fontScale, 12f).sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                )
+                Text(
+                    chartUnit(chartPeak(content)),
+                    Modifier.padding(start = 6.dp, end = 6.dp).testTag("plan-chart-unit"),
+                    color = Kit.Muted,
+                    fontSize = cappedTextSp(KitType.Small, LocalDensity.current.fontScale, 10f).sp,
+                    maxLines = 1,
+                )
             }
-            KitIconButton(KitIcon.DOWN, "Развернуть диаграмму", Modifier.testTag("plan-chart-toggle"), onClick = onToggle)
-        }
-        return
-    }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(Kit.Surface, RoundedCornerShape(Kit.Radius))
-            .padding(16.dp)
-            .testTag("plan-chart-" + kind.name.lowercase()),
-    ) {
-        // Заголовок и единица шкалы стоят одной строкой с командами. На крупном шрифте
-        // заголовок не обрезается, а переносится: место строки задаёт высота подписи.
-        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                chartTitle(kind, selected, part),
-                Modifier.weight(1f),
-                color = Kit.Text,
-                fontSize = cappedTextSp(KitType.Body, LocalDensity.current.fontScale, 12f).sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-            )
-            Text(
-                chartUnit(chartPeak(content)),
-                Modifier.padding(start = 6.dp, end = 6.dp).testTag("plan-chart-unit"),
-                color = Kit.Muted,
-                fontSize = cappedTextSp(KitType.Small, LocalDensity.current.fontScale, 10f).sp,
-                maxLines = 1,
-            )
-            ChartActions(onToggle = onToggle)
-        }
-        Spacer(Modifier.height(6.dp))
-        val words = content.emptyWords(kind, selected)
-        val waterfall = content.waterfall
-        when {
-            // Пустое поле объясняется словами: подписи «Начало · Жизнь · Конец» без рисунка
-            // человек читает как поломку (B-71).
-            words != null -> Box(Modifier.fillMaxWidth().height(EmptyHeight)) {
-                KitEmpty(words, Modifier.align(Alignment.Center))
-            }
-            waterfall != null -> WaterfallView(waterfall, monthStateWords(monthState))
-            else -> TimeView(plan, content, selected, onPickMonth, monthStateWords(monthState))
-        }
-        // Экономия досрочки словами: на «Долгах» в «Деньгах» она стоит строкой под графиком.
-        if (debtNote.isNotEmpty() && kind == PlanChartKind.DEBT) {
             Spacer(Modifier.height(6.dp))
-            Text(
-                debtNote,
-                Modifier.fillMaxWidth().testTag("plan-debt-saving"),
-                color = Kit.Green,
-                fontSize = KitType.Small.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            val words = content.emptyWords(kind, selected)
+            val waterfall = content.waterfall
+            when {
+                // Пустое поле объясняется словами: подписи «Начало · Жизнь · Конец» без рисунка
+                // человек читает как поломку (B-71).
+                words != null -> Box(Modifier.fillMaxWidth().height(EmptyHeight)) {
+                    KitEmpty(words, Modifier.align(Alignment.Center))
+                }
+                waterfall != null -> WaterfallView(waterfall, monthStateWords(monthState))
+                else -> TimeView(plan, content, selected, onPickMonth, monthStateWords(monthState))
+            }
+            // Экономия досрочки словами: на «Долгах» в «Деньгах» она стоит строкой под графиком.
+            if (debtNote.isNotEmpty() && kind == PlanChartKind.DEBT) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    debtNote,
+                    Modifier.fillMaxWidth().testTag("plan-debt-saving"),
+                    color = Kit.Green,
+                    fontSize = KitType.Small.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }
 
-/**
- * Одна команда диаграммы: свернуть. Кнопки легенды больше нет (решение владельца 03.12, `B-285`):
- * имена и суммы на столбиках и строка конца месяца объясняют рисунок без второго списка.
- */
+/** Выбор вида хранится на устройстве отдельно от финансовых данных. */
+internal class PlanChartPreference {
+    var open by mutableStateOf(true)
+        private set
+    private var save: (Boolean) -> Unit = {}
+
+    fun bind(saved: Boolean, write: (Boolean) -> Unit) {
+        open = saved
+        save = write
+    }
+
+    fun toggle() {
+        open = !open
+        save(open)
+    }
+}
+
+internal fun planActionIcons(width: Float, scale: Float): Boolean =
+    width >= 340f * maxOf(1f, scale)
+
 @Composable
-private fun ChartActions(onToggle: () -> Unit) {
-    // В развёрнутом виде та же круглая кнопка, что и в свёрнутом: раньше здесь стоял
-    // квадрат 48 dp и он спорил с круглой кнопкой соседнего состояния.
-    KitIconButton(
-        KitIcon.UP,
-        "Свернуть диаграмму",
-        Modifier.testTag("plan-chart-toggle"),
-        onClick = onToggle,
-    )
+private fun ChartHeader(open: Boolean, onToggle: () -> Unit, onJournal: () -> Unit, onCompare: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp)) {
+        val scale = LocalDensity.current.fontScale
+        val icons = planActionIcons(maxWidth.value, scale)
+        val compact = maxWidth.value < 232f || scale > 1.65f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+            Row(Modifier.weight(1f).heightIn(min = Kit.Touch).testTag("plan-chart-toggle")
+                .accessibleClick(onToggle, if (open) "Свернуть график" else "Развернуть график", selected = open),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+                KitIconView(if (open) KitIcon.UP else KitIcon.DOWN, Kit.Accent, Kit.Space16)
+                Text("График", color = Kit.Text, fontWeight = FontWeight.SemiBold,
+                    fontSize = cappedTextSp(KitType.Body, scale, 10f).sp, maxLines = 1)
+            }
+            ChartAction("Разбор", "Разбор месяца", "plan-journal", KitIcon.SEARCH, icons, compact, onJournal)
+            ChartAction("Что, если?", "Что, если? Сравнить изменения плана", "plan-compare", KitIcon.LIGHT, icons, compact, onCompare)
+        }
+    }
+}
+
+@Composable
+private fun ChartAction(label: String, description: String, tag: String, icon: KitIcon,
+    icons: Boolean, compact: Boolean, onClick: () -> Unit) {
+    if (compact) {
+        KitIconButton(icon, description, Modifier.testTag(tag), onClick = onClick)
+        return
+    }
+    Box(Modifier.heightIn(min = Kit.Touch).testTag(tag).accessibleClick(onClick, description),
+        contentAlignment = Alignment.Center) {
+        Row(Modifier.background(Kit.SurfaceHigh, RoundedCornerShape(Kit.Radius))
+            .heightIn(min = Kit.CompactButton).padding(horizontal = Kit.Space8),
+            horizontalArrangement = Arrangement.spacedBy(Kit.Space4), verticalAlignment = Alignment.CenterVertically) {
+            if (icons) KitIconView(icon, Kit.Accent, Kit.Space16)
+            Text(label, color = Kit.Accent, fontWeight = FontWeight.SemiBold,
+                fontSize = cappedTextSp(KitType.Label, LocalDensity.current.fontScale, 9f).sp, maxLines = 1)
+        }
+    }
 }
 
 internal fun chartTitle(kind: PlanChartKind, selected: YearMonth, part: PlanPart? = null): String = when (kind) {

@@ -137,9 +137,10 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         moneyViewOf(snapshot, state.profile, state.asOf, ym)
     }
     if (now == null) {
-        if (history != null) {
+        if (history != null || (snapshot != null && !snapshot.blocked && state.monthShift != 0)) {
             Column(Modifier.fillMaxSize().padding(Kit.ScreenPad)) {
-                KitLabel("Не удалось восстановить операции за " + setAsideMonthName(ym))
+                KitLabel(if (history != null) "Не удалось восстановить операции за " + setAsideMonthName(ym)
+                    else "Прогноз за " + setAsideMonthName(ym) + " пока недоступен.")
                 KitButton("Сегодня") { state.monthShift = 0 }
             }
         } else EmptyMoney(state, snapshot, ym)
@@ -341,7 +342,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // ловится только после порога, поэтому нажатия на строки, кнопки и карточку не страдают,
     // а вертикальная прокрутка ленты остаётся за списком. Открытый лист свайп отключает.
     val canPrev = state.profile?.let { now.ym > it.startMonth } == true
-    val canNext = hasNextMonth(snapshot, now.ym)
+    val canNext = now.ym < state.asOf.ym || hasNextMonth(snapshot, now.ym) ||
+        hasNextMonth(state.financePlanReady, now.ym)
     fun browse(step: Int) {
         if ((step == -1 && canPrev) || (step == 1 && canNext)) {
             state.monthShift += step
@@ -627,8 +629,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             UndoBar(
                 op = op,
                 onUndo = {
-                    state.edit { p -> p.copy(ops = p.ops.filterNot { it.id == op.id }) }
-                    state.moneyUndo = null
+                    val result = state.edit { p -> p.copy(ops = p.ops.filterNot { it.id == op.id }) }
+                    if (result !is com.wolfpaw.consigliere.data.SaveOutcome.Failed) state.moneyUndo = null
                 },
             )
         }
@@ -1444,7 +1446,7 @@ private fun LevelOffer(state: AppState, now: MoneyView) {
                         val cut = withContext(Dispatchers.Default) {
                             goalCutToClose(now.ym, now.month.level, profileForCut, state.asOf)
                         }
-                        if (cut.v > 0L) state.edit { p -> p.withGoalCut(now.ym, cut) }
+                        if (cut.v > 0L && state.profile === profileForCut) state.edit { p -> p.withGoalCut(now.ym, cut) }
                         busy = false
                     }
                 }

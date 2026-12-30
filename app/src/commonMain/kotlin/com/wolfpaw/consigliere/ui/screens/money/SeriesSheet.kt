@@ -91,8 +91,8 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     /** Проверка полей правки: сумма и дата нужны обе, иначе сохранять нечего. */
     fun values(): Pair<com.wolfpaw.consigliere.core.Kop, Date>? {
         val sum = parseRubText(amountText)
-        if (sum == null) {
-            hint = "Введите сумму операции"
+        if (sum == null || sum.v <= 0L) {
+            hint = "Укажите сумму больше нуля."
             return null
         }
         val date = parseDateText(dateInput)
@@ -150,7 +150,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                     KitTitle("Изменить операцию")
                     KitLabel("Сумма")
                     SeriesField(amountText, { text ->
-                        amountText = moneyTyping(text)
+                        amountText = com.wolfpaw.consigliere.ui.kit.signedMoneyTyping(text)
                         hint = null
                     }, "series-amount", "Сумма операции")
                     KitLabel("Новая дата")
@@ -158,25 +158,27 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                         dateInput = text.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' || ch == ' ' }
                         hint = null
                     }, "series-date", "Дата операции")
-                    hint?.let { Text(it, color = Kit.Warn, fontSize = KitType.Label.sp) }
                     // Вопрос над кнопками называет выбор целиком, на кнопках две слова (`B-85`).
-                    KitLabel("Что поменять: только этот день или все следующие?")
+                    KitLabel("К каким платежам применить изменения?")
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KitButton("Только эта", Modifier.testTag("series-only")) {
+                        KitButton("Один раз", Modifier.weight(1f).testTag("series-only"), fullWidth = true) {
                             val (sum, date) = values() ?: return@KitButton
                             val key = current.originalDate
-                            state.edit { p -> p.replaceOccurrence(seriesId, key, date = date, amount = sum) }
+                            val result = state.edit { p -> p.replaceOccurrence(seriesId, key, date = date, amount = sum) }
+                            hint = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
                         }
-                        KitButton("И дальше", Modifier.testTag("series-onward"), secondary = true) {
+                        KitButton("И дальше", Modifier.weight(1f).testTag("series-onward"), secondary = true, fullWidth = true) {
                             val (sum, date) = values() ?: return@KitButton
                             val key = current.originalDate
                             // Месяц сетки остаётся исходным: день берётся из даты, фаза не сдвигается.
-                            state.edit { p -> p.changeSeriesFrom(seriesId, key, amount = sum, day = date.d) }
+                            val result = state.edit { p -> p.changeSeriesFrom(seriesId, key, amount = sum, day = date.d) }
+                            hint = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
                         }
                     }
                     KitButton("Пропустить", Modifier.testTag("series-skip"), secondary = true) {
                         val key = current.originalDate
-                        state.edit { p -> p.skipOccurrence(seriesId, key) }
+                        val result = state.edit { p -> p.skipOccurrence(seriesId, key) }
+                        hint = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
                     }
                     KitLabel(
                         "«И дальше» применит новую сумму и число месяца " +
@@ -185,6 +187,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                 }
             }
 
+            hint?.let { KitLabel(it, color = Kit.Warn) }
             KitCard {
                 KitTitle("Удаление серии")
                 KitLabel("Сначала покажем, что исчезнет: даты, месяцы и записанные суммы.")
@@ -203,9 +206,9 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KitButton("Оставить", Modifier.testTag("series-delete-cancel")) { askDelete = false }
                     KitButton("Удалить", Modifier.testTag("series-delete-confirm"), danger = true) {
-                        state.edit { p -> p.deleteSeries(seriesId) }
+                        val result = state.edit { p -> p.deleteSeries(seriesId) }
                         askDelete = false
-                        onClose()
+                        if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) hint = result.message else onClose()
                     }
                 }
             }

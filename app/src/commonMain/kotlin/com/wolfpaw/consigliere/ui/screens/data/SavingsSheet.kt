@@ -25,6 +25,7 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 import com.wolfpaw.consigliere.ui.kit.rubRoundText
 import com.wolfpaw.consigliere.ui.kit.KitTitle
@@ -219,7 +220,7 @@ private fun SavingsGoalBlock(state: AppState) {
         problem?.let { KitLabel(it, Modifier.testTag("savings-goal-problem"), color = Kit.Danger) }
         KitButton("Сохранить", Modifier.fillMaxWidth().testTag("savings-goal-save"), fullWidth = true) {
             val sum = if (target.isBlank()) null else parseRubText(target)
-            if (target.isNotBlank() && (sum == null || target.contains('-'))) {
+            if (target.isNotBlank() && (sum == null || sum.v <= 0L)) {
                 problem = "Сумма не разобрана: пишите 500 000 или 500000,50."
                 return@KitButton
             }
@@ -228,8 +229,7 @@ private fun SavingsGoalBlock(state: AppState) {
                 problem = "Месяц не разобран: пишите 01.2029."
                 return@KitButton
             }
-            state.edit { p -> p.copy(savingsTarget = sum?.takeIf { it.v > 0L }, savingsUntil = month) }
-            problem = null
+            problem = (state.edit { p -> p.copy(savingsTarget = sum, savingsUntil = month) } as? SaveOutcome.Failed)?.message
         }
     }
 }

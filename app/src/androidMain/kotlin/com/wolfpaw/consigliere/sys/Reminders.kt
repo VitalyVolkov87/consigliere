@@ -14,7 +14,6 @@ import com.wolfpaw.consigliere.MainActivity
 import com.wolfpaw.consigliere.R
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.finance.FinanceBook
-import com.wolfpaw.consigliere.core.model.migrateBillsToSeries
 import com.wolfpaw.consigliere.core.model.prepayNotGoal
 import com.wolfpaw.consigliere.core.model.withCashAccount
 import com.wolfpaw.consigliere.core.finance.FinanceNotifyLine
@@ -87,7 +86,7 @@ object Reminders {
     fun notifyIfDue(context: Context): Int {
         val store = FileProfileStore(File(context.filesDir, "consigliere"))
         val profile = when (val r = store.load()) {
-            is LoadResult.Ok -> r.profile.migrateBillsToSeries().prepayNotGoal().withCashAccount()
+            is LoadResult.Ok -> r.profile.prepayNotGoal().withCashAccount()
             else -> return 0
         }
         val now = LocalDate.now()

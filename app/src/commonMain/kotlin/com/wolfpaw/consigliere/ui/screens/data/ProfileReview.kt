@@ -19,6 +19,12 @@ internal data class ReviewLink(val label: String, val hint: String, val page: Se
 
 internal fun issueLink(p: Profile, issue: FinanceGap): ReviewLink {
     val text = issue.detail
+    if ("курс на дату" in text || "нет курса" in text.lowercase()) {
+        return ReviewLink("Валюты и курсы", "Проверьте валюту счёта и курс на дату расчёта.", Section.CURRENCIES)
+    }
+    if (issue.code == FinanceGapCode.ON_ACCOUNTS_NEGATIVE) {
+        return ReviewLink("Недостаточно денег", "Проверьте сумму списания и остатки своих денег на сегодня.", Section.ACCOUNTS)
+    }
     fun mentions(id: String) = id.isNotBlank() && (" " + id + ":" in text || " " + id + " " in text ||
         text.endsWith(" " + id) || ":" + id + ":" in text)
     p.loans.firstOrNull { mentions(it.id.v) }?.let {
@@ -39,7 +45,7 @@ internal fun issueLink(p: Profile, issue: FinanceGap): ReviewLink {
     }
     return when (issue.code) {
         FinanceGapCode.OPENING_UNKNOWN, FinanceGapCode.OBSERVATION_OUT_OF_SLICE,
-        FinanceGapCode.ACCOUNT_OUT_OF_SLICE, FinanceGapCode.ON_ACCOUNTS_NEGATIVE ->
+        FinanceGapCode.ACCOUNT_OUT_OF_SLICE ->
             ReviewLink("Остатки на счетах","Для расчёта нужны остатки на начало периода.",Section.ACCOUNTS)
         FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE -> ReviewLink("Кредитные карты","Проверьте долг и лимиты.",Section.CARDS)
         FinanceGapCode.JOB_OUT_OF_SLICE, FinanceGapCode.PAYSLIP_FACT_OUT_OF_SLICE ->
@@ -48,9 +54,11 @@ internal fun issueLink(p: Profile, issue: FinanceGap): ReviewLink {
         FinanceGapCode.INCOME_OUT_OF_SLICE -> ReviewLink("Доходы","Проверьте даты и счета зачисления.",Section.INCOMES)
         FinanceGapCode.BILL_OUT_OF_SLICE, FinanceGapCode.SERIES_OUT_OF_SLICE ->
             ReviewLink("Платежи","Проверьте суммы и счета списания.",Section.SCHEDULE)
+        FinanceGapCode.OPERATION_OUT_OF_SLICE, FinanceGapCode.ONEOFF_OUT_OF_SLICE ->
+            ReviewLink("Операции", "Проверьте сумму, дату и счета операции.", Section.ACCOUNTS)
         else -> ReviewLink("Настройки расчёта",
             if ("startDate" in text) "Начало плана позже сегодняшнего дня. Измените дату начала."
-            else "Откройте подробности, чтобы найти запись.",Section.SETTINGS)
+            else "Проверьте даты и параметры плана.",Section.SETTINGS)
     }
 }
 

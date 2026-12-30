@@ -101,21 +101,21 @@ fun WizardResult(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            ReadyBadge()
+            if (model != null) ReadyBadge()
+            val headline = if (model != null) "Всё готово" else "Уточните данные"
             KitText(
-                "Всё готово",
-                Modifier.testTag(TAG_TITLE).semantics { contentDescription = "Всё готово" },
+                headline,
+                Modifier.testTag(TAG_TITLE).semantics { contentDescription = headline },
                 color = Kit.Text,
                 size = KitType.Big,
                 weight = FontWeight.ExtraBold,
             )
 
             if (model == null) {
-                val reason = snapshot.gaps.joinToString("; ") { gap ->
-                    gap.detail.ifBlank { gap.code.name }
-                }
+                val issue = snapshot.gaps.firstOrNull { it.blocking }
+                val link = issue?.let { com.wolfpaw.consigliere.ui.screens.data.issueLink(profile, it) }
                 WizardNote(
-                    "Расчёт остановлен: $reason",
+                    (link?.let { it.label + ". " + it.hint } ?: "Проверьте суммы и даты.") + " Вернитесь на шаг назад. Введённые данные сохранятся.",
                     Modifier.testTag(TAG_GAPS),
                     color = Kit.Warn,
                 )
@@ -235,7 +235,7 @@ fun WizardResult(
             Spacer(Modifier.height(8.dp))
         }
         // Ширину задаёт только fullWidth: модификатор вызывающего KitButton не растягивает.
-        KitButton("Открыть", Modifier.testTag(TAG_OPEN), fullWidth = true, onClick = onOpen)
+        KitButton("Открыть", Modifier.testTag(TAG_OPEN), fullWidth = true, enabled = model != null, onClick = onOpen)
         Spacer(Modifier.height(12.dp))
     }
 }

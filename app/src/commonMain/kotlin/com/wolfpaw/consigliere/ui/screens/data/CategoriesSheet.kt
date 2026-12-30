@@ -50,6 +50,7 @@ import com.wolfpaw.consigliere.ui.kit.KitLabel
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.rubText
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 
 /**
@@ -256,11 +257,11 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                                 Box(Modifier.weight(1f)) {
                                     KitButton("Сохранить", Modifier.testTag("category-limit-save"), secondary = true, fullWidth = true) {
                                         val sum = parseRubText(limitText)
-                                        if (sum == null) {
+                                        if (sum == null || sum.v <= 0L) {
                                             limitError = "Нужна сумма, например 30 000"
                                         } else {
-                                            state.edit { p -> p.copy(categories = setCategoryLimit(p.categories, c, sum)) }
-                                            limitEditing = null
+                                            val result = state.edit { p -> p.copy(categories = setCategoryLimit(p.categories, c, sum)) }
+                                            if (result is SaveOutcome.Failed) limitError = result.message else limitEditing = null
                                         }
                                     }
                                 }
@@ -270,7 +271,11 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                                     Modifier
                                         .clickable {
                                             if (has) {
-                                                state.edit { p -> p.copy(categories = setCategoryLimit(p.categories, c, Kop(0))) }
+                                                val result = state.edit { p -> p.copy(categories = setCategoryLimit(p.categories, c, Kop(0))) }
+                                                if (result is SaveOutcome.Failed) {
+                                                    limitError = result.message
+                                                    return@clickable
+                                                }
                                             }
                                             limitEditing = null
                                         }
@@ -308,7 +313,7 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                             } else if (list.any { it.name.equals(title, ignoreCase = true) && it.name != target.name }) {
                                 renameError = "Такая категория уже есть"
                             } else {
-                                state.edit { p ->
+                                val result = state.edit { p ->
                                     p.copy(
                                         categories = p.categories.map {
                                             if (it.id == target.id.ifBlank { target.name }) it.copy(name = title) else it
@@ -322,7 +327,7 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                                         },
                                     )
                                 }
-                                renaming = null
+                                if (result is SaveOutcome.Failed) renameError = result.message else renaming = null
                             }
                         }
                         Text(
@@ -375,11 +380,11 @@ fun CategoriesSheet(state: AppState, onClose: () -> Unit) {
                     } else if (list.any { it.name.equals(title, ignoreCase = true) }) {
                         error = "Такая категория уже есть"
                     } else {
-                        state.edit { p ->
+                        val result = state.edit { p ->
                             p.copy(categories = p.categories.filterNot { it.name == title } +
                                 ProfileCategory(title, icon.name, hidden = false, custom = true, id = newCategoryId(p)))
                         }
-                        name = ""
+                        if (result is SaveOutcome.Failed) error = result.message else name = ""
                     }
                 }
             }

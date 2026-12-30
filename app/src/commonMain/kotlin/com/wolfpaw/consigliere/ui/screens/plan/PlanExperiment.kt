@@ -52,7 +52,7 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
     val previous = remember { state.previousPlanProfile() }
     val draft = remember { state.scenarioCopy(base) }
     val candidate = draft.profile ?: return
-    var month by remember { mutableStateOf(selected) }
+    var month by remember { mutableStateOf(selected.coerceIn(plan.months.first().ym, plan.months.last().ym)) }
     var editor by remember { mutableStateOf<Editor?>(null) }
     var history by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf("") }
@@ -90,6 +90,8 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                 Modifier.padding(horizontal = Kit.ScreenPad, vertical = 4.dp), color = Kit.Accent)
             val exit: () -> Unit = { editor = null }
             val ready = result
+            val last = minOf(original.months.last().ym, ready?.months?.lastOrNull()?.ym ?: original.months.last().ym)
+            LaunchedEffect(last) { if (month > last) month = last }
             if (profile !== base) {
                 KitLabel("Профиль изменился. Откройте сравнение заново.")
                 KitButton("Закрыть", onClick = close)
@@ -139,14 +141,12 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                 if (!history && !dirty && previous != null)
                     KitButton("Что изменилось", fullWidth = true, secondary = true,
                         description = "Что изменилось после последней правки") { history = true }
-                if (!history && !dirty) KitLabel("Выберите месяц и измените один или несколько параметров. В формах «Сохранить» меняет только черновик. При закрытии приложения черновик исчезнет.")
+                if (!history && !dirty) KitLabel("Выберите месяц и измените данные. Черновик хранится до закрытия приложения.")
                 if (history || dirty) KitLabel(if (history) changes(target, base) else changes(base, target), color = Kit.Text)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    KitButton("‹", small = true, secondary = true, enabled = month > original.months.first().ym,
-                        description = "Предыдущий месяц") { month = month.prev() }
+                    KitIconButton(KitIcon.LEFT, "Предыдущий месяц", enabled = month > original.months.first().ym) { month = month.prev() }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { KitTitle(month.caption()) }
-                    KitButton("›", small = true, secondary = true, enabled = month < original.months.last().ym,
-                        description = "Следующий месяц") { month = month.next() }
+                    KitIconButton(KitIcon.RIGHT, "Следующий месяц", enabled = month < last) { month = month.next() }
                 }
                 when {
                     failed -> KitLabel("Не удалось рассчитать вариант.", color = Kit.Warn)
@@ -161,12 +161,19 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                         secondary = dirty) { editor = Editor.STRATEGY }
                     if (dirty && ready != null && !ready.blocked)
                         KitButton("Применить изменения", Modifier.testTag("scenario-apply"), fullWidth = true) { confirm = "apply" }
-                    KitCard {
-                        KitTitle(if (dirty) "Изменить ещё" else "Что меняем?")
-                        for (item in Editor.entries) {
-                            if (item == Editor.STRATEGY) continue
-                            if (item == Editor.MONTH && (ready == null || ready.blocked)) continue
-                            KitRow(item.label, value = "›", onClick = { error = null; editor = item })
+                    val sections = listOf(
+                        "Месяц" to listOf(Editor.MONTH, Editor.PAYMENT),
+                        "Доходы" to listOf(Editor.JOB, Editor.SALARY, Editor.INCOME, Editor.PENSION),
+                        "Счета и обязательства" to listOf(Editor.ACCOUNT, Editor.CARD, Editor.LOAN, Editor.GOALS),
+                    )
+                    for ((title, items) in sections) {
+                        KitLabel(title, color = Kit.Accent)
+                        KitCard(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                            for (item in items) {
+                                if (item == Editor.MONTH && (ready == null || ready.blocked)) continue
+                                if (item == Editor.SALARY && candidate.jobs.isEmpty()) continue
+                                KitRow(item.label, onClick = { error = null; editor = item })
+                            }
                         }
                     }
                     if (dirty) KitButton("Отменить всё", secondary = true, fullWidth = true,
@@ -199,9 +206,9 @@ private fun Impact(before: FinanceSnapshot, after: FinanceSnapshot, ym: YearMont
         val old = before.months.associateBy { it.ym }
         after.months.firstOrNull { m ->
             val r = old[m.ym]?.row
-            r == null || r.income != m.row.income || r.payments != m.row.payments ||
+            r != null && (r.income != m.row.income || r.payments != m.row.payments ||
                 r.used != m.row.used || r.closing != m.row.closing || r.cap != m.row.cap || r.flows.goals != m.row.flows.goals ||
-                r.flows.early != m.row.flows.early || r.flows.cards != m.row.flows.cards
+                r.flows.early != m.row.flows.early || r.flows.cards != m.row.flows.cards)
         }?.ym
     }
     if (first != null && first != ym) KitButton("Первые изменения · " + first.caption(),

@@ -255,6 +255,10 @@ object ProfileTransfer {
         val bytes = context.contentResolver.openInputStream(uri)?.use { input -> input.readBytes() }
             ?: return done("Не удалось прочитать файл")
         val incoming = decodeFileForTransfer(bytes)
+        val today = com.wolfpaw.consigliere.core.Date.parse(java.time.LocalDate.now().toString())
+        com.wolfpaw.consigliere.ui.incomingProfileProblem(incoming.profile, today)?.let {
+            return done("Файл не загружен. " + it)
+        }
         val s = store(context)
         // Копия текущего состояния и замена: пустой профиль после удаления приложения не мешает.
         val outcome = replaceProfileFromImportOutcome(

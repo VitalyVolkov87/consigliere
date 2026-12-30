@@ -251,8 +251,8 @@ fun SettingsSheet(
                         if (bp == null) {
                             problem = "Нужно число процентов, например 16 или 16,5"
                         } else {
-                            state.edit { p -> p.copy(keyRateBp = bp) }
-                            note = "Ключевая ставка сохранена"
+                            val result = state.edit { p -> p.copy(keyRateBp = bp) }
+                            if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else note = "Ключевая ставка сохранена"
                         }
                     }
                     if (own) {
@@ -263,8 +263,8 @@ fun SettingsSheet(
                             fullWidth = true,
                             description = "Вернуть ставку версии",
                         ) {
-                            state.edit { p -> p.copy(keyRateBp = null) }
-                            note = "Восстановлена исходная ставка"
+                            val result = state.edit { p -> p.copy(keyRateBp = null) }
+                            if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else note = "Восстановлена исходная ставка"
                         }
                     }
 
@@ -321,7 +321,11 @@ fun SettingsSheet(
                             if (bp == null) {
                                 rateProblem = "Нужно число процентов, например 16 или 16,5"
                             } else {
-                                state.edit { p -> p.withKeyRate(rateFrom, bp) }
+                                val result = state.edit { p -> p.withKeyRate(rateFrom, bp) }
+                                if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+                                    rateProblem = result.message
+                                    return@KitButton
+                                }
                                 note = "Ставка с " + keyRateDateWords(rateFrom) + " сохранена"
                                 rateTyped = ""
                                 addingRate = false
@@ -372,8 +376,8 @@ fun SettingsSheet(
                         if (bp == null) {
                             problem = "Нужно число процентов, например 4 или 4,5"
                         } else {
-                            state.edit { p -> p.copy(inflationBp = bp) }
-                            note = "Инфляция сохранена"
+                            val result = state.edit { p -> p.copy(inflationBp = bp) }
+                            if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else note = "Инфляция сохранена"
                         }
                     }
                     if (own) {
@@ -384,8 +388,8 @@ fun SettingsSheet(
                             fullWidth = true,
                             description = "Вернуть число версии",
                         ) {
-                            state.edit { p -> p.copy(inflationBp = null) }
-                            note = "Восстановлен исходный прогноз инфляции"
+                            val result = state.edit { p -> p.copy(inflationBp = null) }
+                            if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) problem = result.message else note = "Восстановлен исходный прогноз инфляции"
                         }
                     }
                 }
@@ -475,11 +479,11 @@ fun SettingsSheet(
                             } else {
                                 parseRubText(usedText)
                             }
-                            if (sum == null || usedText.contains('-')) {
+                            if (sum == null || sum.v < 0L) {
                                 usedProblem = "Нужна сумма в рублях, например 120 000"
                             } else {
-                                state.edit { p -> p.copy(deduction = p.deduction.copy(used = sum)) }
-                                usedProblem = null
+                                val result = state.edit { p -> p.copy(deduction = p.deduction.copy(used = sum)) }
+                                usedProblem = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
                             }
                         }
                     }
@@ -646,7 +650,9 @@ private fun StartDateCard(state: AppState, onConfirmEarlier: (YearMonth) -> Unit
             "Выберите месяц и год: расчёт начнётся с 1 числа выбранного месяца. " +
                 "Изменение применится по кнопке «Применить», а не сразу.",
         )
-        if (pending < p.startDate.ym) {
+        if (pending > state.asOf.ym) {
+            KitLabel("Начало расчёта не может быть позже текущего месяца.", color = Kit.Warn)
+        } else if (pending < p.startDate.ym) {
             KitLabel(
                 "Месяц раньше текущего: деньги на начало и остатки и долги всех счетов обнулятся. Выбором другого месяца это не вернуть.",
                 color = Kit.Warn,
@@ -655,6 +661,7 @@ private fun StartDateCard(state: AppState, onConfirmEarlier: (YearMonth) -> Unit
         KitButton(
             "Применить",
             Modifier.fillMaxWidth().testTag("settings-start-apply"),
+            enabled = pending <= state.asOf.ym && pending != p.startDate.ym,
             secondary = true,
             fullWidth = true,
         ) {

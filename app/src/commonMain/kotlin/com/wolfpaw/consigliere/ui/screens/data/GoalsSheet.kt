@@ -71,6 +71,8 @@ import com.wolfpaw.consigliere.ui.screens.money.dateText
 import com.wolfpaw.consigliere.ui.screens.money.parseDateText
 import com.wolfpaw.consigliere.ui.screens.money.monthName
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
+import com.wolfpaw.consigliere.ui.screens.money.parseRubSumText
+import com.wolfpaw.consigliere.data.SaveOutcome
 import com.wolfpaw.consigliere.ui.screens.money.parseRubText
 import com.wolfpaw.consigliere.ui.screens.goals.goalPricesLine
 
@@ -164,19 +166,22 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
             KitLabel("Своя сумма", color = Kit.Text)
         }
         if (ownSum != null) {
+            var ownProblem by remember(ownSum) { mutableStateOf<String?>(null) }
             var ownText by remember(ownSum) { mutableStateOf(rubText(ownSum)) }
             KitField(
                 "Сумма подушки",
                 ownText,
-                { text -> ownText = text },
+                { text -> ownText = text; ownProblem = null },
                 unit = "₽",
                 numeric = true,
                 tag = "cushion-own-sum",
             )
             KitButton("Сохранить сумму", Modifier.fillMaxWidth().testTag("cushion-own-save"), fullWidth = true) {
                 val sum = com.wolfpaw.consigliere.ui.screens.money.parseRubText(ownText)
-                if (sum != null && sum.v > 0L) state.edit { p -> p.copy(cushionOwn = sum) }
+                ownProblem = if (sum == null || sum.v <= 0L) "Введите сумму больше нуля."
+                else (state.edit { p -> p.copy(cushionOwn = sum) } as? SaveOutcome.Failed)?.message
             }
+            ownProblem?.let { KitLabel(it, color = Kit.Danger) }
         }
         if (months.isEmpty()) {
             KitLabel(
@@ -221,11 +226,10 @@ internal fun CushionCard(state: AppState, showTitle: Boolean = true) {
         }
         KitButton("Сохранить", Modifier.fillMaxWidth().testTag("cushion-life-save"), fullWidth = true) {
             val sum = if (typed.isBlank()) Kop(0) else parseRubText(typed)
-            if (sum == null || typed.contains('-')) {
+            if (sum == null || sum.v < 0L) {
                 problem = "Нужна сумма в рублях, например 50 000"
             } else {
-                state.edit { p -> p.copy(cushionLife = if (sum.v > 0L) sum else null) }
-                problem = null
+                problem = (state.edit { p -> p.copy(cushionLife = if (sum.v > 0L) sum else null) } as? SaveOutcome.Failed)?.message
             }
         }
         if (own != null) {
@@ -295,7 +299,7 @@ private fun GoalForm(
     var askDelete by remember(key) { mutableStateOf(false) }
 
     val need = parseRubText(needText) ?: Kop(0)
-    val saved = parseRubText(savedText) ?: Kop(0)
+    val saved = parseRubSumText(savedText) ?: Kop(0)
     val until = parseMonthText(untilText)
     val free = profile.accountsInDisplayOrder().filter { !it.savings }
     val savingsTied = accountId?.let { id -> profile.accounts.firstOrNull { it.id == id }?.savings } == true
@@ -303,7 +307,7 @@ private fun GoalForm(
     fun build(): Goal? {
         val title = name.trim()
         val target = parseRubText(needText) ?: Kop(0)
-        val alreadyHave = parseRubText(savedText) ?: Kop(0)
+        val alreadyHave = parseRubSumText(savedText) ?: Kop(0)
         val month = parseMonthText(untilText)
         val day = dayText.trim().toIntOrNull()
         val fromDate = if (fromText.isBlank()) null else parseDateText(fromText)
@@ -326,7 +330,7 @@ private fun GoalForm(
             return null
         }
         if ((needText.isNotBlank() && parseRubText(needText) == null) ||
-            (savedText.isNotBlank() && parseRubText(savedText) == null)
+            (savedText.isNotBlank() && parseRubSumText(savedText) == null)
         ) {
             error = "Сумма не разобрана: пишите 12 000 или 12000,50."
             return null
@@ -484,7 +488,7 @@ private fun GoalForm(
                 EditButton("Сохранить", "goal-save", Modifier.weight(1f)) {
                     val built = build()
                     if (built != null) {
-                        state.edit { p ->
+                        val result = state.edit { p ->
                             if (isNew) {
                                 // Новая цель сразу встаёт в конец ленты.
                                 p.copy(goals = p.goals + built)
@@ -493,7 +497,7 @@ private fun GoalForm(
                                 p.copy(goals = p.goals.map { if (it.id == built.id) built else it })
                             }
                         }
-                        onClose()
+                        if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = result.message else onClose()
                     }
                 }
                 EditButton("Отмена", "goal-cancel", Modifier.weight(1f), plain = true) { onClose() }
@@ -514,12 +518,12 @@ private fun GoalForm(
             cancelTag = "goal-delete-cancel",
             onCancel = { askDelete = false },
             onConfirm = {
-                state.edit { p ->
+                val result = state.edit { p ->
                     p.copy(goals = p.goals.filterNot { it.id == removing.id })
                         .withGoalInFeed("goal:" + removing.id.v, false)
                 }
                 askDelete = false
-                onClose()
+                if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = result.message else onClose()
             },
         )
     }
@@ -716,12 +720,12 @@ private fun GoalOpsHistory(state: AppState, goal: Goal, accounts: List<Account>)
             }
             if (hint == null && signed != null) {
                 val op = GoalOp(date = state.asOf, amount = signed, account = accountId)
-                state.edit { p ->
+                val result = state.edit { p ->
                     p.copy(
                         goals = p.goals.map { g -> if (g.id == goal.id) g.copy(ops = g.ops + op) else g },
                     )
                 }
-                amountText = ""
+                if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) hint = result.message else amountText = ""
             }
         }
     }
@@ -740,9 +744,10 @@ private fun GoalOpsHistory(state: AppState, goal: Goal, accounts: List<Account>)
                 cancelTag = "goal-op-delete-cancel",
                 onCancel = { askDelete = false },
                 onConfirm = {
-                    state.edit { p ->
+                    val result = state.edit { p ->
                         p.copy(goals = p.goals.map { g -> if (g.id == goal.id) g.copy(ops = g.ops.dropLast(1)) else g })
                     }
+                    if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) hint = result.message
                     askDelete = false
                 },
             )

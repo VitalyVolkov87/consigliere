@@ -24,7 +24,6 @@ import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.Rate
 import com.wolfpaw.consigliere.core.model.prepayNotGoal
-import com.wolfpaw.consigliere.core.model.migrateBillsToSeries
 import com.wolfpaw.consigliere.core.model.withCashAccount
 import com.wolfpaw.consigliere.core.model.withRates
 import com.wolfpaw.consigliere.data.BackupInfo
@@ -101,6 +100,7 @@ class AppState(
         if (!simulation) WizardDraftStore.bind(drafts, DraftSlot.OWN, draftStamp)
     }
 
+    internal val planChart = com.wolfpaw.consigliere.ui.screens.plan.PlanChartPreference()
     var profile: Profile? by mutableStateOf(initial)
         private set
 
@@ -599,7 +599,9 @@ class AppState(
      * Записать правку профиля. Возвращает исход: экран вправе не закрываться, если запись не прошла.
      * При отказе профиль в памяти остаётся прежним: на диске и в памяти одно и то же число (`B-267`).
      */
-    fun update(p: Profile): SaveOutcome {
+    fun update(p: Profile): SaveOutcome = editAs(null) { p }
+
+    private fun saveChecked(p: Profile): SaveOutcome {
         val old = profile
         if (demoMode) {
             profile = p
@@ -731,7 +733,7 @@ class AppState(
     fun edit(block: (Profile) -> Profile): SaveOutcome = editAs("правка", block)
 
     /** Правка с причиной для журнала главного числа (B-609): было, стало и почему. */
-    private fun editAs(reason: String, block: (Profile) -> Profile): SaveOutcome {
+    private fun editAs(reason: String?, block: (Profile) -> Profile): SaveOutcome {
         val p = profile ?: return SaveOutcome.Failed("профиля нет")
         val checked = try {
             val next = block(p)
@@ -749,13 +751,15 @@ class AppState(
                     if (!previous.blocked) return rejectEdit("Проверьте параметры плана.")
                 }
             }
-            recordMainChange(p, next, reason)
+            if (reason == null) next else recordMainChange(p, next, reason)
         } catch (error: IllegalArgumentException) {
             return rejectEdit("Проверьте введённые значения.")
         } catch (error: ArithmeticException) {
             return rejectEdit("Проверьте суммы в плане.")
+        } catch (error: IllegalStateException) {
+            return rejectEdit("Не удалось рассчитать изменения. Проверьте счета и платежи.")
         }
-        return update(checked)
+        return saveChecked(checked)
     }
 
     private fun rejectEdit(reason: String): SaveOutcome.Failed {
@@ -844,7 +848,7 @@ class AppState(
     fun reload() {
         when (val r = store.load()) {
             is LoadResult.Ok -> {
-                val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
+                val migrated = r.profile.prepayNotGoal()
                 // Режим копии следует за тем, откуда прочитан профиль: основной файл даёт null,
                 // и после импорта, восстановления или открытия другого профиля записи снова идут
                 // в основной файл, а не в старую копию (`B-630`).
@@ -865,9 +869,7 @@ class AppState(
                 introOpen = false
                 wizardOpen = false
                 resetMoneyView()
-                // Старые обязательные платежи становились сериями один раз: файл переписывается,
-                // чтобы следующий запуск уже не нёс две сущности про одно и то же.
-                if (migrated != r.profile) update(migrated)
+                if (migrated != r.profile) update(migrated.withCashAccount())
             }
             else -> Unit
         }
@@ -1065,6 +1067,7 @@ class AppState(
             is LoadResult.Failed -> return r.reason
             else -> return "профиль $name пуст"
         }
+        incomingProfileProblem(loaded.profile, asOf)?.let { return "Профиль не открыт. " + it }
         // Теперь текущий можно сохранить в его файл: данные выбранного уже в памяти. Отказ записи
         // останавливает переключение: иначе несохранённые данные остались бы только в памяти,
         // а открытым стал бы другой профиль.
@@ -1080,7 +1083,10 @@ class AppState(
         val id = loaded.profileId.ifBlank { profileId }
         store.adopt(id, name)
         when (val outcome = store.saveOutcome(loaded.profile, asOf.toString())) {
-            is SaveOutcome.Failed -> return outcome.message
+            is SaveOutcome.Failed -> {
+                store.adopt(profileId, profileName)
+                return outcome.message
+            }
             // Замечание о копии не отказ: профиль записан, и память должна перечитаться с диска.
             else -> {
                 applySaveMessage(outcome)
@@ -1102,6 +1108,10 @@ class AppState(
     fun peekBackup(name: String): LoadResult = store.peek(name)
 
     fun restoreBackup(name: String): String? {
+        val candidate = store.peek(name)
+        if (candidate is LoadResult.Failed) return candidate.reason
+        if (candidate !is LoadResult.Ok) return "Не удалось прочитать копию."
+        incomingProfileProblem(candidate.profile, asOf)?.let { return "Копия не восстановлена. " + it }
         // Файл более новой схемы откладывается рядом после подтверждения: иначе запись копии запрещена (`B-470`).
         store.setAsideNewer()?.let { return it }
         return when (val r = store.restore(name)) {
@@ -1109,7 +1119,7 @@ class AppState(
                 // Копия стала основным файлом: режим копии снимается сразу, иначе следующая правка
                 // ушла бы в старую копию и пропала бы после перезапуска (`B-630`).
                 backupSource = null
-                val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
+                val migrated = r.profile.prepayNotGoal()
                 profile = migrated.withCashAccount()
                 // Копия приносит свою подпись и номер: восстановленный чужой снимок не становится
                 // двойником под текущим именем (`B-729`).
@@ -1125,7 +1135,7 @@ class AppState(
                 tab = Tab.MONEY
                 resetMoneyView()
                 // Миграция сама запишет профиль и обновит виджет; без неё файл уже заменён копией.
-                if (migrated != r.profile) update(migrated) else onSaved()
+                if (migrated != r.profile) update(migrated.withCashAccount()) else onSaved()
                 null
             }
             is LoadResult.Failed -> r.reason
@@ -1142,6 +1152,7 @@ class AppState(
      * не создаёт: профиль собирается из того же черновика целиком, с теми же номерами счетов.
      */
     fun openAfterWizard(p: Profile): String? {
+        incomingProfileProblem(p, asOf)?.let { return it }
         // Новый профиль это новая база: номер прежнего ему не достаётся, имя выбирается из свободных.
         // Прежний профиль к этому времени уже сохранён копией под своим именем, поэтому обычно
         // свободно именно «Основной» (`B-518`).
@@ -1149,6 +1160,7 @@ class AppState(
         store.adopt("", name)
         val outcome = persist(p)
         if (outcome is SaveOutcome.Failed) {
+            store.adopt(profileId, profileName)
             saveError = outcome.message
             return outcome.message
         }
@@ -1326,7 +1338,7 @@ class AppState(
             onSaved: () -> Unit = {},
         ): AppState = when (val r = store.load()) {
             is LoadResult.Ok -> {
-                val migrated = r.profile.migrateBillsToSeries().prepayNotGoal()
+                val migrated = r.profile.prepayNotGoal()
                 val state = AppState(
                     store, asOf, migrated.withCashAccount(), notice = r.notice, drafts = drafts,
                     draftStamp = draftStamp, onSaved = onSaved,
@@ -1336,7 +1348,7 @@ class AppState(
                     it.profileName = r.profileName.ifBlank { MAIN_PROFILE }
                     it.profileId = r.profileId.ifBlank { store.currentProfileId() }
                 }
-                if (migrated != r.profile) state.update(migrated)
+                if (migrated != r.profile) state.update(migrated.withCashAccount())
                 state
             }
             is LoadResult.Empty ->
@@ -1364,4 +1376,22 @@ enum class Tab(val title: String) {
     PLAN("План"),
     GOALS("Цели"),
     DATA("Данные"),
+}
+
+/** Проверка до замены файла. Расчёт получает те же данные, что и при следующем запуске. */
+internal fun incomingProfileProblem(profile: Profile, today: Date): String? {
+    val ready = profile.prepayNotGoal().withCashAccount()
+    val result = try {
+        FinanceBook.calculate(ready, today).full
+    } catch (e: IllegalArgumentException) {
+        return "Проверьте даты и условия в профиле."
+    } catch (e: ArithmeticException) {
+        return "Проверьте суммы в профиле."
+    } catch (e: IllegalStateException) {
+        return "Не удалось рассчитать профиль. Проверьте счета и платежи."
+    }
+    if (!result.blocked) return null
+    val issue = result.gaps.firstOrNull { it.blocking } ?: return "Не удалось рассчитать профиль."
+    val link = com.wolfpaw.consigliere.ui.screens.data.issueLink(ready, issue)
+    return link.label + ". " + link.hint
 }

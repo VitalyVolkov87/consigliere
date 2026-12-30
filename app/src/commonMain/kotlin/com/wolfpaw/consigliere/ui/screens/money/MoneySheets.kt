@@ -424,7 +424,7 @@ fun OpSheet(
         OpType.CASH -> cardTarget?.currency ?: Currencies.rub.code
         else -> profile.accounts.firstOrNull { it.id == account }?.currency ?: Currencies.rub.code
     }
-    val parsed = parseMoneyText(amountText, currency)
+    val parsed = operationAmount(amountText, currency)
     val transferTo = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == toAccount } else null
     val transferFrom = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == account } else null
     val transfer = if (parsed != null && transferFrom != null && transferTo != null) {
@@ -609,7 +609,11 @@ fun OpSheet(
                         fullWidth = true,
                     ) {
                         if (sum == null && !fullPayoff) {
-                            hint = "Введите сумму: без неё записывать нечего"
+                            hint = "Введите положительную сумму в валюте счёта."
+                        } else if (type == OpType.CARD_PAY && account == cardTarget?.id) {
+                            hint = "Выберите другой счёт для погашения карты."
+                        } else if (type == OpType.CASH && (cashTo == null || cashTo == cardTarget?.id)) {
+                            hint = "Выберите счёт для зачисления наличных."
                         } else if (type == OpType.TRANSFER && toAccount == account) {
                             hint = TRANSFER_SELF_HINT
                         } else if (type == OpType.PREPAY && loan == null) {
@@ -801,7 +805,7 @@ fun OpSheet(
                                 OpType.PREPAY -> outcome = state.edit { p ->
                                     p.copy(
                                         oneOffs = p.oneOffs + OneOff(
-                                            id = OneOffId("prepay-" + nextOpId(profile).v),
+                                            id = OneOffId(com.wolfpaw.consigliere.core.model.NewIds.next("prepay")),
                                             date = day,
                                             // Полное погашение суммы не хранит: её каждый раз считает
                                             // движок остатком и процентами на дату (`B-477`).
@@ -854,7 +858,7 @@ fun OpSheet(
                     value = amountText,
                     sign = signOf(currency),
                     onValueChange = { text ->
-                        amountText = moneyTyping(text)
+                        amountText = if (operationAmount(text, currency) != null) moneyTyping(text) else text
                         hint = null
                     },
                     onClear = {

@@ -104,6 +104,13 @@ internal fun journalCells(p: Profile, s: FinanceSnapshot, ym: YearMonth): List<J
 private fun journalId(ym: YearMonth, kind: OneOffKind, card: AccountId? = null) =
     OneOffId("journal-" + kind.name + "-" + ym + (card?.let { "-" + it.v } ?: ""))
 
+internal fun journalDraft(p: Profile, cell: JournalCell, today: Date, amount: Kop?, day: Date,
+                          accountId: AccountId?, through: Date? = null): Profile? {
+    if (day.ym != cell.date.ym || day < today || (amount != null && amount.v < 0L)) return null
+    if (cell.adjust == null && cell.kind != null && (amount?.v ?: 0L) > 0L && accountId == null) return null
+    return journalChange(p, cell, today, amount, day, accountId, through)
+}
+
 internal fun journalChange(p: Profile, cell: JournalCell, today: Date, amount: Kop?, day: Date, accountId: AccountId?,
                            through: Date? = null): Profile {
     val ym = cell.date.ym
@@ -450,7 +457,7 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
         else if (maxRemainder != null && parsed != null && parsed > maxRemainder) null
         else if (!reset && parsed == cell.value && date == cell.date && through == cell.item?.cardBudget?.through &&
             (cell.item == null || account?.id == (cell.item.account ?: cell.item.to))) p
-        else journalChange(p, cell, base.asOf, parsed, date, account?.id, through)
+        else journalDraft(p, cell, base.asOf, parsed, date, account?.id, through)
     }
     var preview by remember(draft) { mutableStateOf<FinanceSnapshot?>(null) }
     LaunchedEffect(draft) {
@@ -481,9 +488,12 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
                 } else KitLabel(if (existingRoute) "На покупки уже выделено. Этот взнос только уменьшит долг."
                     else "Погасить долг сегодня. Новых покупок в плане не появится.")
             }
-            KitButton("Счёт · " + account?.name.orEmpty(), secondary = true, fullWidth = true) {
-                val pos = accounts.indexOfFirst { it.id == account?.id }
-                account = accounts[(pos + 1) % accounts.size]
+            KitLabel(if (cell.kind == OneOffKind.INCOME) "Куда зачислить" else "Откуда списать")
+            com.wolfpaw.consigliere.ui.kit.KitChipFlow {
+                accounts.forEach { option ->
+                    com.wolfpaw.consigliere.ui.kit.KitChip(option.name, option.id == account?.id,
+                        tag = "journal-account-" + option.id.v) { account = option }
+                }
             }
         } else KitLabel("Ноль пропускает этот взнос или платёж. Следующий месяц считается по правилам.")
     }
@@ -494,11 +504,18 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
     val result = preview
     when {
         error != null -> KitLabel(error.orEmpty(), color = Kit.Warn)
+        parsed != null && parsed.v < 0L -> KitLabel("Введите сумму от нуля.", color = Kit.Warn)
         draft == null && maxRemainder != null -> KitLabel("Нужна сумма до " + rubAmount(maxRemainder), color = Kit.Warn)
         draft == null -> KitLabel("Проверьте сумму и дату. Прошедшие дни здесь закрыты.")
         draft == p -> KitLabel("Пока без изменений")
         result == null -> KitLabel("Пересчитываю журнал…")
-        result.blocked -> KitLabel(result.gaps.firstOrNull { it.blocking }?.detail.orEmpty(), color = Kit.Warn)
+        result.blocked -> {
+            val issue = result.gaps.firstOrNull { it.blocking }
+            val link = issue?.let { com.wolfpaw.consigliere.ui.screens.data.issueLink(draft, it) }
+            KitLabel(if (link == null) "Проверьте сумму и дату." else link.label + ". " + link.hint, color = Kit.Warn)
+        }
+        result.months.getOrNull(index)?.ym != base.months[index].ym ->
+            KitLabel("После правки этот месяц за пределами прогноза. Уточните дату или сумму.", color = Kit.Warn)
         else -> {
             val funded = if (cell.adjust != null) {
                 val card = result.cards.firstOrNull { it.id == cell.card }
@@ -556,7 +573,7 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
                         ". Банк и график платежей могут ограничить сумму.", color = Kit.Warn)
                 adequate
             } else true
-            val impacts = base.months.indices.filter { i ->
+            val impacts = (0 until minOf(base.months.size, result.months.size)).filter { i ->
                 val old = base.months[i].row
                 val new = result.months[i].row
                 i == index || old.cap != new.cap || old.closing != new.closing || old.over != new.over
@@ -575,7 +592,7 @@ private fun JournalEditor(state: AppState, p: Profile, base: FinanceSnapshot, in
             KitButton("Сохранить", Modifier.testTag("journal-save"), fullWidth = true, enabled = funded) {
                 if (state.profile != p || state.asOf != base.asOf) error = "Данные изменились. Откройте журнал заново."
                 else {
-                    val saved = state.update(draft)
+                    val saved = state.edit { draft }
                     if (saved is SaveOutcome.Failed) error = saved.message else close()
                 }
             }
