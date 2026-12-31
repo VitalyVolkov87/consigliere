@@ -346,7 +346,6 @@ internal fun AccountForm(
     var histDate by remember { mutableStateOf("") }
     var histRate by remember { mutableStateOf("") }
     var histLimit by remember { mutableStateOf("") }
-    var histSavings by remember { mutableStateOf<Boolean?>(null) }
     var histCashback by remember { mutableStateOf("") }
     var histMsg by remember { mutableStateOf<String?>(null) }
     var histOk by remember { mutableStateOf(false) }
@@ -651,17 +650,10 @@ internal fun AccountForm(
                         KitLabel(dateText(ch.from) + ": " + parts.joinToString(", "))
                     }
                     Field("С какой даты", histDate, "account-hist-date") { histDate = it }
-                    Field("Новая ставка на остаток, %", histRate, "account-hist-rate") { histRate = it }
-                    if (kind == Account.Kind.CREDIT_CARD) {
+                    if (current.kind != Account.Kind.CREDIT_CARD) Field("Новая ставка на остаток, %", histRate, "account-hist-rate") { histRate = it }
+                    if (current.kind == Account.Kind.CREDIT_CARD) {
                         Field("Новый лимит карты, ₽", histLimit, "account-hist-limit") { histLimit = it }
                     }
-                    if (kind != Account.Kind.CREDIT_CARD) ChoiceChips(
-                        options = listOf<Boolean?>(null, true, false),
-                        selected = histSavings,
-                        label = { when (it) { null -> "Накопления не менять"; true -> "Накопления"; false -> "Обычный счёт" } },
-                        tag = { "account-hist-savings-" + (it?.toString() ?: "keep") },
-                        onPick = { histSavings = it },
-                    )
                     Field("Новый кэшбэк, % годовых", histCashback, "account-hist-cashback") { histCashback = it }
                     histMsg?.let {
                         KitLabel(it, Modifier.fillMaxWidth().testTag("account-hist-msg"), color = if (histOk) Kit.Green else Kit.Warn)
@@ -671,7 +663,7 @@ internal fun AccountForm(
                         if (from == null) {
                             histOk = false
                             histMsg = "Дата не распознана. Пишите так: 21.11.2026."
-                        } else if (histRate.isBlank() && histLimit.isBlank() && histSavings == null &&
+                        } else if (histRate.isBlank() && histLimit.isBlank() &&
                             histCashback.isBlank()
                         ) {
                             histOk = false
@@ -695,7 +687,6 @@ internal fun AccountForm(
                                     from = from,
                                     rateBp = rateBp,
                                     limit = limitKop,
-                                    savings = histSavings,
                                     cashback = cashBp?.let { (current.cashback ?: Cashback()).copy(rateBp = it) },
                                 )
                                 val outcome = state.edit { p ->
@@ -708,7 +699,6 @@ internal fun AccountForm(
                                     histDate = ""
                                     histRate = ""
                                     histLimit = ""
-                                    histSavings = null
                                     histCashback = ""
                                     histOk = true
                                     histMsg = "Запись с " + dateText(from) + " добавлена. Прошлые месяцы не пересчитаны."

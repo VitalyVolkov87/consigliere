@@ -7,6 +7,9 @@ import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.Bill
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.rateFor
+import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.model.LoanId
+import com.wolfpaw.consigliere.ui.screens.money.dateText
 
 /** История и обе стороны переводов остаются привязаны к исходному счёту. */
 internal fun Profile.accountLinks(id: AccountId): List<String> = buildList {
@@ -120,4 +123,37 @@ internal fun accountChangeProblem(old: Profile, next: Profile, today: Date): Str
         }
     }
     return null
+}
+
+private data class LoanConflict(val loan: LoanId, val account: AccountId, val day: Date)
+
+private fun Profile.loanConflicts(plan: FinanceSnapshot, today: Date): Set<LoanConflict> {
+    if (loans.isEmpty()) return emptySet()
+    val sources = loans.associate { it.id to it.account }
+    val byId = accounts.associateBy { it.id }
+    return buildSet {
+        for (row in plan.loanSchedule) {
+            val source = byId[sources[row.loanId]] ?: continue
+            fun checkDay(day: Date) {
+                if (day < today) return
+                if (source.openedOn?.let { it > day } == true || source.kind == Account.Kind.CREDIT_CARD ||
+                    source.savingsOn(day) || Currencies.code(source.currencyOn(day)) != "RUB") {
+                    add(LoanConflict(row.loanId, source.id, day))
+                }
+            }
+            // Досрочный взнос может идти с другого счёта.
+            if (row.debits.isEmpty() && row.payment.v > 0) checkDay(row.date)
+            for (entry in row.debits) if (!entry.early && entry.amount.v > 0) checkDay(entry.date)
+        }
+    }
+}
+
+internal fun Profile.loanSourceProblem(plan: FinanceSnapshot, old: Profile, previous: FinanceSnapshot, today: Date): String? {
+    val conflicts = loanConflicts(plan, today)
+    if (conflicts.isEmpty()) return null
+    val issue = (conflicts - old.loanConflicts(previous, today)).minByOrNull { it.day } ?: return null
+    val loan = loans.first { it.id == issue.loan }
+    val account = accounts.first { it.id == issue.account }
+    return "Кредит «" + loan.name + "». Для платежа " + dateText(issue.day) +
+        " счёт «" + account.name + "» недоступен. Выберите обычный рублёвый счёт, открытый к этой дате."
 }

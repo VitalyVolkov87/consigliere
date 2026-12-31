@@ -770,6 +770,9 @@ class AppState(
                 accountChangeProblem(p, next, asOf)?.let { return rejectEdit(it) }
                 val previous = bookFor(p).full
                 val proposed = previewPlan(next)
+                if (!proposed.blocked) {
+                    next.loanSourceProblem(proposed, p, previous, asOf)?.let { return rejectEdit(it) }
+                }
                 if (!previous.blocked && !proposed.blocked && proposed.months.size < previous.months.size) {
                     return rejectEdit("После правки прогноз стал короче. Проверьте даты и условия платежей.")
                 }
