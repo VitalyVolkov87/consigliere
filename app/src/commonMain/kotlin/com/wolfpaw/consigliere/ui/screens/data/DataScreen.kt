@@ -58,6 +58,7 @@ import com.wolfpaw.consigliere.ui.kit.KitIconButton
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.screens.money.ExplainSheet
 import com.wolfpaw.consigliere.ui.screens.money.OpSheet
+import com.wolfpaw.consigliere.ui.screens.money.seriesTitle
 
 internal data class DataEntry(
     val section: Section, val title: String, val detail: String, val icon: KitIcon, val tag: String,
@@ -173,18 +174,16 @@ private fun DataList(state: AppState, schedule: Boolean, close: () -> Unit) {
     val p = state.profile ?: return
     var child by remember { mutableStateOf<Section?>(null) }
     var adding by remember { mutableStateOf(false) }
-    var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.Bill?>(null) }
     val page = child
     val open: (Section) -> Unit = { child = it }
     when {
-        creating || editing != null -> NestedScreen { BillEditor(state, editing) { creating = false; editing = null } }
+        editing != null -> NestedScreen { BillEditor(state, editing) { editing = null } }
         adding -> NestedScreen { OpSheet(state, state.asOf, startMonthly = true) { adding = false } }
         page != null -> NestedScreen { SectionView(state, page, { child = null }, open) }
         schedule -> ExplainSheet("Регулярные платежи", close) {
-            KitButton("Добавить платёж", Modifier.fillMaxWidth(), fullWidth = true) { creating = true }
             if (p.bills.isNotEmpty()) KitCard {
-                KitTitle("Обязательные платежи")
+                KitTitle("Старые платежи")
                 p.bills.sortedBy { it.day }.forEach { bill ->
                     val month = state.asOf.ym
                     val day = month.day(bill.day)
@@ -198,10 +197,11 @@ private fun DataList(state: AppState, schedule: Boolean, close: () -> Unit) {
                     val source = p.accounts.find { it.id == bill.account }?.name ?: "Общий бюджет"
                     KitLabel(frequency + " · " + bill.day + " числа · " + source)
                 }
+                KitLabel("Заданы прежней версией. Новые повторы создаются кнопкой ниже.")
             }
-            if (p.seriesVersions.isNotEmpty()) SeriesCard(state, p, open)
-            KitButton("Повтор операции", Modifier.fillMaxWidth(), secondary = true, fullWidth = true) { adding = true }
-            KitLabel("Для повторяющихся трат, переводов и поступлений из журнала.")
+            SeriesCard(state, p, open)
+            KitButton("Добавить повтор", Modifier.fillMaxWidth(), fullWidth = true) { adding = true }
+            KitLabel("Трата, доход или перевод с повтором: каждый месяц или раз в несколько дней.")
         }
         else -> ExplainSheet("Порядок списков", close) {
             KitLabel("Удерживайте значок у строки и перетаскивайте её вверх или вниз.")
@@ -210,7 +210,7 @@ private fun DataList(state: AppState, schedule: Boolean, close: () -> Unit) {
             if (p.loans.isNotEmpty()) LoansCard(state, p) { open(it) }
             if (p.jobs.isNotEmpty() || p.incomes.isNotEmpty() || p.pensions.isNotEmpty()) IncomeCard(state, p) { open(it) }
             if (p.withholdings.isNotEmpty()) WithholdsCard(state, p) { open(it) }
-            if (p.seriesVersions.isNotEmpty()) SeriesCard(state, p) { open(it) }
+            SeriesCard(state, p) { open(it) }
             if (p.toolsInDisplayOrder().isNotEmpty() || p.portfoliosInDisplayOrder().isNotEmpty()) InvestCard(state, p) { open(it) }
         }
     }
@@ -524,50 +524,39 @@ private fun AccountsCard(state: AppState, p: Profile, open: (Section) -> Unit) {
 
 @Composable
 private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
+    // Горизонт тот же, что у снимка: серии ищутся только в посчитанных месяцах.
+    val snapshot = state.financeSnapshot
+    val model = remember(snapshot) { snapshot?.let(::dataScreenModel) }
+    val horizon = model?.horizon ?: state.asOf
+    val ids = p.seriesIdsInDisplayOrder()
+    // Завершённые повторы не показываем: в списке только те, у которых есть вхождения впереди.
+    val active = ids.filter { id -> seriesEntries(p.seriesVersions, p.seriesExceptions, id, state.asOf, horizon).isNotEmpty() }
+    if (active.isEmpty()) return
     KitCard {
-        KitTitle("Повторы из журнала")
-        val ids = p.seriesIdsInDisplayOrder()
-        if (ids.isEmpty()) {
-            KitLabel("Здесь появятся операции с повтором.")
-        } else {
-            // Горизонт тот же, что у снимка: серии ищутся только в посчитанных месяцах.
-            val snapshot = state.financeSnapshot
-            val model = remember(snapshot) { snapshot?.let(::dataScreenModel) }
-            val horizon = model?.horizon ?: state.asOf
-            val shown = ids.mapNotNull { id ->
-                (activeVersion(p.seriesVersions, id, state.asOf) ?: p.seriesFirstVersion(id))?.let { id to it }
-            }
-            val idStrings = shown.map { it.first.v }
-            shown.forEachIndexed { index, pair ->
-                val (id, version) = pair
-                val title = if (version.payCard) "Погашение карты" else when (version.kind) {
-                    com.wolfpaw.consigliere.core.model.OpKind.TRANSFER ->
-                        if (version.note.isBlank() || version.note.trim().equals("Доход", ignoreCase = true)) "Перевод"
-                        else "Перевод · " + version.note
-                    else -> version.note.ifBlank { "Повтор" }
-                }
-                key(id.v) {
-                    DragRow(title, index, "display-handle-series-" + index, onMove = { delta ->
-                        reorderDisplayList(state, DisplayList.SERIES, idStrings, index, delta)
-                    }) {
-                        val next = seriesEntries(p.seriesVersions, p.seriesExceptions, id, state.asOf, horizon)
-                            .firstOrNull()?.date
-                        val sign = if (version.kind == com.wolfpaw.consigliere.core.model.OpKind.INCOME) "+" else ""
-                        KitRow(
-                            title,
-                            value = sign + com.wolfpaw.consigliere.ui.screens.money.seriesDirection(
-                                version,
-                                p.accounts.associate { it.id.v to it.name },
-                            )?.plus(" · ") .orEmpty() +
-                                com.wolfpaw.consigliere.ui.screens.money.seriesRowText(version) +
-                                (next?.let { " · ближайшее " + it.d + "." + it.m + "." + it.y } ?: " · дат нет"),
-                            onClick = { open(Section.Series(id.v)) },
-                        )
-                    }
+        KitTitle("Повторы")
+        val idStrings = ids.map { it.v }
+        val activeStrings = active.map { it.v }
+        active.forEachIndexed { index, id ->
+            val version = activeVersion(p.seriesVersions, id, state.asOf) ?: p.seriesFirstVersion(id) ?: return@forEachIndexed
+            val title = seriesTitle(version)
+            key(id.v) {
+                DragRow(title, index, "display-handle-series-" + index, onMove = { delta ->
+                    reorderDisplayList(state, DisplayList.SERIES, idStrings, index, delta, activeStrings)
+                }) {
+                    val sign = if (version.kind == com.wolfpaw.consigliere.core.model.OpKind.INCOME) "+" else ""
+                    KitRow(
+                        title,
+                        value = sign + com.wolfpaw.consigliere.ui.screens.money.seriesDirection(
+                            version,
+                            p.accounts.associate { it.id.v to it.name },
+                        )?.plus(" · ").orEmpty() +
+                            com.wolfpaw.consigliere.ui.screens.money.seriesRowText(version),
+                        onClick = { open(Section.Series(id.v)) },
+                    )
                 }
             }
         }
-        if (ids.isNotEmpty()) KitLabel("Нажмите на строку, чтобы изменить сумму или пропустить дату.")
+        KitLabel("Нажмите на строку, чтобы изменить повтор или остановить его.")
     }
 }
 

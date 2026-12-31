@@ -2331,6 +2331,8 @@ data class Profile(
     val goals: List<Goal> = emptyList(),
     val ops: List<Op> = emptyList(),
     val postingMarks: List<PostingMark> = emptyList(),
+    /** Порядок операций в один день (схема 79). Пусто значит обычный порядок расчёта. */
+    val dayOrders: List<DayOrder> = emptyList(),
     /** Ежемесячная досрочка. */
     val prepay: Kop = Kop(0),
     /** Факты по плановым строкам: реальные суммы вместо расчётных. */
@@ -2719,3 +2721,7 @@ data class Profile(
         const val LAST_PERIOD_DAY = 28
     }
 }
+
+/** Порядок операций в одну дату или при следующих совпадениях. */
+@Serializable
+data class DayOrder(val from: Date, val repeat: Boolean, val refs: List<String>)

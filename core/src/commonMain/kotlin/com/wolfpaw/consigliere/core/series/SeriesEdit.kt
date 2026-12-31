@@ -158,12 +158,31 @@ fun Profile.deleteSeries(seriesId: SeriesId): Profile = copy(
 )
 
 /**
+ * Почему серию нельзя удалить целиком: null значит, удаление ничего не сломает.
+ *
+ * Удаление убирает все версии и исключения, включая прошлые вхождения. Если серия уже была
+ * в прошлом, прошлые месяцы изменились бы. Если по ней есть записанная сумма (`Fact` с ключом
+ * `series:<номер>:<дата>`), после удаления она осталась бы без плановой строки и дала бы
+ * blocking gap `FACT_OUT_OF_SLICE`. Такую серию не удаляют: её останавливают.
+ */
+fun Profile.seriesDeleteProblem(seriesId: SeriesId, today: Date): String? {
+    val first = seriesFirstVersion(seriesId) ?: return null
+    val past = seriesEntries(seriesVersions, seriesExceptions, seriesId, first.validFrom, today.plusDays(-1))
+    if (past.isNotEmpty()) {
+        return "Этот повтор уже был в прошлом. Прошлые месяцы не меняются, поэтому удалить его целиком нельзя."
+    }
+    if (facts.any { it.ref.startsWith("series:${seriesId.v}:") }) {
+        return "По этому повтору уже записана сумма. Прошлые месяцы не меняются, поэтому удалить его целиком нельзя."
+    }
+    return null
+}
+
+/**
  * Предпросмотр удаления серии: что именно изменится, если её убрать.
  *
  * [nextDates] это три ближайшие затронутые даты, [occurrencesToHorizon] число вхождений от [today]
- * до [horizon] включительно, [monthChange] изменение доходов или записанных трат месяца первого
- * вхождения со знаком: у доходной серии минус, у траты тоже минус, потому что трат станет меньше.
- * [recorded] отдельно считает записи, которые уже ссылались на серию: их удаление не трогает.
+ * до [horizon] включительно, [monthChange] изменение доходов или трат месяца первого вхождения
+ * со знаком: у доходной серии минус, у траты тоже минус, потому что трат станет меньше.
  */
 data class SeriesDeletePreview(
     val seriesId: SeriesId,
@@ -172,7 +191,6 @@ data class SeriesDeletePreview(
     val nextDates: List<Date>,
     val occurrencesToHorizon: Int,
     val monthChange: Kop,
-    val recorded: Int,
 )
 
 /** Предпросмотр удаления серии; null значит такой серии в профиле нет. */
@@ -188,7 +206,5 @@ fun Profile.seriesDeletePreview(seriesId: SeriesId, today: Date, horizon: Date):
         nextDates = entries.take(3).map { it.date },
         occurrencesToHorizon = entries.size,
         monthChange = Kop(-change),
-        // Явная связь, а не догадка: записанная сумма хранит ссылку `series:<номер>:<исходная дата>`.
-        recorded = facts.count { it.ref.startsWith("series:${seriesId.v}:") },
     )
 }

@@ -59,7 +59,9 @@ sealed interface FeedLine {
  * Список строится одним проходом по записям месяца: в месяце с тысячами записей дорога не сборка
  * строк, а их показ, и показ ограничен видимой частью экрана.
  */
-fun moneyFeed(now: MoneyView, pastOpen: Boolean, posted: Set<String> = emptySet()): List<FeedLine> {
+fun moneyFeed(now: MoneyView, pastOpen: Boolean, posted: Set<String> = emptySet(),
+    profile: com.wolfpaw.consigliere.core.model.Profile? = null,
+): List<FeedLine> {
     val pending = now.pending.filter { it.date.ym == now.ym }
     val from = now.ym.first
     val to = now.ym.last
@@ -111,7 +113,7 @@ fun moneyFeed(now: MoneyView, pastOpen: Boolean, posted: Set<String> = emptySet(
     for (d in shownDays) {
         if (d > now.today && lines.isNotEmpty()) divide()
         lines += FeedLine.DayHead(d, d == now.today)
-        val rows = now.dayRows(d) + pending.filter { it.date == d }.map { DayRow.Planned(it) }
+        val rows = now.orderedRows(d, profile)
         fun emit(row: DayRow) {
             when (row) {
                 is DayRow.Planned -> lines += FeedLine.Planned(row.flow)

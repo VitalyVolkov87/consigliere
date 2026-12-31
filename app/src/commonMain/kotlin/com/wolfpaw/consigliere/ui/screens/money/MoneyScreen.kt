@@ -156,6 +156,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // пересчитывает план, экран на миг уходит с композиции, и место человека не должно теряться.
     val sel: Int? = state.moneyPart?.takeIf { it in now.parts.indices && now.hasBudgetPeriods() }
     fun pickPart(value: Int?) { state.moneyPart = value }
+    var orderDay by remember(now.ym) { mutableStateOf<Date?>(null) }
     var opOpen by remember { mutableStateOf(false) }
     // Перед первой записью профиль получает счёт «Наличные»: «Без счёта» больше нет.
     fun openOperation() {
@@ -329,7 +330,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // Любой открытый лист закрывает главное: под ним ни дерева доступности, ни клавиатурного
     // фокуса (`B-171`, `B-189`). Окна подтверждения сюда не входят: они живут поверх листа
     // и закрывают его только на время вопроса.
-    val sheetOpen = opOpen || accountsOpen || attachOpen || restMove != null ||
+    orderDay?.let { day -> DayOrderSheet(state, day, now) { orderDay = null } }
+    val sheetOpen = orderDay != null || opOpen || accountsOpen || attachOpen || restMove != null ||
         setAsideOpen || warnCard != null || shortTransfer != null || dispatchTransfer != null || searchOpen ||
         editOp != null || flowInfo != null || slipOf != null ||
         seriesEdit != null || explain != null || repayOpen
@@ -371,7 +373,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         Box(Modifier.weight(1f)) {
         // Лента ленивая (B-17): строки показывает LazyColumn, поэтому месяц с тысячами записей
         // собирает только видимые строки. Порядок строк и вид экрана при этом не меняются.
-        val feed = moneyFeed(now, pastOpen, posted)
+        val feed = moneyFeed(now, pastOpen, posted, state.profile)
         val showBlank = state.profile?.let { isBlankProfile(it) } == true
         // Отчёт по тратам периода считается здесь один раз: он же решает, стоять ли карточке.
         val spendPart = sel?.let { now.parts.getOrNull(it) }
@@ -621,6 +623,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                             line = line,
                             now = now,
                             profile = state.profile,
+                            onOrder = { orderDay = it },
                             onTogglePast = { state.moneyPastOpen = !state.moneyPastOpen },
                             onOp = { op -> editOp = op },
                             onFlow = { f -> openFlowDetails(f) },
@@ -1694,6 +1697,7 @@ private fun FeedLineView(
     line: FeedLine,
     now: MoneyView,
     profile: com.wolfpaw.consigliere.core.model.Profile?,
+    onOrder: (Date) -> Unit,
     onTogglePast: () -> Unit,
     onOp: (Op) -> Unit,
     onFlow: (Flow) -> Unit,
@@ -1734,7 +1738,17 @@ private fun FeedLineView(
 
         is FeedLine.DayHead -> {
             val words = "${line.date.d} " + monthName(line.date.m).uppercase() + ", " + weekdayShort(line.date).uppercase()
-            if (line.today) TodayLine(words + " · СЕГОДНЯ") else DayLabel(words)
+            val canOrder = line.date >= now.today && profile != null &&
+                now.orderedRows(line.date, profile).mapNotNull { it.orderRef() }.distinct().size > 1
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    if (line.today) TodayLine(words + " · СЕГОДНЯ") else DayLabel(words)
+                }
+                if (canOrder) com.wolfpaw.consigliere.ui.kit.KitQuietButton(
+                    "Порядок", Modifier.testTag("day-order-" + line.date),
+                    description = "Порядок операций " + dateText(line.date),
+                ) { onOrder(line.date) }
+            }
         }
 
         is FeedLine.Planned -> {

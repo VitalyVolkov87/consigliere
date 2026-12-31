@@ -134,15 +134,28 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
     val dates = (listOf(on) + paidDates + following).distinct().sorted()
     val incomes = anchors.groupBy { it.date }
     val names = checked.associate { it.id.v to it.name }
-    // События текущего дня уже в остатках. Списание утром следующей зарплаты относится
-    // к предыдущему интервалу. Назначенный внутренний перевод приходит до списания.
+    // Без правила до поступления резервируем утренние платежи. Зарплата и аванс на самом
+    // счёте списания доступны в этот день. Явный порядок пользователя имеет приоритет.
     fun external(e: Event) = e.amount > 0L && e.ref !in incomingTransfers
-    val buckets = allEvents.filter { it.date <= through }.groupBy { event ->
-        val index = dates.binarySearch(event.date)
-        when {
-            index < 0 -> -index - 2
-            external(event) -> index
-            else -> maxOf(0, index - 1)
+    val buckets = mutableMapOf<Int, MutableList<Event>>()
+    for ((date, dayEvents) in allEvents.filter { it.date <= through }.groupBy { it.date }) {
+        val index = dates.binarySearch(date)
+        fun key(e: Event) = orderKey(if (e.ref in incomingTransfers) e.ref.removeSuffix(":to") else e.ref)
+        val rank = profile.dayRanks(date, dayEvents.map(::key))
+        val ordered = if (rank.isEmpty()) dayEvents else dayEvents.sortedBy { rank[key(it)] ?: Int.MAX_VALUE }
+        val salaries = dayEvents.filter { external(it) && it.ref.substringBefore(':') in listOf("salary", "advance", "income") }
+            .mapTo(hashSetOf()) { it.account }
+        var received = false
+        for (event in ordered) {
+            if (external(event)) received = true
+            val bucket = when {
+                index < 0 -> -index - 2
+                external(event) -> index
+                rank.isNotEmpty() && received -> index
+                rank.isEmpty() && event.account in salaries -> index
+                else -> maxOf(0, index - 1)
+            }
+            buckets.getOrPut(bucket) { ArrayList() }.add(event)
         }
     }
     for ((i, d) in dates.withIndex()) {
@@ -163,10 +176,12 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
             var carried = if (i == 0) 0L else (-balance).coerceAtLeast(0L)
             var need = (-balance - carried).coerceAtLeast(0L)
             var first = if (need > 0L) d else null
+            var openingIncome = true
             for (event in eventsByAccount[id].orEmpty()) {
                 balance += event.amount
-                if (event.date == d && external(event)) low = balance
+                if (openingIncome && event.date == d && external(event)) low = balance
                 else low = minOf(low, balance)
+                if (event.amount < 0L) openingIncome = false
                 if (event.amount > 0L) carried = (carried - event.amount).coerceAtLeast(0L)
                 if (-balance - carried > need) {
                     need = -balance - carried
