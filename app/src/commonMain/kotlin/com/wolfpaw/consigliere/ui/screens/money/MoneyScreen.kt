@@ -381,6 +381,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         val spendReport = remember(spendProfile, spendFrom, spendTo, state.asOf) {
             spendProfile?.let { financePeriodSpend(it, spendFrom, spendTo, state.asOf) }
         }
+        val pastPurchases = remember(spendReport, spendProfile, now.ym, now.isPast, state.asOf) {
+            when {
+                !now.isPast || spendProfile == null -> null
+                spendFrom == now.ym.first && spendTo == now.ym.last -> spendReport
+                else -> financePeriodSpend(spendProfile, now.ym.first, now.ym.last, state.asOf)
+            }
+        }
         val spend = spendReport?.takeIf { it.rows.isNotEmpty() }?.let { SpendCardData(spendFrom, spendTo, it) }
         // В прошедшем месяце советовать бессмысленно: человек уже жил этот месяц.
         val errors = snapshot?.gaps.orEmpty().filter { it.blocking }.map { gap ->
@@ -476,6 +483,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 }
                 LifeCard(
                     now = now,
+                    pastPurchases = pastPurchases,
                     sel = sel,
                     spendable = spendable,
                     canMoveRest = now.isPast && now.monthLeft.v > 0L &&
@@ -1025,6 +1033,7 @@ internal fun BudgetSlice.headline(closed: Boolean, period: String): BudgetHeadli
 @Composable
 private fun LifeCard(
     now: MoneyView,
+    pastPurchases: com.wolfpaw.consigliere.core.finance.FinancePeriodSpend?,
     sel: Int?,
     spendable: Spendable?,
     canMoveRest: Boolean,
@@ -1114,7 +1123,7 @@ private fun LifeCard(
         }
     }
     if (today && spendable != null) SpendableWarning(spendable, onPlanRepay)
-    if (now.isPast) PastMonthSummary(now, canMoveRest, onMoveRest)
+    if (now.isPast && pastPurchases != null) PastMonthSummary(now, canMoveRest, onMoveRest, pastPurchases)
 }
 
 /** Рамка имеет постоянную высоту. Размер цифр уменьшается только если строка не помещается. */

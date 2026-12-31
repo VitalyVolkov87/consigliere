@@ -214,3 +214,27 @@ internal fun Profile.goalSourceProblem(plan: FinanceSnapshot, old: Profile, prev
     return "Цель «" + goal.name + "». Для взноса " + dateText(issue.day) +
         " счёт «" + account.name + "» недоступен. Выберите обычный рублёвый счёт, открытый к этой дате."
 }
+
+/** Снимок уже учитывает пропуски и переносы отдельных вхождений. */
+internal fun Profile.seriesOpeningProblem(plan: FinanceSnapshot, old: Profile, previous: FinanceSnapshot): String? {
+    if (plan.seriesEntries.isEmpty()) return null
+    val current = accounts.associateBy { it.id }
+    val before by lazy { old.accounts.associateBy { it.id } }
+    val original by lazy { previous.seriesEntries.associateBy { it.ref } }
+    for (entry in plan.seriesEntries) {
+        if (entry.paid.v <= 0L) continue
+        fun problem(id: AccountId): String? {
+            val account = current[id] ?: return null
+            val opened = account.openedOn ?: return null
+            if (entry.date >= opened) return null
+            val prior = original[entry.ref]
+            if (prior?.date == entry.date && prior.paid.v > 0L && (prior.account == id || prior.to == id) &&
+                before[id]?.openedOn?.let { it > entry.date } == true) return null
+            return "Повтор " + dateText(entry.date) + " раньше открытия счёта «" + account.name +
+                "» " + dateText(opened) + ". Измените дату или выберите другой счёт."
+        }
+        problem(entry.account)?.let { return it }
+        entry.to?.let { id -> problem(id)?.let { return it } }
+    }
+    return null
+}

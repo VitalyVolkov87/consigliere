@@ -1,6 +1,7 @@
 package com.wolfpaw.consigliere.ui.screens.money
 
-import androidx.compose.foundation.clickable
+import com.wolfpaw.consigliere.ui.kit.KitRow
+import com.wolfpaw.consigliere.core.finance.FinancePeriodSpend
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,10 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wolfpaw.consigliere.core.Kop
-import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.model.AccountId
-import com.wolfpaw.consigliere.core.model.Op
-import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.ui.kit.KitLabel
@@ -25,58 +23,47 @@ import com.wolfpaw.consigliere.ui.kit.KitText
 import com.wolfpaw.consigliere.ui.kit.KitType
 import com.wolfpaw.consigliere.ui.kit.rubText
 
-/** Закрытый месяц: итог, топ категорий и перевод остатка (решение владельца 17.12, `B-608`). */
-internal data class MonthCategory(val name: String, val amount: Kop)
-
 /** Что перевести на накопления: счёт-источник, счёт-получатель и сумма остатка. */
 internal data class RestTransfer(val from: AccountId?, val to: AccountId, val amount: Kop)
 
-/** Топ категорий трат закрытого месяца: сумма трат по категории, по убыванию. */
-internal fun topMonthCategories(ops: List<Op>, ym: YearMonth, limit: Int = 3): List<MonthCategory> {
-    if (limit <= 0) return emptyList()
-    val totals = LinkedHashMap<String, Long>()
-    ops.forEach { op ->
-        if (op.kind != OpKind.SPEND || op.amount.v >= 0L || op.date.ym != ym) return@forEach
-        val name = op.category.trim().ifBlank { "Без категории" }
-        totals[name] = (totals[name] ?: 0L) + (-op.amount.v)
-    }
-    return totals.entries
-        .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-        .take(limit)
-        .map { MonthCategory(it.key, Kop(it.value)) }
-}
+/** Одинаковые курсы, возвраты и порядок категорий в сводке и в подробном отчёте. */
+internal fun topMonthCategories(report: FinancePeriodSpend, limit: Int = 3) =
+    report.rows.filter { it.amount.v > 0L }.take(limit.coerceAtLeast(0))
 
-/**
- * Правая карточка закрытого месяца вместо периода: разворот итога (решение владельца 17.12, `B-608`).
- * Владелец 19.12: числа итога уже стоят в левой колонке, поэтому справа их не повторяем: только
- * «Подробнее» с топом категорий и кнопкой перевода остатка.
- */
 @Composable
 internal fun PastMonthSummary(
     now: MoneyView,
     canMoveRest: Boolean,
     onMoveRest: () -> Unit,
+    report: FinancePeriodSpend,
     modifier: Modifier = Modifier,
 ) {
     var open by remember(now.ym) { mutableStateOf(false) }
-    val cats = remember(now.ops, now.ym) { topMonthCategories(now.ops, now.ym) }
+    val cats = remember(report) { topMonthCategories(report) }
     Column(
         modifier
             .fillMaxWidth()
             .testTag("month-summary")
-            .clickable { open = !open }
-            .padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
+            .padding(horizontal = Kit.Space16, vertical = Kit.Space8),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        KitLabel(if (open) "Свернуть" else "Подробнее", Modifier.testTag("month-summary-toggle"))
+        val returns = report.total.v < 0L
+        KitRow(if (returns) "Возвраты сверх покупок за месяц" else "Покупки за месяц",
+            Modifier.testTag("month-summary-toggle"), value = rubAmount(if (returns) -report.total else report.total),
+            expanded = open, onClick = { open = !open })
         if (open) {
+            if (report.refunded.v > 0L) {
+                KitRow("До возвратов", value = rubAmount(report.spent))
+                KitRow("Возвраты", value = rubAmount(report.refunded))
+            }
+            if (cats.isNotEmpty()) KitLabel("Крупнейшие категории за месяц")
             cats.forEachIndexed { i, cat ->
                 KitLabel(
                     cat.name + ": " + rubText(cat.amount) + "\u00A0₽",
                     Modifier.testTag("month-summary-cat-$i"),
                 )
             }
-            if (cats.isEmpty()) KitLabel("Трат с категориями нет.")
+            if (report.spent.v == 0L) KitLabel("За месяц покупок нет.")
             if (canMoveRest && now.monthLeft.v > 0L) {
                 KitButton(
                     "На накопления",
