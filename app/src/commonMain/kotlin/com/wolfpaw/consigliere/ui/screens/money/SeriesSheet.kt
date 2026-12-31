@@ -24,6 +24,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.model.SeriesAmountMode
+import com.wolfpaw.consigliere.core.model.SeriesVersion
+import com.wolfpaw.consigliere.core.series.SeriesEntry
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.OpKind
@@ -46,6 +50,18 @@ import com.wolfpaw.consigliere.ui.kit.KitRow
 import com.wolfpaw.consigliere.ui.kit.KitTitle
 import com.wolfpaw.consigliere.ui.kit.kitInputBox
 import com.wolfpaw.consigliere.ui.kit.rubText
+
+/** При изменении только суммы февральское 28-е не заменяет 31-е во всех следующих месяцах. */
+internal fun onwardDay(head: SeriesVersion, original: Date, requested: Date): Int? = when {
+    requested == original -> head.day
+    head.everyDays != null || requested.ym != original.ym || requested < original -> null
+    else -> requested.d
+}
+
+internal fun seriesShownAmount(entry: SeriesEntry, snapshot: FinanceSnapshot?): Kop? {
+    if (entry.mode != SeriesAmountMode.COVER_SHORTFALL) return entry.amount
+    return snapshot?.takeUnless { it.blocked }?.seriesEntries?.firstOrNull { it.ref == entry.ref }?.paid
+}
 
 /**
  * Горизонт вхождений серии для листа: последний день окна FinanceSnapshot. У заблокированного снимка
@@ -70,10 +86,10 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     val versions = versionsOf(profile.seriesVersions, seriesId)
     var selected by remember(seriesId) { mutableStateOf(entries.firstOrNull()?.originalDate) }
     val current = entries.firstOrNull { it.originalDate == selected } ?: entries.firstOrNull()
-    var amountText by remember(seriesId, current?.originalDate) {
+    var amountText by remember(seriesId, current) {
         mutableStateOf(current?.let { rubText(it.amount) } ?: "")
     }
-    var dateInput by remember(seriesId, current?.originalDate) {
+    var dateInput by remember(seriesId, current) {
         mutableStateOf(current?.let { dateText(it.date) } ?: "")
     }
     var hint by remember(seriesId) { mutableStateOf<String?>(null) }
@@ -87,9 +103,9 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     // В шапке действующие условия выбранного дня, а не самые первые: человек видит то, что считается.
     val head = activeVersion(profile.seriesVersions, seriesId, current?.originalDate ?: state.asOf) ?: first
 
-    /** Проверка полей правки: сумма и дата нужны обе, иначе сохранять нечего. */
+    val automatic = head.mode == SeriesAmountMode.COVER_SHORTFALL
     fun values(): Pair<com.wolfpaw.consigliere.core.Kop, Date>? {
-        val sum = parseRubText(amountText)
+        val sum = if (automatic) head.amount else parseRubText(amountText)
         if (sum == null || sum.v <= 0L) {
             hint = "Укажите сумму больше нуля."
             return null
@@ -99,6 +115,10 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
             hint = "Дата не распознана: напишите её как 07.03.2027"
             return null
         }
+        if (date < state.asOf || date > horizon) {
+            hint = "Выберите дату с " + dateText(state.asOf) + " по " + dateText(horizon) + "."
+            return null
+        }
         hint = null
         return sum to date
     }
@@ -106,17 +126,24 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     ExplainSheet("Серия", onClose) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
-                KitTitle(if (head.kind == OpKind.TRANSFER && head.note.trim().equals("Доход", ignoreCase = true))
+                KitTitle(if (head.payCard) "Погашение карты" else if (head.kind == OpKind.TRANSFER && head.note.trim().equals("Доход", ignoreCase = true))
                     "Перевод по расписанию" else head.note.ifBlank { "Повтор" })
-                KitRow("Вид", value = seriesKindText(head.kind))
-                KitRow("Сумма", value = rubText(head.amount) + "\u00A0₽")
-                KitRow("День", value = head.day.toString() + " числа")
+                KitRow("Вид", value = if (head.payCard) "Платёж по карте" else seriesKindText(head.kind))
+                val names = profile.accounts.associate { it.id to it.name }
+                KitRow("Счёт", value = names[head.accountId] ?: head.accountId.v)
+                head.to?.let { KitRow("Куда", value = names[it] ?: it.v) }
+                KitRow("Сумма", value = if (automatic) "По нехватке" else rubText(head.amount) + "\u00A0₽")
+                if (head.everyDays == null) KitRow("День", value = head.day.toString() + " числа")
                 KitRow("Периодичность", value = repeatText(head))
                 if (versions.size > 1) {
                     KitLabel("Версий условий: ${versions.size}. Прошлые месяцы не пересчитываются.")
                 }
                 KitLabel(
-                    if (head.kind == OpKind.INCOME) {
+                    if (head.payCard) {
+                        "Взнос уменьшит долг. Излишек останется на карте."
+                    } else if (automatic) {
+                        "Сумма зависит от нехватки получателя и свободных денег отправителя на каждую дату."
+                    } else if (head.kind == OpKind.INCOME) {
                         "Каждое поступление увеличивает остаток на счёте."
                     } else if (head.kind == OpKind.TRANSFER) {
                         "Перевод меняет остатки двух счетов. В доходы он не входит."
@@ -136,9 +163,9 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                             if (entry.originalDate != entry.date) " (перенос с " + dateText(entry.originalDate) + ")" else ""
                         KitRow(
                             label,
-                            value = rubText(entry.amount) + "\u00A0₽",
-                            valueColor = if (entry.originalDate == current?.originalDate) Kit.Accent else Kit.Text,
-                            onClick = { selected = entry.originalDate },
+                            value = seriesShownAmount(entry, state.financeSnapshot)?.let { rubText(it) + " ₽" } ?: "По расчёту",
+                            valueColor = if (entry.originalDate == current?.originalDate) Kit.Green else Kit.Text,
+                            onClick = { selected = entry.originalDate; hint = null },
                         )
                     }
                 }
@@ -147,11 +174,13 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
             if (current != null) {
                 KitCard {
                     KitTitle("Изменить операцию")
-                    KitLabel("Сумма")
-                    SeriesField(amountText, { text ->
-                        amountText = if (parseRubText(text) == null) text else com.wolfpaw.consigliere.ui.kit.signedMoneyTyping(text)
-                        hint = null
-                    }, "series-amount", "Сумма операции")
+                    if (!automatic) {
+                        KitLabel("Сумма")
+                        SeriesField(amountText, { text ->
+                            amountText = if (parseRubText(text) == null) text else com.wolfpaw.consigliere.ui.kit.signedMoneyTyping(text)
+                            hint = null
+                        }, "series-amount", "Сумма операции")
+                    }
                     KitLabel("Новая дата")
                     SeriesField(dateInput, { text ->
                         dateInput = text.trim()
@@ -163,14 +192,28 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                         KitButton("Один раз", Modifier.weight(1f).testTag("series-only"), fullWidth = true) {
                             val (sum, date) = values() ?: return@KitButton
                             val key = current.originalDate
-                            val result = state.edit { p -> p.replaceOccurrence(seriesId, key, date = date, amount = sum) }
+                            val result = state.edit { p -> p.replaceOccurrence(seriesId, key, date = date, amount = sum.takeUnless { automatic }) }
                             hint = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
                         }
                         KitButton("И дальше", Modifier.weight(1f).testTag("series-onward"), secondary = true, fullWidth = true) {
                             val (sum, date) = values() ?: return@KitButton
                             val key = current.originalDate
-                            // Месяц сетки остаётся исходным: день берётся из даты, фаза не сдвигается.
-                            val result = state.edit { p -> p.changeSeriesFrom(seriesId, key, amount = sum, day = date.d) }
+                            val day = onwardDay(head, key, date)
+                            if (day == null || current.date != key) {
+                                hint = "Для переноса на более раннюю дату, в другой месяц или при шаге в днях выберите «Один раз»."
+                                return@KitButton
+                            }
+                            if (versions.any { it.validFrom > key } || head.untilExclusive != null) {
+                                hint = "Дальше уже есть другие условия. Измените эту дату отдельно."
+                                return@KitButton
+                            }
+                            if (day != head.day && profile.seriesExceptions.any { it.seriesId == seriesId && it.originalDate > key }) {
+                                hint = "Дальше есть переносы или пропуски. Измените эту дату отдельно."
+                                return@KitButton
+                            }
+                            val result = state.edit { p ->
+                                p.replaceOccurrence(seriesId, key).changeSeriesFrom(seriesId, key, amount = sum, day = day)
+                            }
                             hint = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
                         }
                     }
@@ -180,8 +223,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                         hint = (result as? com.wolfpaw.consigliere.data.SaveOutcome.Failed)?.message
                     }
                     KitLabel(
-                        "«И дальше» применит новую сумму и число месяца " +
-                            "с выбранной даты. Прошлые месяцы сохранятся.",
+                        "«Один раз» меняет выбранный платёж. «И дальше» меняет расписание с этой даты.",
                     )
                 }
             }
