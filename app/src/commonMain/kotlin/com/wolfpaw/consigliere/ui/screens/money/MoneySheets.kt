@@ -430,6 +430,9 @@ fun OpSheet(
     val parsed = if (autoCover) null else operationAmount(amountText, currency)
     val transferTo = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == toAccount } else null
     val transferFrom = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == account } else null
+    val accountHint = operationAccountHint(
+        type, day, profile.accounts.firstOrNull { it.id == account }, transferTo, repeatPeriod != RepeatPeriod.NONE,
+    )
     val coverVersion = remember(profile, autoCover, repeatPeriod, repeatDaysText, day, account, toAccount) {
         if (!autoCover || account == toAccount || repeatPeriodProblem(repeatPeriod, repeatDaysText) != null ||
             transferFrom == null || transferTo == null ||
@@ -457,6 +460,7 @@ fun OpSheet(
     }
     val coverHint = when {
         !autoCover -> null
+        accountHint != null -> accountHint
         account == toAccount -> TRANSFER_SELF_HINT
         repeatPeriodProblem(repeatPeriod, repeatDaysText) != null -> repeatPeriodProblem(repeatPeriod, repeatDaysText)
         coverVersion == null -> "Выберите два рублёвых счёта без кредитного лимита, открытых к дате перевода."
@@ -634,7 +638,7 @@ fun OpSheet(
                     }
                     // Причина отказа стоит рядом с кнопкой, а не в конце длинной формы: человек
                     // нажимает «Записать» и сразу видит, чего не хватает (аудит 1 декабря, D01).
-                    hint?.let { message ->
+                    (if (autoCover) hint else accountHint ?: hint)?.let { message ->
                         KitText(
                             message,
                             modifier = Modifier.testTag("op-save-error").semantics {
@@ -648,7 +652,7 @@ fun OpSheet(
                     KitButton(
                         text = opSaveLabel(type),
                         modifier = Modifier.testTag("op-save"),
-                        enabled = coverHint == null,
+                        enabled = coverHint == null && accountHint == null,
                         fullWidth = true,
                     ) {
                         if (sum == null && !fullPayoff) {
@@ -1199,7 +1203,11 @@ fun OpSheet(
             // С волны 129 повтор есть и у перевода: «каждый месяц часть зарплаты на другую карту».
             // У полного погашения повтора нет: это разовое закрытие долга (`B-276`).
             if (opTypeRepeatsInMode(type, fullPayoff)) {
-                OpRepeatPicker(repeatPeriod, repeatDaysText, { repeatPeriod = it; hint = null }, { repeatDaysText = it; hint = null })
+                OpRepeatPicker(repeatPeriod, repeatDaysText, {
+                    repeatPeriod = it
+                    if (it == RepeatPeriod.NONE) repeatMode = com.wolfpaw.consigliere.core.model.SeriesAmountMode.FIXED
+                    hint = null
+                }, { repeatDaysText = it; hint = null })
                 // Режим суммы нужен только переводу: трата и доход всегда одной суммой.
                 if (type == OpType.CARD_PAY && repeatPeriod != RepeatPeriod.NONE) {
                     OpInfo("Платёж по расписанию уменьшает долг и учитывается в минимальном платеже. После погашения долга переводы продолжатся, пока вы не отключите повтор.")
@@ -2278,4 +2286,23 @@ internal fun afterCardPurchase(
     } catch (e: ArithmeticException) {
         null
     }
+}
+
+internal fun operationAccountHint(
+    type: OpType, day: Date, source: Account?, destination: Account?, repeats: Boolean,
+): String? {
+    if (type != OpType.TRANSFER && type != OpType.SPEND && type != OpType.INCOME) return null
+    if (source == null) return if (type == OpType.TRANSFER || repeats) "Выберите счёт для операции." else null
+    if (source.openedOn?.let { it > day } == true) return "Счёт «" + source.name + "» ещё не открыт на эту дату."
+    if (repeats && source.kind == Account.Kind.CREDIT_CARD) {
+        return "Для повтора выберите счёт без кредитного лимита или отключите повтор."
+    }
+    if (type != OpType.TRANSFER) return null
+    if (destination == null) return "Выберите счёт получателя."
+    if (destination.id == source.id) return TRANSFER_SELF_HINT
+    if (destination.openedOn?.let { it > day } == true) return "Счёт «" + destination.name + "» ещё не открыт на эту дату."
+    if (repeats && destination.kind == Account.Kind.CREDIT_CARD) {
+        return "Для регулярного платежа на кредитку выберите «Погасить» и настройте повтор."
+    }
+    return null
 }
