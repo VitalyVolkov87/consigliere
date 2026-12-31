@@ -9,7 +9,8 @@ import com.wolfpaw.consigliere.core.model.*
 internal val Op.postingId: String get() = "op:" + id.v
 
 internal fun postingKey(ref: String): String = when (ref.substringBefore(':')) {
-    "financeop", "financeincome", "cardbuy", "cardpay", "cardcash" -> "op:" + ref.substringAfter(':')
+    "cardpay" -> if (ref.startsWith("cardpay:series:")) ref else "op:" + ref.substringAfter(':')
+    "financeop", "financeincome", "cardbuy", "cardcash" -> "op:" + ref.substringAfter(':')
     "oneoff" -> if (ref.startsWith("oneoff:op:")) ref.removePrefix("oneoff:") else ref
     "cover" -> ref.removePrefix("cover:")
     else -> ref
@@ -48,9 +49,9 @@ internal fun Profile.togglePosting(item: PostingTarget, today: Date): Profile {
         item.flow == null -> copy(ops = ops.map {
             if (it.postingId == id && it.date == item.date) it.copy(date = today) else it
         })
-        id.startsWith("series:") && item.flow.kind == FlowKind.TRANSFER -> {
+        id.startsWith("cardpay:series:") || (id.startsWith("series:") && item.flow.kind == FlowKind.TRANSFER) -> {
             val date = Date.parse(id.substringAfterLast(':'))
-            val key = SeriesId(id.removePrefix("series:").substringBeforeLast(':'))
+            val key = SeriesId(id.removePrefix("cardpay:").removePrefix("series:").substringBeforeLast(':'))
             val rest = seriesExceptions.filterNot { it.seriesId == key && it.originalDate == date }
             val prev = seriesExceptions.firstOrNull { it.seriesId == key && it.originalDate == date }
             val change = prev?.copy(action = SeriesAction.REPLACE, replacementDate = today)

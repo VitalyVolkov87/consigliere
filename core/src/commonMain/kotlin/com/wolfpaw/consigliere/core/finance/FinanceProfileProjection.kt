@@ -174,7 +174,7 @@ internal data class FinanceProfileProjection(
  *   по исходной дате. Вхождения траты и дохода дают строки календаря и операции книги, перевод
  *   с фиксированной суммой двигает деньги между своими счетами. Ссылки
  *   `series:<id>:<исходная дата>`, в снимке они лежат в `seriesEntries`. Режим
- *   `COVER_SHORTFALL`, погашение карты `payCard`, пересечение версий и прочее вне границ дают
+ *   `COVER_SHORTFALL` зависит от остатков. Погашение карты проходит через расчёт долга. Пересечения версий дают
  *   `SERIES_OUT_OF_SLICE`. Подробности у profileSeries.
  * - Факты строк [Profile.facts]: сумма и дата плановой строки (Bill, серия, зарплата, кредит,
  *   доход, пенсия, налог, разовый доход или трата) заменяются фактом, нулевой факт убирает
@@ -736,18 +736,20 @@ internal fun projectFinance(
     )
     gaps += loanResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
+    val seriesResult = profileSeries(profile, planStart, walkStart, calcLast)
+    gaps += seriesResult.gaps
+    if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     val cardResult = profileCreditCards(
         profile, planStart, walkStart, asOf, calcLast,
         cardGoalIds = cardGoalIds,
         cardAssigned = cardAssigned,
+        scheduled = seriesResult.cardPayments,
     )
     gaps += cardResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     val receiptResult = profileReceipts(profile, planStart, walkStart, calcLast)
     gaps += receiptResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
-    val seriesResult = profileSeries(profile, planStart, walkStart, calcLast)
-    gaps += seriesResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     // Вычет по ипотеке считается по уже готовым графику кредитов и НДФЛ выплат: это доход
     // следующего года, поэтому его строки входят в календарь до применения фактов и книги.

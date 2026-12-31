@@ -158,6 +158,7 @@ internal fun profileCreditCards(
     cardGoalIds: Set<String> = emptySet(),
     /** Платежи целей погашения карты по месяцам: месяц, идентификатор карты и сумма. */
     cardAssigned: Map<YearMonth, Map<String, Kop>> = emptyMap(),
+    scheduled: List<FinanceSeriesEntry> = emptyList(),
 ): FinanceProfileCards {
     val cardAccounts = profile.accounts.filter { it.kind == Account.Kind.CREDIT_CARD }
     if (cardAccounts.isEmpty()) return FinanceProfileCards()
@@ -221,6 +222,19 @@ internal fun profileCreditCards(
     val ordinaryIds = profile.accounts.filter { it.kind != Account.Kind.CREDIT_CARD }.mapTo(HashSet()) { it.id.v }
     val events = HashMap<String, MutableList<FinanceCardEvent>>()
     var sequence = 0
+    for (pay in scheduled) {
+        val target = pay.to?.v
+        val card = target?.let { valid[it] }
+        if (target == null || card == null) {
+            gap(FinanceGapCode.CREDIT_CARD_OUT_OF_SLICE, "Проверьте карту для платежа " + pay.ref)
+            continue
+        }
+        events.getOrPut(target) { ArrayList() } += FinanceCardEvent(
+            date = pay.date, kind = FinanceCardEventKind.PAYMENT, amount = pay.amount,
+            source = pay.account.v, ref = pay.ref, sequence = sequence++,
+            title = pay.title.ifBlank { "Погашение карты «" + card.name + "»" },
+        )
+    }
     for (op in profile.ops) {
         val accountKey = op.account.v
         val toKey = op.to?.v

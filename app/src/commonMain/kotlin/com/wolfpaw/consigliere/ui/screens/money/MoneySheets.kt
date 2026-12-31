@@ -477,9 +477,10 @@ fun OpSheet(
     val fullLoanPay = type == OpType.PREPAY && fullLoan
     val fullPayoff = fullCardPay || fullLoanPay
     // Гасимая карта не может быть источником: перевод с неё на себя не платёж (`B-276`).
-    LaunchedEffect(type, card) {
-        if (type == OpType.CARD_PAY && account == card) {
-            account = accounts.firstOrNull { it.id != card }?.id ?: account
+    val paySources = if (type == OpType.CARD_PAY) paymentSources(profile, day) else emptyList()
+    LaunchedEffect(type, card, day) {
+        if (type == OpType.CARD_PAY && paySources.none { it.id == account }) {
+            account = paySources.firstOrNull()?.id ?: account
         }
     }
     // Сумма закрытия кредита на выбранную дату по снимку: лист только показывает число (`B-477`).
@@ -654,6 +655,10 @@ fun OpSheet(
                             hint = "Введите положительную сумму в валюте счёта."
                         } else if (type == OpType.CARD_PAY && account == cardTarget?.id) {
                             hint = "Выберите другой счёт для погашения карты."
+                        } else if (type == OpType.CARD_PAY && paySources.none { it.id == account }) {
+                            hint = "Выберите обычный рублёвый счёт, открытый к дате платежа."
+                        } else if (type == OpType.CARD_PAY && cardTarget?.openedOn?.let { it > day } == true) {
+                            hint = "Выберите дату после открытия карты."
                         } else if (type == OpType.CASH && (cashTo == null || cashTo == cardTarget?.id)) {
                             hint = "Выберите счёт для зачисления наличных."
                         } else if (type == OpType.TRANSFER && toAccount == account) {
@@ -1021,7 +1026,6 @@ fun OpSheet(
                 OpType.CARD_PAY -> {
                     OpLabel("С какого счёта")
                     // Гасимая карта не предлагается источником: перевод с неё на себя не платёж.
-                    val paySources = accounts.filter { it.id != card }
                     if (paySources.isEmpty()) {
                         OpNote("Нет счёта, с которого платить")
                     } else {
@@ -1197,6 +1201,9 @@ fun OpSheet(
             if (opTypeRepeatsInMode(type, fullPayoff)) {
                 OpRepeatPicker(repeatPeriod, repeatDaysText, { repeatPeriod = it; hint = null }, { repeatDaysText = it; hint = null })
                 // Режим суммы нужен только переводу: трата и доход всегда одной суммой.
+                if (type == OpType.CARD_PAY && repeatPeriod != RepeatPeriod.NONE) {
+                    OpInfo("Платёж по расписанию уменьшает долг и учитывается в минимальном платеже. После погашения долга переводы продолжатся, пока вы не отключите повтор.")
+                }
                 if (type == OpType.TRANSFER && repeatPeriod != RepeatPeriod.NONE) {
                     OpLabel("Сумма перевода")
                     if (autoCover) OpInfo("В каждый срок перевод закроет нехватку получателя до конца месяца в пределах свободных денег отправителя.")
@@ -1636,6 +1643,12 @@ internal fun defaultTransferSource(profile: Profile, target: com.wolfpaw.consigl
 /** Отказываем до создания серии, если после пересчёта нет положительной суммы. */
 internal fun scheduleRub(rate: com.wolfpaw.consigliere.core.CurrencyRate, minor: Long): Kop? =
     if (rate.missing || rate.ppm <= 0L) null else rate.toRub(minor)?.takeIf { it.v > 0L }
+
+internal fun paymentSources(profile: Profile, day: Date): List<Account> =
+    profile.accountsInDisplayOrder().filter { source ->
+        source.kind != Account.Kind.CREDIT_CARD && !source.savingsOn(day) && source.currencyOn(day) == "RUB" &&
+            source.openedOn?.let { it > day } != true
+    }
 
 private fun firstCoverEntry(
     preview: com.wolfpaw.consigliere.core.finance.FinanceSnapshot?,

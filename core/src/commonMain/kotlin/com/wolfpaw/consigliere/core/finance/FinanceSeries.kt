@@ -45,6 +45,7 @@ internal data class FinanceProfileSeries(
     val entries: List<FinanceCalendarEntry> = emptyList(),
     val operations: List<FinanceOperation> = emptyList(),
     val seriesEntries: List<FinanceSeriesEntry> = emptyList(),
+    val cardPayments: List<FinanceSeriesEntry> = emptyList(),
 )
 
 /**
@@ -68,7 +69,7 @@ internal data class FinanceProfileSeries(
  *
  * Режим суммы `COVER_SHORTFALL` поддержан для перевода: сумма вхождения не берётся из версии,
  * а считается в [financeCoverTransfers] по остаткам получателя и свободному остатку источника.
- * Погашение карты `payCard`, счёт не из среза или кредитная карта, неизвестный вид, пересечение
+ * Погашения карты идут отдельно в расчёт карт. Неверный счёт, неизвестный вид, пересечение
  * версий, исключение без серии, две замены одного вхождения и перенос за пределы расчётного
  * горизонта дают blocking gap [FinanceGapCode.SERIES_OUT_OF_SLICE], а не ноль и не пропуск строки.
  */
@@ -106,8 +107,9 @@ internal fun profileSeries(
         if (version.accountId.v !in plainAccounts) {
             gap("$owner: счёт ${version.accountId.v} не входит в срез или является кредитной картой")
         }
-        if (version.payCard) {
-            gap("$owner: погашение карты по расписанию payCard не входит в срез")
+        if (version.payCard && (kind != OpKind.TRANSFER || version.mode != SeriesAmountMode.FIXED ||
+                profile.accounts.none { it.id == version.to && it.kind == Account.Kind.CREDIT_CARD })) {
+            gap("$owner: для payCard нужны перевод на кредитную карту и фиксированная сумма")
         }
         if (version.mode != SeriesAmountMode.FIXED &&
             !(kind == OpKind.TRANSFER && version.mode == SeriesAmountMode.COVER_SHORTFALL)
@@ -124,7 +126,7 @@ internal fun profileSeries(
                     gap("$owner: не задан счёт получателя to")
                 } else if (to.v == version.accountId.v) {
                     gap("$owner: перевод на тот же счёт ${to.v}")
-                } else if (to.v !in plainAccounts) {
+                } else if (!version.payCard && to.v !in plainAccounts) {
                     gap("$owner: счёт получателя ${to.v} не входит в срез или является кредитной картой")
                 }
             }
@@ -171,6 +173,7 @@ internal fun profileSeries(
     val entries = ArrayList<FinanceCalendarEntry>()
     val operations = ArrayList<FinanceOperation>()
     val seriesEntries = ArrayList<FinanceSeriesEntry>()
+    val cardPayments = ArrayList<FinanceSeriesEntry>()
 
     for ((seriesId, versions) in versionsBySeries) {
         val owner = "серия $seriesId"
@@ -251,6 +254,21 @@ internal fun profileSeries(
             val ref = "series:$seriesId:$originalDate"
             val ownerAccount = version.accountId
             val to = if (kind == FinanceSeriesKind.TRANSFER) version.to else null
+            if (version.payCard) {
+                val source = profile.accounts.firstOrNull { it.id == ownerAccount }
+                if (source == null || source.savingsOn(date) || source.currencyOn(date) != "RUB" ||
+                    source.openedOn?.let { it > date } == true ||
+                    profile.accounts.firstOrNull { it.id == to }?.openedOn?.let { it > date } == true) {
+                    gap("$owner: проверьте дату открытия карты и платёжный счёт на $date")
+                    continue
+                }
+                // Создавать обычный перевод нельзя: расчёт карты сам спишет деньги и уменьшит долг.
+                cardPayments += FinanceSeriesEntry(
+                    ref = "cardpay:" + ref, seriesId = seriesId, originalDate = originalDate,
+                    date = date, kind = kind, amount = amount, account = ownerAccount, to = to, title = note,
+                )
+                continue
+            }
             when (kind) {
                 FinanceSeriesKind.SPEND -> {
                     operations += FinanceOperation(
@@ -313,6 +331,7 @@ internal fun profileSeries(
     return FinanceProfileSeries(
         entries = entries.sortedWith(compareBy({ it.date }, { it.ref })),
         operations = operations.sortedWith(compareBy({ it.date }, { it.id })),
+        cardPayments = cardPayments,
         seriesEntries = seriesEntries.sortedWith(compareBy({ it.date }, { it.ref })),
     )
 }

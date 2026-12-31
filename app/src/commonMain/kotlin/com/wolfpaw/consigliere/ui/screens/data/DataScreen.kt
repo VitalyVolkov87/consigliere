@@ -540,7 +540,7 @@ private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
             val idStrings = shown.map { it.first.v }
             shown.forEachIndexed { index, pair ->
                 val (id, version) = pair
-                val title = when (version.kind) {
+                val title = if (version.payCard) "Погашение карты" else when (version.kind) {
                     com.wolfpaw.consigliere.core.model.OpKind.TRANSFER ->
                         if (version.note.isBlank() || version.note.trim().equals("Доход", ignoreCase = true)) "Перевод"
                         else "Перевод · " + version.note
