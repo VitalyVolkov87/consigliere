@@ -311,7 +311,7 @@ internal fun AccountForm(
             if (com.wolfpaw.consigliere.core.minorDigitsOf(it.currency) == 0) it.balance.v.toString() else rubText(it.balance)
         } ?: "")
     }
-    var openedText by remember { mutableStateOf(dateText(account?.openedOn ?: state.asOf)) }
+    var openedText by remember(account?.id) { mutableStateOf(if (account == null) dateText(state.asOf) else account.openedOn?.let { dateText(it) }.orEmpty()) }
     var savedRate by remember { mutableStateOf(account?.rateBp?.let { com.wolfpaw.consigliere.ui.screens.money.bpText(it) } ?: "0") }
     var debt by remember { mutableStateOf(account?.debt?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
     var limit by remember { mutableStateOf(account?.limit?.takeIf { it.v > 0 }?.let { rubText(it) } ?: "") }
@@ -422,7 +422,7 @@ internal fun AccountForm(
             return null
         }
         val opened = parseDateText(openedText)
-        if (opened == null) {
+        if (opened == null && (account == null || account.openedOn != null || openedText.isNotBlank())) {
             error = "Дата открытия не распознана. Пишите так: 21.11.2026."
             return null
         }
@@ -589,6 +589,9 @@ internal fun AccountForm(
                 KitLabel("Кредитная карта в рублях")
             }
             Field("Дата открытия", openedText, "account-opened") { openedText = it }
+            if (account != null && account.openedOn == null && openedText.isBlank()) {
+                KitLabel("Без даты счёт действует с начала плана.")
+            }
             if (creditCard) {
                 Field("Свои деньги сверх долга", balance, "account-balance") { balance = it }
                 KitLabel("Обычно 0. Укажите только переплату, без доступного кредитного лимита.")

@@ -48,7 +48,7 @@ internal fun GrowthChoice(growth: GoalGrowth, choose: (GoalGrowth) -> Unit) {
     KitLabel(
         when (growth) {
             GoalGrowth.NONE -> "Взнос каждый месяц одинаковый."
-            GoalGrowth.FREED -> "К взносу добавляется разница между исходными и фактическими платежами по кредитам."
+            GoalGrowth.FREED -> "К взносу добавляется разница между исходными и фактическими платежами по кредитам, и она остаётся в нём и дальше."
             GoalGrowth.AFTER_CLOSE -> "Со следующего месяца платёж погашенного кредита прибавляется ко всем дальнейшим взносам."
         },
     )

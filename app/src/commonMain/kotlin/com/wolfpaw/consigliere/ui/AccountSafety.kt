@@ -86,8 +86,31 @@ internal fun Profile.currencyLocked(account: Account): Boolean =
     account.debt.v != 0L || account.changes.isNotEmpty() || accountLinks(account.id).isNotEmpty() ||
         (account.balance.v != 0L && !rateFor(rates, account.currency, startDate).missing)
 
+private fun operationOpeningProblem(old: Profile, next: Profile): String? {
+    if (next.ops.isEmpty() || (old.ops == next.ops && old.accounts == next.accounts)) return null
+    val current = next.accounts.associateBy { it.id }
+    val before = old.accounts.associateBy { it.id }
+    val previous by lazy { old.ops.associateBy { it.id } }
+    for (op in next.ops) {
+        fun problem(id: AccountId): String? {
+            val account = current[id] ?: return null
+            val opened = account.openedOn ?: return null
+            if (op.date >= opened) return null
+            val original = previous[op.id]
+            if (original?.date == op.date && (original.account == id || original.to == id) &&
+                before[id]?.openedOn?.let { it > op.date } == true) return null
+            return "Операция " + dateText(op.date) + " раньше открытия счёта «" + account.name +
+                "» " + dateText(opened) + ". Проверьте обе даты."
+        }
+        problem(op.account)?.let { return it }
+        op.to?.let { id -> problem(id)?.let { return it } }
+    }
+    return null
+}
+
 /** Проверяем также правки из сценария и журнала, которые не проходят через форму счёта. */
 internal fun accountChangeProblem(old: Profile, next: Profile, today: Date): String? {
+    operationOpeningProblem(old, next)?.let { return it }
     if (old.startDate != next.startDate && next.startDate > today) return "Начало плана позже сегодняшнего дня."
     if (old.accounts != next.accounts || old.bills != next.bills) {
         for (bill in next.bills) {

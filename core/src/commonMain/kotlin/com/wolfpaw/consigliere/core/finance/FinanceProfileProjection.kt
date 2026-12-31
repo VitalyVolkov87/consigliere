@@ -67,8 +67,8 @@ internal data class FinanceProfileProjection(
     val payslipFacts: List<FinancePayslipFact> = emptyList(),
     val withholdingLines: List<FinanceWithholdingLine> = emptyList(),
     val deductionYears: List<FinanceDeductionYear> = emptyList(),
-    /** Остатки свободных счетов и счетов накоплений на конец каждого месяца окна. */
-    val capitalOwn: Map<YearMonth, Pair<Kop, Kop>> = emptyMap(),
+    /** Остатки счетов с галочкой накоплений на конец каждого месяца окна. */
+    val capitalSavings: Map<YearMonth, Kop> = emptyMap(),
 )
 
 /**
@@ -1220,24 +1220,17 @@ internal fun projectFinance(
         return Kop(base + moved)
     }
 
-    val fromLedgerIds = allOps.mapTo(HashSet()) { it.id }
-    val noPostingEntries = entries.filter { it.ref.removePrefix("owntransfer:") !in fromLedgerIds }.sortedBy { it.date }
-    val capitalOwn = LinkedHashMap<YearMonth, Pair<Kop, Kop>>()
+    val capitalSavings = LinkedHashMap<YearMonth, Kop>()
     var capitalMonth = walkStart
     while (capitalMonth <= calcLast) {
-        val end = capitalMonth.last
-        val endOfDay = end.plusDays(1L)
-        var free = 0L
+        val endOfDay = capitalMonth.last.plusDays(1L)
         var save = 0L
         for (a in accounts) {
-            if (a.kind == Account.Kind.CREDIT_CARD) continue
+            if (a.kind == Account.Kind.CREDIT_CARD || !a.savings) continue
             val own = ownAt(a, endOfDay) ?: continue
-            if (a.savings) save += own.v else free += own.v
+            save += own.v
         }
-        for (e in noPostingEntries) {
-            if (e.date <= end) free += e.amount.v
-        }
-        capitalOwn[capitalMonth] = Kop(free) to Kop(save)
+        capitalSavings[capitalMonth] = Kop(save)
         capitalMonth = capitalMonth.next()
     }
 
@@ -1369,7 +1362,7 @@ internal fun projectFinance(
         payslipFacts = payslipFacts,
         withholdingLines = withheld.lines,
         deductionYears = deductionResult.years,
-        capitalOwn = capitalOwn,
+        capitalSavings = capitalSavings,
     )
 }
 

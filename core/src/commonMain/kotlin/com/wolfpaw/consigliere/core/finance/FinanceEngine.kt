@@ -662,12 +662,11 @@ class FinanceEngine private constructor(
         projection: FinanceProfileProjection,
     ): List<FinanceCapitalMonth> {
         return months.map { month ->
-            val own = projection.capitalOwn[month.ym] ?: (Kop(0) to Kop(0))
             val debt = month.journal.loanDebt.v + month.journal.cardDebt.v
             FinanceCapitalMonth(
                 ym = month.ym,
-                free = own.first,
-                savings = own.second,
+                free = month.row.closing,
+                savings = projection.capitalSavings[month.ym] ?: Kop(0),
                 debt = Kop(debt),
             )
         }

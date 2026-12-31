@@ -414,11 +414,12 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         }
         // Слова владельца 09.12: «Категории трат» стоят прямо над лентой «Декабрь по дням».
         // Порядок блоков задаёт одна функция: экран его не переставляет (`B-505`).
-        val blocks = if (now.isPast) listOf(MoneyBlock.FEED) else moneyBlocks(
+        val blocks = moneyBlocks(
             spend = spend != null,
             tips = tips.isNotEmpty(),
             level = now.levelAboveCapacity && !now.short,
             confirm = false,
+            past = now.isPast,
         )
         // Сколько строк стоит до ленты: по этому числу прокрутка находит новую запись.
         val feedHeaderItems = (if (showBlank) 1 else 0) +
@@ -467,34 +468,36 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             state.backupSource?.let { name ->
                 item { CopyNotice(name) { state.promoteBackup() } }
             }
-            if (!now.isPast) {
-                item {
+            item {
+                if (!now.isPast) {
                     snapshot?.notices?.forEach { note ->
                         KitCard { KitLabel(note, color = Kit.Warn) }
                     }
-                    LifeCard(
-                        now = now,
-                        sel = sel,
-                        spendable = spendable,
-                        canMoveRest = now.isPast && now.monthLeft.v > 0L &&
-                            state.profile?.accounts?.any { it.savings } == true &&
-                            state.profile?.accounts?.any { it.holdsFreeMoney } == true,
-                        onMoveRest = {
-                            val p = state.profile
-                            val target = p?.accounts?.firstOrNull { it.savings }?.id
-                            if (target != null) {
-                                restMove = RestTransfer(
-                                    from = p.accountsInDisplayOrder().firstOrNull { it.holdsFreeMoney }?.id,
-                                    to = target,
-                                    amount = now.monthLeft,
-                                )
-                            }
-                        },
-                        onPickPeriod = { pickPart(it) },
-                        onExplain = { explain = it },
-                        onPlanRepay = { repayOpen = true },
-                    )
                 }
+                LifeCard(
+                    now = now,
+                    sel = sel,
+                    spendable = spendable,
+                    canMoveRest = now.isPast && now.monthLeft.v > 0L &&
+                        state.profile?.accounts?.any { it.savings } == true &&
+                        state.profile?.accounts?.any { it.holdsFreeMoney } == true,
+                    onMoveRest = {
+                        val p = state.profile
+                        val target = p?.accounts?.firstOrNull { it.savings }?.id
+                        if (target != null) {
+                            restMove = RestTransfer(
+                                from = p.accountsInDisplayOrder().firstOrNull { it.holdsFreeMoney }?.id,
+                                to = target,
+                                amount = now.monthLeft,
+                            )
+                        }
+                    },
+                    onPickPeriod = { pickPart(it) },
+                    onExplain = { explain = it },
+                    onPlanRepay = { repayOpen = true },
+                )
+            }
+            if (!now.isPast) {
                 item {
                     val operation: @Composable (Modifier) -> Unit = { mod ->
                         KitButton("Операция", mod.testTag("money-operation").tourTarget("money-operation"),

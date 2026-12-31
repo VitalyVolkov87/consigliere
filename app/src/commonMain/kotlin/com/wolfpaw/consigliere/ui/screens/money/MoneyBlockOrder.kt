@@ -19,6 +19,8 @@ internal enum class MoneyBlock { METRICS, SPEND, WARN, TIPS, LEVEL, CONFIRM, FEE
  * [tips] значит «есть о чём подсказать»: в демо и по событиям месяца.
  * [level] значит «жизнь выше расчёта и нехватки нет»: иначе предлагать понизить нечего.
  * [confirm] значит «есть сегодняшние плановые строки без подтверждения»: пустой блок не нужен.
+ * [past] значит «прошлый месяц»: остаются только категории трат и лента, без сумм на счетах,
+ * предупреждений и советов.
  *
  * Суммы и предупреждения стоят всегда: у них есть спокойный вид на случай нуля.
  */
@@ -27,7 +29,13 @@ internal fun moneyBlocks(
     tips: Boolean,
     level: Boolean,
     confirm: Boolean = false,
+    past: Boolean = false,
 ): List<MoneyBlock> = buildList {
+    if (past) {
+        if (spend) add(MoneyBlock.SPEND)
+        add(MoneyBlock.FEED)
+        return@buildList
+    }
     add(MoneyBlock.METRICS)
     add(MoneyBlock.WARN)
     if (tips) add(MoneyBlock.TIPS)

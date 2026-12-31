@@ -305,7 +305,7 @@ private fun ContributionCard(
                     KitText(when (profile.growth) {
                         GoalGrowth.NONE -> "Фиксированная сумма"
                         GoalGrowth.AFTER_CLOSE -> "После закрытия кредита его платёж добавится со следующего месяца."
-                        GoalGrowth.FREED -> "При снижении платежей по кредитам разница добавится к взносу."
+                        GoalGrowth.FREED -> "При снижении платежей по кредитам разница добавится к взносу и останется в нём."
                     }, Modifier.weight(1f), color = Kit.Muted, size = KitType.Label)
                 }
             }
