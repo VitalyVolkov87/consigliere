@@ -32,6 +32,8 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.SeriesId
+import com.wolfpaw.consigliere.core.series.stopSeriesAfter
+import com.wolfpaw.consigliere.core.series.stopSeriesProblem
 import com.wolfpaw.consigliere.core.series.SeriesDeletePreview
 import com.wolfpaw.consigliere.core.series.activeVersion
 import com.wolfpaw.consigliere.core.series.changeSeriesFrom
@@ -93,6 +95,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
         mutableStateOf(current?.let { dateText(it.date) } ?: "")
     }
     var hint by remember(seriesId) { mutableStateOf<String?>(null) }
+    var askStop by remember(seriesId, profile) { mutableStateOf(false) }
     var askDelete by remember(seriesId) { mutableStateOf(false) }
 
     val first = versions.firstOrNull()
@@ -230,9 +233,38 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
 
             hint?.let { KitLabel(it, color = Kit.Warn) }
             KitCard {
-                KitTitle("Удаление серии")
-                KitLabel("Сначала покажем, что исчезнет: даты, месяцы и записанные суммы.")
-                KitButton("Удалить серию", Modifier.testTag("series-delete"), danger = true) { askDelete = true }
+                val tomorrow = state.asOf.plusDays(1)
+                val hasFuture = versions.any { it.untilExclusive?.let { end -> end > tomorrow } != false } ||
+                    entries.any { it.date >= tomorrow }
+                KitTitle(if (hasFuture) "Завершить повтор" else "Повтор завершён")
+                if (hasFuture) {
+                    val stopError = profile.stopSeriesProblem(seriesId, state.asOf)
+                    KitLabel("С " + dateText(tomorrow) + " новых платежей по этому расписанию не будет. Сегодняшние и прошлые операции сохранятся.")
+                    if (stopError != null) {
+                        KitLabel(stopError, color = Kit.Warn)
+                    } else if (askStop) {
+                        val upcoming = entries.filter { it.date >= tomorrow }
+                        upcoming.firstOrNull()?.let { KitLabel("Первый отменяемый платёж " + dateText(it.date)) }
+                        KitButton("Подтвердить остановку", Modifier.fillMaxWidth().testTag("series-stop-confirm"), secondary = true, fullWidth = true) {
+                            val result = state.edit { it.stopSeriesAfter(seriesId, state.asOf) }
+                            if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) {
+                                hint = result.message
+                                askStop = false
+                            } else onClose()
+                        }
+                        KitButton("Отмена", Modifier.fillMaxWidth(), secondary = true, fullWidth = true) { askStop = false }
+                    } else {
+                        KitButton("Остановить повтор", Modifier.fillMaxWidth().testTag("series-stop"), secondary = true, fullWidth = true) {
+                            askStop = true
+                            hint = null
+                        }
+                    }
+                }
+                if (!askStop) {
+                    KitLabel("Удаление уберёт расписание за всё время. Это может изменить прошлые остатки.")
+                    KitButton("Удалить серию", Modifier.fillMaxWidth().testTag("series-delete"), secondary = true,
+                        fullWidth = true, danger = true) { askDelete = true }
+                }
             }
         }
     }
@@ -243,6 +275,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
             if (preview == null) {
                 KitLabel("Серии больше нет.")
             } else {
+                KitLabel("Будет удалено всё расписание, включая прошедшие даты.", color = Kit.Warn)
                 SeriesDeleteView(preview)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KitButton("Оставить", Modifier.testTag("series-delete-cancel")) { askDelete = false }
@@ -267,7 +300,9 @@ private fun SeriesDeleteView(preview: SeriesDeletePreview) {
     )
     KitRow("Повторов до конца плана", value = preview.occurrencesToHorizon.toString())
     val change = preview.monthChange.v
-    KitRow(
+    if (preview.kind == OpKind.TRANSFER) {
+        KitLabel("Пересчитаются остатки счетов и связанные платежи по карте.")
+    } else KitRow(
         if (preview.kind == OpKind.INCOME) "Доход месяца" else "Записанные траты месяца",
         value = when {
             change < 0L -> "станет меньше на " + rubText(com.wolfpaw.consigliere.core.Kop(-change)) + "\u00A0₽"

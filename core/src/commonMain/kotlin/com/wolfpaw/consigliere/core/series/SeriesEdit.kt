@@ -111,6 +111,46 @@ fun Profile.changeSeriesFrom(
     return copy(seriesVersions = next)
 }
 
+/** Текущий день сохраняется. Ключ вхождения может отличаться от даты после переноса. */
+fun Profile.stopSeriesAfter(seriesId: SeriesId, through: Date): Profile {
+    val end = through.plusDays(1)
+    val nextVersions = seriesVersions.mapNotNull { version ->
+        when {
+            version.seriesId != seriesId -> version
+            version.validFrom >= end -> null
+            version.untilExclusive == null || version.untilExclusive > end -> version.copy(untilExclusive = end)
+            else -> version
+        }
+    }
+    val nextExceptions = seriesExceptions.mapNotNull { change ->
+        when {
+            change.seriesId != seriesId -> change
+            change.originalDate >= end -> null
+            change.replacementDate != null && change.replacementDate >= end ->
+                SeriesException(seriesId, change.originalDate, SeriesAction.SKIP)
+            else -> change
+        }
+    }
+    require(stopSeriesProblem(seriesId, through) == null)
+    return copy(seriesVersions = nextVersions, seriesExceptions = nextExceptions)
+}
+
+/** Нельзя убрать исходную дату, если на неё ссылается уже перенесённый в прошлое платёж. */
+fun Profile.stopSeriesProblem(seriesId: SeriesId, through: Date): String? {
+    val moved = seriesExceptions.firstOrNull {
+        it.seriesId == seriesId && it.originalDate > through && it.action == SeriesAction.REPLACE &&
+            it.replacementDate != null && it.replacementDate <= through
+    }
+    if (moved != null) {
+        return "Платёж с " + moved.originalDate + " перенесён на более раннюю дату. Чтобы сохранить его, остановите повтор после исходной даты."
+    }
+    val fact = facts.firstOrNull {
+        it.ref.substringBeforeLast(':') == "series:" + seriesId.v && (it.date > through || (it.movedTo ?: it.date) > through)
+    }
+    if (fact != null) return "В расписании есть отдельно подтверждённая сумма за " + fact.date + ". Проверьте её перед остановкой."
+    return null
+}
+
 /** Удаление серии: уходят и версии, и исключения. Записанные человеком суммы остаются, они не серии. */
 fun Profile.deleteSeries(seriesId: SeriesId): Profile = copy(
     seriesVersions = seriesVersions.filterNot { it.seriesId == seriesId },
