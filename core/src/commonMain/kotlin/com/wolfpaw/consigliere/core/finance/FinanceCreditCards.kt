@@ -374,7 +374,7 @@ internal fun profileCreditCards(
         val key = a.id.v
         val termsVersions = cardTermsVersions(a, card, planStart.first)
         val initialOwn = if (singleAccount) profile.startMoney else a.balance
-        val graceActive = card.grace > 0
+        val graceActive = card.graceOn(planStart.first) > 0
         var state = FinanceCreditState(
             terms = termsVersions,
             asOf = planStart.first,

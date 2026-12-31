@@ -311,7 +311,7 @@ data class CardTerms(
     fun rateOn(d: Date): Bp = changes.lastOrNull { it.from <= d && it.rateBp != null }?.rateBp ?: rateBp
     fun minPctOn(d: Date): Bp = changes.lastOrNull { it.from <= d && it.minPctBp != null }?.minPctBp ?: minPctBp
     fun minFixedOn(d: Date): Kop = changes.lastOrNull { it.from <= d && it.minFixed != null }?.minFixed ?: minFixed
-    fun cashRateOn(d: Date): Bp = changes.lastOrNull { it.from <= d }?.cashRateBp ?: cashRateBp
+    fun cashRateOn(d: Date): Bp = changes.lastOrNull { it.from <= d && it.cashRateBp != null }?.cashRateBp ?: cashRateBp
     fun graceOn(d: Date): Int = changes.lastOrNull { it.from <= d && it.grace != null }?.grace ?: grace
     fun modeOn(d: Date): GraceMode = changes.lastOrNull { it.from <= d && it.mode != null }?.mode ?: mode
     fun statementDayOn(d: Date): Int = changes.lastOrNull { it.from <= d && it.statementDay != null }?.statementDay ?: statementDay

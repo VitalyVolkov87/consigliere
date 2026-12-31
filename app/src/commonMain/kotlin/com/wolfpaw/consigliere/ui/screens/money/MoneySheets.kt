@@ -516,7 +516,7 @@ fun OpSheet(
     }
     val transferTerms = transferCard?.card
     val transferFee = if (transferTerms != null && parsed != null) {
-        cashWithdrawal(transferTerms, Kop(parsed)).fee
+        cashWithdrawal(transferTerms, Kop(parsed), day).fee
     } else {
         Kop(0)
     }
@@ -530,7 +530,7 @@ fun OpSheet(
     val spendMoney = spendCard?.let { card -> cardMoneyOn(snapshot, profile, card, day)?.let { card to it } }
     // Снятие наличных: столько на руки, столько комиссия и на столько вырастет долг (FIN-CARD-CASH).
     val cashTerms = if (type == OpType.CASH) cardTarget?.card else null
-    val cashTake = if (cashTerms != null && parsed != null) cashWithdrawal(cashTerms, Kop(parsed)) else null
+    val cashTake = if (cashTerms != null && parsed != null) cashWithdrawal(cashTerms, Kop(parsed), day) else null
 
     Box(Modifier.fillMaxSize()) {
         // Главное действие стоит в нижней панели каркаса: кнопка видна при открытии,
