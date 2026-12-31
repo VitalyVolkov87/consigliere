@@ -536,11 +536,29 @@ internal fun MonthMoneyCard(
                 KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + " ₽")
                 KitRow("Обязательные платежи", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + " ₽")
                 KitRow("После платежей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + " ₽")
-                if (profile.goalsBudget != null) {
-                    KitRow("Взнос по плану", value = rubText(money.planned ?: Kop(0)) + " ₽")
+                val road = money.contributions
+                if (road != null) {
+                    ForecastDivider()
+                    for ((label, amount) in goalBudgetRows(profile, road, early, other)) {
+                        KitRow(label, value = rubText(amount) + " ₽")
+                        if (label == RELEASED_LABEL) {
+                            for ((id, increase) in road.growthByLoan) {
+                                val name = profile.loans.firstOrNull { it.id.v == id }?.name ?: continue
+                                KitLabel(name + " · +" + rubText(increase) + " ₽",
+                                    Modifier.padding(start = Kit.Space12, bottom = Kit.Space8))
+                            }
+                        }
+                    }
+                    val prior = snapshot.months.firstOrNull { it.ym == month.ym.prev() }?.row?.flows?.early
+                    if (prior != null && prior != early) {
+                        KitRow("Досрочно месяц назад", value = rubText(prior) + " ₽")
+                    }
+                    KitLabel("Бюджет делится между досрочкой и другими целями. В досрочку также могут попасть разовые взносы и остаток месяца.",
+                        Modifier.padding(bottom = Kit.Space12))
+                } else {
+                    KitLabel("Здесь показаны платежи месяца. Регулярного взноса на цели в этом месяце нет.",
+                        Modifier.padding(bottom = Kit.Space12))
                 }
-                KitLabel("Вверху показано, сколько из бюджета месяца пойдёт на досрочное погашение и другие цели.",
-                    Modifier.padding(bottom = Kit.Space12))
             }
         }
     }
@@ -554,4 +572,29 @@ internal fun MonthMoneyCard(
             RemainderPolicy.SAVINGS -> "Переводить в накопления"
         }, "goals-remainder-open", onRemainder)
     }
+}
+
+private const val RELEASED_LABEL = "Освободилось по кредитам"
+
+internal fun goalBudgetRows(
+    profile: Profile, month: com.wolfpaw.consigliere.core.finance.FinanceGoalMonth, early: Kop, other: Kop,
+): List<Pair<String, Kop>> = buildList {
+    val base = profile.goalsBudget
+    val growth = when (profile.growth) {
+        GoalGrowth.NONE -> Kop(0)
+        GoalGrowth.FREED -> month.freed
+        GoalGrowth.AFTER_CLOSE -> month.closed
+    }
+    val cut = profile.goalCutOn(month.ym)
+    if (profile.journalTargets.any { it.ym == month.ym }) {
+        add("Отдельная сумма месяца" to month.budget)
+    } else if (base != null && base.v > 0L && base.v + growth.v - cut.v == month.budget.v) {
+        add("Базовый взнос" to base)
+        if (growth.v > 0L) add(RELEASED_LABEL to growth)
+        if (cut.v > 0L) add("Перенесено на жизнь" to -cut)
+    }
+    if (size != 1) add("Бюджет на цели" to month.budget)
+    val left = month.budget - early - other
+    if (left.v > 0L) add("Осталось в бюджете целей" to left)
+    if (left.v < 0L) add("Сверх бюджета целей" to -left)
 }

@@ -24,6 +24,7 @@ data class FinanceMonthMoney(
     val free: Kop,
     val level: Kop,
     val planned: Kop?,
+    val contributions: FinanceGoalMonth? = null,
 )
 
 /**
@@ -56,12 +57,14 @@ fun financeMonthMoney(snapshot: FinanceSnapshot, ym: YearMonth): FinanceMonthMon
     val month = snapshot.months.firstOrNull { it.ym == ym } ?: return null
     val income = month.row.flows.plannedIncome
     val mustPay = month.row.flows.recurring
+    val contributions = snapshot.goalRoad.month(ym)
     return FinanceMonthMoney(
         ym = ym,
         income = income,
         mustPay = mustPay,
         free = income - mustPay,
         level = month.row.cap,
-        planned = snapshot.goalRoad.month(ym)?.budget,
+        planned = contributions?.budget,
+        contributions = contributions,
     )
 }

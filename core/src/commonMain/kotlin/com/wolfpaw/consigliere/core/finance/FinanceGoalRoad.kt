@@ -85,6 +85,8 @@ data class FinanceGoalMonth(
     val freed: Kop = Kop(0),
     val closed: Kop = Kop(0),
     val moves: List<FinanceGoalMove> = emptyList(),
+    /** Вклад каждого кредита в рост общего бюджета до сокращений. */
+    val growthByLoan: Map<String, Kop> = emptyMap(),
 ) {
     /** Сколько ушло на цели в этом месяце. */
     val toGoals: Kop get() = Kop(moves.sumOf { it.amount.v })
@@ -487,18 +489,26 @@ internal fun financeQueueRoad(
     // Освободившиеся платежи копятся по кредитам: уменьшение платежа остаётся в сумме на цели
     // и после того, как исходный график кредита закончился.
     val freedByLoan = LinkedHashMap<String, Long>()
-    if (plan.growth == GoalGrowth.FREED) {
+    // Если взносы начнутся позже, учитываем кредит, закрытый между стартом плана и первым взносом.
+    if (plan.growth != GoalGrowth.NONE) {
         for (row in actual) {
-            if (row.ym < months.first() && row.closed && row.opening.v > 0L) {
-                val payment = plan.contracts[row.loanId.v]?.paymentOn(row.date)?.v ?: 0L
-                if (payment > 0L) freedByLoan[row.loanId.v] = maxOf(freedByLoan[row.loanId.v] ?: 0L, payment)
+            if (row.ym >= months.first() || !row.closed || row.opening.v <= 0L) continue
+            val id = row.loanId.v
+            val payment = plan.contracts[id]?.paymentOn(row.date)?.v ?: 0L
+            if (payment > 0L) {
+                released[id] = payment
+                if (plan.growth == GoalGrowth.FREED) freedByLoan[id] = payment
             }
         }
     }
-    var closed = 0L
+    var closed = released.values.sum()
     for (ym in months) {
+        val growthByLoan = when (plan.growth) {
+            GoalGrowth.NONE -> emptyMap<String, Long>()
+            GoalGrowth.AFTER_CLOSE -> released
+            GoalGrowth.FREED -> freedByLoan
+        }.toMutableMap()
         var diff = 0L
-        var closedExtra = 0L
         val closedNow = ArrayList<Pair<String, Long>>()
         if (plan.growth != GoalGrowth.NONE) {
             for (id in plan.loanNames.keys) {
@@ -511,12 +521,9 @@ internal fun financeQueueRoad(
                 val justClosed = a != null && a.closed && a.opening.v > 0L && id !in released
                 if (plan.growth == GoalGrowth.FREED) {
                     val prev = freedByLoan[id] ?: 0L
-                    if (justClosed) {
-                        // В месяц закрытия разница ещё считается по графику, а с следующего
-                        // месяца её заменяет полный платёж закрытого кредита.
-                        if (change > prev) closedExtra += change - prev
-                    } else if (id !in released && change > prev) {
-                        freedByLoan[id] = change
+                    if (id !in released && change > prev) {
+                        growthByLoan[id] = change
+                        if (!justClosed) freedByLoan[id] = change
                     }
                 }
                 if (justClosed) {
@@ -526,7 +533,7 @@ internal fun financeQueueRoad(
                 }
             }
         }
-        val freed = if (plan.growth == GoalGrowth.FREED) freedByLoan.values.sum() + closedExtra else diff
+        val freed = if (plan.growth == GoalGrowth.FREED) growthByLoan.values.sum() else diff
         val add = when (plan.growth) {
             GoalGrowth.NONE -> 0L
             GoalGrowth.FREED -> freed
@@ -642,6 +649,7 @@ internal fun financeQueueRoad(
             freed = Kop(freed),
             closed = Kop(closed),
             moves = moves,
+            growthByLoan = if (plan.monthly.containsKey(ym)) emptyMap() else growthByLoan.mapValues { Kop(it.value) },
         )
         if (plan.growth == GoalGrowth.FREED) {
             for ((id, payment) in closedNow) {

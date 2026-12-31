@@ -641,6 +641,13 @@ fun PlanChart(
                 waterfall != null -> WaterfallView(waterfall, monthStateWords(monthState))
                 else -> TimeView(plan, content, selected, onPickMonth, monthStateWords(monthState))
             }
+            if (kind == PlanChartKind.CAPITAL && words == null) {
+                capital[selected]?.let { point ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(capitalEquation(point), Modifier.fillMaxWidth().testTag("plan-capital-equation"),
+                        color = Kit.Muted, fontSize = KitType.Label.sp)
+                }
+            }
             // Экономия досрочки словами: на «Долгах» в «Деньгах» она стоит строкой под графиком.
             if (debtNote.isNotEmpty() && kind == PlanChartKind.DEBT) {
                 Spacer(Modifier.height(6.dp))
@@ -1630,3 +1637,7 @@ internal fun debtSavingText(saving: Kop?, monthsEarlier: Int?): String? {
     if (monthsEarlier == null || monthsEarlier <= 0) return "экономия " + money
     return "экономия " + money + " · на " + monthsEarlier + " мес. раньше"
 }
+
+internal fun capitalEquation(point: FinanceCapitalMonth): String =
+    "Свободно " + rubAmount(point.free) + " + накопления " + rubAmount(point.savings) +
+        " − долг " + rubAmount(point.debt) + " = " + rubAmount(point.capital)
