@@ -35,6 +35,7 @@ import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.Kit
 import com.wolfpaw.consigliere.ui.kit.KitButton
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.finance.JournalLoan
 import com.wolfpaw.consigliere.core.model.GoalGrowth
 import com.wolfpaw.consigliere.ui.kit.KitField
 import com.wolfpaw.consigliere.ui.kit.KitIcon
@@ -536,6 +537,20 @@ internal fun MonthMoneyCard(
                 KitRow("Доходы", Modifier.testTag("goals-month-income"), value = rubText(money.income) + " ₽")
                 KitRow("Обязательные платежи", Modifier.testTag("goals-month-must"), value = rubText(money.mustPay) + " ₽")
                 KitRow("После платежей", Modifier.testTag("goals-month-free"), value = rubText(money.free) + " ₽")
+                val prior = snapshot.months.firstOrNull { it.ym == month.ym.prev() }
+                if (prior != null) {
+                    val changes = prepaymentChanges(prior.journal.loans, month.journal.loans)
+                    if (changes.isNotEmpty()) {
+                        ForecastDivider()
+                        KitRow("Досрочно месяц назад", value = rubText(prior.row.flows.early) + " ₽")
+                        KitLabel("Изменения к " + monthTo(prior.ym))
+                        for (change in changes) {
+                            val sign = if (change.delta.v > 0L) "+" else ""
+                            KitRow(change.name, value = sign + rubText(change.delta) + " ₽")
+                            change.reason?.let { KitLabel(it, Modifier.padding(bottom = Kit.Space8)) }
+                        }
+                    }
+                }
                 val road = money.contributions
                 if (road != null) {
                     ForecastDivider()
@@ -548,10 +563,6 @@ internal fun MonthMoneyCard(
                                     Modifier.padding(start = Kit.Space12, bottom = Kit.Space8))
                             }
                         }
-                    }
-                    val prior = snapshot.months.firstOrNull { it.ym == month.ym.prev() }?.row?.flows?.early
-                    if (prior != null && prior != early) {
-                        KitRow("Досрочно месяц назад", value = rubText(prior) + " ₽")
                     }
                     KitLabel("Бюджет делится между досрочкой и другими целями. В досрочку также могут попасть разовые взносы и остаток месяца.",
                         Modifier.padding(bottom = Kit.Space12))
@@ -597,4 +608,23 @@ internal fun goalBudgetRows(
     val left = month.budget - early - other
     if (left.v > 0L) add("Осталось в бюджете целей" to left)
     if (left.v < 0L) add("Сверх бюджета целей" to -left)
+}
+
+internal data class PrepaymentChange(val name: String, val delta: Kop, val reason: String?)
+
+internal fun prepaymentChanges(before: List<JournalLoan>, after: List<JournalLoan>): List<PrepaymentChange> {
+    val past = before.associateBy { it.id }
+    val current = after.associateBy { it.id }
+    return (past.keys + current.keys).mapNotNull { id ->
+        val old = past[id]
+        val next = current[id]
+        val delta = (next?.early ?: Kop(0)) - (old?.early ?: Kop(0))
+        if (delta.v == 0L) return@mapNotNull null
+        val reason = when {
+            old?.closed == true -> "Погашен в прошлом месяце"
+            next?.closed == true -> "Погашение в выбранном месяце"
+            else -> null
+        }
+        PrepaymentChange(next?.name ?: requireNotNull(old).name, delta, reason)
+    }
 }

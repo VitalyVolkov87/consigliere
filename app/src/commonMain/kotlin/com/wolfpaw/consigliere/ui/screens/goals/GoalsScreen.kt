@@ -230,6 +230,7 @@ fun GoalsScreen(state: AppState) {
                         },
                         close = item.date,
                         prepayDay = profile.prepayDay,
+                        viewYm = viewYm,
                         prepayMonth = prepayMonth,
                         on = state.asOf,
                         schedule = remember(snapshot) { snapshot.loanExecution() },
@@ -682,6 +683,7 @@ private fun GoalBlock(goal: Goal, today: YearMonth, profile: Profile, onOpen: ()
 @Composable
 private fun QueueBlock(
     queue: LoanQueue,
+    viewYm: YearMonth,
     lines: List<DebtLine>,
     close: YearMonth?,
     prepayDay: Int,
@@ -731,11 +733,11 @@ private fun QueueBlock(
                 onClick = { openKey = if (open) null else line.key },
             )
             if (open) {
-                DebtDetail(line, on, schedule, onContract = onContract)
+                DebtDetail(line, on, schedule, viewYm, onContract = onContract)
             }
         }
         MoneyRow(
-            "досрочка в этом месяце",
+            "Досрочно в " + monthIn(viewYm),
             value = if (monthly.v > 0L) rubText(monthly) + " ₽" else NO_VALUE,
             tag = "goals-queue-month-" + queue.id,
         )
@@ -832,10 +834,11 @@ private fun DebtsBlock(
         // процентов убрана: числа досрочки стоят строкой, вторая полоса без подписи не нужна.
         if (gantt != null) DebtGanttChart(gantt)
         // Две задачи разведены: очередь отвечает «кому и сколько», прогноз «когда закроется».
-        KitLabel("Очередь досрочки: кому и сколько уйдёт в этом месяце.")
+        KitLabel("Досрочное погашение в " + monthIn(viewYm))
         // Деньги очереди ниже минимума банка не списаны и ждут следующий месяц: это «перенесено» (`B-478`).
-        val carriedMonth = schedule.firstOrNull { it.ym == on.ym }
-            ?.queueLeft?.values?.sumOf { it.v }?.let { Kop(it) } ?: Kop(0)
+        val shownLoans = lines.mapNotNull { it.loan?.v }.toSet()
+        val carriedMonth = schedule.firstOrNull { it.ym == viewYm }
+            ?.queueLeft?.filterKeys { it in shownLoans }?.values?.sumOf { it.v }?.let { Kop(it) } ?: Kop(0)
         if (carriedMonth.v > 0L) {
             KitRow(
                 "Перенесено на следующий месяц",
@@ -855,7 +858,7 @@ private fun DebtsBlock(
                 onClick = { openKey = if (open) null else line.key },
             )
             if (open) {
-                DebtDetail(line, on, schedule, onContract = onContract)
+                DebtDetail(line, on, schedule, viewYm, onContract = onContract)
             }
         }
         if (lines.size > 1) {
@@ -1040,6 +1043,7 @@ private fun DebtDetail(
     line: DebtLine,
     on: Date,
     schedule: List<FinanceLoanScheduleRow>,
+    viewYm: YearMonth,
     onContract: (LoanId) -> Unit,
 ) {
     Column(
@@ -1057,7 +1061,7 @@ private fun DebtDetail(
         )
         KitRow("остаток на " + dayMonth(on), value = rubText(line.debt) + "\u00A0₽")
         // Банк не принял часть суммы: деньги ждут этот кредит, а не уходят другому (`B-478`).
-        val monthNow = schedule.firstOrNull { it.ym == on.ym && it.loanId == line.loan }
+        val monthNow = schedule.firstOrNull { it.ym == viewYm && it.loanId == line.loan }
         val waiting = monthNow?.queueLeft?.get(line.loan?.v) ?: Kop(0)
         if (waiting.v > 0L) {
             KitRow(
