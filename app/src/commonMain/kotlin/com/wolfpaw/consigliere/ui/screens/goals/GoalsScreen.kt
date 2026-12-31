@@ -326,7 +326,7 @@ fun GoalsScreen(state: AppState) {
             KitRow("Капитал и прогноз", expanded = forecast, onClick = { forecast = !forecast })
         }
         if (forecast) {
-            CapitalCard(capital, nowYm)
+            CapitalCard(capital, viewYm)
             ForecastCard(capital)
         }
 
@@ -489,12 +489,10 @@ private fun GoalsEmpty(state: AppState, snapshot: FinanceSnapshot? = null) {
 @Composable
 private fun CapitalCard(series: List<FinanceCapitalMonth>, nowYm: YearMonth) {
     val point = series.firstOrNull { it.ym == nowYm }
-    val plusFrom = series.firstOrNull { it.capital.v >= 0L }?.ym
-    val lastYm = series.lastOrNull()?.ym
-    val note = point?.let { capitalNote(it.capital, plusFrom, nowYm, lastYm) }.orEmpty()
+    val note = point?.let { capitalNote(it, series) }.orEmpty()
 
     KitCard(Modifier.testTag("goals-capital")) {
-        KitLabel("Капитал")
+        KitLabel("Капитал на конец " + monthFrom(nowYm))
         if (point == null) {
             BigMoney(NO_VALUE, "goals-capital-value", "Капитал: посчитается с планом")
             KitLabel("Капитал посчитается, когда появится план.")
@@ -504,9 +502,10 @@ private fun CapitalCard(series: List<FinanceCapitalMonth>, nowYm: YearMonth) {
             value = rubRoundText(point.capital) + "\u00A0₽",
             tag = "goals-capital-value",
             // Диктор слышит полный состав с вложениями и месяцем, на экране стоит короткая строка.
-            description = "Капитал: " + rubRoundText(point.capital) + " рублей, " + note + ". " + capitalTalk(point, nowYm),
+            description = "Капитал: " + rubRoundText(point.capital) + " рублей. " + note + " " + capitalTalk(point, nowYm),
             color = if (point.capital.v >= 0L) Kit.Green else Kit.Text,
         )
+        KitLabel(note, Modifier.testTag("goals-capital-status"))
         Text(
             capitalComposition(point),
             Modifier.fillMaxWidth().testTag("goals-capital-note"),
@@ -556,19 +555,22 @@ internal fun capitalParts(point: FinanceCapitalMonth): CapitalParts {
 
 /** Тот же состав словами для диктора: вложения уже внутри свободных денег, месяц назван. */
 internal fun capitalTalk(point: FinanceCapitalMonth, nowYm: YearMonth): String {
-    val savings = if (point.savings.v > 0L) ", в том числе накопления " + rubRoundText(point.savings) + "\u00A0₽" else ""
+    val savings = if (point.savings.v > 0L) " плюс накопления " + rubRoundText(point.savings) + "\u00A0₽" else ""
     val investments = if (point.investments.v > 0L) ", в том числе вложения " + rubRoundText(point.investments) + "\u00A0₽" else ""
-    return "Свободные деньги " + rubRoundText(point.free) + "\u00A0₽" + savings + investments + " минус долги " +
+    return "Свободные деньги " + rubRoundText(point.free) + "\u00A0₽" + investments + savings + " минус долги " +
         rubRoundText(point.debt) + "\u00A0₽ на конец " + monthGen(nowYm) + "."
 }
 
-/** Подпись капитала: в плюсе с какого месяца или в минусе до какого. */
-private fun capitalNote(capital: Kop, plusFrom: YearMonth?, nowYm: YearMonth, lastYm: YearMonth?): String = when {
-    capital.v >= 0L && plusFrom != null && plusFrom <= nowYm -> "в плюсе с " + monthGen(plusFrom)
-    capital.v >= 0L -> "в плюсе"
-    plusFrom != null -> "в минусе до " + monthGen(plusFrom)
-    lastYm != null -> "в минусе до " + monthGen(lastYm) + ": за горизонтом долгов всё ещё больше, чем денег"
-    else -> "в минусе: плана на будущее нет"
+/** Подпись относится только к выбранному месяцу и его будущему. */
+internal fun capitalNote(point: FinanceCapitalMonth, series: List<FinanceCapitalMonth>): String {
+    if (point.capital.v < 0L) {
+        val next = series.firstOrNull { it.ym > point.ym && it.capital.v > 0L }
+        if (next != null) return "По плану капитал выйдет в плюс в " + monthIn(next.ym) + "."
+        return if (point.debt.v > 0L) "Долг превышает деньги и накопления." else "Свободный остаток отрицательный."
+    }
+    if (point.debt.v == 0L) return "Долга нет."
+    if (point.capital.v == 0L) return "Деньги и накопления равны долгу."
+    return "Долг ещё есть, но денег и накоплений уже больше."
 }
 
 // ---------------------------------------------------------------------------------------------
