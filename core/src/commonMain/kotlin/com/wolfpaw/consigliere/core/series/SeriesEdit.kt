@@ -176,35 +176,3 @@ fun Profile.seriesDeleteProblem(seriesId: SeriesId, today: Date): String? {
     }
     return null
 }
-
-/**
- * Предпросмотр удаления серии: что именно изменится, если её убрать.
- *
- * [nextDates] это три ближайшие затронутые даты, [occurrencesToHorizon] число вхождений от [today]
- * до [horizon] включительно, [monthChange] изменение доходов или трат месяца первого вхождения
- * со знаком: у доходной серии минус, у траты тоже минус, потому что трат станет меньше.
- */
-data class SeriesDeletePreview(
-    val seriesId: SeriesId,
-    val title: String,
-    val kind: OpKind,
-    val nextDates: List<Date>,
-    val occurrencesToHorizon: Int,
-    val monthChange: Kop,
-)
-
-/** Предпросмотр удаления серии; null значит такой серии в профиле нет. */
-fun Profile.seriesDeletePreview(seriesId: SeriesId, today: Date, horizon: Date): SeriesDeletePreview? {
-    val first = seriesFirstVersion(seriesId) ?: return null
-    val entries = seriesEntries(seriesId, today, maxOf(horizon, today))
-    val month = entries.firstOrNull()?.date?.ym
-    val change = if (month == null) 0L else entries.filter { it.date.ym == month }.sumOf { it.amount.v }
-    return SeriesDeletePreview(
-        seriesId = seriesId,
-        title = first.note.ifBlank { "Серия" },
-        kind = first.kind,
-        nextDates = entries.take(3).map { it.date },
-        occurrencesToHorizon = entries.size,
-        monthChange = Kop(-change),
-    )
-}

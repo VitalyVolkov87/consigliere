@@ -405,7 +405,7 @@ internal fun transferEditProblem(
  * Набор плиток для правки: категория не из набора встаёт первой, иначе она потерялась бы при сохранении.
  * Порядок и вид плиток общие с листом записи.
  */
-private fun categoriesFor(current: String): List<String> =
+internal fun categoriesFor(current: String): List<String> =
     if (current.isBlank() || ALL_CATEGORIES.any { it == current }) ALL_CATEGORIES
     else listOf(current) + ALL_CATEGORIES
 
@@ -435,7 +435,7 @@ private fun EditDateRow(day: Date, onClick: () -> Unit) {
 /** Счета записи: чипы, как при записи. Выбранный залит кобальтом. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun EditAccountChips(
+internal fun EditAccountChips(
     accounts: List<Account>,
     selected: AccountId?,
     tagPrefix: String,

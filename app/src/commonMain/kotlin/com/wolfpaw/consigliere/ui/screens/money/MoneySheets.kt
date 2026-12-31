@@ -1199,9 +1199,9 @@ fun OpSheet(
                 }
             }
 
-            // Повтор: месяц, квартал, полгода, год или свой шаг в днях (решение 01.12, `B-219`).
-            // С волны 129 повтор есть и у перевода: «каждый месяц часть зарплаты на другую карту».
-            // У полного погашения повтора нет: это разовое закрытие долга (`B-276`).
+            // Повтор это свойство обычной записи: тумблер «Повторять» и два вида: каждый месяц
+            // или свой шаг в днях (решение владельца 01.01.2027). У полного погашения повтора нет:
+            // это разовое закрытие долга (`B-276`).
             if (opTypeRepeatsInMode(type, fullPayoff)) {
                 OpRepeatPicker(repeatPeriod, repeatDaysText, {
                     repeatPeriod = it
@@ -1569,44 +1569,60 @@ private fun OpRepeatPicker(
     onPick: (RepeatPeriod) -> Unit,
     onDays: (String) -> Unit,
 ) {
-    OpLabel("Повтор")
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = 3
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TileGapDp.dp)) {
-            gridRows(repeatPeriods, columns).forEach { row ->
-                Row(
-                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                    horizontalArrangement = Arrangement.spacedBy(TileGapDp.dp),
-                ) {
-                    row.forEach { item ->
-                        OpChip(
-                            item.label,
-                            period == item,
-                            "op-repeat-" + item.name.lowercase(),
-                            Modifier.weight(1f),
-                            KitSheet.Repeat,
-                        ) { onPick(item) }
-                    }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
+    val on = period != RepeatPeriod.NONE
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = Kit.Touch)
+            .clickable { onPick(if (on) RepeatPeriod.NONE else RepeatPeriod.MONTH) }
+            .testTag("op-repeat-toggle"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            OpLabel("Повторять")
+            OpNote(
+                when {
+                    !on -> "Одна запись, без повтора"
+                    period == RepeatPeriod.CUSTOM -> "Раз в несколько дней"
+                    else -> "Каждый месяц в это же число"
+                },
+            )
         }
+        OpSwitch(on)
     }
-    if (period == RepeatPeriod.CUSTOM) {
-        OpLabel("Каждые сколько дней")
-        KitTextInput(
-            value = daysText,
-            onValueChange = { text -> onDays(text.trim()) },
-            modifier = Modifier.fillMaxWidth().heightIn(min = Kit.Touch).kitInputBox().testTag("op-repeat-days"),
-            textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Emphasis.sp),
-            numeric = true,
-        )
+    if (on) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TileGapDp.dp)) {
+            OpChip(
+                "Каждый месяц",
+                period == RepeatPeriod.MONTH,
+                "op-repeat-month",
+                Modifier.weight(1f),
+                KitSheet.Repeat,
+            ) { onPick(RepeatPeriod.MONTH) }
+            OpChip(
+                "Свой шаг",
+                period == RepeatPeriod.CUSTOM,
+                "op-repeat-custom",
+                Modifier.weight(1f),
+                KitSheet.Repeat,
+            ) { onPick(RepeatPeriod.CUSTOM) }
+        }
+        if (period == RepeatPeriod.CUSTOM) {
+            OpLabel("Каждые сколько дней")
+            KitTextInput(
+                value = daysText,
+                onValueChange = { text -> onDays(text.trim()) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = Kit.Touch).kitInputBox().testTag("op-repeat-days"),
+                textStyle = TextStyle(color = Kit.Text, fontSize = KitType.Emphasis.sp),
+                numeric = true,
+            )
+        }
     }
 }
 
 /** Переключатель строки настройки: дорожка 40 на 22 dp и бегунок 18 dp, состояние видно по цвету. */
 @Composable
-private fun OpSwitch(on: Boolean) {
+internal fun OpSwitch(on: Boolean) {
     Row(
         Modifier
             .size(width = 40.dp, height = 22.dp)
