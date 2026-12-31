@@ -140,7 +140,8 @@ fun GoalsScreen(state: AppState) {
     val viewYm = snapshot.months.firstOrNull { it.ym == pickedMonth }?.ym ?: nowYm
     val prepayMonth = remember(snapshot, viewYm) { prepayByLoan(snapshot, viewYm) }
     val capital = remember(snapshot) { snapshot.capital }
-    val debts = remember(snapshot, profile, state.asOf) { debtLines(snapshot, profile, state.asOf) }
+    val todayDebts = remember(snapshot, profile, state.asOf) { debtLines(snapshot, profile, state.asOf) }
+    val debts = remember(todayDebts, snapshot, viewYm) { debtPaymentsFor(todayDebts, snapshot, viewYm) }
     val cushion = remember(snapshot, profile) { cushionOf(snapshot, profile) }
     val cushionGoal = remember(profile.goals) { profile.goals.any { it.name.startsWith(CUSHION_NAME, ignoreCase = true) } }
     // В ленте только активные цели из goalOrder (схема 59), в порядке распределения денег.
@@ -706,6 +707,7 @@ private fun QueueBlock(
         talk = "Цель «" + queue.name + "»: состав и порядок кредитов",
     ) {
         BlockHead(queue.name, KitIcon.CARD_CREDIT, onOpen)
+        KitLabel("Долг на " + dayMonth(on))
         Text(
             rubText(total) + " ₽",
             Modifier
@@ -792,6 +794,7 @@ private fun DebtsBlock(
         talk = title + ", открыть досрочку и порядок долгов",
     ) {
         BlockHead(title, KitIcon.CARD_CREDIT, onOpen)
+        KitLabel("Долг на " + dayMonth(on))
         Text(
             rubText(total) + "\u00A0₽",
             Modifier
@@ -1056,12 +1059,15 @@ private fun DebtDetail(
     ) {
         KitRow("ставка", value = rateText(line.rate))
         KitRow(
-            if (line.loan != null) "платёж" else "минимальный платёж",
+            if (line.loan != null) "Платёж в " + monthIn(viewYm) else "минимальный платёж",
             value = if (line.loan != null || line.payment.v > 0L) rubText(line.payment) + "\u00A0₽ за месяц" else "по условиям карты",
         )
         KitRow("остаток на " + dayMonth(on), value = rubText(line.debt) + "\u00A0₽")
         // Банк не принял часть суммы: деньги ждут этот кредит, а не уходят другому (`B-478`).
         val monthNow = schedule.firstOrNull { it.ym == viewYm && it.loanId == line.loan }
+        if (monthNow != null) {
+            KitRow("Долг на конец " + monthFrom(viewYm), value = rubText(monthNow.closing) + " ₽")
+        }
         val waiting = monthNow?.queueLeft?.get(line.loan?.v) ?: Kop(0)
         if (waiting.v > 0L) {
             KitRow(
@@ -1391,6 +1397,23 @@ internal fun debtLines(snapshot: FinanceSnapshot, profile: Profile?, on: Date): 
     return loans
         .filter { it.debt.v > 0L || (it.from.v > 0L && it.closeAt != null && it.closeAt >= now) }
         .sortedBy { it.rank }
+}
+
+/** Остаток на сегодня не меняется при перелистывании. Оба платежа относятся к выбранному месяцу. */
+internal fun debtPaymentsFor(lines: List<DebtLine>, snapshot: FinanceSnapshot, ym: YearMonth): List<DebtLine> {
+    val month = snapshot.months.firstOrNull { it.ym == ym } ?: return lines
+    val payments = month.journal.loans.associateBy { it.id }
+    return lines.map { line ->
+        val id = line.loan ?: return@map line
+        val row = payments[id]
+        val payment = row?.payment ?: Kop(0)
+        val note = when {
+            line.closeAt != null && line.closeAt < ym -> "Кредит уже погашен по плану"
+            payment.v == 0L -> "В " + monthIn(ym) + " нет платежа по графику"
+            else -> "Платёж в " + monthIn(ym) + " · " + rubText(payment) + " ₽"
+        }
+        line.copy(payment = payment, monthly = row?.early ?: Kop(0), note = note)
+    }
 }
 
 /** Досрочка кредита [id] за месяц [ym] из графика снимка: второго расчёта нет. */
