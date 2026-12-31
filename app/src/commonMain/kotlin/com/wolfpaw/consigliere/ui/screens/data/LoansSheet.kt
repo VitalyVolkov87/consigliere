@@ -49,7 +49,8 @@ import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.core.model.loansInDisplayOrder
 import com.wolfpaw.consigliere.core.model.withLoanChange
 import com.wolfpaw.consigliere.core.model.LoanTerms
-import com.wolfpaw.consigliere.core.model.OneOffKind
+import com.wolfpaw.consigliere.core.model.DisplayList
+import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.LoanView
 import com.wolfpaw.consigliere.core.model.PaymentKind
 import com.wolfpaw.consigliere.core.model.PrepayEffect
@@ -103,7 +104,7 @@ fun LoansSheet(state: AppState, onClose: () -> Unit, openId: String? = null) {
             prepayLinks = if (current == null) {
                 0
             } else {
-                profile.oneOffs.count { it.kind == OneOffKind.PREPAY && it.loan == current.id }
+                profile.oneOffs.count { it.loan == current.id }
             },
             onClose = {
                 if (openId != null) onClose() else {
@@ -1102,16 +1103,14 @@ private fun LoanForm(
                     }
                     if (prepayLinks > 0) {
                         KitLabel(
-                            "Кредит нельзя удалить: по нему запланировано разовых досрочек: " + prepayLinks +
-                                ". Сначала удалите их в разделе разовых операций.",
+                            "С договором связаны разовые операции (" + prepayLinks +
+                                "). Сначала проверьте их в ленте «Деньги».",
                             color = Kit.Warn,
                         )
-                    }
-                    EditButton("Удалить кредит", "loan-delete", Modifier.fillMaxWidth(), danger = true) {
-                        if (prepayLinks > 0) {
-                            error = "Кредит нельзя удалить: по нему запланировано разовых досрочек: " +
-                                prepayLinks + ". Сначала удалите их в разделе разовых операций."
-                        } else {
+                        val linked = profile.oneOffs.filter { it.loan == old?.id }.sortedBy { it.date }
+                        linked.take(3).forEach { KitLabel(dateText(it.date) + " · " + it.title.ifBlank { "Досрочное погашение" }) }
+                    } else {
+                        EditButton("Удалить кредит", "loan-delete", Modifier.fillMaxWidth(), danger = true) {
                             askDelete = true
                         }
                     }
@@ -1120,11 +1119,20 @@ private fun LoanForm(
         }
 
         if (askDelete) {
+            val groups = profile.loanQueues.filter { queue -> old != null && old.id in queue.loans }
+            val effects = buildString {
+                append("Договор и его график будут удалены. Для погашенного кредита лучше записать полное погашение.")
+                if (groups.isNotEmpty()) {
+                    append(" Договор исчезнет из групп: ")
+                    append(groups.joinToString { "«" + it.name + "»" })
+                    append(". Остальные кредиты сохранят порядок.")
+                    if (groups.any { it.loans.size == 1 }) append(" Пустые группы исчезнут из очереди целей.")
+                }
+            }
             KitConfirm(
                 tag = "loan-delete-dialog",
                 title = "Удалить кредит «" + (name.trim().ifBlank { old?.name ?: "Кредит" }) + "»?",
-                sub = "Платежи по нему уйдут из плана: деньги на жизнь станут больше на " +
-                    rubText(old?.let { loanPaymentNow(it, state.asOf) } ?: Kop(0)) + "\u00A0₽ в месяц.",
+                sub = effects,
                 confirmTag = "loan-delete-confirm",
                 cancelTag = "loan-delete-cancel",
                 onCancel = { askDelete = false },
@@ -1132,7 +1140,7 @@ private fun LoanForm(
                     val id = old?.id
                     askDelete = false
                     if (id != null) {
-                        val outcome = state.edit { p -> p.copy(loans = p.loans.filterNot { it.id == id }) }
+                        val outcome = state.edit { p -> p.withoutLoan(id) }
                         if (outcome is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = outcome.message else onClose()
                     }
                 },
@@ -1345,4 +1353,20 @@ private fun LoanField(
 @Composable
 private fun LoanChip(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
     KitChip(text = text, selected = selected, tag = tag, talk = "Счёт списания " + text, onClick = onClick)
+}
+
+/** При выключенных взносах движок не проверяет состав очередей. Удаляем ссылки сразу. */
+internal fun Profile.withoutLoan(id: LoanId): Profile {
+    require(loans.any { it.id == id } && oneOffs.none { it.loan == id })
+    val emptySteps = loanQueues.filter { id in it.loans && it.loans.all { member -> member == id } }
+        .map { "queue:" + it.id }.toSet()
+    return copy(
+        loans = loans.filterNot { it.id == id },
+        loanQueues = loanQueues.map { if (id in it.loans) it.copy(loans = it.loans.filterNot { member -> member == id }) else it },
+        goalOrder = goalOrder.filterNot { it in emptySteps },
+        prepayOrder = prepayOrder.filterNot { it == id },
+        displayOrder = displayOrder.mapValues { (key, values) ->
+            if (key == DisplayList.LOANS) values.filterNot { it == id.v } else values
+        },
+    )
 }
