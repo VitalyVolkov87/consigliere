@@ -300,7 +300,8 @@ private fun GoalForm(
     var askDelete by remember(key) { mutableStateOf(false) }
 
     val need = parseRubText(needText) ?: Kop(0)
-    val saved = parseRubSumText(savedText) ?: Kop(0)
+    val opening = parseRubSumText(savedText) ?: Kop(0)
+    val saved = if (goal == null) opening else goal.savedAfterOpening(opening)
     val until = parseMonthText(untilText)
     val free = profile.accountsInDisplayOrder().filter { it.canPayBills() }
     val invalidSource = accountId != null && free.none { it.id == accountId }
@@ -308,7 +309,11 @@ private fun GoalForm(
     fun build(): Goal? {
         val title = name.trim()
         val target = parseRubText(needText) ?: Kop(0)
-        val alreadyHave = parseRubSumText(savedText) ?: Kop(0)
+        val alreadyHave = opening
+        val total = saved ?: run {
+            error = "Проверьте начальную сумму и снятия в журнале цели."
+            return null
+        }
         val month = parseMonthText(untilText)
         val day = dayText.trim().toIntOrNull()
         val fromDate = if (fromText.isBlank()) null else parseDateText(fromText)
@@ -361,7 +366,7 @@ private fun GoalForm(
             return null
         }
         // Срок по дороге считает снимок: новая цель получает остаток суммы на цели после верхних ступеней.
-        val forecast = snapshot?.let { financeGoalForecast(it, need = target, saved = alreadyHave, from = now) }
+        val forecast = snapshot?.let { financeGoalForecast(it, need = target, saved = total, from = now) }
         val finish = month ?: forecast?.finish
         if (finish == null) {
             error = if (forecast == null) {
@@ -421,12 +426,15 @@ private fun GoalForm(
                 )
                 if (pricesLine.isNotEmpty()) KitLabel(pricesLine, Modifier.testTag("goal-prices-preview"))
             }
-            Field("Уже есть, ₽", savedText, "goal-saved", "Уже есть, сколько уже отложено") { savedText = it }
-            if (goal != null && goal.ops.isNotEmpty()) {
-                EditNote(
-                    "Здесь сумма на день заведения цели. Взносы из журнала прибавляются отдельно: " +
-                        rubText(Kop(goal.ops.sumOf { it.amount.v })) + "\u00A0₽, их вводить сюда не надо.",
-                )
+            val hasJournal = goal != null && goal.ops.isNotEmpty()
+            val label = if (hasJournal) "Начальная сумма, ₽" else "Уже есть, ₽"
+            Field(label, savedText, "goal-saved", label) { savedText = it }
+            if (hasJournal) {
+                if (saved == null) {
+                    EditHint("Проверьте начальную сумму. После каждого снятия остаток должен быть не меньше нуля.")
+                } else {
+                    MoneyRow("С учётом журнала", rubText(saved) + " ₽", tag = "goal-total-preview")
+                }
             }
             EditNote("Взнос идёт из суммы на цели по порядку ленты: отдельного взноса у цели нет.")
 
@@ -477,7 +485,7 @@ private fun GoalForm(
                 GoalOpsHistory(state, goal, profile.accounts)
             }
 
-            GoalPreview(snapshot = snapshot, need = need, saved = saved, until = until, now = now)
+            if (saved != null) GoalPreview(snapshot = snapshot, need = need, saved = saved, until = until, now = now)
 
             error?.let { text ->
                 Text(
@@ -499,7 +507,7 @@ private fun GoalForm(
                                 p.copy(goals = p.goals + built)
                                     .withGoalInFeed("goal:" + built.id.v, true)
                             } else {
-                                p.copy(goals = p.goals.map { if (it.id == built.id) built else it })
+                                p.copy(goals = p.goals.map { if (it.id == built.id) built.withCurrentJournal(it) else it })
                             }
                         }
                         if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) error = result.message else onClose()
@@ -727,7 +735,10 @@ private fun GoalOpsHistory(state: AppState, goal: Goal, accounts: List<Account>)
                 val op = GoalOp(date = state.asOf, amount = signed, account = accountId)
                 val result = state.edit { p ->
                     p.copy(
-                        goals = p.goals.map { g -> if (g.id == goal.id) g.copy(ops = g.ops + op) else g },
+                        goals = p.goals.map { g -> if (g.id == goal.id) {
+                            require(g.ops == goal.ops)
+                            g.copy(ops = g.ops + op)
+                        } else g },
                     )
                 }
                 if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) hint = result.message else amountText = ""
@@ -750,7 +761,10 @@ private fun GoalOpsHistory(state: AppState, goal: Goal, accounts: List<Account>)
                 onCancel = { askDelete = false },
                 onConfirm = {
                     val result = state.edit { p ->
-                        p.copy(goals = p.goals.map { g -> if (g.id == goal.id) g.copy(ops = g.ops.dropLast(1)) else g })
+                        p.copy(goals = p.goals.map { g -> if (g.id == goal.id) {
+                            require(g.ops == goal.ops)
+                            g.copy(ops = g.ops.dropLast(1))
+                        } else g })
                     }
                     if (result is com.wolfpaw.consigliere.data.SaveOutcome.Failed) hint = result.message
                     askDelete = false
@@ -832,6 +846,23 @@ private fun nextGoalId(goals: List<Goal>): GoalId {
 }
 
 /** Значение «уже есть» для поля правки: сумма на день заведения, без журнала взносов. */
+/** Остаток после каждой записи должен помещаться в копейки и оставаться неотрицательным. */
+internal fun Goal.savedAfterOpening(opening: Kop): Kop? {
+    var balance = opening.v
+    if (balance < 0L) return null
+    for (op in ops) {
+        if (op.amount.v < -balance || op.amount.v > Long.MAX_VALUE - balance) return null
+        balance += op.amount.v
+    }
+    return Kop(balance)
+}
+
+/** Взносы сохраняются сразу, пока остальные поля формы ещё редактируются. */
+internal fun Goal.withCurrentJournal(current: Goal): Goal {
+    require(id == current.id && current.savedAfterOpening(saved) != null)
+    return copy(ops = current.ops)
+}
+
 private fun goalAlreadyText(goal: Goal, now: YearMonth): String {
     val already = goal.saved
     return if (already.v > 0L) rubText(already) else ""

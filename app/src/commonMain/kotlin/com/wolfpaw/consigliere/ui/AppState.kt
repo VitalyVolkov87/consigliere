@@ -771,6 +771,7 @@ class AppState(
                 val previous = bookFor(p).full
                 val proposed = previewPlan(next)
                 if (!proposed.blocked) {
+                    next.goalSourceProblem(proposed, p, previous, asOf)?.let { return rejectEdit(it) }
                     next.loanSourceProblem(proposed, p, previous, asOf)?.let { return rejectEdit(it) }
                 }
                 if (!previous.blocked && !proposed.blocked && proposed.months.size < previous.months.size) {

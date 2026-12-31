@@ -147,7 +147,7 @@ fun GoalsScreen(state: AppState) {
     val road = remember(profile, debts, cushionGoal) { roadItems(profile, debts, cushionGoal) }
 
     var goalsSheet by remember { mutableStateOf(false) }
-    var goalToOpen by remember { mutableStateOf<Goal?>(null) }
+    var goalToOpen by remember { mutableStateOf<com.wolfpaw.consigliere.core.model.GoalId?>(null) }
     var cushionSheet by remember { mutableStateOf(false) }
     var savingsSheet by remember { mutableStateOf(false) }
     var orderSheet by remember { mutableStateOf(false) }
@@ -160,7 +160,7 @@ fun GoalsScreen(state: AppState) {
     var debtsSheet by remember { mutableStateOf(false) }
 
     val openGoal: (Goal?) -> Unit = { goal ->
-        goalToOpen = goal
+        goalToOpen = goal?.id
         goalsSheet = true
     }
 
@@ -338,7 +338,7 @@ fun GoalsScreen(state: AppState) {
             goalsSheet = false
             goalToOpen = null
         },
-        openGoal = goalToOpen,
+        openGoal = profile.goals.firstOrNull { it.id == goalToOpen },
         addNew = goalToOpen == null,
     )
     if (cushionSheet) com.wolfpaw.consigliere.ui.screens.data.CushionSheet(state) { cushionSheet = false }

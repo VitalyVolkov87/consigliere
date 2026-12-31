@@ -8,6 +8,7 @@ import com.wolfpaw.consigliere.core.model.Bill
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.rateFor
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
+import com.wolfpaw.consigliere.core.model.GoalId
 import com.wolfpaw.consigliere.core.model.LoanId
 import com.wolfpaw.consigliere.ui.screens.money.dateText
 
@@ -125,6 +126,10 @@ internal fun accountChangeProblem(old: Profile, next: Profile, today: Date): Str
     return null
 }
 
+internal fun Account.canPayOn(day: Date): Boolean =
+    openedOn?.let { it > day } != true && kind != Account.Kind.CREDIT_CARD &&
+        !savingsOn(day) && Currencies.code(currencyOn(day)) == "RUB"
+
 private data class LoanConflict(val loan: LoanId, val account: AccountId, val day: Date)
 
 private fun Profile.loanConflicts(plan: FinanceSnapshot, today: Date): Set<LoanConflict> {
@@ -136,8 +141,7 @@ private fun Profile.loanConflicts(plan: FinanceSnapshot, today: Date): Set<LoanC
             val source = byId[sources[row.loanId]] ?: continue
             fun checkDay(day: Date) {
                 if (day < today) return
-                if (source.openedOn?.let { it > day } == true || source.kind == Account.Kind.CREDIT_CARD ||
-                    source.savingsOn(day) || Currencies.code(source.currencyOn(day)) != "RUB") {
+                if (!source.canPayOn(day)) {
                     add(LoanConflict(row.loanId, source.id, day))
                 }
             }
@@ -155,5 +159,35 @@ internal fun Profile.loanSourceProblem(plan: FinanceSnapshot, old: Profile, prev
     val loan = loans.first { it.id == issue.loan }
     val account = accounts.first { it.id == issue.account }
     return "Кредит «" + loan.name + "». Для платежа " + dateText(issue.day) +
+        " счёт «" + account.name + "» недоступен. Выберите обычный рублёвый счёт, открытый к этой дате."
+}
+
+private data class GoalConflict(val goal: GoalId, val account: AccountId, val day: Date)
+
+private fun Profile.goalConflicts(plan: FinanceSnapshot, today: Date): Set<GoalConflict> {
+    if (goals.isEmpty() || plan.goalRoad.months.isEmpty()) return emptySet()
+    val byStep = goals.associateBy { "goal:" + it.id.v }
+    val byId = accounts.associateBy { it.id }
+    return buildSet {
+        for (month in plan.goalRoad.months) {
+            if (month.ym < today.ym) continue
+            for (move in month.moves) {
+                if (move.amount.v <= 0L) continue
+                val goal = byStep[move.step] ?: continue
+                val source = byId[goal.account] ?: continue
+                val day = month.ym.day(goal.day)
+                if (day >= today && !source.canPayOn(day)) add(GoalConflict(goal.id, source.id, day))
+            }
+        }
+    }
+}
+
+internal fun Profile.goalSourceProblem(plan: FinanceSnapshot, old: Profile, previous: FinanceSnapshot, today: Date): String? {
+    val conflicts = goalConflicts(plan, today)
+    if (conflicts.isEmpty()) return null
+    val issue = (conflicts - old.goalConflicts(previous, today)).minByOrNull { it.day } ?: return null
+    val goal = goals.first { it.id == issue.goal }
+    val account = accounts.first { it.id == issue.account }
+    return "Цель «" + goal.name + "». Для взноса " + dateText(issue.day) +
         " счёт «" + account.name + "» недоступен. Выберите обычный рублёвый счёт, открытый к этой дате."
 }
