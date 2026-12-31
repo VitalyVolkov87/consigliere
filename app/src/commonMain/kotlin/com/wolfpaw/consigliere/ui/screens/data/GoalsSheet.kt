@@ -35,6 +35,7 @@ import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.finance.financeCushionFree
 import com.wolfpaw.consigliere.core.finance.financeGoalForecast
+import com.wolfpaw.consigliere.core.finance.firstGoalMonth
 import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.core.model.AccountId
 import com.wolfpaw.consigliere.core.model.accountsInDisplayOrder
@@ -304,6 +305,10 @@ private fun GoalForm(
     val saved = if (goal == null) opening else goal.savedAfterOpening(opening)
     val until = parseMonthText(untilText)
     val free = profile.accountsInDisplayOrder().filter { it.canPayBills() }
+    val step = goal?.let { "goal:" + it.id.v }?.takeIf { it in profile.goalOrderOn() }
+    val start = parseDateText(fromText)
+    val first = start?.let { firstGoalMonth(it, dayText.toIntOrNull() ?: DEFAULT_DAY) }
+    val forecastFrom = maxOf(now, first ?: now)
     val invalidSource = accountId != null && free.none { it.id == accountId }
 
     fun build(): Goal? {
@@ -366,7 +371,7 @@ private fun GoalForm(
             return null
         }
         // Срок по дороге считает снимок: новая цель получает остаток суммы на цели после верхних ступеней.
-        val forecast = snapshot?.let { financeGoalForecast(it, need = target, saved = total, from = now) }
+        val forecast = snapshot?.let { financeGoalForecast(it, need = target, saved = total, from = forecastFrom, step = step) }
         val finish = month ?: forecast?.finish
         if (finish == null) {
             error = if (forecast == null) {
@@ -377,7 +382,7 @@ private fun GoalForm(
             return null
         }
 
-        if (fromDate != null && fromDate.ym > finish) {
+        if (first != null && first > finish) {
             error = "Первый взнос позже срока цели. Измените дату начала или месяц окончания."
             return null
         }
@@ -444,7 +449,7 @@ private fun GoalForm(
                 "goal-from",
                 "Дата начала цели, например 01.06.2027",
             ) { fromText = it }
-            EditNote("Пусто значит цель действует с начала плана. С даты начала цель получает взносы и стоит на дороге.")
+            EditNote("Если день взноса уже прошёл к началу цели, первый взнос будет в следующем месяце.")
 
             Field(
                 "Месяц окончания",
@@ -485,7 +490,9 @@ private fun GoalForm(
                 GoalOpsHistory(state, goal, profile.accounts)
             }
 
-            if (saved != null) GoalPreview(snapshot = snapshot, need = need, saved = saved, until = until, now = now)
+            if (saved != null && (fromText.isBlank() || start != null) && dayText.toIntOrNull() in 1..31) {
+                GoalPreview(snapshot, need, saved, until, now, forecastFrom, step)
+            }
 
             error?.let { text ->
                 Text(
@@ -553,6 +560,8 @@ private fun GoalPreview(
     saved: Kop,
     until: YearMonth?,
     now: YearMonth,
+    forecastFrom: YearMonth,
+    step: String?,
 ) {
     Column(
         Modifier.fillMaxWidth().testTag("goal-preview"),
@@ -568,7 +577,7 @@ private fun GoalPreview(
             return@Column
         }
         // Прогноз берётся у дороги снимка: новая цель встаёт в конец ленты и получает остаток.
-        val forecast = snapshot?.let { financeGoalForecast(it, need = need, saved = saved, until = until, from = now) }
+        val forecast = snapshot?.let { financeGoalForecast(it, need = need, saved = saved, until = until, from = forecastFrom, step = step) }
         if (forecast == null) {
             EditNote("Расчёт неполный: прогноз по дороге не посчитать.")
             if (until != null && monthsUntil(now, until) <= 0) {
@@ -581,7 +590,7 @@ private fun GoalPreview(
             EditNote("По текущему порядку ленты сумма не наберётся: поднимите сумму на цели в карточке «План взносов».")
         } else {
             Text(
-                "Если цель в конце ленты: наберётся к " + monthName(finish.m) + " " + finish.y,
+                (if (step == null) "В конце очереди" else "На текущем месте") + " · " + monthName(finish.m) + " " + finish.y,
                 Modifier.testTag("goal-preview-finish"),
                 color = Kit.Accent,
                 fontSize = KitType.Body.sp,

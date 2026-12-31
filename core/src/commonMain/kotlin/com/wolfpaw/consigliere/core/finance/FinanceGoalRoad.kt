@@ -414,7 +414,7 @@ internal fun financeQueuePlan(profile: Profile, asOf: Date, window: FinanceWindo
                     saved = goal.savedTotal(),
                     day = goal.day,
                     account = account.v,
-                    from = goal.from?.ym,
+                    from = goal.from?.let { firstGoalMonth(it, goal.day) },
                 )
                 order += key
             }
@@ -810,19 +810,34 @@ data class FinanceGoalForecast(
     val atUntil: Kop?,
 )
 
+/** Первое плановое списание не может предшествовать дате начала цели. */
+fun firstGoalMonth(start: Date, day: Int): YearMonth =
+    if (start.ym.day(day.coerceIn(1, 31)) < start) start.ym.next() else start.ym
+
 fun financeGoalForecast(
     snapshot: FinanceSnapshot,
     need: Kop,
     saved: Kop,
     until: YearMonth? = null,
     from: YearMonth = snapshot.asOf.ym,
+    step: String? = null,
 ): FinanceGoalForecast? {
     if (snapshot.blocked) return null
     val left = (need.v - saved.v).coerceAtLeast(0L)
     if (left <= 0L) return FinanceGoalForecast(0, from, until?.let { Kop(minOf(saved.v, need.v)) })
     val road = snapshot.goalRoad.months
     val items: List<Pair<YearMonth, Kop>> = if (road.isNotEmpty()) {
-        road.filter { it.ym >= from }.map { it.ym to it.left }
+        // При правке доступны деньги самой цели и всех ступеней ниже неё.
+        val steps = snapshot.goalRoad.steps
+        val index = if (step == null) -1 else steps.indexOfFirst { it.key == step }
+        val earlier = if (index < 0) null else steps.take(index).map { it.key }.toSet()
+        road.filter { it.ym >= from }.map { month ->
+            val room = if (earlier == null) month.left else {
+                val taken = month.moves.sumOf { if (it.step in earlier) it.amount.v else 0L }
+                Kop((month.budget.v - taken).coerceAtLeast(0L))
+            }
+            month.ym to room
+        }
     } else {
         snapshot.months.filter { it.ym >= from }.map { m ->
             val money = financeMonthMoney(snapshot, m.ym)
@@ -831,7 +846,7 @@ fun financeGoalForecast(
     }
     var acc = 0L
     var finish: YearMonth? = null
-    var atUntil: Kop? = null
+    var atUntil: Kop? = until?.let { saved }
     var monthCount = 0
     for ((ym, room) in items) {
         if (finish == null) {
@@ -839,8 +854,7 @@ fun financeGoalForecast(
             monthCount++
             if (acc >= left) finish = ym
         }
-        if (until != null && ym == until) atUntil = Kop(saved.v + acc)
+        if (until != null && ym <= until) atUntil = Kop(saved.v + acc)
     }
-    if (until != null && atUntil == null) atUntil = Kop(saved.v + acc)
     return FinanceGoalForecast(monthCount, finish, atUntil)
 }
