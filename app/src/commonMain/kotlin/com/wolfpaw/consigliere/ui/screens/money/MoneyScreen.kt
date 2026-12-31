@@ -154,7 +154,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     }
     // Выбор периода, раскрытые дни, прокрутка и отмена живут в состоянии: правка профиля
     // пересчитывает план, экран на миг уходит с композиции, и место человека не должно теряться.
-    val sel: Int? = state.moneyPart?.takeIf { it in now.parts.indices }
+    val sel: Int? = state.moneyPart?.takeIf { it in now.parts.indices && now.hasBudgetPeriods() }
     fun pickPart(value: Int?) { state.moneyPart = value }
     var opOpen by remember { mutableStateOf(false) }
     // Перед первой записью профиль получает счёт «Наличные»: «Без счёта» больше нет.
@@ -1001,6 +1001,24 @@ internal fun BudgetSlice.resultLabel(closed: Boolean): String = when {
     else -> "Останется в бюджете"
 }
 
+internal fun MoneyView.hasBudgetPeriods(): Boolean {
+    val part = parts.singleOrNull() ?: return parts.isNotEmpty()
+    return part.start != ym.first || part.end != ym.last ||
+        budgetSlice(0).copy(selection = null) != budgetSlice(null)
+}
+
+internal data class BudgetHeadline(val label: String, val amount: Kop, val hint: String)
+
+internal fun BudgetSlice.headline(closed: Boolean, period: String): BudgetHeadline {
+    val label = when {
+        balance.v < 0L -> resultLabel(closed)
+        closed -> if (balance.v == 0L) "Остаток бюджета" else "Экономия на покупках"
+        else -> "Остаток бюджета на покупки"
+    }
+    val hint = if (budget == balance) period else period + " · бюджет " + rubAmount(budget)
+    return BudgetHeadline(label, balance, hint)
+}
+
 @Composable
 private fun LifeCard(
     now: MoneyView,
@@ -1015,27 +1033,11 @@ private fun LifeCard(
     val slice = now.budgetSlice(sel)
     val today = now.today.ym == now.ym
     val target = if (slice.selection == null) ExplainTarget.MONTH else ExplainTarget.PART
-    val current = today && spendable != null
     val close = now.isPast || slice.selection?.let { now.closed(it) } == true
-    val headline = when {
-        current -> "Можно потратить сегодня"
-        now.isPast -> "Остаток на конец месяца"
-        else -> "На счетах к концу месяца"
-    }
-    val shownValue = if (today && spendable != null) {
-        if (spendable.isBorrowing) spendable.amount else spendable.totalForPurchases
-    } else now.journalClose ?: now.month.moneyEnd
-    val hint = when {
-        !today || spendable == null -> "После поступлений и всех расходов"
-        spendable.isBorrowing -> "Собственные деньги · без кредита"
-        spendable.byCard.v > 0L -> "Свои " + rubAmount(spendable.amount) + " · с карты " + rubAmount(spendable.byCard)
-        spendable.shortfall.v > 0L -> "Нехватка на платежи до " + dayMonth(spendable.until)
-        spendable.amount.v == 0L && now.monthLeft.v < 0 -> "Покупки в плане превышают бюджет месяца"
-        spendable.amount.v == 0L && spendable.planLeft.v == 0L -> "Бюджет на этот период уже занят"
-        spendable.horizon == SpendableHorizon.PERIOD_END -> "С учётом платежей до конца периода"
-        else -> "С учётом платежей до " + dayMonth(spendable.until)
-    }
-    val info = if (current) ExplainTarget.BOTH else ExplainTarget.MONTH
+    val period = slice.selection?.let { now.parts[it] }
+    val range = if (period == null) "Весь месяц" else dayRange(period.start, period.end)
+    val (headline, shownValue, hint) = slice.headline(close, range)
+    val info = target
     val background = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Kit.PeriodBg, Kit.PeriodEnd, Kit.Cobalt))
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Kit.RadiusBig))
@@ -1061,40 +1063,49 @@ private fun LifeCard(
                 }
                 BudgetNumber(if (shownValue.v % 100L == 0L) rubAmountRound(shownValue) else rubAmount(shownValue), if (shownValue.v < 0L) Kit.CurrentPeriodDanger else Kit.PeriodText,
                     36f, 50, FontWeight.Bold)
-                KitText(hint, color = if (current && spendable?.shortfall?.v?.let { it > 0L } == true)
-                    Kit.CurrentPeriodDanger else Kit.PeriodMuted, size = KitType.Label)
+                KitText(hint, if (now.hasBudgetPeriods()) Modifier else Modifier.tourTarget("now-month-bar"),
+                    color = Kit.PeriodMuted, size = KitType.Label)
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = Kit.Space16, vertical = Kit.Space12),
             verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
-            BudgetTabs(now, slice.selection, onPickPeriod)
+            if (now.hasBudgetPeriods()) BudgetTabs(now, slice.selection, onPickPeriod)
             Column(Modifier.fillMaxWidth().testTag(if (slice.selection == null) "now-month-column" else "now-part-column")
                 .accessibleClick({ onExplain(target) }, "Расчёт бюджета. " + slice.resultLabel(close) + " " + rubAmount(slice.balance)),
                 verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
                 val untouched = slice.paid.v == 0L && slice.planned.v == 0L && slice.balance == slice.budget
                 val deficit = slice.balance.v < 0L
-                val remaining = if (deficit) Kit.Danger else Kit.Green
-                if (untouched && !close && !deficit) {
-                    if (shownValue != slice.budget || !current) {
-                        BudgetLine("Бюджет на покупки", slice.budget, Kit.Green, total = true)
-                    }
-                    if (slice.budget.v > 0L) BudgetMeter(slice)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Kit.Space8)) {
-                        KitIconView(KitIcon.INFO, Kit.Muted, 17.dp)
-                        KitText(if (slice.budget.v > 0L) "Расходов по бюджету пока нет" else "Бюджет на покупки равен нулю",
-                            Modifier.weight(1f), color = Kit.Muted, size = KitType.Label)
-                        KitIconView(KitIcon.RIGHT, Kit.Muted, 16.dp)
-                    }
-                } else {
-                    BudgetLine("Бюджет на покупки", slice.budget, Kit.Text)
+                if (!untouched || deficit) {
                     if (slice.budget.v > 0L) BudgetMeter(slice)
                     if (slice.paid.v != 0L) BudgetLine(if (slice.paid.v > 0L) "Уже потрачено" else "Возвраты сверх трат",
                         if (slice.paid.v > 0L) slice.paid else -slice.paid, Kit.Accent, marker = true)
                     if (slice.planned.v != 0L) BudgetLine("Ещё запланировано", slice.planned, Kit.Violet, marker = true)
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
-                    BudgetLine(slice.resultLabel(close), if (deficit) -slice.balance else slice.balance,
-                        remaining, marker = true, total = true)
+                } else {
+                    KitLabel(if (slice.budget.v > 0L) "Расходов по бюджету пока нет" else "Бюджет на покупки равен нулю")
+                }
+            }
+            if (today && spendable != null) {
+                val available = if (spendable.isBorrowing) spendable.amount else spendable.totalForPurchases
+                val note = when {
+                    spendable.shortfall.v > 0L -> "Нехватка на платежи до " + dayMonth(spendable.until)
+                    spendable.isBorrowing -> "Собственные деньги · без кредита"
+                    spendable.byCard.v > 0L -> "Свои " + rubAmount(spendable.amount) + " · с карты " + rubAmount(spendable.byCard)
+                    available.v == 0L && now.monthLeft.v < 0L -> "Покупки в плане превышают бюджет месяца"
+                    available.v == 0L && spendable.planLeft.v == 0L -> "Бюджет на этот период уже занят"
+                    spendable.horizon == SpendableHorizon.PERIOD_END -> "С учётом платежей до конца периода"
+                    else -> "С учётом платежей до " + dayMonth(spendable.until)
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
+                Column(Modifier.fillMaxWidth().heightIn(min = Kit.Touch).testTag("now-available-today")
+                    .accessibleClick({ onExplain(ExplainTarget.BOTH) }, "Можно потратить сегодня " + rubAmount(available) + ". " + note),
+                    verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+                    if (available == slice.balance && available.v > 0L && slice.selection == null &&
+                        spendable.shortfall.v == 0L && spendable.byCard.v == 0L && !spendable.isBorrowing) {
+                        KitText("Сегодня доступен весь остаток", color = Kit.Green, size = KitType.Label, weight = FontWeight.SemiBold)
+                    } else {
+                        BudgetLine("Можно потратить сегодня", available, Kit.Green, total = true)
+                    }
+                    KitLabel(note, color = if (spendable.shortfall.v > 0L) Kit.Warn else Kit.Muted)
                 }
             }
         }

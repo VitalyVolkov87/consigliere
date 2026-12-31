@@ -24,7 +24,7 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      VERSION_NAME: 1.0.47
+      VERSION_NAME: 1.0.48
       # Отпечаток сертификата WolfPaw: выпуск без него не публикуется.
       WOLFPAW_SHA256: fe96ce1beac2c1c9ff96a24ec6c3cf9ff1c6d1168a6b5a20b51b6eb9ab8739a4
     steps:
@@ -65,9 +65,9 @@ jobs:
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
             Установите Consigliere.apk. Пакет com.wolfpaw.consigliere, ключ WolfPaw.
 
-            В сборке 1.0.47
-            • Снятие наличных и перевод с кредитной карты учитывают комиссию на дату операции.
-            • При изменении минимума сохраняется ставка снятия. Для начального долга учитывается льгота на начало расчёта.
+            В сборке 1.0.48
+            • Вверху всегда остаток бюджета на покупки за выбранный месяц или период. Прогноз по счетам остаётся внизу.
+            • В текущем месяце доступная сегодня сумма показана отдельно. У каждой суммы своя расшифровка.
             • Сохраните копию профиля и установите поверх предыдущей версии.
           prerelease: false
           make_latest: true
