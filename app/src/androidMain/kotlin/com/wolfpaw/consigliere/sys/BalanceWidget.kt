@@ -85,14 +85,13 @@ class BalanceWidget : AppWidgetProvider() {
             out.setOnClickPendingIntent(R.id.widget_add, record)
 
             val store = FileProfileStore(File(context.filesDir, "consigliere"))
-            val loaded = store.load()
+            val loaded = store.loadForDisplay()
             val today = LocalDate.now()
             val asOf = Date(today.year, today.monthValue, today.dayOfMonth)
             // Строки готовит общий код: числа и три состояния проверяются тестом без Android.
             val lines = if (loaded is LoadResult.Ok) {
                 try {
-                    val shared = if (loaded.backupName == null)
-                        startup?.matching(loaded.profileId, loaded.profile, asOf) else null
+                    val shared = startup?.matching(loaded.profileId, loaded.profile, asOf)
                     if (shared == null) widgetLines(loaded.profile, asOf) else widgetLines(shared.overview)
                 } catch (_: IllegalArgumentException) {
                     com.wolfpaw.consigliere.ui.widget.widgetBlockedLines()

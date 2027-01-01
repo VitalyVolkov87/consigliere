@@ -118,7 +118,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Разрешение на уведомления спрашивается по кнопке в настройках, а не на входе:
         // оно не должно закрывать первый экран. Без разрешения напоминания молчат.
-        Notifications.ask = { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        Notifications.ask = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                Notifications.set(notificationsAllowed())
+            }
+        }
         Notifications.set(notificationsAllowed())
 
         val dataDir = File(filesDir, DATA_DIR)
@@ -181,8 +187,8 @@ class MainActivity : ComponentActivity() {
         ReminderSettings.bindAmounts(prefs.getBoolean(Reminders.KEY_AMOUNTS, true)) { show ->
             prefs.edit().putBoolean(Reminders.KEY_AMOUNTS, show).apply()
         }
-        ReminderSettings.bind(prefs.getBoolean("reminders", true)) { on ->
-            prefs.edit().putBoolean("reminders", on).apply()
+        ReminderSettings.bind(prefs.getBoolean(Reminders.KEY_ENABLED, true)) { on ->
+            prefs.edit().putBoolean(Reminders.KEY_ENABLED, on).apply()
             if (on) {
                 Reminders.schedule(this)
                 Reminders.checkLater(this)

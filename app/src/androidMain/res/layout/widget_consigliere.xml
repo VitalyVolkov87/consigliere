@@ -16,7 +16,7 @@
             android:id="@+id/widget_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Консильери"
+            android:text="@string/widget_app_title"
             android:textColor="@color/widget_text"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -26,7 +26,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="На жизнь"
+            android:text="@string/widget_life"
             android:textColor="@color/widget_muted"
             android:textSize="11sp" />
 
@@ -46,7 +46,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:paddingEnd="44dp"
-            android:text="На месяц"
+            android:text="@string/widget_month"
             android:textColor="@color/widget_muted"
             android:textSize="11sp" />
 
@@ -67,9 +67,9 @@
         android:layout_height="48dp"
         android:layout_gravity="bottom|end"
         android:background="@drawable/widget_add_round"
-        android:contentDescription="Записать трату"
+        android:contentDescription="@string/widget_spend"
         android:gravity="center"
-        android:text="+"
+        android:text="@string/widget_plus"
         android:textColor="#FFFFFF"
         android:textSize="26sp"
         android:textStyle="bold" />

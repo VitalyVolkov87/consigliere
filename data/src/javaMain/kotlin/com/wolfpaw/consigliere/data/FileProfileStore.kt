@@ -50,6 +50,14 @@ class FileProfileStore(
     private val appVersion: String = "0.1.0",
 ) : ProfileStore, FinanceMigrationStore {
 
+    /** Фоновый читатель не должен исправлять журнал во время записи или выдавать копию за текущие данные. */
+    fun loadForDisplay(): LoadResult {
+        if (!dir.exists()) return LoadResult.Empty
+        if (!main.exists() && dir.isDirectory && !bak.exists() && !backupsDir.exists()) return LoadResult.Empty
+        val result = read(main, remember = false, repairTail = false)
+        return if (result is LoadResult.Ok && result.notice != null) LoadResult.Failed(result.notice) else result
+    }
+
     private val main: File get() = File(dir, MAIN_NAME)
     private val bak: File get() = File(dir, BAK_NAME)
     private val tmp: File get() = File(dir, TMP_NAME)
@@ -809,7 +817,7 @@ class FileProfileStore(
      * [remember] значит «это живая пара с журналом»: только тогда хранилище запоминает, что в журнале,
      * чтобы следующая запись знала, дописывать строку или переписать файл.
      */
-    private fun read(file: File, remember: Boolean): LoadResult {
+    private fun read(file: File, remember: Boolean, repairTail: Boolean = true): LoadResult {
         val text = try {
             file.readText(StandardCharsets.UTF_8)
         } catch (e: IOException) {
@@ -822,7 +830,7 @@ class FileProfileStore(
         }
         return try {
             val upgraded = ProfileCodec.decode(text)
-            val journal = withJournal(file, upgraded)
+            val journal = withJournal(file, upgraded, repairTail)
             if (remember) {
                 journalOps = if (upgraded.opsJournal.isBlank()) null else journal.profile.ops
                 journalNeedsRewrite = journal.needsRewrite
@@ -877,7 +885,7 @@ class FileProfileStore(
      * Оборванный хвост журнала убирается здесь же: половинка записи не должна остаться на диске,
      * иначе любой читатель этого журнала откажется открыть профиль целиком.
      */
-    private fun withJournal(file: File, upgraded: ProfileFile): JournalLoad {
+    private fun withJournal(file: File, upgraded: ProfileFile, repairTail: Boolean): JournalLoad {
         val name = upgraded.opsJournal
         if (name.isBlank()) return JournalLoad(upgraded.profile)
         val journalFile = File(file.parentFile ?: dir, name)
@@ -901,11 +909,11 @@ class FileProfileStore(
         // в том числе прежний APK, откажется открыть профиль целиком из-за одной недописанной строки.
         // Убрать не удалось, значит хвост снимет первое же сохранение: `needsRewrite` не даст
         // дописать строку после половинки.
-        val failed = rewriteJournal(reading.ops, journalFile)
+        val failed = !repairTail || rewriteJournal(reading.ops, journalFile) != null
         return JournalLoad(
             profile = profile,
             notice = journalTailNotice(reading.ops.size),
-            needsRewrite = failed != null,
+            needsRewrite = failed,
         )
     }
 

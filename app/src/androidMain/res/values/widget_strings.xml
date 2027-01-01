@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_app_title">Консильери</string>
+    <string name="widget_life">На жизнь</string>
+    <string name="widget_month">На месяц</string>
+    <string name="widget_spend">Записать трату</string>
+    <string name="widget_plus">+</string>
+</resources>

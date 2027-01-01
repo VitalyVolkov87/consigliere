@@ -1,13 +1,17 @@
 package com.wolfpaw.consigliere.sys
 
 import android.app.AlarmManager
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.wolfpaw.consigliere.MainActivity
@@ -48,9 +52,15 @@ object Reminders {
     private const val OLD_CHANNEL = "reconcile"
 
     private const val REQUEST = 4101
+    private const val JOB_ID = 4102
 
     /** Идентификатор первого уведомления: у каждого вида свой, чтобы они не затирали друг друга. */
     private const val NOTIFY = 4100
+
+    const val KEY_ENABLED = "reminders"
+
+    // После перезагрузки Activity ещё не привязала настройки к ReminderSettings.
+    internal fun enabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
 
     /** Ключ порога сверки: его читает и приложение, и приёмник будильника. */
     const val KEY_DAYS = "reminder_days"
@@ -66,6 +76,7 @@ object Reminders {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pending = pending(context, ReminderReceiver::class.java)
         manager.cancel(pending)
+        if (!enabled(context)) return
         manager.setInexactRepeating(
             AlarmManager.RTC_WAKEUP,
             nextAt(timeOf(context)),
@@ -78,24 +89,34 @@ object Reminders {
     fun cancel(context: Context) {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         manager.cancel(pending(context, ReminderReceiver::class.java))
+        context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID)
+    }
+
+    /** Расчёт может занять дольше срока жизни BroadcastReceiver. */
+    internal fun enqueue(context: Context) {
+        if (!enabled(context)) return
+        val job = JobInfo.Builder(JOB_ID, ComponentName(context, ReminderJob::class.java))
+            .setMinimumLatency(0)
+            .build()
+        context.getSystemService(JobScheduler::class.java)?.schedule(job)
     }
 
     /**
      * Показать напоминания этого дня. Возвращает число показанных уведомлений: ноль значит,
      * что напоминать не о чем или что профиль не прочитался.
      */
-    internal fun notifyIfDue(context: Context, startup: StartupBook? = null): Int {
+    internal fun notifyIfDue(context: Context, startup: StartupBook? = null, active: () -> Boolean = { true }): Int {
         // Не читаем профиль и не строим второй план, если показать уведомления нельзя.
         // После выдачи разрешения MainActivity заново запускает проверку.
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return 0
+        if (!active() || !enabled(context) || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return 0
         val store = FileProfileStore(File(context.filesDir, "consigliere"))
-        val loaded = store.load() as? LoadResult.Ok ?: return 0
+        val loaded = store.loadForDisplay() as? LoadResult.Ok ?: return 0
         val profile = loaded.profile.prepayNotGoal().withCashAccount()
         val now = LocalDate.now()
         val today = Date(now.year, now.monthValue, now.dayOfMonth)
-        val shared = if (loaded.backupName == null) startup?.matching(loaded.profileId, profile, today) else null
+        val shared = startup?.matching(loaded.profileId, profile, today)
         val snapshot = (shared ?: FinanceBook.calculate(profile, asOf = today)).overview
-        if (snapshot.blocked) return 0
+        if (snapshot.blocked || !active() || !enabled(context)) return 0
         val prefs = prefs(context)
         val lines = financeNotifyLines(
             snapshot = snapshot,
@@ -120,7 +141,7 @@ object Reminders {
         )
         var shown = 0
         lines.forEach { line ->
-            if (show(context, line, open)) shown++ else return shown
+            if (active() && enabled(context) && show(context, line, open)) shown++ else return shown
         }
         return shown
     }
@@ -154,7 +175,6 @@ object Reminders {
     }
 
     private fun createChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "Напоминания", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -193,14 +213,43 @@ object Reminders {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         // Время и порог читаются из настроек; приёмник только запускает проверку.
-        thread(name = "consigliere-reminders", isDaemon = true) { Reminders.notifyIfDue(context) }
         Reminders.schedule(context)
+        Reminders.enqueue(context)
+    }
+}
+
+/** Остановленное задание не должно публиковать уведомления после нового запуска. */
+class ReminderJob : JobService() {
+    @Volatile private var running: JobParameters? = null
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        running = params
+        val app = applicationContext
+        thread(name = "consigliere-reminder-job", isDaemon = true) {
+            try {
+                Reminders.notifyIfDue(app, active = { running === params })
+            } finally {
+                android.os.Handler(mainLooper).post {
+                    if (running === params) {
+                        running = null
+                        jobFinished(params, false)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        if (running === params) running = null
+        return false
     }
 }
 
 /** После перезагрузки телефона будильники теряются: ставим заново. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
         Reminders.schedule(context)
     }
 }

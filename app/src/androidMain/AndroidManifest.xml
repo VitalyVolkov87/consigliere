@@ -4,7 +4,7 @@
     <!-- Уведомление о сверке: местное, без сервера. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <application android:label="Консильери" android:theme="@style/Theme.Consigliere" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:supportsRtl="true">
+    <application android:label="Консильери" android:theme="@style/Theme.Consigliere" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true">
         <!-- Тема запуска: глубокий кобальт и знак из комплекта assets/branding. -->
         <!-- Волна 34: singleTop, чтобы нажатие на «плюс» открывало лист записи в уже открытом приложении. -->
         <!-- Волна 72: adjustResize. Окно ужимается под клавиатуру, а не уводит содержимое вверх:
@@ -17,16 +17,17 @@
             </intent-filter>
         </activity>
         <!-- Виджет: две суммы, обновление при запуске и раз в сутки. -->
-        <receiver android:name=".sys.BalanceWidget" android:exported="true">
+        <receiver android:name=".sys.BalanceWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
         </receiver>
         <!-- Раз в день: показать напоминание о сверке, если её не было неделю. -->
+        <service android:name=".sys.ReminderJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <receiver android:name=".sys.ReminderReceiver" android:exported="false" />
         <!-- После перезагрузки будильники теряются: ставим заново. -->
-        <receiver android:name=".sys.BootReceiver" android:exported="true">
+        <receiver android:name=".sys.BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>

@@ -139,6 +139,17 @@ fun SettingsSheet(
                 KitRow("Код входа", value = if (com.wolfpaw.consigliere.ui.AppLock.enabled) "Вкл." else "Выкл.",
                     expanded = panel == "lock", onClick = { toggle("lock") })
             }
+            KitCard {
+                KitRow("Политика конфиденциальности", expanded = panel == "privacy",
+                    modifier = Modifier.testTag("settings-privacy"), onClick = { toggle("privacy") })
+                if (panel == "privacy") {
+                    KitLabel("Консильери · WolfPaw · 1 января 2027 г.")
+                    for ((title, text) in privacySections) {
+                        KitTitle(title)
+                        KitLabel(text)
+                    }
+                }
+            }
             if (panel == "lock") KitCard {
                 KitTitle("Блокировка входа")
                 if (com.wolfpaw.consigliere.ui.AppLock.enabled) {
