@@ -187,9 +187,12 @@ class FinanceEngine private constructor(
         }
         val queueResult = financeQueuePlan(profile, asOf, window)
         if (queueResult.gaps.isNotEmpty()) return blockedSnapshot(asOf, queueResult.gaps)
+        // Профиль, дата и окно неизменны между проходами одного прогноза.
+        // В другой расчёт (в том числе исторический) результаты не переносятся.
+        val shared = ProjectionInputs(profile, asOf, window)
         val plan = queueResult.plan
         if (plan == null) {
-            var projection = projectFinance(profile, asOf, window)
+            var projection = projectFinance(profile, asOf, window, shared = shared)
             if (projection.gaps.isNotEmpty()) return blockedSnapshot(asOf, projection.gaps)
             // Политика нехватки режет только регулярную досрочку профиля: пробный проход с полной
             // досрочкой показывает, где месяцу не хватает денег, и досрочка этих месяцев получает
@@ -201,7 +204,7 @@ class FinanceEngine private constructor(
                 if (probeRows != null) {
                     prepayCap = financeShortageCaps(profile, asOf, probeRows, projection.loanSchedule)
                     if (prepayCap.isNotEmpty()) {
-                        projection = projectFinance(profile, asOf, window, prepayCap = prepayCap)
+                        projection = projectFinance(profile, asOf, window, shared = shared, prepayCap = prepayCap)
                         if (projection.gaps.isNotEmpty()) return blockedSnapshot(asOf, projection.gaps)
                     }
                 }
@@ -228,7 +231,7 @@ class FinanceEngine private constructor(
                     }
                     requested = next
                     val stepped = projectFinance(
-                        profile, asOf, window, prepayCap = prepayCap, remainder = requested,
+                        profile, asOf, window, shared = shared, prepayCap = prepayCap, remainder = requested,
                     )
                     if (stepped.gaps.isNotEmpty()) return blockedSnapshot(asOf, stepped.gaps)
                     projection = stepped
@@ -256,7 +259,7 @@ class FinanceEngine private constructor(
                     }
                     requested = next
                     val stepped = projectFinance(
-                        profile, asOf, window,
+                        profile, asOf, window, shared = shared,
                         prepayCap = prepayCap, savingsTransfers = requested,
                     )
                     if (stepped.gaps.isNotEmpty()) return blockedSnapshot(asOf, stepped.gaps)
@@ -293,7 +296,7 @@ class FinanceEngine private constructor(
         var cardAssigned = emptyMap<YearMonth, Map<String, Kop>>()
         val cardGoalIds = plan.cardGoals.keys.mapTo(HashSet()) { it.removePrefix("card:") }
         var projection = projectFinance(
-            profile, asOf, window,
+            profile, asOf, window, shared = shared,
             queueMode = FinanceLoanMode.QUEUE, queueAssigned = assigned,
             cardGoalIds = cardGoalIds, cardAssigned = cardAssigned,
         )
@@ -302,7 +305,7 @@ class FinanceEngine private constructor(
             projection
         } else {
             val b = projectFinance(
-                profile, asOf, window,
+                profile, asOf, window, shared = shared,
                 queueMode = FinanceLoanMode.GROWTH_BASE, queueAssigned = emptyMap(),
             )
             if (b.gaps.isNotEmpty()) return blockedSnapshot(asOf, b.gaps)
@@ -331,7 +334,7 @@ class FinanceEngine private constructor(
             assigned = next
             cardAssigned = nextCardMoves
             projection = projectFinance(
-                profile, asOf, window,
+                profile, asOf, window, shared = shared,
                 queueMode = FinanceLoanMode.QUEUE, queueAssigned = assigned,
                 cardGoalIds = cardGoalIds, cardAssigned = cardAssigned,
             )
@@ -368,7 +371,7 @@ class FinanceEngine private constructor(
         val goalMoves = road.goalsByMonth().filterValues { it.isNotEmpty() }
         if (goalMoves.isNotEmpty()) {
             val withGoals = projectFinance(
-                profile, asOf, window,
+                profile, asOf, window, shared = shared,
                 queueMode = FinanceLoanMode.QUEUE, queueAssigned = assigned, goalAssigned = goalMoves,
                 cardGoalIds = cardGoalIds, cardAssigned = cardAssigned,
             )

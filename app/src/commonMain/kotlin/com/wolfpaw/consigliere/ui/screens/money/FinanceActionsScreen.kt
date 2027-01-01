@@ -48,14 +48,13 @@ enum class FinanceActionTone { NEUTRAL, GOOD, ATTENTION, DANGER }
 
 /**
  * Вид дела. Порядок объявления это приоритет показа по §11.1.5:
- * сначала риск просрочки, затем пополнения, ручные платежи, перенос, льгота и
- * обеспеченные списания. Старые виды сохранены на прежних местах.
+ * сначала риск просрочки, затем пополнения, проверка оплаты, перенос, льгота и
+ * обеспеченные списания. Решение владельца 01.01.2027 (`B-829`): вида ручного платежа
+ * больше нет, плановый платёж с деньгами на счёте подтверждения не просит.
  */
 enum class FinanceActionKind {
     OVERDUE_RISK,
     TOP_UP,
-    MANUAL_PAYMENT,
-    PAY_MANUAL,
     CHECK_PAYMENT,
     PAY_WITH_TOP_UP,
     MOVE_EARLIER,
@@ -95,8 +94,6 @@ data class FinanceActionCard(
 fun financeKindLabel(kind: FinanceActionKind): String = when (kind) {
     FinanceActionKind.OVERDUE_RISK -> "Риск просрочки"
     FinanceActionKind.TOP_UP -> "Пополнить счёт"
-    FinanceActionKind.MANUAL_PAYMENT -> "Оплатить вручную"
-    FinanceActionKind.PAY_MANUAL -> "Оплатить вручную"
     FinanceActionKind.CHECK_PAYMENT -> "Проверить оплату"
     FinanceActionKind.PAY_WITH_TOP_UP -> "Оплатить с пополнением"
     FinanceActionKind.MOVE_EARLIER -> "Перенести перевод"
@@ -220,12 +217,9 @@ sealed interface FinanceActionsState {
  */
 data class FinanceActionsCallbacks(
     val onTopUp: (FinanceActionCard) -> Unit = {},
-    val onAlreadyPaid: (FinanceActionCard) -> Unit = {},
-    val onPostpone: (FinanceActionCard) -> Unit = {},
-    val onEdit: (FinanceActionCard) -> Unit = {},
     val onCheckGrace: (FinanceActionCard) -> Unit = {},
-    val onPayManual: (FinanceActionCard) -> Unit = {},
-    val onCheckPayment: (FinanceActionCard) -> Unit = {},
+    /** Открыть подробности плановой строки: проверка оплаты и платёж с нехваткой. */
+    val onOpenPayment: (FinanceActionCard) -> Unit = {},
     val onMoveEarlier: (FinanceActionCard) -> Unit = {},
     val onRetry: () -> Unit = {},
     /** «Скрыть напоминание»: закрытие не платит и не пишет профиль, его делает [MoneyScreen]. */
@@ -237,7 +231,7 @@ data class FinanceActionsCallbacks(
  *
  * Показывает шапку, до трёх действий по приоритету, ссылку на остальные действия и свёрнутый
  * список обеспеченных списаний. Кнопки карточек: пополнение («Пополнить»),
- * ручной платёж («Уже оплатил», «Перенести», «Изменить»), льгота («Проверить льготу»).
+ * проверка оплаты, перенос («Перенести»), льгота («Проверить льготу»).
  * Риск просрочки информационный: его закрывает карточка пополнения.
  */
 @Composable
@@ -494,25 +488,19 @@ private fun FinanceActionButtons(card: FinanceActionCard, callbacks: FinanceActi
             description = financeActionTalk("Пополнить", card),
             fullWidth = true,
         ) { callbacks.onTopUp(card) }
-        FinanceActionKind.PAY_MANUAL -> FinanceActionButton(
-            text = "Оплатить",
-            tag = "finance-action-" + card.id + "-pay",
-            description = financeActionTalk("Оплатить", card),
-            fullWidth = true,
-        ) { callbacks.onPayManual(card) }
         FinanceActionKind.CHECK_PAYMENT -> FinanceActionButton(
             text = "Проверить оплату",
             tag = "finance-action-" + card.id + "-check",
             description = financeActionTalk("Проверить оплату", card),
             fullWidth = true,
-        ) { callbacks.onCheckPayment(card) }
+        ) { callbacks.onOpenPayment(card) }
         FinanceActionKind.PAY_WITH_TOP_UP -> Column(verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
             FinanceActionButton(
                 text = "Оплатить",
                 tag = "finance-action-" + card.id + "-pay",
                 description = financeActionTalk("Оплатить", card),
                 fullWidth = true,
-            ) { callbacks.onPayManual(card) }
+            ) { callbacks.onOpenPayment(card) }
             FinanceActionButton(
                 text = "Пополнить",
                 tag = "finance-action-" + card.id + "-topup",
@@ -527,26 +515,6 @@ private fun FinanceActionButtons(card: FinanceActionCard, callbacks: FinanceActi
             description = financeActionTalk("Перенести", card),
             fullWidth = true,
         ) { callbacks.onMoveEarlier(card) }
-        FinanceActionKind.MANUAL_PAYMENT -> Column(verticalArrangement = Arrangement.spacedBy(Kit.Space8)) {
-            FinanceActionButton(
-                text = "Уже оплатил",
-                tag = "finance-action-" + card.id + "-paid",
-                description = financeActionTalk("Уже оплатил", card),
-                fullWidth = true,
-            ) { callbacks.onAlreadyPaid(card) }
-            FinanceActionButton(
-                text = "Перенести",
-                tag = "finance-action-" + card.id + "-postpone",
-                description = financeActionTalk("Перенести", card),
-                fullWidth = true,
-                secondary = true,
-            ) { callbacks.onPostpone(card) }
-            FinanceActionQuietButton(
-                text = "Изменить",
-                tag = "finance-action-" + card.id + "-edit",
-                description = financeActionTalk("Изменить", card),
-            ) { callbacks.onEdit(card) }
-        }
         FinanceActionKind.GRACE -> FinanceActionButton(
             text = "Проверить льготу",
             tag = "finance-action-" + card.id + "-grace",

@@ -25,9 +25,10 @@ data class FinancePayment(
     val mode: FinanceExecutionMode = FinanceExecutionMode.MANUAL,
     val title: String = "",
     val checkBeforePayment: Boolean = false,
+    val rank: Int = 0,
 )
 
-data class FinanceIncome(val date: Date, val amount: Kop)
+data class FinanceIncome(val date: Date, val amount: Kop, val rank: Int = 0)
 
 /**
  * Счёт на начало дня [FinanceDispatchPlan.asOf]. [opening] уже учитывает все прошлые операции.
@@ -56,6 +57,7 @@ data class FinanceTransfer(
     val arrivalDate: Date = sendDate,
     val fee: Kop = Kop(0),
     val state: FinanceTransferState = FinanceTransferState.PLANNED,
+    val rank: Int = 0,
 )
 
 /**
@@ -82,7 +84,6 @@ enum class FinanceOptionStatus { SCHEDULE, ALREADY_TRANSFERRED, MOVE_EARLIER, LE
 enum class FinanceReminderKind(val actionLabel: String?) {
     AUTO_CALENDAR(null),
     TOP_UP("Пополнить"),
-    PAY_MANUAL("Оплатить"),
     PAY_WITH_TOP_UP("Оплатить"),
     CHECK_PAYMENT("Проверить оплату"),
 }
@@ -214,6 +215,7 @@ object FinanceDispatcher {
                         to = claim.recipientId,
                         amount = amount,
                         sendDate = chosen.date,
+                        rank = transferRank(plan, claim.recipientId, chosen.date),
                         arrivalDate = chosen.date.plusDays(plan.transitDays.toLong()),
                         fee = plan.transferFee,
                         state = FinanceTransferState.PLANNED,
@@ -328,6 +330,7 @@ object FinanceDispatcher {
             to = option.recipientId,
             amount = option.amountNow,
             sendDate = option.date,
+            rank = transferRank(plan, option.recipientId, option.date),
             arrivalDate = arrival,
             fee = option.fee,
             state = FinanceTransferState.PLANNED,
@@ -459,19 +462,19 @@ object FinanceDispatcher {
     ): List<FinanceDatedMove> {
         val out = ArrayList<FinanceDatedMove>()
         for (income in account.incomes) {
-            if (income.date >= plan.asOf) out += FinanceDatedMove(income.date, income.amount)
+            if (income.date >= plan.asOf) out += FinanceDatedMove(income.date, income.amount, income.rank)
         }
         for (payment in account.payments) {
-            if (payment.due >= plan.asOf) out += FinanceDatedMove(payment.due, -payment.amount)
+            if (payment.due >= plan.asOf) out += FinanceDatedMove(payment.due, -payment.amount, payment.rank)
         }
         for (transfer in transfers) {
             if (transfer.state == FinanceTransferState.RECONCILED) continue
             if (transfer.from == account.id && transfer.sendDate >= plan.asOf) {
-                out += FinanceDatedMove(transfer.sendDate, -transfer.amount)
-                if (transfer.fee.v > 0L) out += FinanceDatedMove(transfer.sendDate, -transfer.fee)
+                out += FinanceDatedMove(transfer.sendDate, -transfer.amount, transfer.rank)
+                if (transfer.fee.v > 0L) out += FinanceDatedMove(transfer.sendDate, -transfer.fee, transfer.rank)
             }
             if (transfer.to == account.id && transfer.arrivalDate >= plan.asOf) {
-                out += FinanceDatedMove(transfer.arrivalDate, transfer.amount)
+                out += FinanceDatedMove(transfer.arrivalDate, transfer.amount, transfer.rank)
             }
         }
         return out
@@ -505,23 +508,26 @@ object FinanceDispatcher {
         plan: FinanceDispatchPlan,
         transfers: List<FinanceTransfer>,
         fromDate: Date,
+        beforeRank: Int = Int.MAX_VALUE,
     ): Long {
         val moves = movesFor(account, plan, transfers)
             .filter { it.date >= plan.asOf }
-            .sortedBy { it.date }
+            .sortedWith(compareBy({ it.date }, { it.rank }))
         var balance = account.opening.v
         var index = 0
         // Движения самого дня fromDate уже влияют на остаток к началу перевода:
         // доход этого дня можно отправить в тот же день, а платёж уже защищён.
-        while (index < moves.size && moves[index].date <= fromDate) {
+        while (index < moves.size && (moves[index].date < fromDate ||
+                (moves[index].date == fromDate && moves[index].rank < beforeRank))) {
             balance += moves[index].amount.v
             index += 1
         }
         var minimum = balance - account.reserve.v
         while (index < moves.size) {
             val day = moves[index].date
+            val rank = moves[index].rank
             var change = 0L
-            while (index < moves.size && moves[index].date == day) {
+            while (index < moves.size && moves[index].date == day && moves[index].rank == rank) {
                 change += moves[index].amount.v
                 index += 1
             }
@@ -630,6 +636,12 @@ object FinanceDispatcher {
         return records
     }
 
+    private fun transferRank(plan: FinanceDispatchPlan, recipient: FinanceAccountId, date: Date): Int {
+        val first = plan.accounts.first { it.id == recipient }.payments
+            .filter { it.due == date && it.rank > 0 }.minOfOrNull { it.rank }
+        return first?.minus(1) ?: 0
+    }
+
     private fun donorCandidates(
         plan: FinanceDispatchPlan,
         recipientId: FinanceAccountId,
@@ -653,7 +665,8 @@ object FinanceDispatcher {
                     it.arrivalDate <= claim.date
             }
             if (mergeTarget != null) {
-                val rawAt = rawHeadroom(account, plan, working, mergeTarget.sendDate)
+                val rawAt = rawHeadroom(account, plan, working, mergeTarget.sendDate,
+                    if (mergeTarget.rank == 0) Int.MAX_VALUE else mergeTarget.rank)
                 val amount = minOf(remaining.v, maxOf(0L, rawAt))
                 if (amount > 0L) {
                     out += DonorCandidate(
@@ -677,7 +690,8 @@ object FinanceDispatcher {
                     .distinct()
                     .sorted()
                     .map { date ->
-                        val raw = rawHeadroom(account, plan, working, date)
+                        val rank = transferRank(plan, recipientId, date)
+                        val raw = rawHeadroom(account, plan, working, date, if (rank == 0) Int.MAX_VALUE else rank)
                         date to maxOf(0L, raw - plan.transferFee.v)
                     }
                 val full = future
@@ -756,7 +770,9 @@ object FinanceDispatcher {
             for (claim in claimsFor(withoutIncome, plan.horizon, account.id)) {
                 val needWithout = FinanceFunding.needAt(withoutIncome, claim.date)
                 val needActual = FinanceFunding.needAt(actual, claim.date)
-                if (needActual.v >= needWithout.v) continue
+                // Нельзя советовать оставить будущий доход, пока не закрыт более ранний разрыв.
+                if (needActual.v > 0L) break
+                if (needWithout.v == 0L) continue
                 val incomeDate = account.incomes
                     .filter { it.date >= plan.asOf && it.date <= claim.date }
                     .minOfOrNull { it.date }
@@ -838,16 +854,18 @@ object FinanceDispatcher {
                     originalPoints[account.id] ?: emptyList(),
                     payment.due,
                 )
+                // Решение владельца 01.01.2027 (`B-829`): плановый платёж с деньгами на счёте
+                // подтверждения не просит. Напоминание остаётся только о нехватке и о проверке оплаты.
                 val kind = when (payment.mode) {
                     FinanceExecutionMode.AUTOMATIC ->
                         if (gap.v > 0L) FinanceReminderKind.TOP_UP else FinanceReminderKind.AUTO_CALENDAR
                     FinanceExecutionMode.MANUAL -> when {
                         gap.v > 0L -> FinanceReminderKind.PAY_WITH_TOP_UP
                         payment.checkBeforePayment -> FinanceReminderKind.CHECK_PAYMENT
-                        else -> FinanceReminderKind.PAY_MANUAL
+                        else -> null
                     }
                     FinanceExecutionMode.UNKNOWN -> FinanceReminderKind.CHECK_PAYMENT
-                }
+                } ?: continue
                 out += FinanceReminder(
                     id = reminderId,
                     paymentId = payment.id,

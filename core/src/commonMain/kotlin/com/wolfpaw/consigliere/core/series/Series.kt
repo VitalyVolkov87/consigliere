@@ -64,7 +64,10 @@ fun seriesEntries(
     if (from > until) return emptyList()
     val mine = versions.filter { it.seriesId == seriesId }.sortedBy { it.validFrom }
     if (mine.isEmpty()) return emptyList()
-    val untilMonth = until.ym.next()
+    val changes = exceptions.filter { it.seriesId == seriesId }
+    val last = changes.filter { it.replacementDate?.let { d -> d in from..until } == true }
+        .fold(until) { end, change -> maxOf(end, change.originalDate) }
+    val untilMonth = last.ym.next()
     val placed = LinkedHashMap<Date, SeriesVersion>()
     // Свой шаг в днях считается от даты первой записи серии: так сетка не сдвигается коротким
     // месяцем, и 45 дней остаются 45 днями (решение владельца 01.12, `B-219`).
@@ -73,7 +76,7 @@ fun seriesEntries(
         val everyDays = version.everyDays
         if (everyDays != null) {
             var date = firstDate
-            while (date <= until) {
+            while (date <= last.ym.last) {
                 val inside = date >= version.validFrom &&
                     (version.untilExclusive == null || date < version.untilExclusive) &&
                     activeVersion(mine, date) == version
@@ -95,8 +98,8 @@ fun seriesEntries(
             ym = ym.next()
         }
     }
-    val byKey = exceptions.filter { it.seriesId == seriesId }.associateBy { it.originalDate }
-    var entries = placed.mapNotNull { (originalDate, version) ->
+    val byKey = resolvedExceptions(placed.keys, changes)
+    val entries = placed.mapNotNull { (originalDate, version) ->
         val entry = SeriesEntry(
             seriesId = seriesId,
             originalDate = originalDate,
@@ -120,28 +123,6 @@ fun seriesEntries(
                     amount = change.amount ?: entry.amount,
                     note = change.note ?: entry.note,
                 )
-            }
-        }
-    }
-
-    // Исключение, чья исходная дата пропала из сетки, остаётся изменением своего месяца: версия сменила
-    // день (5-е на 10-е), а не смысл «в этот раз другая сумма». Правило узкое: только замена без переноса
-    // и только когда вхождение в месяце ровно одно. Перенос даты без своей даты применить не к чему:
-    // иначе он молча переехал бы на чужой день.
-    byKey.keys.filter { it !in placed }.forEach { key ->
-        val change = byKey.getValue(key)
-        if (change.replacementDate != null) return@forEach
-        val free = entries.filter { it.originalDate.ym == key.ym && it.originalDate !in byKey }
-        if (free.size != 1) return@forEach
-        val target = free.single()
-        entries = when (change.action) {
-            SeriesAction.SKIP -> entries.filterNot { it.originalDate == target.originalDate }
-            SeriesAction.REPLACE -> entries.map {
-                if (it.originalDate == target.originalDate) {
-                    it.copy(amount = change.amount ?: it.amount, note = change.note ?: it.note)
-                } else {
-                    it
-                }
             }
         }
     }
@@ -232,3 +213,29 @@ fun newSeriesId(profile: Profile): SeriesId {
 private const val SERIES_PREFIX: String = "series-"
 
 private fun monthsBetween(a: YearMonth, b: YearMonth): Int = (b.y - a.y) * 12 + (b.m - a.m)
+
+/** После смены числа сохраняем пропуск или замену единственного платежа месяца. */
+internal fun resolvedExceptions(dates: Set<Date>, changes: List<SeriesException>): Map<Date, SeriesException> {
+    if (changes.isEmpty()) return emptyMap()
+    val result = changes.associateBy { it.originalDate }.toMutableMap()
+    for (change in changes) {
+        if (change.originalDate in dates || change.replacementDate != null) continue
+        val target = dates.singleOrNull { it.ym == change.originalDate.ym && it !in result } ?: continue
+        result[target] = change
+    }
+    return result
+}
+
+/** Дальняя серия доступна для правки даже при коротком или заблокированном прогнозе. */
+fun Profile.nextSeriesEntry(id: SeriesId, today: Date, horizon: Date): SeriesEntry? {
+    val versions = versionsOf(seriesVersions, id)
+    if (versions.isEmpty()) return null
+    val current = seriesEntries(id, today, horizon).firstOrNull()
+    if (current != null) return current
+    val last = versions.last()
+    val start = maxOf(today, last.validFrom, last.anchorMonth.first)
+    val steps = seriesExceptions.count { it.seriesId == id } + 1L
+    val span = last.everyDays?.toLong() ?: (31L * last.everyMonths)
+    val end = start.plusDays((span * steps + 31L).coerceAtMost(36600L))
+    return seriesEntries(id, today, end).firstOrNull()
+}

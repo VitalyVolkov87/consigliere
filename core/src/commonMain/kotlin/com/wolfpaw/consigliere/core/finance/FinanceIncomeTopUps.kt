@@ -13,6 +13,7 @@ data class FinanceIncomeTopUpLine(
     val date: Date,
     val title: String,
     val amount: Kop,
+    val ref: String = "",
 )
 
 /**
@@ -66,11 +67,10 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
     val checkedIds = checked.mapTo(HashSet()) { it.id.v }
     val balances = HashMap<String, Long>()
     for (a in checked) balances[a.id.v] = snapshot.accounts.firstOrNull { it.id.v == a.id.v }?.own?.v ?: 0L
-    val cardMinSource = snapshot.cardPayments.filter { it.automatic }
-        .mapNotNull { p -> p.source?.let { p.ref to it } }.toMap()
+    val sources = snapshot.dispatchSources()
+    val ranks = snapshot.dispatchRanks(profile)
     fun accountOf(entry: FinanceCalendarEntry): AccountId? =
-        if (entry.ref.startsWith("cardmin:")) cardMinSource[entry.ref]
-        else dispatchAccountOf(profile, entry.ref)
+        sources[entry.ref] ?: dispatchAccountOf(profile, entry.ref)
 
     data class Event(
         val date: Date,
@@ -131,27 +131,46 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
     // дальнейшие месяцы и не требуем переводить деньги сразу за весь горизонт.
     val lastIncomeMonth = (paidDates.maxOrNull() ?: on).ym
     val following = snapshot.months.map { it.ym }.filter { it > lastIncomeMonth }.map { it.day(1) }
-    val dates = (listOf(on) + paidDates + following).distinct().sorted()
     val incomes = anchors.groupBy { it.date }
+    // Между двумя поступлениями одного дня может стоять платёж. В таком случае
+    // каждое поступление открывает свой период, деньги второго ещё недоступны.
+    val dates = ArrayList<Date>()
+    val lastPeriod = HashMap<Date, Int>()
+    val periodIncome = HashMap<Int, List<Event>>()
+    for (date in (listOf(on) + paidDates + following).distinct().sorted()) {
+        val rank = ranks[date].orEmpty()
+        val receipts = incomes[date].orEmpty()
+        if (rank.isNotEmpty() && receipts.size > 1) {
+            for (receipt in receipts.sortedBy { rank[orderKey(it.ref)] ?: Int.MAX_VALUE }) {
+                periodIncome[dates.size] = listOf(receipt)
+                dates += date
+            }
+        } else {
+            periodIncome[dates.size] = receipts
+            dates += date
+        }
+        lastPeriod[date] = dates.lastIndex
+    }
     val names = checked.associate { it.id.v to it.name }
     // Без правила до поступления резервируем утренние платежи. Зарплата и аванс на самом
     // счёте списания доступны в этот день. Явный порядок пользователя имеет приоритет.
     fun external(e: Event) = e.amount > 0L && e.ref !in incomingTransfers
     val buckets = mutableMapOf<Int, MutableList<Event>>()
     for ((date, dayEvents) in allEvents.filter { it.date <= through }.groupBy { it.date }) {
-        val index = dates.binarySearch(date)
+        val index = lastPeriod[date] ?: dates.binarySearch(date)
         fun key(e: Event) = orderKey(if (e.ref in incomingTransfers) e.ref.removeSuffix(":to") else e.ref)
-        val rank = profile.dayRanks(date, dayEvents.map(::key))
+        val rank = ranks[date].orEmpty()
         val ordered = if (rank.isEmpty()) dayEvents else dayEvents.sortedBy { rank[key(it)] ?: Int.MAX_VALUE }
         val salaries = dayEvents.filter { external(it) && it.ref.substringBefore(':') in listOf("salary", "advance", "income") }
             .mapTo(hashSetOf()) { it.account }
-        var received = false
+        var period = index - incomes[date].orEmpty().size
         for (event in ordered) {
-            if (external(event)) received = true
+            if (external(event)) period++
             val bucket = when {
                 index < 0 -> -index - 2
+                rank.isNotEmpty() && date in incomes -> maxOf(0, period)
                 external(event) -> index
-                rank.isNotEmpty() && received -> index
+                rank.isNotEmpty() -> maxOf(0, index - 1)
                 rank.isEmpty() && event.account in salaries -> index
                 else -> maxOf(0, index - 1)
             }
@@ -160,11 +179,11 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
     }
     for ((i, d) in dates.withIndex()) {
         val next = dates.getOrNull(i + 1)
-        val periodEnd = next?.plusDays(-1) ?: minOf(through, d.ym.last)
+        val periodEnd = if (next == d) d else next?.plusDays(-1) ?: minOf(through, d.ym.last)
         val eventsByAccount = buckets[i].orEmpty()
             .filter { it.date <= (next ?: periodEnd) }
             .groupBy { it.account }
-        val todayIncome = incomes[d].orEmpty()
+        val todayIncome = periodIncome[i].orEmpty()
         val lows = HashMap<String, Long>()
         val needs = ArrayList<Triple<String, Date, Long>>()
         for (a in checked) {
@@ -189,13 +208,13 @@ fun financeIncomeTopUps(profile: Profile, snapshot: FinanceSnapshot): List<Finan
                 }
             }
             balances[id] = balance
-            lows[id] = low
+            lows[id] = (low.coerceAtLeast(0L) - a.reserve.v).coerceAtLeast(0L)
             if (need > 0L) needs += Triple(id, first ?: d, need)
         }
         // Резервируем деньги источника только один раз. Платёж с более ранней датой важнее.
         for ((id, first, need) in needs.sortedWith(compareBy({ it.second }, { it.first }))) {
             val lines = eventsByAccount[id].orEmpty().filter { it.amount < 0L }
-                .map { FinanceIncomeTopUpLine(it.date, it.title, Kop(-it.amount)) }
+                .map { FinanceIncomeTopUpLine(it.date, it.title, Kop(-it.amount), it.ref) }
             var missing = need
             val donors = checked.map { it.id.v }.filter { it != id && lows.getValue(it) > 0L }
                 .sortedWith(compareByDescending<String> { source -> todayIncome.any { it.account == source } }

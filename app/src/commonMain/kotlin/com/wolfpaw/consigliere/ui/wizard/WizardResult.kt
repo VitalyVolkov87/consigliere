@@ -93,7 +93,8 @@ fun WizardResult(
     onOpen: () -> Unit,
 ) {
     // Один снимок на экран: тот же FinanceEngine считает и «Деньги» после «Открыть».
-    val snapshot = remember(profile, asOf) { FinanceBook.calculate(profile, asOf).overview }
+    val snapshot = wizardSnapshot(profile, asOf) { FinanceBook.calculate(profile, asOf).overview }
+    if (snapshot == null) return
     val model = remember(snapshot, asOf) { wizardResultModel(snapshot, asOf) }
 
     Column(Modifier.fillMaxSize().padding(horizontal = Kit.ScreenPad).testTag(TAG_ROOT)) {
@@ -289,3 +290,20 @@ internal fun resultRowStacks(label: String, value: String): Boolean = label.leng
 
 /** Дата без года: «24 ноября». Часть месяца всегда внутри своего месяца, год в подписи лишний. */
 private fun dayWords(d: Date): String = "${d.d} ${monthWord(d.m)}"
+
+/** При смене исходных данных прежний результат нельзя даже на один кадр показать как новый. */
+@Composable
+internal fun wizardSnapshot(
+    profile: Profile,
+    asOf: Date,
+    calculate: () -> com.wolfpaw.consigliere.core.finance.FinanceSnapshot,
+): com.wolfpaw.consigliere.core.finance.FinanceSnapshot? = androidx.compose.runtime.key(profile, asOf) {
+    val result = androidx.compose.runtime.produceState<Result<com.wolfpaw.consigliere.core.finance.FinanceSnapshot>?>(null) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { calculate() }
+        }
+    }.value
+    if (result == null) WizardNote("Считаем план…")
+    else if (result.isFailure) WizardNote("Проверьте даты и суммы на предыдущих шагах.")
+    result?.getOrNull()
+}

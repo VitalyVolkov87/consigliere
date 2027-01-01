@@ -84,6 +84,9 @@ object Reminders {
      * что напоминать не о чем или что профиль не прочитался.
      */
     fun notifyIfDue(context: Context): Int {
+        // Не читаем профиль и не строим второй план, если показать уведомления нельзя.
+        // После выдачи разрешения MainActivity заново запускает проверку.
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return 0
         val store = FileProfileStore(File(context.filesDir, "consigliere"))
         val profile = when (val r = store.load()) {
             is LoadResult.Ok -> r.profile.prepayNotGoal().withCashAccount()

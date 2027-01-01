@@ -227,8 +227,11 @@ internal fun profileSeries(
             }
         }
 
+        val resolved = com.wolfpaw.consigliere.core.series.resolvedExceptions(
+            byDate.keys, profile.seriesExceptions.filter { it.seriesId.v == seriesId },
+        )
         for ((originalDate, version) in byDate.entries.sortedBy { it.key }) {
-            val exception = exceptionsByKey[seriesId to originalDate]
+            val exception = resolved[originalDate]
             if (exception?.action == SeriesAction.SKIP) continue
             val date = exception?.replacementDate ?: originalDate
             val amount = exception?.amount ?: version.amount

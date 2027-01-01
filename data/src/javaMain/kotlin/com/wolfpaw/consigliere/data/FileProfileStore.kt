@@ -637,14 +637,15 @@ class FileProfileStore(
         }
         // Файл более новой схемы не перезаписывается даже с подтверждением: старый APK потерял бы поля.
         newerVersionOf(file)?.let { return it }
-        // Копия получает свой номер: это отдельный профиль, а не второе имя текущего.
+        // Обновление собственного снимка сохраняет номер. Независимая копия получает новый.
+        val updatingSelf = replace && identityId.isNotBlank() && file.isFile && entryOf(file).id == identityId
         val text = try {
             ProfileCodec.encode(
                 ProfileFile(
                     profile = profile,
                     appVersion = appVersion,
                     savedAt = savedAt.ifBlank { now() },
-                    profileId = newId(),
+                    profileId = if (updatingSelf) identityId else newId(),
                     profileName = safe,
                 ),
             )

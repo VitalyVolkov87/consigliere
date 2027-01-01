@@ -250,6 +250,13 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val incomeTopUpDrafts = remember(incomeTopUps, now.today) {
         incomeTopUps.filterNot { it.unfunded }.associate { financeIncomeTopUpCardId(it) to financeIncomeTopUpDraft(it, now.today) }
     }
+    val keep = remember(financeDispatch, now.ym, now.today) {
+        financeDispatch?.options.orEmpty().filter {
+            it.status == com.wolfpaw.consigliere.core.finance.FinanceOptionStatus.LEAVE &&
+                it.date.ym == now.ym && it.date >= now.today
+        }
+    }
+    val dueToday = incomeTopUps.filter { it.immediate && !it.unfunded && it.incomeDate.ym == now.ym }
     val posted = state.profile?.postedOn(now.today).orEmpty()
     val financeCards = remember(posted, incomeTopUpCards, now.shorts, now.finance, now.isPast, now.ym, now.today, financeDispatch, financeAccounts) {
         if (!now.finance || now.isPast) {
@@ -261,7 +268,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 if (financeDispatch != null) {
                     FinanceDispatchActions.all(financeDispatch, financeAccounts)
                         .filter {
-                            it.kind != FinanceDispatchActionKind.TOP_UP &&
+                            it.kind != FinanceDispatchActionKind.LEAVE &&
+                                it.kind != FinanceDispatchActionKind.TOP_UP &&
                                 it.kind != FinanceDispatchActionKind.RISK &&
                                 it.date.ym == now.ym &&
                                 (it.date > now.today || it.paymentFlow()?.let { flow ->
@@ -269,9 +277,10 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                                 } != false)
                         }
                         .mapNotNull { task ->
+                            val ref = task.paymentFlow()?.ref
                             val covered = incomeTopUps.any { t ->
                                 t.recipient.v == task.accountId?.value &&
-                                    t.payments.any { it.date == task.date }
+                                    t.payments.any { it.date == task.date && it.ref == ref && it.amount == task.amount }
                             }
                             task.card.withAggregateTransfer(covered)
                         }
@@ -485,6 +494,9 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 }
                 LifeCard(
                     now = now,
+                    keep = keep,
+                    accountNames = financeAccounts,
+                    transferToday = Kop(dueToday.sumOf { it.amount.v }),
                     pastPurchases = pastPurchases,
                     sel = sel,
                     spendable = spendable,
@@ -529,19 +541,11 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 }
                 if (financeCards.isNotEmpty()) {
                     item {
-                        val due = incomeTopUps.filter { it.immediate && !it.unfunded }
-                        if (due.isNotEmpty()) {
-                            val sum = Kop(due.sumOf { it.amount.v })
-                            Text("Пополнить счета сегодня · " + rubAmount(sum), color = Kit.Accent,
-                                fontSize = KitType.Emphasis.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(vertical = 6.dp).testTag("transfers-today"))
-                        }
                         FinanceActionsBlock(
                             state = FinanceActionsState.Ready(FinanceActionsContent(cards = financeCards)),
                             callbacks = FinanceActionsCallbacks(
                                 onTopUp = { card -> openDispatchTopUp(card) },
-                                onPayManual = { card -> openDispatchFlow(card) },
-                                onCheckPayment = { card -> openDispatchFlow(card) },
+                                onOpenPayment = { card -> openDispatchFlow(card) },
                                 onMoveEarlier = { card -> openDispatchMove(card) },
                                 onDismiss = { card -> dismissDispatchReminder(card) },
                             ),
@@ -1036,6 +1040,9 @@ internal fun BudgetSlice.headline(closed: Boolean, period: String): BudgetHeadli
 @Composable
 private fun LifeCard(
     now: MoneyView,
+    keep: List<com.wolfpaw.consigliere.core.finance.FinanceTransferOption>,
+    accountNames: Map<String, String>,
+    transferToday: Kop,
     pastPurchases: com.wolfpaw.consigliere.core.finance.FinancePeriodSpend?,
     sel: Int?,
     spendable: Spendable?,
@@ -1121,6 +1128,26 @@ private fun LifeCard(
                         BudgetLine("Можно потратить сегодня", available, Kit.Green, total = true)
                     }
                     KitLabel(note, color = if (spendable.shortfall.v > 0L) Kit.Warn else Kit.Muted)
+                }
+            }
+            if (keep.isNotEmpty() || transferToday.v > 0L) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Kit.Line))
+                if (keep.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth().testTag("keep-on-accounts"),
+                        verticalArrangement = Arrangement.spacedBy(Kit.Space4)) {
+                        BudgetLine("Оставить на счетах", Kop(keep.sumOf { it.needByDeadline.v }), Kit.Text, total = true)
+                        for (row in keep) {
+                            val name = accountNames[row.recipientId.value] ?: "Счёт"
+                            val whenPaid = if (row.date == now.today) "Сегодня" else dayMonth(row.date)
+                            KitLabel(whenPaid + " · " + name + " · " + rubAmount(row.needByDeadline) +
+                                " к " + dayMonth(row.deadline))
+                        }
+                    }
+                }
+                if (transferToday.v > 0L) {
+                    Column(Modifier.fillMaxWidth().testTag("transfers-today")) {
+                        BudgetLine("Пополнить счета сегодня", transferToday, Kit.Accent, total = true)
+                    }
                 }
             }
         }

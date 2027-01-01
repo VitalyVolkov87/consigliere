@@ -58,8 +58,7 @@ fun Profile.skipOccurrence(seriesId: SeriesId, originalDate: Date): Profile = co
 /**
  * «И дальше»: прежняя версия закрывается датой [from], с неё открывается новая.
  *
- * [from] это исходная дата вхождения, с которого начинаются новые условия. Версии, которые начинались
- * позже, уходят: новые условия отменяют их целиком, а не спорят с ними. Исключения не трогаются:
+ * [from] это исходная дата вхождения, с которого начинаются новые условия. Более поздние версии и дата окончания сохраняются. Исключения не трогаются:
  * изменения отдельных будущих вхождений остаются на своих исходных датах.
  *
  * Не заданные поля берутся из действующей версии. Поэтому правка суммы не сдвигает день и периодичность,
@@ -80,12 +79,23 @@ fun Profile.changeSeriesFrom(
     to: AccountId? = null,
     mode: SeriesAmountMode? = null,
     payCard: Boolean? = null,
+    notBefore: Date? = null,
 ): Profile {
     val current = activeVersion(seriesVersions, seriesId, from) ?: return this
+    // Первую будущую дату разрешено сдвинуть в пределах её месяца, не пересекая другую версию.
+    val earlier = day?.let { from.ym.day(it) }
+    val start = if (notBefore != null && current.everyDays == null && earlier != null && earlier < from) {
+        require(earlier >= notBefore && seriesVersions.none {
+            it.seriesId == seriesId && it.validFrom < current.validFrom &&
+                (it.untilExclusive == null || it.untilExclusive > earlier)
+        }) { "Новый день затрагивает прошлое или другие условия повтора." }
+        earlier
+    } else from
     val version = SeriesVersion(
         seriesId = seriesId,
-        validFrom = from,
-        anchorMonth = from.ym,
+        validFrom = start,
+        untilExclusive = current.untilExclusive,
+        anchorMonth = current.anchorMonth,
         day = day ?: current.day,
         everyMonths = everyMonths ?: current.everyMonths,
         everyDays = everyDays ?: current.everyDays,
@@ -100,11 +110,11 @@ fun Profile.changeSeriesFrom(
         payCard = payCard ?: current.payCard,
     )
     val kept = seriesVersions
-        .filterNot { it.seriesId == seriesId && it.validFrom >= from }
+        .filterNot { it.seriesId == seriesId && it.validFrom == current.validFrom && start <= current.validFrom }
         .map { old ->
-            val covers = old.seriesId == seriesId && old.validFrom < from &&
-                (old.untilExclusive == null || old.untilExclusive > from)
-            if (covers) old.copy(untilExclusive = from) else old
+            val covers = old.seriesId == seriesId && old.validFrom < start &&
+                (old.untilExclusive == null || old.untilExclusive > start)
+            if (covers) old.copy(untilExclusive = start) else old
         }
     val next = (kept + version).sortedBy { it.validFrom }
     check(seriesVersionProblem(next) == null) { "версии серии не должны пересекаться" }
@@ -167,12 +177,43 @@ fun Profile.deleteSeries(seriesId: SeriesId): Profile = copy(
  */
 fun Profile.seriesDeleteProblem(seriesId: SeriesId, today: Date): String? {
     val first = seriesFirstVersion(seriesId) ?: return null
-    val past = seriesEntries(seriesVersions, seriesExceptions, seriesId, first.validFrom, today.plusDays(-1))
+    val earliest = seriesExceptions.filter { it.seriesId == seriesId }.mapNotNull { it.replacementDate }
+        .fold(first.validFrom) { date, moved -> minOf(date, moved) }
+    val past = seriesEntries(seriesVersions, seriesExceptions, seriesId, earliest, today.plusDays(-1))
     if (past.isNotEmpty()) {
         return "Этот повтор уже был в прошлом. Прошлые месяцы не меняются, поэтому удалить его целиком нельзя."
     }
     if (facts.any { it.ref.startsWith("series:${seriesId.v}:") }) {
         return "По этому повтору уже записана сумма. Прошлые месяцы не меняются, поэтому удалить его целиком нельзя."
+    }
+    return null
+}
+
+/** Не допускаем ни исчезновения, ни появления проведённых в прошлом вхождений. */
+fun Profile.seriesHistoryProblem(next: Profile, today: Date): String? {
+    if (seriesVersions == next.seriesVersions && seriesExceptions == next.seriesExceptions) return null
+    val through = today.plusDays(-1)
+    val ids = (seriesVersions + next.seriesVersions).map { it.seriesId }.distinct()
+    for (id in ids) {
+        val old = versionsOf(seriesVersions, id)
+        if (old.isEmpty()) continue
+        val versions = versionsOf(next.seriesVersions, id)
+        val changes = seriesExceptions.filter { it.seriesId == id }
+        val fresh = next.seriesExceptions.filter { it.seriesId == id }
+        if (versions == old && changes == fresh) continue
+        if (versions.isEmpty()) seriesDeleteProblem(id, today)?.let { return it }
+        val start = (changes + fresh).mapNotNull { it.replacementDate }
+            .fold(minOf(old.first().validFrom, versions.firstOrNull()?.validFrom ?: today), ::minOf)
+        if (seriesEntries(id, start, through) != next.seriesEntries(id, start, through)) {
+            return "Правка изменит прошедшие платежи. Выберите другую дату или сохраните прежний день."
+        }
+        if (versions.isNotEmpty() && changes == fresh && changes.any { it.replacementDate != null && it.originalDate >= today }) {
+            val end = changes.maxOf { it.originalDate }
+            val originals = next.seriesEntries(id, start, maxOf(end, changes.mapNotNull { it.replacementDate }.max())).map { it.originalDate }.toSet()
+            if (changes.any { it.replacementDate != null && it.originalDate >= today && it.originalDate !in originals }) {
+                return "Изменение дня отменит перенос платежа. Сохраните прежний день."
+            }
+        }
     }
     return null
 }

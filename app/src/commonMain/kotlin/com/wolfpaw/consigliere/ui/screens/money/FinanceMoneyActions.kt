@@ -43,13 +43,13 @@ internal fun financeDispatchCardId(option: FinanceTransferOption): String =
 /**
  * Карточки агрегированных предложений по каждому приходу денег (решение владельца 25.12):
  * одна карточка на счёт-получатель и приход, в сумме все платежи до следующего прихода.
+ * Если пополнение по приходу уже показано своей карточкой, карточка нехватки того же платежа
+ * не дублирует его (решение владельца 01.01.2027, `B-829`: подтверждений платежа нет).
  */
 internal fun FinanceActionCard.withAggregateTransfer(covered: Boolean): FinanceActionCard? = when {
     !covered -> this
     kind == FinanceActionKind.TOP_UP -> null
-    kind == FinanceActionKind.PAY_WITH_TOP_UP -> copy(
-        kind = FinanceActionKind.PAY_MANUAL, statusText = "", detailText = "Оплатить вручную. Пополнение показано отдельно.",
-    )
+    kind == FinanceActionKind.PAY_WITH_TOP_UP -> null
     else -> this
 }
 

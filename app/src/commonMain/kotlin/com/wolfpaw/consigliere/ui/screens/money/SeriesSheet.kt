@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,8 +21,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.wolfpaw.consigliere.core.Date
+import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.Account
+import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.model.OpKind
 import com.wolfpaw.consigliere.core.model.SeriesAmountMode
 import com.wolfpaw.consigliere.core.model.SeriesId
@@ -31,7 +35,8 @@ import com.wolfpaw.consigliere.core.series.activeVersion
 import com.wolfpaw.consigliere.core.series.changeSeriesFrom
 import com.wolfpaw.consigliere.core.series.deleteSeries
 import com.wolfpaw.consigliere.core.series.seriesDeleteProblem
-import com.wolfpaw.consigliere.core.series.seriesEntries
+import com.wolfpaw.consigliere.core.series.nextSeriesEntry
+import com.wolfpaw.consigliere.core.series.stopSeriesProblem
 import com.wolfpaw.consigliere.core.series.stopSeriesAfter
 import com.wolfpaw.consigliere.core.series.versionsOf
 import com.wolfpaw.consigliere.data.SaveOutcome
@@ -83,14 +88,14 @@ internal fun seriesWhen(version: SeriesVersion): String {
 fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     val profile = state.profile ?: return
     val horizon = seriesHorizon(state.financeSnapshot, state.asOf)
-    val entries = profile.seriesEntries(seriesId, state.asOf, horizon)
+    val entry = remember(profile, seriesId, state.asOf, horizon) { profile.nextSeriesEntry(seriesId, state.asOf, horizon) }
     val versions = versionsOf(profile.seriesVersions, seriesId)
     val first = versions.firstOrNull()
     if (first == null) {
         ExplainSheet("Повтор", onClose) { KitLabel("Повтора больше нет.") }
         return
     }
-    val head = activeVersion(profile.seriesVersions, seriesId, state.asOf) ?: versions.last()
+    val head = activeVersion(profile.seriesVersions, seriesId, entry?.originalDate ?: state.asOf) ?: first
     val title = seriesTitle(head)
     val payCard = head.payCard
     val transfer = head.kind == OpKind.TRANSFER && !payCard
@@ -98,7 +103,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     var hint by remember(seriesId) { mutableStateOf<String?>(null) }
     var askDelete by remember(seriesId) { mutableStateOf(false) }
 
-    if (entries.isEmpty()) {
+    if (entry == null) {
         Box(Modifier.fillMaxSize()) {
             ExplainSheet(title, onClose) {
                 EditNote("Повтор завершён. Следующих платежей нет, прошлые платежи сохранены.")
@@ -134,7 +139,52 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
     val cards = profile.accountsInDisplayOrder().filter { it.kind == Account.Kind.CREDIT_CARD }
     val sources = paymentSources(profile, state.asOf)
 
+    /** Меняем ближайшую версию, не заменяя последующие условия. */
+    fun draft(p: Profile, from: Date, sum: Kop, dayOfMonth: Int): Profile =
+        p.changeSeriesFrom(
+                seriesId = seriesId,
+                from = from,
+                notBefore = state.asOf,
+                amount = sum,
+                day = dayOfMonth,
+                // Периодичность в правке не меняется: месяц остаётся месяцем, свой шаг шагом.
+                everyMonths = head.everyMonths,
+                everyDays = if (customDays) repeatEveryDays(RepeatPeriod.CUSTOM, daysText) else null,
+                categoryId = if (head.kind == OpKind.SPEND) categoryIdFor(p, category) else head.categoryId,
+                categoryName = if (head.kind == OpKind.SPEND) category else head.categoryName,
+                note = noteText.trim(),
+                account = account,
+                to = to,
+                mode = if (transfer) mode else head.mode,
+            )
+
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    fun submit(next: Profile) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                val outcome = state.editPrepared(profile, next)
+                if (outcome is SaveOutcome.Failed) hint = outcome.message else onClose()
+            } finally {
+                saving = false
+            }
+        }
+    }
+    if (saving) {
+        ExplainSheet("Сохранение", onClose) {
+            EditNote("Проверяем план. Если закрыть форму до окончания расчёта, правка будет отменена.")
+        }
+        return
+    }
+
     fun save() {
+        if (!repeatOn) {
+            profile.stopSeriesProblem(seriesId, state.asOf)?.let { hint = it; return }
+            submit(profile.stopSeriesAfter(seriesId, state.asOf))
+            return
+        }
         val sum = if (auto) head.amount else parseRubText(amountText)
         if (!auto && (sum == null || sum.v <= 0L)) {
             hint = "Укажите сумму больше нуля."
@@ -162,29 +212,14 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                 day = picked
             }
         }
-        val from = entries.firstOrNull()?.originalDate ?: return
-        val outcome = if (!repeatOn) {
-            state.edit { p -> p.stopSeriesAfter(seriesId, state.asOf) }
-        } else {
-            state.edit { p ->
-                p.changeSeriesFrom(
-                    seriesId = seriesId,
-                    from = from,
-                    amount = sumKop,
-                    day = day,
-                    // Периодичность в правке не меняется: месяц остаётся месяцем, свой шаг шагом.
-                    everyMonths = head.everyMonths,
-                    everyDays = if (customDays) repeatEveryDays(RepeatPeriod.CUSTOM, daysText) else null,
-                    categoryId = if (head.kind == OpKind.SPEND) categoryIdFor(p, category) else head.categoryId,
-                    categoryName = if (head.kind == OpKind.SPEND) category else head.categoryName,
-                    note = noteText.trim(),
-                    account = account,
-                    to = to,
-                    mode = if (transfer) mode else head.mode,
-                )
-            }
+        val from = entry.originalDate
+        val next = try {
+            draft(profile, from, sumKop, day)
+        } catch (_: IllegalArgumentException) {
+            hint = "Проверьте день и сумму. Новая дата не должна затрагивать прошлое или другие условия повтора."
+            return
         }
-        if (outcome is SaveOutcome.Failed) hint = outcome.message else onClose()
+        submit(next)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -261,7 +296,7 @@ fun SeriesSheet(state: AppState, seriesId: SeriesId, onClose: () -> Unit) {
                 EditLabel("Повторять")
                 EditNote(
                     when {
-                        !repeatOn -> "Одна запись, без повтора"
+                        !repeatOn -> "Остановить после сегодняшнего дня"
                         customDays -> "Раз в несколько дней"
                         head.everyMonths > 1 -> everyMonthsText(head.everyMonths)
                         else -> "Каждый месяц в это же число"
@@ -323,6 +358,13 @@ private fun SeriesDeleteConfirm(
     onCancel: () -> Unit,
     onFailed: (String) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val base = state.profile ?: return
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting) {
+        ExplainSheet("Сохранение", onCancel) { EditNote("Проверяем план после удаления.") }
+        return
+    }
     KitConfirm(
         tag = "series-delete-dialog",
         title = "Удалить повтор «" + title + "»?",
@@ -331,8 +373,16 @@ private fun SeriesDeleteConfirm(
         cancelTag = "series-delete-cancel",
         onCancel = onCancel,
         onConfirm = {
-            val outcome = state.edit { it.deleteSeries(seriesId) }
-            if (outcome is SaveOutcome.Failed) onFailed(outcome.message) else onClose()
+            if (!deleting) {
+                val issue = base.seriesDeleteProblem(seriesId, state.asOf)
+                if (issue != null) onFailed(issue) else {
+                    deleting = true
+                    scope.launch {
+                        val outcome = state.editPrepared(base, base.deleteSeries(seriesId))
+                        if (outcome is SaveOutcome.Failed) onFailed(outcome.message) else onClose()
+                    }
+                }
+            }
         },
     )
 }

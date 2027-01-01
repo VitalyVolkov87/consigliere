@@ -45,6 +45,9 @@ tasks.withType<Test>().configureEach {
     // Замеры в тестах меряют сборку строк, а не работу сборщика мусора: на 512 МБ по умолчанию
     // стенд на 3 000 записей упирается в GC и замер уезжает со 100 до 135-154 мс.
     maxHeapSize = "2g"
+    if (providers.gradleProperty("extendedFuzz").orNull != "true") {
+        exclude("**/ExtendedOperationsTest.class")
+    }
     inputs.dir(rootProject.file("docs")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(project.file("src")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(rootProject.file("core/src")).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -141,7 +144,7 @@ android {
         targetSdk = 35
         // Ставится рядом с прежней версией: можно сравнить обе на одних данных.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.0.67"
+        versionName = System.getenv("VERSION_NAME") ?: "1.0.70"
     }
     // Ключ WolfPaw приходит из секретов GitHub: тем же ключом подписан прошлый выпуск,
     // поэтому телефон не считает приложение чужим. Без ключа сборка остаётся неподписанной.

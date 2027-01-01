@@ -21,7 +21,6 @@ import com.wolfpaw.consigliere.core.finance.FinanceTransferOption
 internal enum class FinanceDispatchActionKind {
     TOP_UP,
     TOP_UP_REMINDER,
-    PAY_MANUAL,
     CHECK_PAYMENT,
     PAY_WITH_TOP_UP,
     MOVE_EARLIER,
@@ -36,7 +35,6 @@ internal enum class FinanceDispatchActionKind {
  * из памяти экрана: оно не платит, не меняет профиль и не отменяет риск или перевод.
  */
 private fun FinanceDispatchActionKind.isReminderCard(): Boolean = when (this) {
-    FinanceDispatchActionKind.PAY_MANUAL,
     FinanceDispatchActionKind.CHECK_PAYMENT,
     FinanceDispatchActionKind.PAY_WITH_TOP_UP,
     FinanceDispatchActionKind.TOP_UP_REMINDER -> true
@@ -258,13 +256,6 @@ internal object FinanceDispatchActions {
         }
         val accountTail = " Счёт «" + account + "»." + missing
         return when (reminder.kind) {
-            FinanceReminderKind.PAY_MANUAL -> reminderAction(
-                reminder = reminder,
-                kind = FinanceDispatchActionKind.PAY_MANUAL,
-                uiKind = FinanceActionKind.PAY_MANUAL,
-                detailText = "Ручной платёж." + accountTail,
-                tone = FinanceActionTone.ATTENTION,
-            )
             FinanceReminderKind.CHECK_PAYMENT -> reminderAction(
                 reminder = reminder,
                 kind = FinanceDispatchActionKind.CHECK_PAYMENT,
@@ -434,8 +425,7 @@ internal fun FinanceDispatchAction.plannedOpId(): String? {
  * Другой формат ID не угадывается: открыть подробности платежа тогда нельзя.
  */
 internal fun FinanceDispatchAction.paymentFlow(): Flow? {
-    if (kind != FinanceDispatchActionKind.PAY_MANUAL &&
-        kind != FinanceDispatchActionKind.CHECK_PAYMENT &&
+    if (kind != FinanceDispatchActionKind.CHECK_PAYMENT &&
         kind != FinanceDispatchActionKind.PAY_WITH_TOP_UP
     ) {
         return null

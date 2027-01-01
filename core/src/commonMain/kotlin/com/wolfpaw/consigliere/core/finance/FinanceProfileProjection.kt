@@ -71,6 +71,19 @@ internal data class FinanceProfileProjection(
     val capitalSavings: Map<YearMonth, Kop> = emptyMap(),
 )
 
+/** Только для проходов одного calculateWindow. Данные не переживают смену профиля или даты. */
+internal class ProjectionInputs(val profile: Profile, val asOf: Date, val window: FinanceWindow) {
+    private val last by lazy(LazyThreadSafetyMode.NONE) { asOf.ym.shiftBy(window.calculationMonths - 1) }
+    val payroll by lazy(LazyThreadSafetyMode.NONE) { profileWorkIncome(profile, profile.startMonth, last, asOf) }
+    val series by lazy(LazyThreadSafetyMode.NONE) { profileSeries(profile, profile.startMonth, asOf.ym, last) }
+    val receipts by lazy(LazyThreadSafetyMode.NONE) { profileReceipts(profile, profile.startMonth, asOf.ym, last) }
+    // Назначения на погашение карт могут меняться на каждом шаге очереди.
+    // Повторно используем только расчёт без таких целей и платежей.
+    val ordinaryCards by lazy(LazyThreadSafetyMode.NONE) {
+        profileCreditCards(profile, profile.startMonth, asOf.ym, asOf, last, scheduled = series.cardPayments)
+    }
+}
+
 /**
  * Проекция Profile в чистые входы Finance* без старого Engine.
  *
@@ -287,6 +300,7 @@ internal fun projectFinance(
      * а свободные деньги месяца уменьшаются на переведённое.
      */
     savingsTransfers: Map<YearMonth, Kop> = emptyMap(),
+    shared: ProjectionInputs = ProjectionInputs(profile, asOf, window),
 ): FinanceProfileProjection {
     val gaps = ArrayList<FinanceGap>()
 
@@ -723,7 +737,8 @@ internal fun projectFinance(
     gaps += legacyGoals.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
 
-    val work = if (gaps.isEmpty()) profileWorkIncome(profile, planStart, calcLast, asOf) else FinanceProfileWork()
+    require(shared.profile === profile && shared.asOf == asOf && shared.window == window)
+    val work = shared.payroll
     gaps += work.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     val loanResult = profileLoans(
@@ -736,10 +751,10 @@ internal fun projectFinance(
     )
     gaps += loanResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
-    val seriesResult = profileSeries(profile, planStart, walkStart, calcLast)
+    val seriesResult = shared.series
     gaps += seriesResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
-    val cardResult = profileCreditCards(
+    val cardResult = if (cardGoalIds.isEmpty() && cardAssigned.isEmpty()) shared.ordinaryCards else profileCreditCards(
         profile, planStart, walkStart, asOf, calcLast,
         cardGoalIds = cardGoalIds,
         cardAssigned = cardAssigned,
@@ -747,7 +762,7 @@ internal fun projectFinance(
     )
     gaps += cardResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
-    val receiptResult = profileReceipts(profile, planStart, walkStart, calcLast)
+    val receiptResult = shared.receipts
     gaps += receiptResult.gaps
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
     if (gaps.isNotEmpty()) return FinanceProfileProjection(gaps = gaps.toList())
@@ -1007,19 +1022,25 @@ internal fun projectFinance(
     // берётся уже с фактической выплаты. База это заработок и пенсия, поэтому сюда идут только они.
     val adjustedSalary = FinanceFacts.adjustedPayments(work.payments, facts, matchedFacts)
     val adjustedReceipts = FinanceFacts.adjustedReceipts(receiptResult.receipts, facts, matchedFacts)
-    val jobAccounts = profile.jobs.associate { it.id.v to it.account?.v }
-    val withholdBase = ArrayList<FinanceWithholdPayment>()
-    for (p in adjustedSalary) {
-        val account = jobAccounts[p.jobId] ?: continue
-        val title = entriesApplied.entries.firstOrNull { it.ref == p.ref && it.date == p.date }?.title ?: p.jobName
-        withholdBase += FinanceWithholdPayment(p.date, title, p.amount, p.ref, account)
+    val withheld = if (profile.withholdings.isEmpty()) FinanceProfileWithholdings() else {
+        // Один индекс вместо обхода всего календаря для каждой выплаты.
+        // При повторяющихся ключах сохраняем первое совпадение, как у firstOrNull.
+        val titles = HashMap<Pair<String, Date>, String>()
+        for (row in entriesApplied.entries) titles.getOrPut(row.ref to row.date) { row.title }
+        val jobAccounts = profile.jobs.associate { it.id.v to it.account?.v }
+        val withholdBase = ArrayList<FinanceWithholdPayment>()
+        for (p in adjustedSalary) {
+            val account = jobAccounts[p.jobId] ?: continue
+            val title = titles[p.ref to p.date] ?: p.jobName
+            withholdBase += FinanceWithholdPayment(p.date, title, p.amount, p.ref, account)
+        }
+        for (r in adjustedReceipts) {
+            if (r.kind != FinanceReceiptKind.PENSION || r.amount.v <= 0L) continue
+            val title = titles[r.ref to r.date] ?: r.title
+            withholdBase += FinanceWithholdPayment(r.date, title, r.amount, r.ref, r.account.v)
+        }
+        financeWithholdings(profile, withholdBase)
     }
-    for (r in adjustedReceipts) {
-        if (r.kind != FinanceReceiptKind.PENSION || r.amount.v <= 0L) continue
-        val title = entriesApplied.entries.firstOrNull { it.ref == r.ref && it.date == r.date }?.title ?: r.title
-        withholdBase += FinanceWithholdPayment(r.date, title, r.amount, r.ref, r.account.v)
-    }
-    val withheld = financeWithholdings(profile, withholdBase)
     val adjustedEntries = (entriesApplied.entries + withheld.entries).toList()
     entries.clear()
     entries.addAll(adjustedEntries)

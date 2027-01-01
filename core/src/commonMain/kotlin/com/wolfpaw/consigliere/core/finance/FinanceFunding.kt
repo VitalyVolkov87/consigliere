@@ -4,7 +4,7 @@ import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
 
 /** Движение по одному счёту со знаком: плюс приход, минус списание. */
-data class FinanceDatedMove(val date: Date, val amount: Kop)
+data class FinanceDatedMove(val date: Date, val amount: Kop, val rank: Int = 0)
 
 /** Сколько денег не хватает счёту к сроку [date] после уже запланированных движений. */
 data class FinanceNeedPoint(val date: Date, val need: Kop)
@@ -19,15 +19,23 @@ data class FinanceNeedPoint(val date: Date, val need: Kop)
  */
 object FinanceFunding {
     fun need(start: Kop, moves: List<FinanceDatedMove>, protection: Map<Date, Kop> = emptyMap()): List<FinanceNeedPoint> {
-        val dates = (moves.map { it.date } + protection.keys).distinct().sorted()
+        val grouped = moves.groupBy { it.date }
+        val dates = (grouped.keys + protection.keys).sorted()
         var balance = start.v
         var need = 0L
         val out = ArrayList<FinanceNeedPoint>(dates.size)
         for (day in dates) {
-            balance += moves.filter { it.date == day }.sumOf { it.amount.v }
             val floor = protection[day]?.v ?: 0L
-            val candidate = floor - balance
-            if (candidate > need) need = candidate
+            val rows = grouped[day].orEmpty()
+            if (rows.all { it.rank == 0 }) {
+                balance += rows.sumOf { it.amount.v }
+                need = maxOf(need, floor - balance)
+            } else {
+                for (row in rows.sortedBy { it.rank }) {
+                    balance += row.amount.v
+                    need = maxOf(need, floor - balance)
+                }
+            }
             out += FinanceNeedPoint(day, Kop(need))
         }
         return out

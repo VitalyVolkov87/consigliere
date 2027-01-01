@@ -30,15 +30,12 @@ fun financeDispatchPlanFromSnapshot(
     if (opening.isEmpty()) return null
     val payments = LinkedHashMap<String, MutableList<FinancePayment>>()
     val incomes = LinkedHashMap<String, MutableList<FinanceIncome>>()
-    val cardMinSource = snapshot.cardPayments.filter { it.automatic }
-        .mapNotNull { p -> p.source?.let { p.ref to it } }.toMap()
+    val sources = snapshot.dispatchSources()
+    val ranks = snapshot.dispatchRanks(profile)
     for (entry in snapshot.calendar.entries) {
         if (entry.date <= on || (!entry.isIncome && !entry.isPayment)) continue
-        val account = if (entry.ref.startsWith("cardmin:")) {
-            cardMinSource[entry.ref]
-        } else {
-            dispatchAccountOf(profile, entry.ref)
-        }
+        val account = sources[entry.ref] ?: dispatchAccountOf(profile, entry.ref)
+        val rank = ranks[entry.date]?.get(orderKey(entry.ref)) ?: 0
         val key = account?.v ?: continue
         if (key !in checkedIds) continue
         if (entry.amount.v < 0L) {
@@ -49,9 +46,10 @@ fun financeDispatchPlanFromSnapshot(
                 mode = FinanceExecutionMode.MANUAL,
                 title = entry.title.ifBlank { entry.ref },
                 checkBeforePayment = false,
+                rank = rank,
             )
         } else {
-            incomes.getOrPut(key) { ArrayList() } += FinanceIncome(entry.date, entry.amount)
+            incomes.getOrPut(key) { ArrayList() } += FinanceIncome(entry.date, entry.amount, rank)
         }
     }
     val transfers = ArrayList<FinanceTransfer>()
@@ -73,6 +71,16 @@ fun financeDispatchPlanFromSnapshot(
             arrivalDate = op.date,
             fee = Kop(0),
             state = FinanceTransferState.PLANNED,
+            rank = ranks[op.date]?.get("op:" + op.id.v) ?: 0,
+        )
+    }
+    for (entry in snapshot.seriesEntries) {
+        if (entry.kind != FinanceSeriesKind.TRANSFER || entry.date <= on || entry.paid.v <= 0L) continue
+        val to = entry.to?.v ?: continue
+        if (entry.account.v !in checkedIds || to !in checkedIds || to == entry.account.v) continue
+        transfers += FinanceTransfer(
+            id = FinanceTransferId(entry.ref), from = FinanceAccountId(entry.account.v), to = FinanceAccountId(to),
+            amount = entry.paid, sendDate = entry.date, rank = ranks[entry.date]?.get(entry.ref) ?: 0,
         )
     }
     val accounts = checked.map { a ->
@@ -98,6 +106,14 @@ fun financeDispatchPlanFromSnapshot(
 
 /** Счёт строки календаря по ссылке: те же правила, что у модели экрана. */
 fun dispatchAccountOf(profile: Profile, ref: String): AccountId? {
+    if (ref.startsWith("series:") || ref.startsWith("cardpay:series:")) {
+        val key = ref.removePrefix("cardpay:").removePrefix("series:")
+        val day = runCatching { Date.parse(key.substringAfterLast(':')) }.getOrNull()
+        val series = key.substringBeforeLast(':')
+        return profile.seriesVersions.filter { it.seriesId.v == series }
+            .filter { day == null || (it.validFrom <= day && (it.untilExclusive == null || day < it.untilExclusive)) }
+            .maxByOrNull { it.validFrom }?.accountId
+    }
     val parts = ref.split(':')
     val head = parts.firstOrNull().orEmpty()
     val id = parts.getOrNull(1).orEmpty()
@@ -118,10 +134,38 @@ fun dispatchAccountOf(profile: Profile, ref: String): AccountId? {
                 profile.oneOffs.firstOrNull { it.id.v == raw }?.let { it.account ?: it.to }
             }
         }
-        head == "series" -> profile.seriesVersions.firstOrNull { it.seriesId.v == id }?.accountId
-        head == "income" -> profile.incomes.firstOrNull { it.id.v == id }?.account
+        head == "income" -> profile.incomes.firstOrNull { it.id.v == id }?.let { source ->
+            val month = runCatching { Date.parse(ref.substringAfterLast(':') + "-01").ym }.getOrNull()
+            if (month == null) source.account else source.accountOn(month)
+        }
         head == "pension" -> profile.pensions.firstOrNull { it.id.v == id }?.account
         head == "goal" -> profile.goals.firstOrNull { it.id.v == id }?.account
         else -> null
+    }
+}
+
+/** В первую очередь берём источник фактической проводки, включая переносы и смену условий. */
+internal fun FinanceSnapshot.dispatchSources(): Map<String, AccountId> = buildMap {
+    for (e in seriesEntries) put(e.ref, e.account)
+    for (e in receipts) put(e.ref, e.account)
+    for (e in cardPayments) {
+        if (e.automatic || e.ref.startsWith("cardpay:series:") || e.ref.startsWith("cardgoal:")) {
+            e.source?.let { put(e.ref, it) }
+        }
+    }
+}
+
+internal fun FinanceSnapshot.dispatchRanks(profile: Profile): Map<Date, Map<String, Int>> {
+    if (profile.dayOrders.isEmpty()) return emptyMap()
+    val events = calendar.entries.filter { it.date > asOf && (it.isIncome || it.isPayment) }
+        .map { Triple(it.date, it.ref, it.amount.v) } +
+        seriesEntries.filter { it.kind == FinanceSeriesKind.TRANSFER && it.paid.v > 0L }
+            .map { Triple(it.date, it.ref, it.paid.v) } +
+        profile.ops.filter { it.kind == OpKind.TRANSFER && it.date > asOf }
+            .map { Triple(it.date, "op:" + it.id.v, -it.amount.v) }
+    return events.groupBy { it.first }.mapValues { (date, rows) ->
+        profile.dayRanks(date, rows.sortedByDescending { it.third }.map { it.second })
+            // Свободная позиция перед списанием для предлагаемого перевода.
+            .mapValues { (_, index) -> (index + 1) * 2 }
     }
 }

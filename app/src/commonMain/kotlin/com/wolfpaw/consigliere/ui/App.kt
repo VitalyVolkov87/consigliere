@@ -56,6 +56,7 @@ import com.wolfpaw.consigliere.ui.wizard.WizardDraftStore
 import com.wolfpaw.consigliere.ui.wizard.WizardScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Точка сборки интерфейса: экран ошибки чтения, мастер поверх всего, пока профиля нет, иначе вкладки.
@@ -129,18 +130,21 @@ private fun MainTabs(state: AppState) {
     // Теперь после правки тот же экран перерисовывается на месте, а расчёт занимает кадр.
     var firstReady by remember { mutableStateOf(state.profile == null) }
     LaunchedEffect(Unit) {
-        if (state.profile != null) {
-            // Профиль, для которого считаются снимки: если за время фонового расчёта его
-            // изменили (U04), устаревший ответ не записывается.
-            val warmProfile = state.profile
-            // Первый кадр греет короткий снимок 13 месяцев; длинный план на 20 лет греется
-            // следом в фоне, чтобы холодный старт не ждал расчёта всего горизонта.
-            val pending = withContext(Dispatchers.Default) {
-                state.financeSnapshot
-                state.pendingClosedPartsNow()
+        // При пересоздании окна предыдущая корутина может ещё считать ту же книгу.
+        // Ждём её без блокировки главного потока и используем уже готовый результат.
+        state.startupLock.withLock {
+            while (true) {
+                val warmProfile = state.profile ?: break
+                val pending = withContext(Dispatchers.Default) {
+                    // Обзор является срезом полного расчёта. Если добавляются закрытые
+                    // части, план для обновлённого профиля тоже готовим здесь.
+                    val snapshot = state.financeSnapshot
+                    state.prepareClosures(warmProfile, snapshot)
+                }
+                if (state.profile !== warmProfile) continue
+                state.applyClosedParts(pending, warmProfile)
+                break
             }
-            // Закрытые части фиксируются один раз за запуск и только если их ещё нет в профиле.
-            state.applyClosedParts(pending, warmProfile)
         }
         firstReady = true
     }

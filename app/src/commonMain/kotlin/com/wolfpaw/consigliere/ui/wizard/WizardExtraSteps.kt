@@ -800,13 +800,13 @@ internal fun PayslipStep(draft: WizardDraft, asOf: Date, index: Int) {
     if (inProfile == null) {
         WizardNote("Листка пока нет: впишите оклад или ставку в час на прошлых шагах ветки.")
     } else {
-        val snapshot = remember(profile, asOf) { FinanceBook.calculate(profile, asOf).overview }
+        val snapshot = wizardSnapshot(profile, asOf) { FinanceBook.calculate(profile, asOf).overview }
         // Листок можно посмотреть за любой месяц условий оклада (слова владельца 05.12, `B-317`).
         // По умолчанию открыт текущий месяц: ответ владельца 05.12.
         var month by remember(jobId, asOf.y, asOf.m) { mutableStateOf(asOf.ym) }
         val months = remember(jobId, asOf.y, asOf.m) { payslipMonths(inProfile, asOf) }
         PayslipMonthPick(months, month, index) { month = it }
-        PayslipPreview(snapshot, inProfile.name, inProfile.id, month)
+        if (snapshot != null) PayslipPreview(snapshot, inProfile.name, inProfile.id, month)
         // Личный календарь работы: здесь же, потому что отпуск и больничный меняют именно листок.
         WizardCalendarCard(draft, asOf)
     }

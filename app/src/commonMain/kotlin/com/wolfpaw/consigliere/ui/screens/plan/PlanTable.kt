@@ -340,6 +340,11 @@ fun PlanTable(
                 Text(historyStatus, Modifier.padding(horizontal = TablePad, vertical = 2.dp)
                     .testTag("plan-history-status"), color = Kit.Muted, fontSize = KitType.Caption.sp)
             }
+            if (layout.numbersContent > layout.numbersViewport) {
+                Text("Сдвиньте таблицу вбок, чтобы увидеть все суммы",
+                    Modifier.padding(horizontal = TablePad, vertical = 2.dp).testTag("plan-side-scroll"),
+                    color = Kit.Muted, fontSize = KitType.Caption.sp)
+            }
             PlanHead(layout, scroll)
             Box(Modifier.weight(1f).fillMaxWidth()) {
             val vertical = androidx.compose.foundation.lazy.rememberLazyListState()

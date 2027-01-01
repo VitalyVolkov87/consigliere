@@ -10,10 +10,9 @@ import com.wolfpaw.consigliere.core.Kop
 import com.wolfpaw.consigliere.core.YearMonth
 import com.wolfpaw.consigliere.core.finance.*
 import com.wolfpaw.consigliere.core.model.Profile
+import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.kit.*
 import com.wolfpaw.consigliere.ui.screens.money.monthTitle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Non-debt goals keep their positions. Each alternative moves one debt to the front. */
 internal fun debtOrders(order: List<String>, active: Set<String>): List<List<String>> {
@@ -50,7 +49,7 @@ private fun result(s: FinanceSnapshot, end: YearMonth): Outcome? {
 }
 
 @Composable
-internal fun StrategyComparison(profile: Profile, current: FinanceSnapshot, choose: (List<String>) -> Unit) {
+internal fun StrategyComparison(state: AppState, profile: Profile, current: FinanceSnapshot, choose: (List<String>) -> Unit) {
     val names = remember(current) { current.goalRoad.steps.associate { it.key to it.title } }
     val orders = remember(profile) { debtOrders(profile.goalOrder, names.keys) }
     val end = current.months.lastOrNull()?.ym ?: return
@@ -58,10 +57,7 @@ internal fun StrategyComparison(profile: Profile, current: FinanceSnapshot, choo
     var results by remember(profile) { mutableStateOf(listOf<Outcome?>(base)) }
     LaunchedEffect(profile) {
         for (order in orders.drop(1)) {
-            val variant = withContext(Dispatchers.Default) {
-                try { result(FinanceBook.calculate(profile.copy(goalOrder = order), current.asOf).full, end) }
-                catch (_: Exception) { null }
-            }
+            val variant = state.scenarioSnapshot(profile.copy(goalOrder = order))?.let { result(it, end) }
             results = results + variant
         }
     }

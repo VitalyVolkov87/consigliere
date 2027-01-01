@@ -36,8 +36,7 @@ import com.wolfpaw.consigliere.core.model.portfoliosInDisplayOrder
 import com.wolfpaw.consigliere.core.model.toolsInDisplayOrder
 import com.wolfpaw.consigliere.core.model.withholdingsInDisplayOrder
 import com.wolfpaw.consigliere.core.series.activeVersion
-import com.wolfpaw.consigliere.core.series.seriesEntries
-import com.wolfpaw.consigliere.core.series.seriesFirstVersion
+import com.wolfpaw.consigliere.core.series.nextSeriesEntry
 import com.wolfpaw.consigliere.core.series.seriesIdsInDisplayOrder
 import com.wolfpaw.consigliere.ui.AppState
 import com.wolfpaw.consigliere.ui.Tab
@@ -530,14 +529,17 @@ private fun SeriesCard(state: AppState, p: Profile, open: (Section) -> Unit) {
     val horizon = model?.horizon ?: state.asOf
     val ids = p.seriesIdsInDisplayOrder()
     // Завершённые повторы не показываем: в списке только те, у которых есть вхождения впереди.
-    val active = ids.filter { id -> seriesEntries(p.seriesVersions, p.seriesExceptions, id, state.asOf, horizon).isNotEmpty() }
+    val upcoming = remember(p, state.asOf, horizon) {
+        ids.associateWith { p.nextSeriesEntry(it, state.asOf, horizon) }
+    }
+    val active = ids.filter { upcoming[it] != null }
     if (active.isEmpty()) return
     KitCard {
         KitTitle("Повторы")
         val idStrings = ids.map { it.v }
         val activeStrings = active.map { it.v }
         active.forEachIndexed { index, id ->
-            val version = activeVersion(p.seriesVersions, id, state.asOf) ?: p.seriesFirstVersion(id) ?: return@forEachIndexed
+            val version = activeVersion(p.seriesVersions, id, upcoming.getValue(id)?.originalDate ?: state.asOf) ?: return@forEachIndexed
             val title = seriesTitle(version)
             key(id.v) {
                 DragRow(title, index, "display-handle-series-" + index, onMove = { delta ->

@@ -115,7 +115,7 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                 Box(Modifier.weight(1f)) {
                     when (editor) {
                         Editor.STRATEGY -> if (ready != null && !ready.blocked) {
-                            StrategyComparison(candidate, ready) { order ->
+                            StrategyComparison(draft, candidate, ready) { order ->
                                 val result = draft.update(candidate.copy(goalOrder = order))
                                 error = (result as? SaveOutcome.Failed)?.message
                                 editor = null

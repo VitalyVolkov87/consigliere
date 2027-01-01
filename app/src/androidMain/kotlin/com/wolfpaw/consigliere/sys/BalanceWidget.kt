@@ -27,11 +27,21 @@ import java.time.LocalDate
  */
 class BalanceWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { id -> manager.updateAppWidget(id, views(context)) }
+        val pending = goAsync()
+        val app = context.applicationContext
+        worker.execute {
+            try {
+                manager.updateAppWidget(ids, views(app))
+            } finally {
+                pending?.finish()
+            }
+        }
     }
 
     companion object {
         /** Код нажатия на сам виджет и код «плюса»: коды разные, иначе два перехода слились бы в один. */
+        private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        private val revision = java.util.concurrent.atomic.AtomicLong()
         private const val OPEN_REQUEST = 0
         private const val RECORD_REQUEST = 1
 
@@ -40,7 +50,14 @@ class BalanceWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(context, BalanceWidget::class.java))
             if (ids.isEmpty()) return
-            ids.forEach { id -> manager.updateAppWidget(id, views(context)) }
+            val app = context.applicationContext
+            val request = revision.incrementAndGet()
+            worker.execute {
+                if (revision.get() == request) {
+                    val updated = views(app)
+                    if (revision.get() == request) manager.updateAppWidget(ids, updated)
+                }
+            }
         }
 
         private fun views(context: Context): RemoteViews {

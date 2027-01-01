@@ -1,5 +1,6 @@
 package com.wolfpaw.consigliere.ui
 
+import com.wolfpaw.consigliere.core.series.seriesHistoryProblem
 import com.wolfpaw.consigliere.core.finance.withNewClosures
 import com.wolfpaw.consigliere.ui.screens.money.PostingTarget
 import com.wolfpaw.consigliere.ui.screens.money.togglePosting
@@ -290,6 +291,15 @@ class AppState(
     internal fun scenarioCopy(base: Profile): AppState =
         AppState(com.wolfpaw.consigliere.data.MemoryProfileStore(base), asOf, base, simulation = true).also {
             it.currentBook = currentBook?.takeIf { cached -> cached.first === base }
+        }
+
+    /**
+     * Снимок варианта для сравнения очередей целей (`B-815`): тот же `FinanceBook`, но расчёт
+     * в фоне и через состояние, а не из экрана. Профиль варианта не сохраняется и не меняет текущий.
+     */
+    internal suspend fun scenarioSnapshot(next: Profile): FinanceSnapshot? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            runCatching { FinanceBook.calculate(next, asOf).full }.getOrNull()
         }
 
     internal fun applyScenario(base: Profile, draft: AppState): SaveOutcome {
@@ -762,11 +772,25 @@ class AppState(
     fun edit(block: (Profile) -> Profile): SaveOutcome = editAs("правка", block)
 
     /** Правка с причиной для журнала главного числа (B-609): было, стало и почему. */
+    /** После подготовки до edit нет точки приостановки, расчёт относится ровно к этому объекту. */
+    internal suspend fun editPrepared(base: Profile, next: Profile): SaveOutcome {
+        val stale = "Профиль изменился. Откройте запись заново."
+        if (profile !== base) return rejectEdit(stale)
+        if (next == base) return SaveOutcome.Saved
+        val preview = preparePreview(base, next)
+        if (profile !== base) return rejectEdit(stale)
+        if (preview == null || previewBook?.first !== next || currentBook?.first !== base) {
+            return rejectEdit("Не удалось рассчитать изменения. Проверьте данные и повторите.")
+        }
+        return edit { next }
+    }
+
     private fun editAs(reason: String?, block: (Profile) -> Profile): SaveOutcome {
         val p = profile ?: return SaveOutcome.Failed("профиля нет")
         val checked = try {
             val next = block(p)
             if (next != p) {
+                p.seriesHistoryProblem(next, asOf)?.let { return rejectEdit(it) }
                 accountChangeProblem(p, next, asOf)?.let { return rejectEdit(it) }
                 val previous = bookFor(p).full
                 val proposed = previewPlan(next)
@@ -860,6 +884,39 @@ class AppState(
         val p = profile ?: return emptyList()
         val snapshot = snapshotFor(p)
         return com.wolfpaw.consigliere.core.finance.financePendingClosedParts(p, snapshot, asOf)
+    }
+
+    internal val startupLock = kotlinx.coroutines.sync.Mutex()
+
+    internal class PreparedClosures(val base: Profile, val next: Profile, val book: FinanceBook?)
+
+    /** Вызывается в фоне. Не публикует черновик, пока окно не подтвердит актуальность профиля. */
+    internal fun prepareClosures(base: Profile, snapshot: FinanceSnapshot?): PreparedClosures {
+        if (snapshot == null || profile !== base) return PreparedClosures(base, base, null)
+        val pending = com.wolfpaw.consigliere.core.finance.financePendingClosedParts(base, snapshot, asOf)
+        if (pending.isEmpty()) return PreparedClosures(base, base, null)
+        val next = base.withNewClosures(pending)
+        if (next === base) return PreparedClosures(base, base, null)
+        val book = try {
+            FinanceBook.calculate(next, asOf).also { it.overview }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        return PreparedClosures(base, next, book)
+    }
+
+    /** На главном потоке остаются проверка актуальности и штатное сохранение без записи в журнал правок. */
+    internal fun applyClosedParts(prepared: PreparedClosures, computedFor: Profile) {
+        if (profile !== computedFor || prepared.base !== computedFor || prepared.next === computedFor) return
+        val book = prepared.book
+        if (book == null || currentBook?.first !== computedFor) {
+            notice = "Не удалось пересчитать закрытые периоды. Данные не изменены."
+            return
+        }
+        previewBook = prepared.next to book
+        update(prepared.next)
     }
 
     /**
