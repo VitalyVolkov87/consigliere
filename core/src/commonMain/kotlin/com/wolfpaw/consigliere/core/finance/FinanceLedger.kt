@@ -41,6 +41,27 @@ data class FinanceCheckRow(
 /** Свои деньги и долг всех счетов на начало дня [day]. */
 data class FinanceMoneyAtDay(val own: Kop, val debt: Kop)
 
+/** Движения одного счёта в порядке дат из FinanceOperations.normalize.
+ * Сумма до начала дня исключает все движения этого дня, в том числе при совпадении дат. */
+internal class FinanceMoveIndex(private val moves: List<FinanceMove>) {
+    private val sums = LongArray(moves.size + 1)
+    init {
+        for (i in moves.indices) sums[i + 1] = sums[i] + moves[i].amount.v
+    }
+
+    private fun before(day: Date): Long {
+        var low = 0
+        var high = moves.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (moves[mid].date < day) low = mid + 1 else high = mid
+        }
+        return sums[low]
+    }
+
+    fun movesIn(from: Date, to: Date): Long = if (from >= to) 0L else before(to) - before(from)
+}
+
 object FinanceLedger {
     /**
      * Сверка ленты по срезам. Отсутствующий в срезе счёт не обнуляется: остаётся прошлое значение.

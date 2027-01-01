@@ -138,6 +138,17 @@ internal object FinanceFacts {
     private fun bonusAlias(actual: String, factRef: String): Boolean =
         factRef.startsWith("bonus:") && actual.startsWith("$factRef:")
 
+    // Факт может сдвинуть дату или убрать строку, но не меняет её ключ и позицию.
+    // Для старых премий сохраняем поиск по префиксу в исходном порядке.
+    private inline fun candidates(size: Int, facts: List<FinanceResolvedFact>, ref: (Int) -> String):
+        (FinanceResolvedFact) -> Iterable<Int> {
+        val all = 0 until size
+        if (facts.size < 2) return { all }
+        val wanted = facts.associate { it.ref to mutableListOf<Int>() }
+        for (i in all) wanted[ref(i)]?.add(i)
+        return { f -> if (f.ref.startsWith("bonus:")) all else wanted.getValue(f.ref) }
+    }
+
     private fun opMatches(op: FinanceOperation, fact: FinanceResolvedFact): Boolean =
         (op.date == fact.date || stablePayment(op.id, fact)) && (op.id == fact.ref || bonusAlias(op.id, fact.ref))
 
@@ -161,8 +172,9 @@ internal object FinanceFacts {
         val result = ops.toMutableList()
         val removed = HashSet<Int>()
         val matched = HashSet<Pair<String, Date>>()
+        val candidates = candidates(result.size, facts) { result[it].id }
         for (f in facts) {
-            val indices = result.indices.filter { it !in removed && opMatches(result[it], f) }
+            val indices = candidates(f).filter { it !in removed && opMatches(result[it], f) }
             if (indices.isEmpty()) continue
             val chosen = indices.filter {
                 val kind = result[it].kind
@@ -211,8 +223,9 @@ internal object FinanceFacts {
         val result = entries.toMutableList()
         val removed = HashSet<Int>()
         val matched = HashSet<Pair<String, Date>>()
+        val candidates = candidates(result.size, facts) { result[it].ref }
         for (f in facts) {
-            val indices = result.indices.filter { it !in removed && entryMatches(result[it], f) }
+            val indices = candidates(f).filter { it !in removed && entryMatches(result[it], f) }
             if (indices.isEmpty()) continue
             val totals = indices.map { result[it].amount.v }
             if (f.amount.v < 0L && totals.any { it > 0L }) {

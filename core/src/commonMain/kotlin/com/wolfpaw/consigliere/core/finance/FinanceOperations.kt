@@ -63,24 +63,25 @@ object FinanceOperations {
      * с одной суммой и датой не сливаются: у них разные ключи. Конфликт содержимого по ключу - ошибка.
      */
     fun normalize(operations: List<FinanceOperation>): List<FinanceOperation> {
-        val ordered = operations.distinct().sortedWith(operationOrder)
+        val ordered = operations.sortedWith(operationOrder)
         val byExternal = LinkedHashMap<String, FinanceOperation>()
-        val plain = ArrayList<FinanceOperation>()
+        val unique = ArrayList<FinanceOperation>(ordered.size)
         for (op in ordered) {
             val ext = op.externalKey
             if (ext == null) {
-                plain += op
+                unique += op
             } else {
                 val prev = byExternal[ext]
                 if (prev == null) {
                     byExternal[ext] = op
+                    unique += op
                 } else {
                     require(sameImported(prev, op)) { "Внешний ключ $ext у двух разных операций" }
                 }
             }
         }
         val byId = LinkedHashMap<String, FinanceOperation>()
-        for (op in (plain + byExternal.values).sortedWith(operationOrder)) {
+        for (op in unique) {
             val prev = byId[op.id]
             if (prev == null) {
                 byId[op.id] = op
@@ -88,7 +89,7 @@ object FinanceOperations {
                 require(prev == op) { "ID операции ${op.id} у двух разных операций" }
             }
         }
-        return byId.values.sortedWith(operationOrder)
+        return byId.values.toList()
     }
 
     private fun sameImported(a: FinanceOperation, b: FinanceOperation): Boolean =

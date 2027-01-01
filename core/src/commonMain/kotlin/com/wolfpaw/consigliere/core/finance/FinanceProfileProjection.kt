@@ -1108,6 +1108,7 @@ internal fun projectFinance(
     // как движение, а копилка остаётся при своих.
     val freeMoves = movesByAccount.filterKeys { it !in savingsIds }.values.flatten()
         .sortedWith(compareBy({ it.date }, { it.ref }))
+    val moveIndex = movesByAccount.mapValues { FinanceMoveIndex(it.value) }
     val freeAccounts = accounts.filter { !it.savings }
 
     // Начало плана задано явно, когда есть startMoney или остаток хоть одного счёта. Долг
@@ -1162,8 +1163,7 @@ internal fun projectFinance(
             val last = observations.filter { it.account == account.id && it.date < checkpoint.date }
                 .maxWithOrNull(observationOrder)
             val base = last?.balance ?: if (allowOpeningBalance) account.balance else return@mapNotNull null
-            val change = FinanceLedger.movesIn(movesByAccount[account.id.v].orEmpty(),
-                last?.date ?: planStart.first, checkpoint.date)
+            val change = moveIndex[account.id.v]?.movesIn(last?.date ?: planStart.first, checkpoint.date) ?: 0L
             FinanceLine(account.id.v, Kop(base.v + change), last?.debt ?: account.debt)
         }
         checkpoint.copy(lines = checkpoint.lines + missing)
@@ -1225,7 +1225,7 @@ internal fun projectFinance(
     fun ownAt(a: Account, day: Date): Kop? {
         val last = observations.filter { it.account == a.id && it.date <= day }.maxWithOrNull(observationOrder)
         if (last != null) {
-            val moved = FinanceLedger.movesIn(movesByAccount[a.id.v].orEmpty(), last.date, day)
+            val moved = moveIndex[a.id.v]?.movesIn(last.date, day) ?: 0L
             return Kop(last.balance.v + moved)
         }
         val autoCash = a.id == com.wolfpaw.consigliere.core.model.CASH_ACCOUNT_ID &&
@@ -1237,7 +1237,7 @@ internal fun projectFinance(
             a.savings -> if (a.balance.v != 0L) a.balance.v else profile.startMoney.v
             else -> profile.startMoney.v
         }
-        val moved = FinanceLedger.movesIn(movesByAccount[a.id.v].orEmpty(), planStart.first, day)
+        val moved = moveIndex[a.id.v]?.movesIn(planStart.first, day) ?: 0L
         return Kop(base + moved)
     }
 

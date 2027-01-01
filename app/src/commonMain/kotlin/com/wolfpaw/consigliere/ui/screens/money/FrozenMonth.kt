@@ -17,8 +17,8 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun FrozenMonth(state: AppState, p: Profile, archive: LocalHistory, id: String, ym: YearMonth, live: () -> Unit) {
-    var record by remember { mutableStateOf<RecordedMonth?>(null) }
-    var finished by remember { mutableStateOf(false) }
+    var record by remember(id, ym, p) { mutableStateOf<RecordedMonth?>(null) }
+    var finished by remember(id, ym, p) { mutableStateOf(false) }
     LaunchedEffect(id, ym, p) {
         try {
             record = withContext(Dispatchers.IO) {
@@ -60,7 +60,9 @@ internal fun FrozenMonth(state: AppState, p: Profile, archive: LocalHistory, id:
                         MoneyRow("Платежи", rubAmount(value.payments), "fixed-payments")
                         MoneyRow("Бюджет на покупки", rubAmount(value.budget), "fixed-budget")
                         MoneyRow("Занято покупками", rubAmount(value.spent), "fixed-used")
-                        MoneyRow("Остаток бюджета", rubAmount(value.left), "fixed-left")
+                        val over = value.signedBalance.v < 0
+                        MoneyRow(if (over) "Перерасход" else "Остаток бюджета",
+                            rubAmount(value.signedBalance), "fixed-left", valueColor = if (over) Kit.Warn else Kit.Text)
                         MoneyRow("На конец месяца", rubAmount(value.closing), "fixed-close")
                     }
                 }

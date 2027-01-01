@@ -959,11 +959,12 @@ internal fun profileWorkIncome(
         }
     }
 
+    val draftByRef = drafts.associateBy { it.ref }
     val finalSlips = accruals.map { (ym, a) ->
         val advRef = FinanceCalendarPay.advanceRef(key, ym)
         val salRef = FinanceCalendarPay.salaryRef(key, ym)
-        val advVisible = drafts.any { it.ref == advRef }
-        val salVisible = drafts.any { it.ref == salRef }
+        val advVisible = advRef in draftByRef
+        val salVisible = salRef in draftByRef
         val advNet = if (advVisible) a.advanceGross.v - (taxByRef[advRef] ?: 0L) else 0L
         val salNet = if (salVisible) a.salaryGross.v - (taxByRef[salRef] ?: 0L) else 0L
         // FinanceCalendarPayslip выводит salaryNet = gross - ndfl - advanceNet. В последнем
@@ -1019,7 +1020,6 @@ internal fun profileWorkIncome(
     val planned = (scheduled.entries + onceEntries + vacationEntries + sickEntries)
         .filter { it.date >= windowFirst && it.date <= windowLast }
         .sortedWith(compareBy({ it.date }, { it.ref }))
-    val draftByRef = drafts.associateBy { it.ref }
     // Данные ведомости меняют только движение денег. Начисление и налог остаются
     // независимым прогнозом. Поправка пользователя имеет приоритет в FinanceFacts.
     val documents = profile.payslipFacts.filter { it.job == job.id }

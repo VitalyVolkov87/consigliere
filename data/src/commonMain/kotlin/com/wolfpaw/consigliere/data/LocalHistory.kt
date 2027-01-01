@@ -1,6 +1,8 @@
 package com.wolfpaw.consigliere.data
 
 import com.wolfpaw.consigliere.core.*
+import com.wolfpaw.consigliere.core.imports.csvMoney
+import com.wolfpaw.consigliere.core.model.Op
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import kotlinx.serialization.Serializable
@@ -14,6 +16,9 @@ data class RecordedMonth(
     val month: YearMonth, val captured: Date, val income: Kop, val payments: Kop, val spent: Kop,
     val budget: Kop, val left: Kop, val closing: Kop, val lines: List<RecordedLine>,
 ) {
+    // В формате 1.0.71 left хранит только доступную для трат сумму, без перерасхода.
+    val signedBalance: Kop get() = budget - spent
+
     companion object {
         fun from(snapshot: FinanceSnapshot, ym: YearMonth, on: Date): RecordedMonth? {
             if (snapshot.blocked || ym >= on.ym || snapshot.asOf != ym.last) return null
@@ -85,11 +90,7 @@ internal fun undoRevision(before: Profile, after: Profile, current: Profile): Pr
 }
 
 internal fun revisionTitle(a: Profile, b: Profile): String = when {
-    a.ops != b.ops -> when {
-        a.ops.size > b.ops.size -> "Удаление операции"
-        a.ops.size < b.ops.size -> "Новая операция"
-        else -> "Правка операции"
-    }
+    a.ops != b.ops -> operationTitle(a, b)
     a.seriesVersions != b.seriesVersions || a.seriesExceptions != b.seriesExceptions -> "Регулярные платежи"
     a.observations != b.observations -> "Сверка счетов"
     a.accounts != b.accounts -> "Счета и карты"
@@ -99,4 +100,31 @@ internal fun revisionTitle(a: Profile, b: Profile): String = when {
     a.goals != b.goals || a.goalOrder != b.goalOrder -> "Цели"
     a.facts != b.facts -> "Платежи по факту"
     else -> "Изменение профиля"
+}
+
+private fun operationTitle(a: Profile, b: Profile): String {
+    val old = a.ops.associateBy { it.id }
+    val new = b.ops.associateBy { it.id }
+    val changes = (old.keys + new.keys).filter { old[it] != new[it] }
+    val id = changes.singleOrNull() ?: return if (changes.isEmpty()) "Порядок операций"
+        else "Изменено операций · " + changes.size
+    val before = old[id]
+    val after = new[id]
+    val op = after ?: requireNotNull(before)
+    fun amount(profile: Profile, item: Op): String {
+        val currency = profile.accounts.firstOrNull { it.id == item.account }?.currencyOn(item.date)
+        val unit = if (currency == "RUB") "₽" else currency.orEmpty().take(8)
+        return (csvMoney(item.amount).removeSuffix(",00") + " " + unit).trimEnd()
+    }
+    val title = when {
+        before == null -> "Новая операция · " + amount(b, op)
+        after == null -> "Удаление операции · " + amount(a, op)
+        else -> {
+            val was = amount(a, before)
+            val now = amount(b, after)
+            "Правка операции · " + if (was == now) now else "$was → $now"
+        }
+    }
+    val detail = op.note.ifBlank { op.category }.take(40).lines().first().trim()
+    return listOf(title, op.date.toString(), detail).filter { it.isNotEmpty() }.joinToString(" · ")
 }
