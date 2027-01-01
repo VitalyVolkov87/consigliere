@@ -770,8 +770,8 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
         if (now != null && now.ym == state.asOf.ym) spendableOn(state.asOf) else null
     }
     val names = profile.accounts.associate { it.id to it.name }
-    val entries = result?.entries.orEmpty().filter { it.date == saved.date && it.account in saved.accounts }
-    val corrections = result?.correctionByPart.orEmpty()
+    val entries = result.entries.filter { it.date == saved.date && it.account in saved.accounts }
+    val corrections = result.correctionByPart
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -782,7 +782,7 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
         OkLine("Новые остатки сохранены")
         if (entries.isEmpty()) {
             Text(
-                if (result == null || !result.hasObservations) {
+                if (!result.hasObservations) {
                     "Разницу пока посчитать не из чего: сравнивать не с чем. Числа на экране остаются прогнозом."
                 } else {
                     "По этим остаткам сверка ничего не нашла: разницы нет или запись ещё не учтена."
@@ -804,8 +804,8 @@ internal fun ResultBody(state: AppState, saved: Reconciled, onClose: () -> Unit)
                     date = saved.date,
                 )
             }
-        result?.questions.orEmpty().filter { it.date == saved.date }.forEach { q -> QuestionCard(q.text, q.suggestedPart) }
-        result?.errors.orEmpty().forEach { message -> ErrorLine(message) }
+        result.questions.filter { it.date == saved.date }.forEach { q -> QuestionCard(q.text, q.suggestedPart) }
+        result.errors.forEach { message -> ErrorLine(message) }
         // Счёт в чужой валюте без курса: остаток записан, но деньгами не стал (`FIN-RATE`, `B-463`).
         // Молчать нельзя: человек сохранил число и ждёт, что оно войдёт в «Свои деньги».
         val noRate = noRateSaved(profile, saved.accounts, saved.date)

@@ -96,20 +96,28 @@ fun dexDeclaresClass(bytes: ByteArray, descriptor: String): Boolean {
     return false
 }
 
-fun checkApkHasMainClass(apk: java.io.File) {
-    check(apk.isFile) { "нет APK: ${apk.path}" }
+fun checkAndroidEntryPoint(archive: java.io.File, bundle: Boolean = false) {
+    check(archive.isFile) { "Не найден файл сборки ${archive.path}" }
     val descriptor = "Lcom/wolfpaw/consigliere/MainActivity;"
-    val found = ZipFile(apk).use { zip ->
-        zip.entries().asSequence()
-            .filter { it.name.matches(Regex("classes[0-9]*\\.dex")) }
-            .any { entry ->
-                zip.getInputStream(entry).use { dexDeclaresClass(it.readAllBytes(), descriptor) }
-            }
+    val prefix = if (bundle) "base/dex/" else ""
+    val pattern = Regex(prefix + "classes[0-9]*\\.dex")
+    ZipFile(archive).use { zip ->
+        if (bundle) {
+            check(zip.getEntry("base/manifest/AndroidManifest.xml") != null) { "В AAB отсутствует манифест" }
+            check(zip.getEntry("BundleConfig.pb") != null) { "В AAB отсутствует конфигурация" }
+        }
+        check(zip.entries().asSequence().filter { pattern.matches(it.name) }.any { entry ->
+            zip.getInputStream(entry).use { dexDeclaresClass(it.readAllBytes(), descriptor) }
+        }) { "В ${archive.name} нет объявления MainActivity. Проверьте сборку перед выпуском." }
     }
-    check(found) {
-        "в APK нет класса $descriptor: приложение упадёт при запуске. " +
-            "Пересобрать: ./gradlew :app:assembleDebug --rerun-tasks"
-    }
+}
+
+val verifyReleaseBundle by tasks.registering {
+    group = "verification"
+    description = "Проверяет манифест и точку входа основного модуля Android App Bundle"
+    val bundle = layout.buildDirectory.file("outputs/bundle/release/app-release.aab")
+    inputs.file(bundle)
+    doLast { checkAndroidEntryPoint(bundle.get().asFile, bundle = true) }
 }
 
 val verifyDebugApk by tasks.registering {
@@ -117,34 +125,30 @@ val verifyDebugApk by tasks.registering {
     description = "Проверяет, что в отладочном APK объявлен MainActivity"
     val apk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
     inputs.file(apk)
-    doLast { checkApkHasMainClass(apk.get().asFile) }
+    doLast { checkAndroidEntryPoint(apk.get().asFile) }
 }
 
 val verifyReleaseApk by tasks.registering {
     group = "verification"
     description = "Проверяет, что в выпускном APK объявлен MainActivity"
-    // В CI с ключом WolfPaw получается подписанный app-release.apk; локально без ключа
-    // Gradle кладёт неподписанный app-release-unsigned.apk, проверяем тот, что есть.
-    val signed = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
-    val unsigned = layout.buildDirectory.file("outputs/apk/release/app-release-unsigned.apk")
-    inputs.files(signed, unsigned)
-    doLast {
-        val apk = listOf(signed.get().asFile, unsigned.get().asFile).firstOrNull { it.isFile }
-            ?: error("release APK не найден: ${signed.get().asFile.path} или ${unsigned.get().asFile.path}")
-        checkApkHasMainClass(apk)
-    }
+    // Проверяем именно артефакт этого режима, даже если на диске остался APK другого режима.
+    val name = if (android.buildTypes.getByName("release").signingConfig != null)
+        "app-release.apk" else "app-release-unsigned.apk"
+    val apk = layout.buildDirectory.file("outputs/apk/release/$name")
+    inputs.file(apk)
+    doLast { checkAndroidEntryPoint(apk.get().asFile) }
 }
 
 android {
     namespace = "com.wolfpaw.consigliere"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.wolfpaw.consigliere"
         minSdk = 26
-        targetSdk = 35
-        // Ставится рядом с прежней версией: можно сравнить обе на одних данных.
+        targetSdk = 36
+        // В публичном выпуске код растёт вместе с номером сборки GitHub.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.0.74"
+        versionName = System.getenv("VERSION_NAME") ?: "1.0.75"
     }
     // Ключ WolfPaw приходит из секретов GitHub: тем же ключом подписан прошлый выпуск,
     // поэтому телефон не считает приложение чужим. Без ключа сборка остаётся неподписанной.
@@ -178,3 +182,4 @@ android {
 // Задачи AGP создаются после оценки скрипта: подписка идёт по имени, а не по готовому списку.
 tasks.matching { it.name == "assembleDebug" }.configureEach { finalizedBy(verifyDebugApk) }
 tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(verifyReleaseApk) }
+tasks.matching { it.name == "bundleRelease" }.configureEach { finalizedBy(verifyReleaseBundle) }

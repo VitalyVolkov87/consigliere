@@ -24,7 +24,7 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      VERSION_NAME: 1.0.74
+      VERSION_NAME: 1.0.75
       # Отпечаток сертификата WolfPaw: выпуск без него не публикуется.
       WOLFPAW_SHA256: fe96ce1beac2c1c9ff96a24ec6c3cf9ff1c6d1168a6b5a20b51b6eb9ab8739a4
     steps:
@@ -43,8 +43,8 @@ jobs:
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Сборка APK
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+      - name: Сборка APK и Android App Bundle
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
       - name: Проверка подписи
         run: |
@@ -53,7 +53,21 @@ jobs:
           "$BT/apksigner" verify --print-certs "$APK" > signer.txt
           grep -i "SHA-256" signer.txt | head -1
           tr -d ':' < signer.txt | tr 'A-F' 'a-f' | grep -q "$WOLFPAW_SHA256" || { echo "APK подписан не ключом WolfPaw"; exit 1; }
+          "$BT/zipalign" -c -P 16 4 "$APK"
           cp "$APK" Consigliere.apk
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          jarsigner -J-Duser.language=en -verify "$AAB" > bundle-signature.txt
+          grep -q "jar verified" bundle-signature.txt
+          keytool -printcert -jarfile "$AAB" > bundle-cert.txt
+          tr -d ':' < bundle-cert.txt | tr 'A-F' 'a-f' | grep -q "$WOLFPAW_SHA256" || { echo "Не совпала подпись AAB"; exit 1; }
+
+      - name: Сохранить пакет для проверки в Google Play
+        uses: actions/upload-artifact@v4
+        with:
+          name: Consigliere-${{ env.VERSION_NAME }}-${{ github.run_number }}-AAB
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Публикация
         uses: softprops/action-gh-release@v2
@@ -65,11 +79,11 @@ jobs:
             Сборка №${{ github.run_number }}, commit ${{ github.sha }}.
             Установите Consigliere.apk. Пакет com.wolfpaw.consigliere, ключ WolfPaw.
 
-            Что изменилось в 1.0.74
+            Что изменилось в 1.0.75
 
-            • Экран, виджет и напоминания могут использовать один расчёт при запуске. Приложение сверяет дату, профиль и его данные.
-            • При пересоздании окна, например после изменения размера шрифта, приложение не запускает повторно проверку напоминаний и обновление виджета.
-            • Пока план обновляется, на экране видна сводка прошлого расчёта с датой.
+            • Приложение переведено на целевой API 36 (Android 16). Минимальная версия осталась прежней, Android 8.0.
+            • При сборке проверяется наличие главного экрана в APK и Android App Bundle.
+            • Правила расчёта бюджета и формат данных не менялись.
 
             • Сохраните копию профиля и установите поверх предыдущей версии.
           prerelease: false

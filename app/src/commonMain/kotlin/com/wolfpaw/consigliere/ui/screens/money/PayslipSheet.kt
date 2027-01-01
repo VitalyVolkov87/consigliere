@@ -44,7 +44,7 @@ fun PayslipSheet(state: AppState, jobId: JobId, ym: YearMonth, onClose: () -> Un
         if (fact != null) {
             val sheet = job?.sheets?.singleOrNull { it.ym == ym }
             val profile = state.profile
-            if (sheet != null && job != null && profile != null) {
+            if (sheet != null && profile != null) {
                 val calc = remember(profile, sheet) { profile.wageCalculation(job, sheet) }
                 val tax = remember(profile, sheet) { profile.wageTaxes(job)[ym] }
                 val cash = Kop(fact.payments.sumOf { it.amount.v })

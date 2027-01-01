@@ -33,7 +33,7 @@ kotlin {
 
 android {
     namespace = "com.wolfpaw.consigliere.data"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig { minSdk = 26 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
