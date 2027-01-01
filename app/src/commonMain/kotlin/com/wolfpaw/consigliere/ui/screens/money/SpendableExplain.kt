@@ -24,6 +24,15 @@ import com.wolfpaw.consigliere.ui.kit.rubText
 @Composable
 internal fun SpendableExplain(s: Spendable) {
     val until = dayMonth(s.until)
+    KitText("Сравниваем остаток бюджета периода с наименьшим остатком на счетах до " +
+        until + ". Берём меньшую сумму, но не меньше нуля.", color = Kit.Muted, size = KitType.Small)
+    MoneyRow("Минимум на счетах", rubAmount(s.available), "explain-floor")
+    MoneyRow("Лимит по плану", rubAmount(s.planLeft), "explain-limit")
+    MoneyRow("Со своих денег", rubAmount(s.amount), "explain-own-result")
+    if (s.byCard.v > 0L && !s.isBorrowing) {
+        KitText(rubAmount(s.amount) + " + " + rubAmount(s.byCard) + " = " +
+            rubAmount(s.totalForPurchases) + " с учётом бюджета карты.", color = Kit.Text, size = KitType.Small)
+    }
     MoneyRow("свои деньги", rubText(s.own) + "\u00A0₽", tag = "explain-now-own")
     if (s.reserved.v > 0L) {
         MoneyRow(

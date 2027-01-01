@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import com.wolfpaw.consigliere.ui.summaryKey
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +45,13 @@ import com.wolfpaw.consigliere.ui.screens.settings.backupSummary
 @Composable
 fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
     val profile = state.profile ?: return
+    val key = state.summaryKey()
+    val archive = state.localHistory
+    var journal by remember(key) { mutableStateOf(false) }
+    if (journal && archive != null && key != null) {
+        RevisionSheet(state, archive, key) { journal = false }
+        return
+    }
     val current = state.profileName
     var name by remember { mutableStateOf("") }
     var hint by remember { mutableStateOf<String?>(null) }
@@ -77,6 +85,9 @@ fun ProfilesSheet(state: AppState, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
             KitCard {
                 KitTitle("Текущий профиль")
+                if (archive != null && key != null) {
+                    KitQuietButton("Журнал изменений", Modifier.testTag("revisions")) { journal = true }
+                }
                 // Текущий профиль первой строкой.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     KitLabel(current, Modifier.weight(1f).testTag("profile-current-name"))

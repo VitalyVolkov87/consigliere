@@ -455,7 +455,7 @@ object FinanceDispatcher {
         }
     }
 
-    private fun movesFor(
+    internal fun movesFor(
         account: FinanceAccount,
         plan: FinanceDispatchPlan,
         transfers: List<FinanceTransfer>,

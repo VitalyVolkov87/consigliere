@@ -134,6 +134,15 @@ class MainActivity : ComponentActivity() {
             // состояние может пережить Activity, и держать старое окно ему нельзя.
             onSaved = { BalanceWidget.refresh(applicationContext) },
         )
+        state.localHistory = com.wolfpaw.consigliere.data.FileLocalHistory(File(noBackupFilesDir, "local-history"))
+        val summaries = getSharedPreferences("last-summary-v1", MODE_PRIVATE)
+        state.summaryStore = object : com.wolfpaw.consigliere.ui.SummaryStore {
+            override fun read(id: String) = summaries.getString(id, null)
+            override fun write(id: String, value: String?) {
+                // На устройстве держим только одну сводку. При смене профиля чужие суммы не читаются.
+                summaries.edit().clear().putString(id, value).apply()
+            }
+        }
         // Что просил виджет: запись траты открывается сразу после запуска (B-48).
         takeStartRequest(intent)
         AppLockStore.install(this)

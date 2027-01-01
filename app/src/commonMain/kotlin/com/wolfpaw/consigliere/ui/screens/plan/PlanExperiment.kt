@@ -25,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private enum class Editor(val label: String) {
-    STRATEGY("Сравнить стратегии"), MONTH("Покупка или разовый доход"), JOB("Работа и зарплата"), INCOME("Другие доходы"),
+    STRATEGY("Сравнить стратегии"), PREPAY("Досрочное погашение кредита"), MONTH("Покупка или разовый доход"), JOB("Работа и зарплата"), INCOME("Другие доходы"),
     PAYMENT("Трата, перевод или повтор"), SALARY("Расчётные листки"), LOAN("Кредиты"), ACCOUNT("Счета"), CARD("Кредитные карты"),
     GOALS("Цели и досрочка"), PENSION("Пенсии")
 }
@@ -126,6 +126,9 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                         Editor.LOAN -> LoansSheet(draft, exit)
                         Editor.ACCOUNT -> AccountsSheet(draft, exit)
                         Editor.CARD -> AccountsSheet(draft, exit, onlyKind = com.wolfpaw.consigliere.core.model.Account.Kind.CREDIT_CARD)
+                        Editor.PREPAY -> com.wolfpaw.consigliere.ui.screens.money.OpSheet(draft, state.asOf,
+                            startType = com.wolfpaw.consigliere.ui.screens.money.OpType.PREPAY,
+                            startDay = maxOf(state.asOf, month.first), onClose = exit)
                         Editor.PAYMENT -> com.wolfpaw.consigliere.ui.screens.money.OpSheet(draft, state.asOf,
                             startDay = maxOf(state.asOf, month.first), onClose = exit)
                         Editor.SALARY -> PaymentsSheet(draft, exit)
@@ -163,7 +166,7 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                     if (dirty && ready != null && !ready.blocked)
                         KitButton("Применить изменения", Modifier.testTag("scenario-apply"), fullWidth = true) { confirm = "apply" }
                     val sections = listOf(
-                        "Месяц" to listOf(Editor.MONTH, Editor.PAYMENT),
+                        "Месяц" to listOf(Editor.MONTH, Editor.PAYMENT, Editor.PREPAY),
                         "Доходы" to listOf(Editor.JOB, Editor.SALARY, Editor.INCOME, Editor.PENSION),
                         "Счета и обязательства" to listOf(Editor.ACCOUNT, Editor.CARD, Editor.LOAN, Editor.GOALS),
                     )
@@ -172,6 +175,7 @@ internal fun PlanExperiment(state: AppState, profile: Profile, plan: FinanceSnap
                         KitCard(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                             for (item in items) {
                                 if (item == Editor.MONTH && (ready == null || ready.blocked)) continue
+                                if (item == Editor.PREPAY && candidate.loans.isEmpty()) continue
                                 if (item == Editor.SALARY && candidate.jobs.isEmpty()) continue
                                 KitRow(item.label, onClick = { error = null; editor = item })
                             }
@@ -232,6 +236,14 @@ private fun Impact(before: FinanceSnapshot, after: FinanceSnapshot, ym: YearMont
         ) + if (x != null && y != null) listOf(Triple("Долг", x.debt, y.debt), Triple("Капитал", x.capital, y.capital)) else emptyList()
         if (numbers.none { it.second != it.third }) KitLabel("Эти показатели за выбранный месяц не изменились.")
         for ((label, old, new) in numbers) Difference(label, old, new)
+        if (ym == before.asOf.ym) {
+            Difference("Можно потратить сегодня со своих счетов", before.availableFromOwn, after.availableFromOwn)
+        }
+        val gap = after.months.firstOrNull { it.row.closing.v < 0L }
+        if (gap != null && gap.ym != ym) {
+            KitLabel("Первый месяц с нехваткой · " + gap.ym.caption() + " · " + impactAmount(-gap.row.closing), color = Kit.Warn)
+            KitButton("Показать месяц", secondary = true, fullWidth = true) { pick(gap.ym) }
+        }
         if (b.closing.v < 0L) KitLabel("Дефицит на конец месяца " + impactAmount(-b.closing), color = Kit.Warn)
     }
     val movements = remember(before, after, ym) {

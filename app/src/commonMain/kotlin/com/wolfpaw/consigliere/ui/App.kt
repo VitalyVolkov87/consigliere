@@ -47,6 +47,8 @@ import com.wolfpaw.consigliere.ui.screens.data.DataScreen
 import com.wolfpaw.consigliere.ui.screens.error.LoadErrorScreen
 import com.wolfpaw.consigliere.ui.screens.goals.GoalsScreen
 import com.wolfpaw.consigliere.ui.screens.money.MoneyScreen
+import com.wolfpaw.consigliere.ui.screens.money.rubAmount
+import com.wolfpaw.consigliere.ui.screens.money.dayMonth
 import com.wolfpaw.consigliere.ui.screens.plan.PlanScreen
 import com.wolfpaw.consigliere.ui.tour.LocalTourRects
 import com.wolfpaw.consigliere.ui.tour.TutorialOverlay
@@ -129,6 +131,9 @@ private fun MainTabs(state: AppState) {
     // и открытый раздел «Данных» терялись, а лист с галочками закрывался после первой галочки.
     // Теперь после правки тот же экран перерисовывается на месте, а расчёт занимает кадр.
     var firstReady by remember { mutableStateOf(state.profile == null) }
+    val summaryKey = state.summaryKey()
+    val summaryStore = state.summaryStore
+    var cached by remember(summaryKey) { mutableStateOf<StartupSummary?>(null) }
     LaunchedEffect(Unit) {
         // При пересоздании окна предыдущая корутина может ещё считать ту же книгу.
         // Ждём её без блокировки главного потока и используем уже готовый результат.
@@ -147,6 +152,25 @@ private fun MainTabs(state: AppState) {
             }
         }
         firstReady = true
+    }
+    LaunchedEffect(summaryKey, firstReady, state.profile) {
+        if (summaryKey == null || summaryStore == null) return@LaunchedEffect
+        if (!firstReady) {
+            cached = withContext(Dispatchers.IO) {
+                StartupSummary.decode(runCatching { summaryStore.read(summaryKey) }.getOrNull(), state.asOf)
+            }
+        } else {
+            val p = state.profile ?: return@LaunchedEffect
+            val summary = withContext(Dispatchers.Default) {
+                state.financeSnapshot?.let { StartupSummary.of(p, it) }
+            }
+            if (state.profile === p && state.summaryKey() == summaryKey && state.saveError == null) {
+                runCatching { summaryStore.write(summaryKey, summary?.encode()) }
+            }
+        }
+    }
+    LaunchedEffect(firstReady, summaryKey) {
+        if (firstReady && summaryKey != null) state.archivePast(summaryKey)
     }
     LaunchedEffect(firstReady, state.profile) {
         if (firstReady && state.profile != null) {
@@ -175,7 +199,7 @@ private fun MainTabs(state: AppState) {
                 // раздела уже стоит на нижней кнопке, а список начинается с полосы разделов, как «План».
                 Box(Modifier.weight(1f)) {
                     if (!firstReady) {
-                        LoadingPlan()
+                        LoadingPlan(cached)
                     } else when (state.tab) {
                         Tab.MONEY -> MoneyScreen(state, onTyping = { typing = it })
                         Tab.PLAN -> PlanScreen(state)
@@ -235,11 +259,21 @@ private fun DemoStrip(state: AppState) {
 
 /** Короткая заглушка на время расчёта: не пустой экран и не ложные нули. */
 @Composable
-private fun LoadingPlan() {
+private fun LoadingPlan(summary: StartupSummary?) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Kit.BlockGap)) {
+            if (summary != null) {
+                Text("Прошлый расчёт на " + dayMonth(summary.date) + " " + summary.date.y,
+                    color = Kit.Warn, fontSize = KitType.Body.sp)
+                Text("Остаток бюджета на покупки", color = Kit.Muted, fontSize = KitType.Body.sp)
+                Text(rubAmount(summary.left), color = Kit.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                summary.available?.let {
+                    Text("Было доступно " + rubAmount(it), color = Kit.Text, fontSize = KitType.Body.sp)
+                }
+            }
             CircularProgressIndicator(color = Kit.Accent, strokeWidth = 2.dp)
-            Text("Считаю план", color = Kit.Muted, fontSize = KitType.Body.sp)
+            Text(if (summary == null) "Считаю план" else "Обновляю данные…",
+                color = Kit.Muted, fontSize = KitType.Body.sp)
         }
     }
 }

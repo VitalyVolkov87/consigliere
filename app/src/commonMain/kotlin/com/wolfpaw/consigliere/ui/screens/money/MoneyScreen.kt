@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import com.wolfpaw.consigliere.ui.summaryKey
+import com.wolfpaw.consigliere.core.finance.payoffDebts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -127,6 +129,15 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val shortPlan = state.financeSnapshot
     val ym = shiftedMonthOf(shortPlan, state.asOf, state.monthShift)
     val profileForHistory = state.profile
+    val historyId = state.summaryKey()
+    val archive = state.localHistory
+    var livePast by remember(historyId, ym) { mutableStateOf(false) }
+    if (!livePast && ym < state.asOf.ym && profileForHistory != null && archive != null && historyId != null) {
+        androidx.compose.runtime.key(historyId, ym) {
+            FrozenMonth(state, profileForHistory, archive, historyId, ym) { livePast = true }
+        }
+        return
+    }
     val history = remember(ym, profileForHistory, state.asOf) {
         if (ym < state.asOf.ym && profileForHistory != null) historicalFeedSnapshot(profileForHistory, ym) else null
     }
@@ -156,6 +167,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // пересчитывает план, экран на миг уходит с композиции, и место человека не должно теряться.
     val sel: Int? = state.moneyPart?.takeIf { it in now.parts.indices && now.hasBudgetPeriods() }
     fun pickPart(value: Int?) { state.moneyPart = value }
+    var calendarOpen by remember { mutableStateOf(false) }
     var orderDay by remember(now.ym) { mutableStateOf<Date?>(null) }
     var opOpen by remember { mutableStateOf(false) }
     // Перед первой записью профиль получает счёт «Наличные»: «Без счёта» больше нет.
@@ -238,13 +250,17 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     val financeAccounts = remember(state.profile) {
         state.profile?.accounts.orEmpty().associate { it.id.v to it.name }
     }
-    val incomeTopUps = remember(state.profile, snapshot, now.ym, now.today, now.finance, now.isPast) {
+    val allTips = remember(state.profile, snapshot, now.finance, now.isPast) {
         val p = state.profile
-        if (p == null || snapshot == null || !now.finance || now.isPast) {
-            emptyList()
-        } else {
-            incomeTopUpsForMonth(financeIncomeTopUps(p, snapshot), now.ym)
-        }
+        if (p == null || snapshot == null || !now.finance || now.isPast) emptyList() else financeIncomeTopUps(p, snapshot)
+    }
+    val incomeTopUps = remember(allTips, now.ym) {
+        incomeTopUpsForMonth(allTips, now.ym)
+    }
+    val accountPlan = if (now.ym == state.asOf.ym) state.financeDispatchPlan else null
+    val calendarTips = remember(allTips, accountPlan) {
+        if (accountPlan != null) allTips
+            .filter { it.incomeDate <= accountPlan.horizon && it.shortageDate <= accountPlan.horizon } else emptyList()
     }
     val incomeTopUpCards = remember(incomeTopUps) { financeIncomeTopUpCards(incomeTopUps) }
     val incomeTopUpDrafts = remember(incomeTopUps, now.today) {
@@ -340,7 +356,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // фокуса (`B-171`, `B-189`). Окна подтверждения сюда не входят: они живут поверх листа
     // и закрывают его только на время вопроса.
     orderDay?.let { day -> DayOrderSheet(state, day, now) { orderDay = null } }
-    val sheetOpen = orderDay != null || opOpen || accountsOpen || attachOpen || restMove != null ||
+    val sheetOpen = calendarOpen || orderDay != null || opOpen || accountsOpen || attachOpen || restMove != null ||
         setAsideOpen || warnCard != null || shortTransfer != null || dispatchTransfer != null || searchOpen ||
         editOp != null || flowInfo != null || slipOf != null ||
         seriesEdit != null || explain != null || repayOpen
@@ -481,6 +497,12 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             contentPadding = PaddingValues(bottom = if (state.moneyUndo != null) 84.dp else Kit.ScreenPad),
         ) {
             // Профиль без единой цифры: говорим словами, что всё в порядке, и ведём в «Данные».
+            if (livePast) item {
+                KitCard {
+                    KitLabel("Пересчёт по текущим данным. Сохранённая история не меняется.")
+                    com.wolfpaw.consigliere.ui.kit.KitQuietButton("Сохранённый месяц") { livePast = false }
+                }
+            }
             if (showBlank) item { BlankStartCard { state.tab = Tab.DATA } }
             // Профиль прочитан из копии: сказано словами, от какого числа, и основной файл не тронут.
             state.backupSource?.let { name ->
@@ -495,6 +517,8 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 LifeCard(
                     now = now,
                     keep = keep,
+                    onCalendar = if (accountPlan != null) ({ calendarOpen = true }) else null,
+                    firstGap = calendarTips.filter { it.unfunded }.minByOrNull { it.shortageDate },
                     accountNames = financeAccounts,
                     transferToday = Kop(dueToday.sumOf { it.amount.v }),
                     pastPurchases = pastPurchases,
@@ -655,6 +679,10 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         }
     }
 
+    if (calendarOpen && accountPlan != null) AccountCalendarSheet(
+        accountPlan, calendarTips, financeAccounts, spendable?.amount,
+        unbound.empty && calendarTips.none { it.unfunded }, snapshot?.payoffDebts().orEmpty(),
+    ) { calendarOpen = false }
     if (opOpen) OpSheet(state, state.asOf, onSaved = { state.moneyUndo = it }, onTyping = onTyping) { opOpen = false }
     restMove?.let { move ->
         OpSheet(
@@ -809,6 +837,27 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                         }
                     }
                     SpendableExplain(spendable)
+                    val movements = snapshot?.calendar?.entries.orEmpty().filter {
+                        it.date > spendable.today && it.date <= spendable.until &&
+                            !it.ref.startsWith("financecheck:") && it.amount.v != 0L
+                    }.sortedWith(compareBy({ it.date }, { it.amount.v }))
+                    if (movements.isNotEmpty()) {
+                        var showSteps by remember { mutableStateOf(false) }
+                        com.wolfpaw.consigliere.ui.kit.KitQuietButton(
+                            if (showSteps) "Свернуть" else "По дням",
+                            description = "Расшифровка минимума на счетах",
+                        ) { showSteps = !showSteps }
+                        if (showSteps) {
+                            var balance = spendable.freeOwn
+                            MoneyRow("В начале", rubAmount(balance), "walk-opening")
+                            for ((i, event) in movements.withIndex()) {
+                                balance += event.amount
+                                MoneyRow(dayMonth(event.date) + " · " + event.title, rubAmount(event.amount),
+                                    "walk-" + i, caption = "Остаток " + rubAmount(balance),
+                                    valueColor = if (balance.v < 0L) Kit.Warn else Kit.Text)
+                            }
+                        }
+                    }
                     now.journalSummary?.let {
                         Text(it, color = Kit.Text, fontSize = KitType.Label.sp, modifier = Modifier.testTag("journal-balance"))
                     }
@@ -1041,6 +1090,8 @@ internal fun BudgetSlice.headline(closed: Boolean, period: String): BudgetHeadli
 private fun LifeCard(
     now: MoneyView,
     keep: List<com.wolfpaw.consigliere.core.finance.FinanceTransferOption>,
+    onCalendar: (() -> Unit)?,
+    firstGap: com.wolfpaw.consigliere.core.finance.FinanceIncomeTopUp?,
     accountNames: Map<String, String>,
     transferToday: Kop,
     pastPurchases: com.wolfpaw.consigliere.core.finance.FinancePeriodSpend?,
@@ -1149,6 +1200,12 @@ private fun LifeCard(
                         BudgetLine("Пополнить счета сегодня", transferToday, Kit.Accent, total = true)
                     }
                 }
+            }
+            if (onCalendar != null) {
+                if (firstGap != null) KitLabel("К " + dayMonth(firstGap.shortageDate) + " на счёте «" +
+                    firstGap.recipientName + "» не хватает " + rubAmount(firstGap.amount), color = Kit.Warn)
+                com.wolfpaw.consigliere.ui.kit.KitQuietButton("Календарь счетов", Modifier.fillMaxWidth().testTag("account-calendar"),
+                    description = "Пополнения, платежи и доступная сумма снятия по счетам", onClick = onCalendar)
             }
         }
     }

@@ -652,7 +652,13 @@ class AppState(
             saveError = outcome.message
             return outcome
         }
-        if (old != null && old != p && !simulation) lastEdit = old to p
+        if (old != null && old != p && !simulation) {
+            lastEdit = old to p
+            summaryKey()?.let { id ->
+                runCatching { localHistory?.record(id, old, p, asOf, undoingRevision) }
+                    .onFailure { archiveNotice = "Правка записана, но не попала в журнал." }
+            }
+        }
         profile = p
         applySaveMessage(outcome)
         return outcome
@@ -773,7 +779,7 @@ class AppState(
 
     /** Правка с причиной для журнала главного числа (B-609): было, стало и почему. */
     /** После подготовки до edit нет точки приостановки, расчёт относится ровно к этому объекту. */
-    internal suspend fun editPrepared(base: Profile, next: Profile): SaveOutcome {
+    internal suspend fun editPrepared(base: Profile, next: Profile, undo: Boolean = false): SaveOutcome {
         val stale = "Профиль изменился. Откройте запись заново."
         if (profile !== base) return rejectEdit(stale)
         if (next == base) return SaveOutcome.Saved
@@ -782,7 +788,8 @@ class AppState(
         if (preview == null || previewBook?.first !== next || currentBook?.first !== base) {
             return rejectEdit("Не удалось рассчитать изменения. Проверьте данные и повторите.")
         }
-        return edit { next }
+        undoingRevision = undo
+        return try { edit { next } } finally { undoingRevision = false }
     }
 
     private fun editAs(reason: String?, block: (Profile) -> Profile): SaveOutcome {
@@ -886,6 +893,10 @@ class AppState(
         return com.wolfpaw.consigliere.core.finance.financePendingClosedParts(p, snapshot, asOf)
     }
 
+    internal var localHistory: com.wolfpaw.consigliere.data.LocalHistory? = null
+    private var undoingRevision = false
+    internal var archiveNotice by mutableStateOf<String?>(null)
+    internal var summaryStore: SummaryStore? = null
     internal val startupLock = kotlinx.coroutines.sync.Mutex()
 
     internal class PreparedClosures(val base: Profile, val next: Profile, val book: FinanceBook?)
@@ -1095,7 +1106,13 @@ class AppState(
     fun renameProfile(from: String, to: String): String? = store.renameProfile(from, to)
 
     /** Удалить профиль из папки профилей. Основной файл не трогается. */
-    fun deleteProfile(name: String): String? = store.deleteProfile(name)
+    fun deleteProfile(name: String): String? {
+        val history = localHistory
+        val id = if (history == null) null else otherProfiles().firstOrNull { it.name == name }?.id
+        val result = store.deleteProfile(name)
+        if (result == null && !id.isNullOrBlank() && id != profileId) history?.forget(id)
+        return result
+    }
 
     /**
      * Переименовать профиль, который сейчас открыт. Если он уже сохранён отдельным файлом,
