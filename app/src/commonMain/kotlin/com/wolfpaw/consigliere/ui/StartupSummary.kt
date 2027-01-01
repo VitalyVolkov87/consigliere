@@ -2,10 +2,24 @@ package com.wolfpaw.consigliere.ui
 
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.Kop
+import com.wolfpaw.consigliere.core.finance.FinanceBook
 import com.wolfpaw.consigliere.core.finance.FinanceSnapshot
 import com.wolfpaw.consigliere.core.model.Profile
 import com.wolfpaw.consigliere.ui.screens.money.moneyViewOf
 import com.wolfpaw.consigliere.ui.screens.money.spendableOn
+
+/** Один расчёт на холодный запуск. Вызывать только в фоне.
+ * Виджет и напоминания по-прежнему проверяют сохранённые данные самостоятельно. */
+internal class StartupBook(
+    private val id: String,
+    private val profile: Profile,
+    private val date: Date,
+) {
+    private val book by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { FinanceBook.calculate(profile, date) }
+
+    fun matching(key: String, input: Profile, day: Date): FinanceBook? =
+        if (key.isNotBlank() && key == id && day == date && input == profile) book else null
+}
 
 /** Только для чтения во время запуска. В расчёт и черновики эта сводка не попадает. */
 internal data class StartupSummary(val date: Date, val left: Kop, val available: Kop?) {

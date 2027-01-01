@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.wolfpaw.consigliere.MainActivity
+import com.wolfpaw.consigliere.ui.StartupBook
 import com.wolfpaw.consigliere.R
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.core.finance.FinanceBook
@@ -83,18 +84,17 @@ object Reminders {
      * Показать напоминания этого дня. Возвращает число показанных уведомлений: ноль значит,
      * что напоминать не о чем или что профиль не прочитался.
      */
-    fun notifyIfDue(context: Context): Int {
+    internal fun notifyIfDue(context: Context, startup: StartupBook? = null): Int {
         // Не читаем профиль и не строим второй план, если показать уведомления нельзя.
         // После выдачи разрешения MainActivity заново запускает проверку.
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return 0
         val store = FileProfileStore(File(context.filesDir, "consigliere"))
-        val profile = when (val r = store.load()) {
-            is LoadResult.Ok -> r.profile.prepayNotGoal().withCashAccount()
-            else -> return 0
-        }
+        val loaded = store.load() as? LoadResult.Ok ?: return 0
+        val profile = loaded.profile.prepayNotGoal().withCashAccount()
         val now = LocalDate.now()
         val today = Date(now.year, now.monthValue, now.dayOfMonth)
-        val snapshot = FinanceBook.calculate(profile, asOf = today).overview
+        val shared = if (loaded.backupName == null) startup?.matching(loaded.profileId, profile, today) else null
+        val snapshot = (shared ?: FinanceBook.calculate(profile, asOf = today)).overview
         if (snapshot.blocked) return 0
         val prefs = prefs(context)
         val lines = financeNotifyLines(
@@ -129,9 +129,9 @@ object Reminders {
      * Проверка в фоне: чтение файла профиля и расчёт плана не должны держать первый кадр.
      * Поток короткий и демон, приложение от него не ждёт.
      */
-    fun checkLater(context: Context) {
+    internal fun checkLater(context: Context, startup: StartupBook? = null) {
         val app = context.applicationContext
-        thread(name = "consigliere-reminders", isDaemon = true) { notifyIfDue(app) }
+        thread(name = "consigliere-reminders", isDaemon = true) { notifyIfDue(app, startup) }
     }
 
     private fun show(context: Context, line: FinanceNotifyLine, open: PendingIntent): Boolean {

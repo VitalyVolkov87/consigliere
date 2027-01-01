@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import com.wolfpaw.consigliere.MainActivity
+import com.wolfpaw.consigliere.ui.StartupBook
 import com.wolfpaw.consigliere.R
 import com.wolfpaw.consigliere.core.Date
 import com.wolfpaw.consigliere.data.FileProfileStore
@@ -46,7 +47,7 @@ class BalanceWidget : AppWidgetProvider() {
         private const val RECORD_REQUEST = 1
 
         /** Обновить все виджеты: вызывается при запуске и после сохранения профиля. */
-        fun refresh(context: Context) {
+        internal fun refresh(context: Context, startup: StartupBook? = null) {
             val manager = AppWidgetManager.getInstance(context) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(context, BalanceWidget::class.java))
             if (ids.isEmpty()) return
@@ -54,13 +55,13 @@ class BalanceWidget : AppWidgetProvider() {
             val request = revision.incrementAndGet()
             worker.execute {
                 if (revision.get() == request) {
-                    val updated = views(app)
+                    val updated = views(app, startup)
                     if (revision.get() == request) manager.updateAppWidget(ids, updated)
                 }
             }
         }
 
-        private fun views(context: Context): RemoteViews {
+        private fun views(context: Context, startup: StartupBook? = null): RemoteViews {
             val out = RemoteViews(context.packageName, R.layout.widget_consigliere)
             val open = PendingIntent.getActivity(
                 context, OPEN_REQUEST,
@@ -89,7 +90,13 @@ class BalanceWidget : AppWidgetProvider() {
             val asOf = Date(today.year, today.monthValue, today.dayOfMonth)
             // Строки готовит общий код: числа и три состояния проверяются тестом без Android.
             val lines = if (loaded is LoadResult.Ok) {
-                widgetLines(loaded.profile, asOf)
+                try {
+                    val shared = if (loaded.backupName == null)
+                        startup?.matching(loaded.profileId, loaded.profile, asOf) else null
+                    if (shared == null) widgetLines(loaded.profile, asOf) else widgetLines(shared.overview)
+                } catch (_: IllegalArgumentException) {
+                    com.wolfpaw.consigliere.ui.widget.widgetBlockedLines()
+                }
             } else {
                 widgetEmptyLines(emptyFile = loaded is LoadResult.Empty)
             }

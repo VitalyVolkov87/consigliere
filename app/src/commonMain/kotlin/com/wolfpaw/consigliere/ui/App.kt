@@ -143,7 +143,7 @@ private fun MainTabs(state: AppState) {
                 val pending = withContext(Dispatchers.Default) {
                     // Обзор является срезом полного расчёта. Если добавляются закрытые
                     // части, план для обновлённого профиля тоже готовим здесь.
-                    val snapshot = state.financeSnapshot
+                    val snapshot = state.startupSnapshot(warmProfile)
                     state.prepareClosures(warmProfile, snapshot)
                 }
                 if (state.profile !== warmProfile) continue

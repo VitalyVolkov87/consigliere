@@ -122,7 +122,9 @@ class MainActivity : ComponentActivity() {
         Notifications.set(notificationsAllowed())
 
         val dataDir = File(filesDir, DATA_DIR)
-        state = (lastCustomNonConfigurationInstance as? AppState) ?: AppState.fromStore(
+        val retained = lastCustomNonConfigurationInstance as? AppState
+        val app = applicationContext
+        state = retained ?: AppState.fromStore(
             store = FileProfileStore(dataDir),
             asOf = Date(LocalDate.now().year, LocalDate.now().monthValue, LocalDate.now().dayOfMonth),
             // Черновик мастера лежит отдельными файлами рядом с профилем: ошибка его записи
@@ -132,8 +134,9 @@ class MainActivity : ComponentActivity() {
             // Виджет читает файл профиля: после каждой записи он должен показывать новые числа,
             // а не те, что были при последнем запуске приложения (`B-502`). Контекст приложения:
             // состояние может пережить Activity, и держать старое окно ему нельзя.
-            onSaved = { BalanceWidget.refresh(applicationContext) },
+            onSaved = { BalanceWidget.refresh(app) },
         )
+        val startup = if (retained == null) state.beginStartup() else null
         state.localHistory = com.wolfpaw.consigliere.data.FileLocalHistory(File(noBackupFilesDir, "local-history"))
         val summaries = getSharedPreferences("last-summary-v1", MODE_PRIVATE)
         state.summaryStore = object : com.wolfpaw.consigliere.ui.SummaryStore {
@@ -190,14 +193,14 @@ class MainActivity : ComponentActivity() {
         if (ReminderSettings.enabled) {
             Reminders.schedule(this)
             // Профиль читается в фоне: диск не должен держать первый кадр.
-            Reminders.checkLater(this)
+            if (retained == null) Reminders.checkLater(this, startup)
         } else {
             Reminders.cancel(this)
         }
         // Предложения записи из уведомлений банков и СМС: отдельный файл рядом с профилем,
         // потому что предложение это не данные человека и потерять его не страшно (B-47).
 
-        BalanceWidget.refresh(this)
+        if (retained == null) BalanceWidget.refresh(this, startup)
         // Альбом просит только полная таблица плана (решение владельца 02.12, пункт 11):
         // в манифесте стоит портрет, а это единственное место, где вид меняется.
         com.wolfpaw.consigliere.ui.Orientation.onLandscape = { on ->

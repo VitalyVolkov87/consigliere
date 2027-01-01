@@ -897,6 +897,26 @@ class AppState(
     private var undoingRevision = false
     internal var archiveNotice by mutableStateOf<String?>(null)
     internal var summaryStore: SummaryStore? = null
+    private var startupBook: StartupBook? = null
+
+    internal fun beginStartup(): StartupBook? {
+        val p = profile ?: return null
+        val id = summaryKey() ?: return null
+        if (currentBook?.first === p) return null
+        return StartupBook(id, p, asOf).also { startupBook = it }
+    }
+
+    /** Вызывается под startupLock, в том числе при пересоздании окна. */
+    internal fun startupSnapshot(base: Profile): FinanceSnapshot? {
+        val shared = startupBook
+        if (shared != null && profile === base && currentBook?.first !== base) {
+            val result = shared.matching(profileId, base, asOf)
+            if (result != null && profile === base) currentBook = base to result
+        }
+        startupBook = null
+        return if (profile === base) snapshotFor(base) else null
+    }
+
     internal val startupLock = kotlinx.coroutines.sync.Mutex()
 
     internal class PreparedClosures(val base: Profile, val next: Profile, val book: FinanceBook?)
