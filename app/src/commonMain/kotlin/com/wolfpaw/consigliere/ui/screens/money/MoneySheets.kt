@@ -154,6 +154,14 @@ fun ExplainSheet(
 }
 
 /**
+ * Закрываем от касаний страницу под листом, включая просветы между элементами.
+ * События дочерних полей и прокрутки не поглощаем.
+ */
+private fun Modifier.sheetSurface() = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent() }
+}
+
+/**
  * Страница раздела: заголовок, «Назад» и содержимое на всю высоту.
  * Рисуется общим каркасом кита, своего вида у страницы нет (`KitScreen`).
  *
@@ -178,6 +186,7 @@ private fun ScreenBody(
     KitScreen(
         title = title,
         onBack = onClose,
+        modifier = Modifier.sheetSurface(),
         backLabel = "Назад",
         bottom = bottom,
         compact = compact,
@@ -427,6 +436,9 @@ fun OpSheet(
     }
     val autoCover = type == OpType.TRANSFER && repeatPeriod != RepeatPeriod.NONE &&
         repeatMode == com.wolfpaw.consigliere.core.model.SeriesAmountMode.COVER_SHORTFALL
+    var includedInCheck by remember(day, account, type) { mutableStateOf(day < asOf) }
+    val sameDayCheck = (type == OpType.SPEND || type == OpType.INCOME) && repeatPeriod == RepeatPeriod.NONE &&
+        profile.observations.any { it.date == day && it.account == account && it.afterPayments }
     val parsed = if (autoCover) null else operationAmount(amountText, currency)
     val transferTo = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == toAccount } else null
     val transferFrom = if (type == OpType.TRANSFER) profile.accounts.firstOrNull { it.id == account } else null
@@ -585,15 +597,15 @@ fun OpSheet(
                         // Сумма в валюте счёта переводится в рубли по курсу на день записи, как сама
                         // запись: доллар не вычитается из рублей один к одному (B-628).
                         val spendRub = rateFor(profile.rates, currency, day).rub(parsed)
-                        if (safe != null && day == asOf && parsed > 0L && (spendCard != null || routed.isNotEmpty())) {
+                        if (safe != null && day == asOf && parsed > 0L && (spendCard != null || routed.isNotEmpty() || sameDayCheck)) {
                             val source = account
-                            var preview by remember(profile, day, source, parsed, category) { mutableStateOf<Spendable?>(null) }
-                            var done by remember(profile, day, source, parsed, category) { mutableStateOf(false) }
-                            LaunchedEffect(profile, day, source, parsed, category) {
+                            var preview by remember(profile, day, source, parsed, category, includedInCheck, sameDayCheck) { mutableStateOf<Spendable?>(null) }
+                            var done by remember(profile, day, source, parsed, category, includedInCheck, sameDayCheck) { mutableStateOf(false) }
+                            LaunchedEffect(profile, day, source, parsed, category, includedInCheck, sameDayCheck) {
                                 delay(180)
                                 preview = withContext(Dispatchers.Default) {
                                     afterCardPurchase(profile, day, source, Kop(parsed), category,
-                                        rateSnapshot(profile.rates, currency, day))
+                                        rateSnapshot(profile.rates, currency, day), includedInCheck)
                                 }
                                 done = true
                             }
@@ -688,7 +700,7 @@ fun OpSheet(
                             var justSaved: Op? = null
                             var outcome: SaveOutcome = SaveOutcome.Saved
                             fun record(created: Op) {
-                                val result = state.addOp(created)
+                                val result = state.addOp(created, includedInCheck)
                                 if (result is SaveOutcome.Failed) {
                                     outcome = result
                                     return
@@ -926,6 +938,24 @@ fun OpSheet(
                 }
             }
 
+            if (sameDayCheck) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = Kit.Touch)
+                        .clickable { includedInCheck = !includedInCheck }.testTag("op-already-checked"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        OpLabel("Уже учтено при сверке")
+                        OpNote(when {
+                            includedInCheck -> "Сверенный остаток останется прежним."
+                            type == OpType.INCOME -> "Поступление увеличит остаток после сверки."
+                            else -> "Покупка уменьшит остаток после сверки."
+                        })
+                    }
+                    OpSwitch(includedInCheck)
+                }
+            }
+
             // Повтор прошлой записи того же вида: сумма, название, категория и счёт подставляются разом.
             val repeatKind = when (type) {
                 OpType.SPEND -> OpKind.SPEND
@@ -949,7 +979,7 @@ fun OpSheet(
                                 account = if (nowProfile.accounts.any { it.id == lastSame.account }) lastSame.account else account,
                                 categoryId = com.wolfpaw.consigliere.core.model.categoryIdFor(nowProfile, lastSame.category),
                             )
-                            val outcome = state.addOp(copy)
+                            val outcome = state.addOp(copy, if (copy.account == account) includedInCheck else day < asOf)
                             if (outcome is SaveOutcome.Failed) hint = outcome.message else {
                                 onSaved(copy)
                                 onClose()
@@ -1265,11 +1295,8 @@ fun OpSheet(
                     } else {
                         OpInfo(futureOpNotice(type, day))
                     }
-                } else if (reconciled != null) {
-                    OpInfo(
-                        "Сверка счёта «" + accountName(profile, account) + "» " + dateLabel(day) +
-                            ". Запись считается после сверки: остаток второй раз не уменьшается.",
-                    )
+                } else if (reconciled != null && !sameDayCheck) {
+                    OpInfo("Счёт «" + accountName(profile, account) + "» сверяли " + dateLabel(day) + ".")
                 }
             }
 
@@ -1834,10 +1861,12 @@ private fun OpAmountField(
                     onValueChange = onValueChange,
                     textStyle = TextStyle(color = Kit.Text, fontSize = sp.sp, fontWeight = FontWeight.Bold),
                     numeric = true,
+                    acceptEdit = ::acceptOperationEdit,
                     imeAction = ImeAction.Done,
                     onDone = { focusManager.clearFocus() },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = Kit.Touch)
                         .testTag("op-amount")
                         .onFocusChanged { onTyping(it.isFocused) }
                         .semantics { contentDescription = "Сумма" },
@@ -2114,6 +2143,7 @@ internal fun OpCalendar(
     KitScreen(
         title = title,
         onBack = onClose,
+        modifier = Modifier.sheetSurface(),
         backLabel = "Назад",
         bottom = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2288,13 +2318,14 @@ internal fun firstAccount(profile: Profile): AccountId = profile.accounts.firstO
  * расчётную покупку на ту же сумму, а не отнимается ещё раз от денег других счетов. */
 internal fun afterCardPurchase(
     profile: Profile, day: Date, account: AccountId, amount: Kop, category: String, rate: Long,
+    includedInCheck: Boolean = false,
 ): Spendable? {
     if (amount.v <= 0L) return null
     return try {
         val op = Op(id = nextOpId(profile), date = day, amount = -amount, account = account,
             kind = OpKind.SPEND, recordedAt = day, source = OpSource.USER, category = category,
             categoryId = categoryIdFor(profile, category), inBalance = false, ratePpm = rate)
-        val draft = profile.copy(ops = profile.ops + op)
+        val draft = profile.recordEntry(op, includedInCheck)
         val snapshot = FinanceBook.calculate(draft, day).overview
         spendableOn(snapshot, draft, day)
     } catch (e: IllegalArgumentException) {

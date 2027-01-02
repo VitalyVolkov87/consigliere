@@ -130,33 +130,24 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
         null
     }
 
-    /** Черновик правки: меняется одна запись по идентификатору, остальные не трогаются. */
-    fun draft(p: Profile, sum: Kop, day: Date): Profile = p.copy(
-        ops = p.ops.map { current ->
-            if (current.id != op.id) {
-                current
-            } else {
-                current.copy(
-                    date = day,
-                    amount = Kop(if (negative) -sum.v else sum.v),
-                    account = account,
-                    // Получатель: у снятия наличные, у перевода второй счёт записи.
-                    to = when (op.kind) {
-                        OpKind.CARD_CASH -> cashTo
-                        OpKind.TRANSFER -> transferTo
-                        else -> current.to
-                    },
-                    category = category,
-                    categoryId = com.wolfpaw.consigliere.core.model.categoryIdFor(p, category),
-                    note = noteText.trim(),
-                    // Комиссия есть только у снятия и перевода с карты: у траты или дохода
-                    // правка не должна рисовать чужую комиссию снятия (B-673).
-                    fee = feeAfterEdit(op.kind, p.accounts.firstOrNull { it.id == account }, sum, day),
-                    // Правка это новое решение человека: снимок курса берётся по новому счёту и дате.
-                    ratePpm = com.wolfpaw.consigliere.core.rateSnapshot(p.rates, currency, day),
-                )
-            }
+    fun draft(sum: Kop, day: Date): Op = op.copy(
+        date = day,
+        amount = Kop(if (negative) -sum.v else sum.v),
+        account = account,
+        // Получатель: у снятия наличные, у перевода второй счёт записи.
+        to = when (op.kind) {
+            OpKind.CARD_CASH -> cashTo
+            OpKind.TRANSFER -> transferTo
+            else -> op.to
         },
+        category = category,
+        categoryId = com.wolfpaw.consigliere.core.model.categoryIdFor(profile, category),
+        note = noteText.trim(),
+        // Комиссия есть только у снятия и перевода с карты: у траты или дохода
+        // правка не должна рисовать чужую комиссию снятия (B-673).
+        fee = feeAfterEdit(op.kind, profile.accounts.firstOrNull { it.id == account }, sum, day),
+        // Правка это новое решение человека: снимок курса берётся по новому счёту и дате.
+        ratePpm = com.wolfpaw.consigliere.core.rateSnapshot(profile.rates, currency, day),
     )
 
     val scope = rememberCoroutineScope()
@@ -194,7 +185,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                 return
             }
         }
-        submit(draft(profile, sum, day))
+        submit(profile.changeEntry(op, draft(sum, day)))
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -330,7 +321,7 @@ fun OpEditSheet(state: AppState, op: Op, onClose: () -> Unit) {
                 onCancel = { askDelete = false },
                 onConfirm = {
                     askDelete = false
-                    submit(profile.copy(ops = profile.ops.filterNot { it.id == op.id }))
+                    submit(profile.changeEntry(op, null))
                 },
             )
         }

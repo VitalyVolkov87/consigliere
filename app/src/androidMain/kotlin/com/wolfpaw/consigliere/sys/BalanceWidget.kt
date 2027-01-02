@@ -11,12 +11,11 @@ import com.wolfpaw.consigliere.MainActivity
 import com.wolfpaw.consigliere.ui.StartupBook
 import com.wolfpaw.consigliere.R
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.data.FileProfileStore
+import com.wolfpaw.consigliere.profileStore
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.ui.widget.WidgetStart
 import com.wolfpaw.consigliere.ui.widget.widgetEmptyLines
 import com.wolfpaw.consigliere.ui.widget.widgetLines
-import java.io.File
 import java.time.LocalDate
 
 /**
@@ -84,7 +83,7 @@ class BalanceWidget : AppWidgetProvider() {
             )
             out.setOnClickPendingIntent(R.id.widget_add, record)
 
-            val store = FileProfileStore(File(context.filesDir, "consigliere"))
+            val store = profileStore(context.filesDir)
             val loaded = store.loadForDisplay()
             val today = LocalDate.now()
             val asOf = Date(today.year, today.monthValue, today.dayOfMonth)

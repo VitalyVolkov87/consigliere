@@ -26,7 +26,7 @@ internal fun WizardDraft.inputProblem(today: Date, step: WizardStep = WizardStep
             val label = a.name.ifBlank { "Счёт " + (index + 1) } + ". "
             if (money(a.balance, Long.MIN_VALUE)) return label + "Проверьте остаток. После запятой до двух цифр."
             a.history.firstOrNull { money(it.amount, Long.MIN_VALUE) }?.let { return label + "Проверьте остаток за " + it.ym + "." }
-            if (rate(a.interest)) return label + "Проверьте ставку на остаток."
+            if (a.kind.acceptsBalanceInterest() && rate(a.interest)) return label + "Проверьте ставку на остаток."
             if (a.kind == Account.Kind.CREDIT_CARD) {
                 if (money(a.debt) || money(a.limit) || money(a.minFixed)) return label + "Проверьте долг, лимит и минимальный платёж."
                 if (rate(a.rate) || rate(a.minPct, 10_000)) return label + "Проверьте ставку и процент минимального платежа."

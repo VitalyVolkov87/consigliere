@@ -5,6 +5,7 @@ import com.wolfpaw.consigliere.core.finance.withNewClosures
 import com.wolfpaw.consigliere.ui.screens.money.PostingTarget
 import com.wolfpaw.consigliere.ui.screens.money.togglePosting
 import com.wolfpaw.consigliere.ui.screens.money.withPostings
+import com.wolfpaw.consigliere.ui.screens.money.recordEntry
 import com.wolfpaw.consigliere.core.finance.FinanceBook
 import com.wolfpaw.consigliere.core.finance.monthForPurchases
 import androidx.compose.runtime.getValue
@@ -1393,8 +1394,15 @@ class AppState(
         wizardOpen = false
     }
 
-    /** Запись человека: трата, доход, перевод. Трата объясняет состав жизни, но денег не двигает. */
-    fun addOp(op: Op): SaveOutcome = applyOps(listOf(op))
+    /** Ручной ввод за прошлый день по умолчанию относится к уже сверенной истории. */
+    fun addOp(op: Op, includedInCheck: Boolean = op.date < asOf): SaveOutcome {
+        val reason = when (op.kind) {
+            OpKind.SPEND -> "трата"
+            OpKind.INCOME -> "доход"
+            else -> "запись"
+        }
+        return editAs(reason) { it.recordEntry(op, includedInCheck) }
+    }
 
     /**
      * Несколько записей одним сохранением: набор правок идёт одним [update], а не N записями файла.

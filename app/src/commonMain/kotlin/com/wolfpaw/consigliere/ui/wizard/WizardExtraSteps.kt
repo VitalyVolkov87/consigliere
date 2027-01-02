@@ -38,6 +38,7 @@ import com.wolfpaw.consigliere.core.model.WithholdKind
 import com.wolfpaw.consigliere.core.model.WorkMode
 import com.wolfpaw.consigliere.core.model.netAfterTax
 import com.wolfpaw.consigliere.data.draft.DraftAccount
+import com.wolfpaw.consigliere.core.model.Account
 import com.wolfpaw.consigliere.data.draft.DraftBonusPeriod
 import com.wolfpaw.consigliere.data.draft.DraftIncome
 import com.wolfpaw.consigliere.data.draft.DraftJob
@@ -774,6 +775,9 @@ internal fun PaydaysStep(draft: WizardDraft, index: Int) {
                 modifier = Modifier.weight(1f),
             ) { v -> WizardDraftStore.change { d -> d.withJob(index) { it.copy(salaryDay = dayInput(v)) } } }
         }
+        PaymentAccountPicker(draft.accounts, job.accountAt, "wizard-pay-account-$index-") { at ->
+            WizardDraftStore.change { d -> d.withJob(index) { it.copy(accountAt = at) } }
+        }
         dayProblem("Аванс", job.advanceDay)?.let { WizardNote(it, color = Kit.Danger) }
         dayProblem("Зарплата", job.salaryDay)?.let { WizardNote(it, color = Kit.Danger) }
         WizardNote("В коротком месяце день 31 встанет на последний день месяца. Выходной или праздник значит платёж раньше.")
@@ -1035,4 +1039,26 @@ private fun incomeNet(income: DraftIncome, asOf: Date): Kop? {
         day = 1,
         taxBp = Bp(parseBp(income.tax).v),
     ).net()
+}
+
+@Composable
+internal fun PaymentAccountPicker(accounts: List<DraftAccount>, selected: Int, tag: String, onPick: (Int) -> Unit) {
+    val options = paymentAccounts(accounts)
+    val current = selected.takeIf { it in options } ?: options.entries.first { it.value.kind == Account.Kind.CASH }.key
+    if (options.size == 1) {
+        KitLabel("Счёт · " + options.getValue(current).name)
+        return
+    }
+    KitLabel("Счёт")
+    options.entries.chunked(2).forEach { pair ->
+        WizardChips {
+            pair.forEach { (at, account) ->
+                WizardChoice(
+                    title = account.name, selected = at == current, tag = tag + at,
+                    icon = accountIcon(account.kind), hint = account.kind.title,
+                ) { onPick(at) }
+            }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
 }

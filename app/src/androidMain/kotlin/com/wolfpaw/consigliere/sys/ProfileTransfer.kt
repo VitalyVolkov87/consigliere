@@ -9,7 +9,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import com.wolfpaw.consigliere.core.imports.StatementFile
 import com.wolfpaw.consigliere.core.imports.readStatementFile
-import com.wolfpaw.consigliere.data.FileProfileStore
+import com.wolfpaw.consigliere.profileStore
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.data.SchemaMismatchException
 import com.wolfpaw.consigliere.data.ProfileCodec
@@ -20,7 +20,6 @@ import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.PickedStatement
 import com.wolfpaw.consigliere.ui.profileImportMessage
 import com.wolfpaw.consigliere.ui.profileImportReplaced
-import java.io.File
 
 /**
  * Экспорт и импорт профиля через выбор файла Android.
@@ -39,8 +38,6 @@ object ProfileTransfer {
 
     /** Последний ответ для строки состояния в настройках. */
     var lastMessage: String? = null
-
-    private fun store(context: Context) = FileProfileStore(File(context.filesDir, "consigliere"))
 
     /** Что записать в файл, когда человек выберет место. Текст готовит экран отчёта. */
     private var pendingCsv: String = ""
@@ -225,14 +222,14 @@ object ProfileTransfer {
 
     /** Записать профиль в выбранный файл. Возвращает текст для строки состояния. */
     fun writeTo(context: Context, uri: Uri): String {
-        val loaded = when (val r = store(context).load()) {
+        val loaded = when (val r = profileStore(context.filesDir).load()) {
             is LoadResult.Ok -> r
             else -> return done("Профиля нет: экспортировать нечего")
         }
         val text = ProfileCodec.encode(
             ProfileFile(
                 profile = loaded.profile,
-                appVersion = "export",
+                appVersion = com.wolfpaw.consigliere.BuildConfig.VERSION_NAME,
                 savedAt = java.time.LocalDate.now().toString(),
                 profileId = loaded.profileId,
                 profileName = loaded.profileName,
@@ -259,7 +256,7 @@ object ProfileTransfer {
         com.wolfpaw.consigliere.ui.incomingProfileProblem(incoming.profile, today)?.let {
             return done("Файл не загружен. " + it)
         }
-        val s = store(context)
+        val s = profileStore(context.filesDir)
         // Копия текущего состояния и замена: пустой профиль после удаления приложения не мешает.
         val outcome = replaceProfileFromImportOutcome(
             s, incoming.profile, profileId = incoming.profileId, profileName = incoming.profileName,

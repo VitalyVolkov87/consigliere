@@ -375,7 +375,7 @@ private fun MoneyStep(draft: WizardDraft, asOf: Date) {
     val month = draft.startOn(asOf).ym
     WizardNote(
         "Сколько у вас на картах, в кошельке и на вкладах на дату начала расчёта. " +
-            "Кредитки и кредиты уже добавлены на прошлом шаге. Пустое поле значит нулевой остаток.",
+            "Пустое поле значит нулевой остаток.",
     )
     // Решение владельца 17.12 (B-593): точка отсчёта только месяцем и годом, план с 1 числа; авто по самой ранней дате убрано.
     KitLabel("Начало расчёта")
@@ -527,7 +527,7 @@ private fun AccountCard(index: Int, account: DraftAccount, removable: Boolean) {
             WizardNote("Такой счёт не входит в деньги на начало и в сумму на жизнь: с него только переводы.")
         }
         if (account.kind == Account.Kind.DEPOSIT) {
-            WizardNote("Ставки и срока вклада в модели пока нет: вид сохранится, поля появятся отдельной волной.")
+            WizardNote("Срок вклада в этом расчёте не учитывается.")
         }
         WizardField("Название", account.name, "wizard-account-name-$index") { v ->
             WizardDraftStore.change { d -> d.withAccount(index) { it.copy(name = v) } }
@@ -543,7 +543,7 @@ private fun AccountCard(index: Int, account: DraftAccount, removable: Boolean) {
         }
         // Проценты на остаток спрашиваются у дебетовых и накопительных счетов (решение 01.12, `B-92`):
         // без них человек, прошедший мастер, до первой правки счёта получал ноль процентов.
-        if (!card) {
+        if (account.kind.acceptsBalanceInterest()) {
             WizardField(
                 label = "Ставка на остаток, %",
                 value = account.interest,
@@ -650,12 +650,12 @@ private fun LoansStep(draft: WizardDraft, asOf: Date) {
     val startYm = draft.startOn(asOf).ym
     WizardNote("Отметьте обязательные платежи: коммуналку, аренду, кредиты и карты. Если ничего нет, нажмите «Уточнить позже».")
     KitLabel("Обязательные платежи")
-    draft.bills.forEachIndexed { i, bill -> BillCard(i, bill) }
+    draft.bills.forEachIndexed { i, bill -> BillCard(i, bill, draft.accounts) }
     WizardLink("Добавить платёж", "wizard-bill-add", color = Kit.Accent) {
         WizardDraftStore.change { it.copy(bills = it.bills + DraftBill()) }
     }
     KitLabel("Кредиты и карты")
-    draft.loans.forEachIndexed { i, loan -> LoanCard(i, loan, startYm) }
+    draft.loans.forEachIndexed { i, loan -> LoanCard(i, loan, startYm, draft.accounts) }
     WizardLink("Добавить кредит", "wizard-loan-add", color = Kit.Accent) {
         WizardDraftStore.change { it.copy(loans = it.loans + DraftLoan()) }
     }
@@ -664,7 +664,7 @@ private fun LoansStep(draft: WizardDraft, asOf: Date) {
 
 /** Карточка обязательного платежа: название, сумма и день месяца. */
 @Composable
-private fun BillCard(index: Int, bill: DraftBill) {
+private fun BillCard(index: Int, bill: DraftBill, accounts: List<DraftAccount>) {
     Column(
         Modifier.fillMaxWidth().background(Kit.Surface, RoundedCornerShape(Kit.Radius)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(Kit.BlockGap),
@@ -696,11 +696,14 @@ private fun BillCard(index: Int, bill: DraftBill) {
                 modifier = Modifier.weight(1f),
             ) { v -> WizardDraftStore.change { d -> d.withBill(index) { it.copy(day = dayInput(v)) } } }
         }
+        PaymentAccountPicker(accounts, bill.accountAt, "wizard-bill-account-$index-") { at ->
+            WizardDraftStore.change { d -> d.withBill(index) { it.copy(accountAt = at) } }
+        }
     }
 }
 
 @Composable
-private fun LoanCard(index: Int, loan: DraftLoan, startYm: YearMonth) {
+private fun LoanCard(index: Int, loan: DraftLoan, startYm: YearMonth, accounts: List<DraftAccount>) {
     val annuity = loan.kind == PaymentKind.ANNUITY
     val byTerm = loan.mode == DraftLoanMode.TERM
     val noPayment = !byTerm && annuity && parseKop(loan.balance).v > 0L && parseKop(loan.payment).v == 0L
@@ -716,6 +719,9 @@ private fun LoanCard(index: Int, loan: DraftLoan, startYm: YearMonth) {
         }
         WizardField("Название", loan.name, "wizard-loan-name-$index") { v ->
             WizardDraftStore.change { d -> d.withLoan(index) { it.copy(name = v) } }
+        }
+        PaymentAccountPicker(accounts, loan.accountAt, "wizard-loan-account-$index-") { at ->
+            WizardDraftStore.change { d -> d.withLoan(index) { it.copy(accountAt = at) } }
         }
         KitLabel("Как задан кредит")
         WizardChips {

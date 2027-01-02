@@ -336,6 +336,7 @@ data class DraftBill(
     val name: String = "",
     val amount: String = "",
     val day: String = "",
+    val accountAt: Int = -1,
 )
 
 /** Как задан кредит: по платежу из банка или по сумме, дате выдачи, ставке и сроку. */
@@ -360,4 +361,5 @@ data class DraftLoan(
     val rate: String = "",
     val payment: String = "",
     val day: String = "",
+    val accountAt: Int = -1,
 )

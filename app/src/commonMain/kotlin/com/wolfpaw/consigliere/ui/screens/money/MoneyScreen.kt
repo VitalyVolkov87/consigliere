@@ -671,7 +671,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
             UndoBar(
                 op = op,
                 onUndo = {
-                    val result = state.edit { p -> p.copy(ops = p.ops.filterNot { it.id == op.id }) }
+                    val result = state.edit { p -> p.changeEntry(op, null) }
                     if (result !is com.wolfpaw.consigliere.data.SaveOutcome.Failed) state.moneyUndo = null
                 },
             )
@@ -828,7 +828,21 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     seriesEdit?.let { id -> SeriesSheet(state, id) { seriesEdit = null } }
     explain?.let { pressed ->
         ExplainSheet("Из чего состоит сумма", onClose = { explain = null }) {
-            if (now.ym == now.today.ym && spendable != null) {
+            val periodDetails: @Composable () -> Unit = {
+                val partIndex = sel ?: now.partIndex
+                now.parts.getOrNull(partIndex)?.let { p ->
+                    ExplainSection(
+                        "ПЕРИОД " + dayRange(p.start, p.end),
+                        pressed == ExplainTarget.PART,
+                        "explain-section-part",
+                    ) {
+                        BudgetDetails(now.budgetSlice(partIndex))
+                        PartExplain(now, partIndex)
+                    }
+                }
+            }
+            if (pressed == ExplainTarget.PART) periodDetails()
+            if (pressed != ExplainTarget.PART && now.ym == now.today.ym && spendable != null) {
                 ExplainSection("СКОЛЬКО МОЖНО ПОТРАТИТЬ", pressed == ExplainTarget.BOTH, "explain-section-now") {
                     if (spendable.byCard.v > 0L) {
                         MoneyRow("Со своих счетов", rubAmount(spendable.amount), "now-budget-own")
@@ -882,17 +896,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
                 if (now.financeMinShortfall.v > 0L) MoneyRow("До минимума на жизнь", rubAmount(now.financeMinShortfall), "now-finance-min-shortfall")
                 MonthExplain(state, now.month)
             }
-            val partIndex = sel ?: now.partIndex
-            now.parts.getOrNull(partIndex)?.let { p ->
-                ExplainSection(
-                    "ПЕРИОД " + dayRange(p.start, p.end),
-                    pressed == ExplainTarget.PART,
-                    "explain-section-part",
-                ) {
-                    BudgetDetails(now.budgetSlice(partIndex))
-                    PartExplain(now, partIndex)
-                }
-            }
+            if (pressed != ExplainTarget.PART) periodDetails()
         }
     }
 }

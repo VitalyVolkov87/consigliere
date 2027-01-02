@@ -340,6 +340,11 @@ fun bpText(bp: com.wolfpaw.consigliere.core.model.Bp): String {
     return if (frac == 0) whole.toString() else whole.toString() + "," + frac.toString().padStart(2, '0').trimEnd('0')
 }
 
+/** Вставка принимается целиком. Нельзя превращать «1а2» в «12». */
+internal fun acceptOperationEdit(text: String): Boolean =
+    text.all { it in '0'..'9' || it == ' ' || it == '\u00A0' || it == '\u202F' || it == ',' || it == '.' } &&
+        text.count { it == '.' || it == ',' } <= 1
+
 /** Вставленный минус или лишний разделитель нельзя превращать в другую сумму. */
 internal fun operationAmount(text: String, currency: String): Long? {
     if (text.any { !it.isDigit() && !it.isWhitespace() && it !in ",." }) return null

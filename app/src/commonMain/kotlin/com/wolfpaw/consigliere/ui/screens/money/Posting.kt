@@ -16,6 +16,55 @@ internal fun postingKey(ref: String): String = when (ref.substringBefore(':')) {
     else -> ref
 }
 
+/** Наблюдение хранит фактический остаток банка. Позднейшие движения в него ещё не входили. */
+internal fun Profile.recordEntry(op: Op, includedInCheck: Boolean): Profile {
+    return copy(ops = ops + op).trackCheck(op, includedInCheck)
+}
+
+private fun Profile.trackCheck(op: Op, includedInCheck: Boolean): Profile {
+    if (op.kind != OpKind.SPEND && op.kind != OpKind.INCOME) return this
+    val check = observations.filter { it.account == op.account && it.date == op.date }
+        .maxWithOrNull(observationOrder)?.takeIf { it.afterPayments } ?: return this
+    if (includedInCheck) return this.withPostings(op.date, mapOf(op.postingId to true))
+    val ref = when {
+        op.kind == OpKind.INCOME -> "financeincome:"
+        accounts.any { it.id == op.account && it.kind == Account.Kind.CREDIT_CARD } -> "cardbuy:"
+        else -> "financeop:"
+    } + op.id.v
+    return this.copy(observations = observations.map {
+        if (it !== check) it else it.copy(pendingMoves = it.pendingMoves + (ref to op.amount))
+    })
+}
+
+/** При отмене, удалении и правке не оставляем прежнюю сумму внутри сверки. */
+internal fun Profile.changeEntry(old: Op, replacement: Op?): Profile {
+    if (old.kind != OpKind.SPEND && old.kind != OpKind.INCOME) {
+        return copy(ops = ops.mapNotNull { if (it.id == old.id) replacement else it })
+    }
+    var later = false
+    val cleaned = observations.map { obs ->
+        if (obs.date != old.date || obs.account != old.account) return@map obs
+        val rest = obs.pendingMoves.filterKeys { postingKey(it) != old.postingId }
+        if (rest.size == obs.pendingMoves.size) return@map obs
+        later = true
+        obs.copy(pendingMoves = rest)
+    }
+    val base = copy(
+        observations = cleaned,
+        postingMarks = postingMarks.filterNot { it.id == old.postingId && it.day == old.date },
+    )
+    val updated = ops.mapNotNull { if (it.id == old.id) replacement else it }
+    if (replacement == null) return base.copy(ops = updated)
+    if (replacement.date == old.date && replacement.account == old.account && replacement.amount == old.amount) {
+        return copy(ops = updated)
+    }
+    val moved = replacement.date != old.date || replacement.account != old.account
+    val included = moved && replacement.date < replacement.recordedAt
+    if (!moved && !later) return copy(ops = updated)
+    val profile = if (moved) base else base.copy(postingMarks = postingMarks)
+    return profile.copy(ops = updated).trackCheck(replacement, included)
+}
+
 internal fun Profile.postedOn(day: Date): Set<String> =
     postingMarks.filter { it.day == day && it.posted }.mapTo(hashSetOf()) { it.id }
 

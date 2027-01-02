@@ -177,6 +177,9 @@ fun AccountsSheet(
             if (onlyKind != null && accounts.none { it.kind == onlyKind }) {
                 KitLabel("нет")
             }
+            if (onlyKind == null && accounts.any { it.kind != Account.Kind.CREDIT_CARD }) {
+                KitLabel("Здесь показаны остатки на начало плана. Текущие остатки можно проверить на вкладке «Деньги» в разделе «Сверить счета».")
+            }
             val kinds = if (onlyKind != null) listOf(onlyKind) else accountKinds.filterNot { it == Account.Kind.CREDIT_CARD }
             kinds.forEach { kind ->
                 group(kind, accounts.filter { it.kind == kind }, sheetModel) { editing = it }
@@ -526,7 +529,7 @@ internal fun AccountForm(
                     Field("Оставлять при переводах, ₽", reserve, "account-reserve") { reserve = it }
                     KitLabel("Эту сумму приложение не предложит перевести на другие счета.")
                 }
-                Field("Остаток, " + currency, balance, "account-balance") { balance = it }
+                Field("Остаток на начало плана, " + currency, balance, "account-balance") { balance = it }
                 Field("Ставка на остаток, % годовых", savedRate, "account-rate") { savedRate = it }
             }
             if (creditCard) {

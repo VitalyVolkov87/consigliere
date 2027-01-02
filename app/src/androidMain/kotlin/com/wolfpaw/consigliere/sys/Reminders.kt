@@ -24,10 +24,9 @@ import com.wolfpaw.consigliere.core.model.withCashAccount
 import com.wolfpaw.consigliere.core.finance.FinanceNotifyLine
 import com.wolfpaw.consigliere.core.finance.daysSinceReconcile
 import com.wolfpaw.consigliere.core.finance.financeNotifyLines
-import com.wolfpaw.consigliere.data.FileProfileStore
+import com.wolfpaw.consigliere.profileStore
 import com.wolfpaw.consigliere.data.LoadResult
 import com.wolfpaw.consigliere.ui.ReminderSettings
-import java.io.File
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import kotlin.concurrent.thread
@@ -77,10 +76,11 @@ object Reminders {
         val pending = pending(context, ReminderReceiver::class.java)
         manager.cancel(pending)
         if (!enabled(context)) return
-        manager.setInexactRepeating(
+        // Повтор на сутки допускает окно 18 часов. Следующий день ставит ReminderReceiver.
+        manager.setWindow(
             AlarmManager.RTC_WAKEUP,
             nextAt(timeOf(context)),
-            AlarmManager.INTERVAL_DAY,
+            10L * 60 * 1000,
             pending,
         )
     }
@@ -109,7 +109,7 @@ object Reminders {
         // Не читаем профиль и не строим второй план, если показать уведомления нельзя.
         // После выдачи разрешения MainActivity заново запускает проверку.
         if (!active() || !enabled(context) || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return 0
-        val store = FileProfileStore(File(context.filesDir, "consigliere"))
+        val store = profileStore(context.filesDir)
         val loaded = store.loadForDisplay() as? LoadResult.Ok ?: return 0
         val profile = loaded.profile.prepayNotGoal().withCashAccount()
         val now = LocalDate.now()
@@ -188,7 +188,7 @@ object Reminders {
         context.getSharedPreferences("consigliere-settings", Context.MODE_PRIVATE)
 
     private fun timeOf(context: Context): Int =
-        prefs(context).getInt(KEY_TIME, ReminderSettings.DEFAULT_TIME)
+        prefs(context).getInt(KEY_TIME, ReminderSettings.DEFAULT_TIME).coerceIn(0, ReminderSettings.LAST_MINUTE)
 
     /** Ближайшее наступление выбранного времени: сегодня, если оно ещё впереди, иначе завтра. */
     private fun nextAt(minuteOfDay: Int): Long {

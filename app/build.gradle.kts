@@ -142,13 +142,14 @@ val verifyReleaseApk by tasks.registering {
 android {
     namespace = "com.wolfpaw.consigliere"
     compileSdk = 36
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "com.wolfpaw.consigliere"
         minSdk = 26
         targetSdk = 36
         // В публичном выпуске код растёт вместе с номером сборки GitHub.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "1.0.76"
+        versionName = System.getenv("VERSION_NAME") ?: "1.0.77"
     }
     // Ключ WolfPaw приходит из секретов GitHub: тем же ключом подписан прошлый выпуск,
     // поэтому телефон не считает приложение чужим. Без ключа сборка остаётся неподписанной.

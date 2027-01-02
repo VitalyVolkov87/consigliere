@@ -11,7 +11,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.wolfpaw.consigliere.core.Date
-import com.wolfpaw.consigliere.data.FileProfileStore
 import com.wolfpaw.consigliere.data.draft.FileDraftStore
 import com.wolfpaw.consigliere.ui.FileTransfer
 import com.wolfpaw.consigliere.ui.Notifications
@@ -61,9 +60,6 @@ class MainActivity : ComponentActivity() {
             PackageManager.PERMISSION_GRANTED
 
     companion object {
-        /** Папка данных приложения: профиль, черновик мастера и списки проверок, разными файлами. */
-        internal const val DATA_DIR = "consigliere"
-
         /** Время последней правки черновика: те же правила, что у профиля. */
         private val STAMP_FORMAT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT)
@@ -127,15 +123,14 @@ class MainActivity : ComponentActivity() {
         }
         Notifications.set(notificationsAllowed())
 
-        val dataDir = File(filesDir, DATA_DIR)
         val retained = lastCustomNonConfigurationInstance as? AppState
         val app = applicationContext
         state = retained ?: AppState.fromStore(
-            store = FileProfileStore(dataDir),
+            store = profileStore(filesDir),
             asOf = Date(LocalDate.now().year, LocalDate.now().monthValue, LocalDate.now().dayOfMonth),
             // Черновик мастера лежит отдельными файлами рядом с профилем: ошибка его записи
             // не трогает финансовые данные (требование 61).
-            drafts = FileDraftStore(dataDir),
+            drafts = FileDraftStore(profileDirectory(filesDir)),
             draftStamp = { LocalDateTime.now().format(STAMP_FORMAT) },
             // Виджет читает файл профиля: после каждой записи он должен показывать новые числа,
             // а не те, что были при последнем запуске приложения (`B-502`). Контекст приложения:

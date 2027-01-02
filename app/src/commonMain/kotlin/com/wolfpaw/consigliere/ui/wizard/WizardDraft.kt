@@ -350,6 +350,8 @@ fun WizardDraft.withoutAccount(index: Int): WizardDraft =
         accounts = accounts.filterIndexed { i, _ -> i != index },
         jobs = jobs.map { it.copy(accountAt = afterRemoval(it.accountAt, index)) },
         incomes = incomes.map { it.copy(accountAt = afterRemoval(it.accountAt, index)) },
+        loans = loans.map { it.copy(accountAt = afterRemoval(it.accountAt, index)) },
+        bills = bills.map { it.copy(accountAt = afterRemoval(it.accountAt, index)) },
     )
 
 private fun afterRemoval(at: Int, removed: Int): Int = when {
@@ -565,25 +567,16 @@ fun WizardDraft.startOn(today: Date): Date {
  */
 fun WizardDraft.summary(today: Date): WizardSummary {
     val start = startOn(today)
-    val entered = accounts.mapIndexedNotNull { i, a -> a.toAccount(i, start) }
-    // Слова владельца 04.12: «Без счёта» больше нет, вместо него счёт «Наличные»; он создаётся
-    // автоматически и не удаляется. Нулевой остаток денег не меняет.
-    val accs = if (entered.any { it.kind == Account.Kind.CASH }) {
-        entered
-    } else {
-        entered + Account(
-            id = AccountId("acc-cash"),
-            name = "Наличные",
-            kind = Account.Kind.CASH,
-            balance = Kop(0),
-        )
-    }
+    val indexed = wizardAccounts(accounts, start)
+    val accs = indexed.values.toList()
+    val eligible = indexed.filterValues { it.canPay() }
     // Накопления не участвуют в жизни (решение владельца 22.11): в стартовые деньги идут только счета
     // без галочки накоплений. Общей суммы больше нет: деньги на начало это сумма остатков
     // на счетах (слова владельца 13.12, `B-524`).
     val freeAccounts = accs.filter { !it.savings }
     val money = Kop(freeAccounts.sumOf { it.balance.v })
-    val cashId = accs.first { it.kind == Account.Kind.CASH }.id
+    val cashId = eligible.values.first { it.kind == Account.Kind.CASH }.id
+    fun paymentAccount(index: Int) = eligible[index]?.id ?: cashId
     val baseProfile = Profile(
         startDate = start,
         startMoney = money,
@@ -595,9 +588,9 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         // Слова владельца 04.12: у дохода и кредита есть счёт. Если человек его не выбрал,
         // это «Наличные», а не пустая ссылка.
         jobs = jobs.mapIndexedNotNull { i, j ->
-            j.toJob(i, start, absences.filter { it.jobAt == i })?.let { if (it.account == null) it.copy(account = cashId) else it }
+            j.toJob(i, start, absences.filter { it.jobAt == i })?.copy(account = paymentAccount(j.accountAt))
         },
-        incomes = incomes.mapIndexedNotNull { i, s -> s.toIncome(i, start, accounts) } +
+        incomes = incomes.mapIndexedNotNull { i, s -> s.toIncome(i, start, accounts, cashId) } +
             // Сдельная, ГПХ, самозанятость, ИП, авторские, аренда и пособие это доход, а не работа
             // (слова владельца 12.12, `B-523`): у таких источников нет ни табеля, ни аванса.
             jobs.mapIndexedNotNull { i, j -> j.toIncomeSource(i, start, accounts, cashId) },
@@ -605,10 +598,10 @@ fun WizardDraft.summary(today: Date): WizardSummary {
         // с того же первого шага, что и работа (слова владельца 12.12).
         pensions = jobs.mapIndexedNotNull { i, j -> j.toPension(i, start, accounts, cashId) },
         withholdings = withholdings.mapIndexedNotNull { i, w -> w.toWithholding(i, start) },
-        bills = bills.mapIndexedNotNull { i, b -> b.toBill(i) },
+        bills = bills.mapIndexedNotNull { i, b -> b.toBill(i)?.copy(account = paymentAccount(b.accountAt)) },
         // Правки производственного календаря: праздник региона или перенос действует на все работы.
         calendarEdits = calendarEdits.mapNotNull { it.toEdit() },
-        loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i, start, today)?.let { if (it.account == null) it.copy(account = cashId) else it } },
+        loans = loans.mapIndexedNotNull { i, l -> l.toLoan(i, start, today)?.copy(account = paymentAccount(l.accountAt)) },
         // Тема из вопроса на итоге (`B-142`): до ответа на итоге человек видел тему по умолчанию.
         theme = theme,
         // Выбор с итога мастера (B-677): выравнивать деньги по месяцам или тратить остаток месяца.
@@ -700,6 +693,19 @@ private fun DraftAccount.historyObservations(index: Int, acc: Account): List<Obs
         }
     }
 
+internal fun Account.Kind.acceptsBalanceInterest() = this != Account.Kind.CASH && this != Account.Kind.CREDIT_CARD
+
+private fun Account.canPay() = !savings && kind != Account.Kind.CREDIT_CARD
+
+internal fun paymentAccounts(accounts: List<DraftAccount>) = wizardAccounts(accounts, null).filterValues { it.canPay() }
+
+// Пустые строки не должны сдвигать индексы. Наличные в накоплениях не расходуются на платежи.
+private fun wizardAccounts(accounts: List<DraftAccount>, start: Date?): Map<Int, Account> {
+    val result = accounts.mapIndexedNotNull { i, item -> item.toAccount(i, start)?.let { i to it } }.toMap()
+    return if (result.values.any { it.kind == Account.Kind.CASH && !it.savings }) result else
+        result + (-1 to Account(AccountId("acc-cash"), "Наличные", Account.Kind.CASH, Kop(0)))
+}
+
 private fun DraftAccount.toAccount(index: Int, openedOn: Date? = null): Account? {
     val card = kind == Account.Kind.CREDIT_CARD
     val bal = parseKop(balance)
@@ -716,7 +722,7 @@ private fun DraftAccount.toAccount(index: Int, openedOn: Date? = null): Account?
         debt = debtKop,
         limit = lim,
         // Проценты на остаток: то, что человек ввёл в мастере (решение владельца 01.12, `B-92`).
-        rateBp = parseBp(interest),
+        rateBp = if (kind.acceptsBalanceInterest()) parseBp(interest) else Bp(0),
         card = if (card) cardTerms() else null,
         openedOn = openedOn,
     )
@@ -930,7 +936,7 @@ private fun DraftJob.bonusTerms(): List<Bonus> {
     return listOf(Bonus(name = "Премия", bp = bp, guaranteed = bonusGuaranteed, months = months))
 }
 
-private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAccount>): IncomeSource? {
+private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAccount>, cashId: AccountId): IncomeSource? {
     // Строка без суммы дохода не даёт: держать её в профиле незачем, а в плане она станет нулём.
     if (parseKop(amount).v <= 0L) return null
     val dayNumber = day.trim().toIntOrNull()
@@ -940,13 +946,7 @@ private fun DraftIncome.toIncome(index: Int, from: Date, accounts: List<DraftAcc
     // а границы в профиль уже не пишутся.
     val amountKop = plannedAmount() ?: return null
     val dayValue = parseDay(day, 27)
-    val account = accounts.getOrNull(accountAt)?.let { draft ->
-        if (draft.toAccount(accountAt) != null) AccountId("acc-${accountAt + 1}") else null
-    } ?: accounts.indexOfFirst { it.kind == Account.Kind.CASH }.let { cashAt ->
-        // Счёта не выбрали: доход идёт на «Наличные», а не в пустоту. Если такого счёта в черновике
-        // нет, итог добавит его сам с номером acc-cash.
-        if (cashAt >= 0) AccountId("acc-${cashAt + 1}") else AccountId("acc-cash")
-    }
+    val account = chosenAccount(accountAt, accounts, cashId)
     return IncomeSource(
         id = IncomeId("income-${index + 1}"),
         kind = kind,

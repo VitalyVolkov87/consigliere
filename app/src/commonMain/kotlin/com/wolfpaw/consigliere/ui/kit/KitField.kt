@@ -155,6 +155,7 @@ fun KitTextInput(
     numeric: Boolean = false,
     placeholder: String = "",
     imeAction: ImeAction = ImeAction.Default,
+    acceptEdit: (String) -> Boolean = { true },
     onDone: (() -> Unit)? = null,
 ) {
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -168,6 +169,7 @@ fun KitTextInput(
         BasicTextField(
             value = typed,
             onValueChange = { next ->
+                if (!acceptEdit(next.text)) return@BasicTextField
                 typed = next
                 onValueChange(next.text)
             },
