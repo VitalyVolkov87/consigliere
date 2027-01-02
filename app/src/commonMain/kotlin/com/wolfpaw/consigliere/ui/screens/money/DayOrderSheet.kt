@@ -33,6 +33,31 @@ internal fun MoneyView.orderedRows(day: Date, profile: Profile?): List<DayRow> {
     return rows.sortedBy { ranks[it.orderRef()] ?: Int.MAX_VALUE }
 }
 
+/** Внутренние переводы и сверка сами по себе не создают дохода или расхода. */
+internal fun List<DayRow>.hasIncomeAndExpense(): Boolean {
+    var incoming = false
+    var outgoing = false
+    val seen = hashSetOf<String>()
+    for (row in this) {
+        val ref = row.orderRef() ?: continue
+        if (!seen.add(ref)) continue
+        when (row) {
+            is DayRow.Planned -> {
+                if (row.flow.amount.v == 0L || row.flow.kind == FlowKind.TRANSFER) continue
+                if (row.flow.kind == FlowKind.INCOME) incoming = true else outgoing = true
+            }
+            is DayRow.Recorded -> {
+                if (row.op.kind == OpKind.TRANSFER || row.op.kind == OpKind.CARD_CASH) continue
+                if (row.op.amount.v > 0L) incoming = true
+                if (row.op.amount.v < 0L) outgoing = true
+            }
+            is DayRow.Reconciled -> continue
+        }
+        if (incoming && outgoing) return true
+    }
+    return false
+}
+
 internal fun MoneyView.dayPayments(day: Date, profile: Profile): List<DayPayment> =
     orderedRows(day, profile).mapNotNull { row ->
         val id = row.orderRef() ?: return@mapNotNull null

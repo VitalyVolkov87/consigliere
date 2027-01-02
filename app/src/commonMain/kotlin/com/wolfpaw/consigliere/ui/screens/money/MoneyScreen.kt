@@ -355,7 +355,6 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
     // Любой открытый лист закрывает главное: под ним ни дерева доступности, ни клавиатурного
     // фокуса (`B-171`, `B-189`). Окна подтверждения сюда не входят: они живут поверх листа
     // и закрывают его только на время вопроса.
-    orderDay?.let { day -> DayOrderSheet(state, day, now) { orderDay = null } }
     val sheetOpen = calendarOpen || orderDay != null || opOpen || accountsOpen || attachOpen || restMove != null ||
         setAsideOpen || warnCard != null || shortTransfer != null || dispatchTransfer != null || searchOpen ||
         editOp != null || flowInfo != null || slipOf != null ||
@@ -679,6 +678,7 @@ fun MoneyScreen(state: AppState, onTyping: (Boolean) -> Unit = {}) {
         }
     }
 
+    orderDay?.let { day -> DayOrderSheet(state, day, now) { orderDay = null } }
     if (calendarOpen && accountPlan != null) AccountCalendarSheet(
         accountPlan, calendarTips, financeAccounts, spendable?.amount,
         unbound.empty && calendarTips.none { it.unfunded }, snapshot?.payoffDebts().orEmpty(),
@@ -1827,7 +1827,7 @@ private fun FeedLineView(
         is FeedLine.DayHead -> {
             val words = "${line.date.d} " + monthName(line.date.m).uppercase() + ", " + weekdayShort(line.date).uppercase()
             val canOrder = line.date >= now.today && profile != null &&
-                now.orderedRows(line.date, profile).mapNotNull { it.orderRef() }.distinct().size > 1
+                now.orderedRows(line.date, profile).hasIncomeAndExpense()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     if (line.today) TodayLine(words + " · СЕГОДНЯ") else DayLabel(words)
